@@ -13,21 +13,58 @@ export interface ReadOptions {
   keepPicture: (picture: number, contents: Uint8Array) => Promise<void>;
 }
 
-/** The most text that one record of a file may hold, in characters. */
-export const TEXT_MAX = 95_000;
 /** The most that one picture may hold (ImagesService has the same limit). */
 export const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
 /** The most that the pictures of one import may hold together. */
 export const PICTURES_MAX_BYTES = 150 * 1024 * 1024;
+/** The most pictures of one import. */
+export const PICTURES_MAX = 2_000;
+/** The longest path in an archive, which also names a folder in the review. */
+export const PATH_MAX = 500;
+/** The longest warning. One can quote what is in a file. */
+const MESSAGE_MAX = 500;
 
 /** What a reader finds; readFiles adds the rest. */
 export type FileProposal = Pick<Proposal, "records" | "warnings" | "pictures">;
 
 export class Warnings {
-  readonly list: ImportWarning[] = [];
+  private readonly list: ImportWarning[] = [];
+  /** Marks that may hide something, with where each was found. */
+  private readonly unclear = new Map<
+    string,
+    { file: string; keys: string[] }
+  >();
 
   add(file: string, message: string, row?: number): void {
-    this.list.push({ place: { file, ...(row && { row }) }, message });
+    this.list.push({
+      place: { file: file.slice(0, PATH_MAX), ...(row && { row }) },
+      message:
+        message.length > MESSAGE_MAX
+          ? `${message.slice(0, MESSAGE_MAX)}…`
+          : message,
+    });
+  }
+
+  /**
+   * Something was hidden in the record with this key because of a mark, such
+   * as `The tag "secret-society"`, that may not mean it. A mark is listed once.
+   */
+  hidUnclear(mark: string, file: string, key: string): void {
+    const known = this.unclear.get(mark);
+    if (!known) this.unclear.set(mark, { file, keys: [key] });
+    else if (known.keys.at(-1) !== key) known.keys.push(key);
+  }
+
+  /** The unclear marks first: they need the author's decision. */
+  all(): ImportWarning[] {
+    const hidden = new Warnings();
+    for (const [mark, { file, keys }] of this.unclear) {
+      hidden.add(
+        file,
+        `${mark} may mean that readers mustn't see something, so it is hidden in ${keys.length === 1 ? "this record" : `${keys.length.toLocaleString("en-US")} records`}. Open what they may see.`,
+      );
+    }
+    return [...hidden.list, ...this.list];
   }
 }
 

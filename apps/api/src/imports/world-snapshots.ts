@@ -33,6 +33,7 @@ export class WorldSnapshots {
         this.prisma.entity.findMany({
           where: { projectId },
           select: {
+            id: true,
             slug: true,
             name: true,
             type: true,
@@ -42,7 +43,7 @@ export class WorldSnapshots {
         }),
         this.prisma.loreArticle.findMany({
           where: { projectId },
-          select: { slug: true, title: true },
+          select: { id: true, slug: true, title: true },
           orderBy: { createdAt: "asc" },
         }),
         this.prisma.tag.findMany({
@@ -68,13 +69,14 @@ export class WorldSnapshots {
         fields: readFieldSchema(fieldSchema),
       })),
       records: [
-        ...entities.map(({ slug, name, type, item }) => {
+        ...entities.map(({ id, slug, name, type, item }) => {
           const typeName = typeNames.get(item?.itemTypeId ?? "");
           const kind: ImportKind | null =
             type !== "ITEM" ? type : typeName ? `TYPE:${typeName}` : null;
-          return { slug, name, kind };
+          return { id, slug, name, kind };
         }),
-        ...articles.map(({ slug, title }) => ({
+        ...articles.map(({ id, slug, title }) => ({
+          id,
           slug,
           name: title,
           kind: "ARTICLE" as const,

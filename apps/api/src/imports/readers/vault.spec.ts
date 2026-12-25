@@ -202,10 +202,91 @@ describe("readVault", () => {
     ["x #secret", "Notes", true],
     ["x", "GM/Plans", true],
     ["---\nsecret: [\n---\nx", "Notes", true],
+    ["---\ndraft: true\n---\nx", "Notes", true],
+    ["---\nstatus: draft\n---\nx", "Notes", true],
+    ["---\nstatus: missing\n---\nx", "Notes", false],
+    ["---\nvisibility: private\n---\nx", "Notes", true],
+    ["---\nvisibility: public\n---\nx", "Notes", false],
+    ["---\ntags: [spoiler]\n---\nx", "Notes", true],
+    ["x #status/draft", "Notes", true],
+    ["x", "Spoilers", true],
     ["x", "Notes", false],
   ])("reads %j in %s as secret: %s", async (text, folder, secret) => {
     const { records } = await read({ [`${folder}/One.md`]: text, "Z.md": "" });
     expect(records[0]!.secret).toBe(secret);
+  });
+
+  it.each([
+    ["a spoiler callout", "> [!spoiler] Twist\n> Mira did it."],
+    [
+      "a callout in a callout",
+      "> [!note] Day\n> > [!spoiler]\n> > Mira did it.",
+    ],
+    ["a Spoilers heading", "## Spoilers\nMira did it."],
+    ["an underlined Spoilers heading", "Spoilers\n---\nMira did it."],
+    ["a bold line as a heading", "**GM only**\n\nMira did it."],
+    [
+      "a folded spoiler",
+      "<details><summary>Spoiler</summary>Mira did it.</details>",
+    ],
+  ])("hides what %s holds", async (_what, words) => {
+    const { records } = await read({ "Dock.md": `Open.\n\n${words}` });
+    const { text, sections, secret } = records[0]!;
+    expect(secret).toBe(false);
+    expect(text).toContain("Open.");
+    expect(text).not.toContain("Mira");
+    expect(sections.map(({ body }) => body).join()).toContain("Mira did it.");
+  });
+
+  it("hides what may be meant to be hidden, and lists it for the author", async () => {
+    const { records, warnings } = await read({
+      "A.md": "---\nvisibility: friends\n---\nx",
+      "B.md": "Open.\n\n## The secret door\nBehind the tapestry.",
+      "C.md": "Open.",
+    });
+    expect(records.map(({ secret }) => secret)).toEqual([true, false, false]);
+    expect(records[1]!.text).not.toContain("tapestry");
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]!.message).toContain("visibility");
+    expect(warnings[1]!.message).toContain("The secret door");
+  });
+
+  it("makes a link of a remote picture that is written as a reference", async () => {
+    const { records } = await read({
+      "A.md":
+        "![Map][m] and [site][s]\n\n[m]: http://10.0.0.1/a.png\n[s]: https://example.com/a_(b)",
+    });
+    expect(records[0]!.text).toBe(
+      "[Map](http://10.0.0.1/a.png) and [site](https://example.com/a_%28b%29)",
+    );
+  });
+
+  it("limits summaries, tags, other names, and field names, and keeps the words", async () => {
+    const long = "word ".repeat(400).trim();
+    const list = (count: number) =>
+      `[${Array.from({ length: count }, (_, n) => `t${n}`).join(", ")}]`;
+    const { records } = await read({
+      "A.md": `---\nsummary: ${long}\ntags: ${list(80)}\naliases: ${list(80)}\n${"k".repeat(300)}: value\n---\nText.`,
+    });
+    const { summary, text, tags, otherNames, fields } = records[0]!;
+    expect(summary).toBe("");
+    expect(text).toContain(long);
+    expect(text).toContain("k".repeat(300));
+    expect(tags).toHaveLength(50);
+    expect(otherNames).toHaveLength(40);
+    expect(fields).toEqual([]);
+  });
+
+  it("takes in no more pictures than an import can hold", async () => {
+    const names = Array.from({ length: 2_010 }, (_, n) => `p${n}.png`);
+    const { kept, warnings } = await read({
+      ...Object.fromEntries(names.map((name) => [name, PNG])),
+      "A.md": names.map((name) => `![[${name}]]`).join("\n"),
+    });
+    expect(kept).toHaveLength(2_000);
+    expect(warnings).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("2,000") }),
+    ]);
   });
 
   it("keeps a property for the GM out of the fields", async () => {

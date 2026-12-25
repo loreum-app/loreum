@@ -9,7 +9,9 @@ import {
 } from "@nestjs/common";
 import { IMPORT_LIMITS } from "@loreum/types";
 import type { Request } from "express";
+import type { AuthUser } from "../auth/types/jwt.types";
 import { AppConfig } from "../config/app.config";
+import { ImportsService } from "./imports.service";
 
 /**
  * Hides the import routes while secret records or secret sections are off:
@@ -34,14 +36,18 @@ export class ImportsEnabledGuard implements CanActivate {
 const FORM_BYTES = 1024 * 1024;
 
 /**
- * Refuses an upload by the size it states, before any of it is read. Multer
- * can limit each file and not all of them together, and it keeps them in
- * memory. Node reads no more than the stated size.
+ * Refuses an upload by the size it states and by the person's unfinished
+ * imports, before any of it is read. Multer can limit each file and not all of
+ * them together. Node reads no more than the stated size.
  */
 @Injectable()
-export class ImportSizeGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest<Request>();
+export class ImportUploadGuard implements CanActivate {
+  constructor(private imports: ImportsService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { user: AuthUser }>();
     const size = Number(request.headers["content-length"] ?? NaN);
     if (Number.isNaN(size)) {
       throw new HttpException(
@@ -54,6 +60,7 @@ export class ImportSizeGuard implements CanActivate {
         "The files can have 50 MB together. Import them in parts.",
       );
     }
+    await this.imports.assertRoomForUpload(request.user.id);
     return true;
   }
 }

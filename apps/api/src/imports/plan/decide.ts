@@ -9,11 +9,14 @@ import type { Proposal, ProposedRecord } from "../proposal";
 import { NAME_MAX, safeName } from "../readers/names";
 import type { WorldSnapshot } from "./world-snapshot";
 
-/** A record that an earlier part of the import saved. */
+/** A record that an earlier part of the import saved, and that is still in the world. */
 export interface SavedRecord {
+  id: string;
   slug: string;
   kind: ImportKind;
   action: "create" | "update";
+  /** The history entry of the part that saved it. */
+  entry: string;
 }
 
 export interface PlannedRecord {
@@ -34,10 +37,6 @@ export const isToSave = (record: PlannedRecord) =>
 
 const clashKey = (kind: ImportKind, name: string) =>
   `${kind.toLowerCase()}\n${referenceKey(name)}`;
-
-/** Articles and entities have slugs of their own. */
-const slugKey = (slug: string, kind: ImportKind) =>
-  `${kind === "ARTICLE" ? "article" : "entity"}/${slug}`;
 
 /**
  * What happens to each record: Loreum's defaults, changed by what the author
@@ -64,15 +63,16 @@ export function decide(
   const made = new Set(
     Object.values(saved)
       .filter(({ action }) => action === "create")
-      .map(({ slug, kind }) => slugKey(slug, kind)),
+      .map(({ id }) => id),
   );
+  const byId = new Map(world.records.map((record) => [record.id, record]));
   const inWorld = new Map<string, string>();
   const taken = new Set<string>();
-  for (const { kind, name, slug } of world.records) {
+  for (const { id, kind, name, slug } of world.records) {
     if (!kind) continue;
     taken.add(clashKey(kind, name));
     // What this import made isn't a clash with the world.
-    if (made.has(slugKey(slug, kind))) continue;
+    if (made.has(id)) continue;
     if (!inWorld.has(clashKey(kind, name))) {
       inWorld.set(clashKey(kind, name), slug);
     }
@@ -93,7 +93,11 @@ export function decide(
     const key = clashKey(kind, name);
     const done = saved[proposed.key];
     if (done) {
+      const now = byId.get(done.id);
+      // Links need the name that it was saved with, such as "Mara (2)".
+      name = now?.name ?? name;
       inFiles.add(key);
+      inFiles.add(clashKey(kind, name));
       return {
         proposed,
         kind,
@@ -101,7 +105,7 @@ export function decide(
         secret,
         clash: null,
         action: done.action,
-        existing: done.slug,
+        existing: now?.slug ?? done.slug,
         saved: done,
       };
     }

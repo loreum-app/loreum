@@ -7,12 +7,17 @@ import { IMPORT_JOB_EVENT, type ImportJob } from "../../imports/import-events";
 /** Queues the next step of an import. */
 @Injectable()
 export class ImportListener {
-  constructor(@InjectQueue("imports") private importsQueue: Queue) {}
+  constructor(
+    @InjectQueue("imports") private readsQueue: Queue,
+    @InjectQueue("import-saves") private savesQueue: Queue,
+  ) {}
 
   // An import whose job can't be queued would wait forever, so the error goes
   // back to the request, which then takes its change back.
   @OnEvent(IMPORT_JOB_EVENT, { suppressErrors: false })
   async handleImportJob(job: ImportJob): Promise<void> {
-    await this.importsQueue.add(job.name, job);
+    const queue =
+      job.name === "read-import" ? this.readsQueue : this.savesQueue;
+    await queue.add(job.name, job);
   }
 }

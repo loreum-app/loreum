@@ -18,7 +18,10 @@ import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
 import { QueueWorkerGate } from "./queue-worker-gate";
 import { ImportsModule } from "../imports/imports.module";
-import { ImportProcessor } from "./processors/import.processor";
+import {
+  ImportProcessor,
+  ImportSaveProcessor,
+} from "./processors/import.processor";
 import { ImportListener } from "./listeners/import.listener";
 
 @Module({
@@ -51,6 +54,7 @@ import { ImportListener } from "./listeners/import.listener";
       { name: "search-index" },
       { name: "maintenance" },
       { name: "imports" },
+      { name: "import-saves" },
     ),
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
@@ -66,6 +70,7 @@ import { ImportListener } from "./listeners/import.listener";
     SearchIndexProcessor,
     MaintenanceProcessor,
     ImportProcessor,
+    ImportSaveProcessor,
     // Listeners (event → job translation)
     NotificationListener,
     WorldDigestListener,
@@ -83,6 +88,7 @@ import { ImportListener } from "./listeners/import.listener";
         SearchIndexProcessor,
         MaintenanceProcessor,
         ImportProcessor,
+        ImportSaveProcessor,
       ],
       useFactory: (
         config: AppConfig,
@@ -91,6 +97,7 @@ import { ImportListener } from "./listeners/import.listener";
           SearchIndexProcessor,
           MaintenanceProcessor,
           ImportProcessor,
+          ImportSaveProcessor,
         ]
       ) => new QueueWorkerGate(config.deploymentSlot, processors),
     },

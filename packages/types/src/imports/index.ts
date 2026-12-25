@@ -144,16 +144,33 @@ export interface ImportReview {
     /** Whether they fit in the world owner's storage. */
     fit: boolean;
   };
+  /** Why nothing can be saved into this world now, such as a plan's limit on worlds. */
+  refusal: string | null;
+  /** What saving does to the world's history, which the owner's plan limits. */
+  history: {
+    /** About how many changes it adds. */
+    entries: number;
+    /** The most that the plan keeps. */
+    limit: number;
+    /** Changes that are in the history now are deleted to make room. */
+    losesEarlier: boolean;
+    /** The whole import can be undone. An undo adds as many changes again. */
+    canUndoAll: boolean;
+  };
 }
 
 /** One entry in the world's history that an import made. */
 export interface ImportPart {
   historyEntryId: string;
   records: number;
-  /** expired: the history doesn't go back that far any more. */
-  undo: "possible" | "done" | "expired";
+  /**
+   * expired: the history doesn't go back that far any more. beyond: undoing
+   * the newer parts first pushes this one out of the history.
+   */
+  undo: "possible" | "done" | "expired" | "beyond";
 }
 
+/** The counts leave out the parts that were undone. */
 export interface ImportResult {
   created: number;
   updated: number;
@@ -172,7 +189,12 @@ export interface WorldImport {
   world: { slug: string; name: string } | null;
   /** The name for a new world, or null when it goes into an existing one. */
   newWorldName: string | null;
-  progress: { done: number; total: number };
+  progress: {
+    done: number;
+    total: number;
+    /** An estimate, once the first part is saved. */
+    secondsLeft: number | null;
+  };
   /** Why the last read or save stopped. */
   error: string | null;
   choices: ImportChoices;

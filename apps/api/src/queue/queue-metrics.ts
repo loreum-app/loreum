@@ -39,6 +39,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
     @InjectQueue("search-index") private readonly searchIndex: Queue,
     @InjectQueue("maintenance") private readonly maintenance: Queue,
     @InjectQueue("imports") private readonly imports: Queue,
+    @InjectQueue("import-saves") private readonly importSaves: Queue,
   ) {}
 
   private get queues(): Queue[] {
@@ -47,6 +48,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
       this.searchIndex,
       this.maintenance,
       this.imports,
+      this.importSaves,
     ];
   }
 

@@ -1,7 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { WorldImport } from "../../generated/prisma/client";
 import { IMAGE_STORAGE, type ImageStorage } from "../images/image-storage";
-import type { Proposal } from "./proposal";
+
+const TYPE = "application/octet-stream";
 
 type Stored = Pick<WorldImport, "id" | "files" | "pictureCount">;
 
@@ -21,8 +22,9 @@ export const filesOf = ({ files }: Pick<WorldImport, "files">) =>
 export class ImportFiles {
   constructor(@Inject(IMAGE_STORAGE) private storage: ImageStorage) {}
 
-  putFile(id: string, index: number, bytes: Buffer): Promise<void> {
-    return this.put(id, `files/${index}`, bytes);
+  /** Stores an upload from the file at `path` on this server. */
+  putFile(id: string, index: number, path: string): Promise<void> {
+    return this.storage.putFile(this.key(id, `files/${index}`), path, TYPE);
   }
 
   file(id: string, index: number): Promise<Buffer> {
@@ -37,14 +39,17 @@ export class ImportFiles {
     return this.get(id, `pictures/${index}`);
   }
 
-  putProposal(id: string, proposal: Proposal): Promise<void> {
-    return this.put(id, "proposal", Buffer.from(JSON.stringify(proposal)));
+  /** The proposal as JSON; see ReadResult. */
+  putProposal(id: string, proposal: Uint8Array): Promise<void> {
+    return this.put(
+      id,
+      "proposal",
+      Buffer.from(proposal.buffer, proposal.byteOffset, proposal.byteLength),
+    );
   }
 
-  async proposal(id: string): Promise<Proposal> {
-    return JSON.parse(
-      (await this.get(id, "proposal")).toString("utf8"),
-    ) as Proposal;
+  proposal(id: string): Promise<Uint8Array> {
+    return this.get(id, "proposal");
   }
 
   /** Deletes everything. Objects that are gone already don't matter. */
@@ -71,11 +76,7 @@ export class ImportFiles {
   }
 
   private put(id: string, name: string, bytes: Buffer): Promise<void> {
-    return this.storage.put(
-      this.key(id, name),
-      bytes,
-      "application/octet-stream",
-    );
+    return this.storage.put(this.key(id, name), bytes, TYPE);
   }
 
   private async get(id: string, name: string): Promise<Buffer> {

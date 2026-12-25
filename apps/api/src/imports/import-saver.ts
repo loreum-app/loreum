@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
-import { ForbiddenException, HttpException, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+} from "@nestjs/common";
 import type {
   ImportChoices,
   ImportKind,
-  ImportPart,
-  ImportResult,
   ImportWarning,
   LoreInfoboxField,
 } from "@loreum/types";
@@ -12,6 +15,8 @@ import { Prisma, type WorldImport } from "../../generated/prisma/client";
 import type { AuditContext } from "../audit/audit.types";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { Clock } from "../common/clock";
+import { PROSE_MAX } from "../common/prose-limits";
 import { EntitiesService } from "../entities/entities.service";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
@@ -25,24 +30,21 @@ import { ProjectsService } from "../projects/projects.service";
 import { Visibility } from "../world-access/visibility";
 import { WorldAccessService } from "../world-access/world-access.service";
 import { ImportFiles } from "./import-files";
-import { isToSave, type PlannedRecord, type SavedRecord } from "./plan/decide";
+import { ImportPlanner, type PlanThread } from "./import-planner";
+import type { SavedRecord } from "./plan/decide";
 import {
-  ImportPlan,
   joined,
   textOfFacts,
   type ArticleContents,
   type EntityContents,
+  type PartToSave,
+  type RecordContents,
+  type RecordToSave,
+  type TypeChange,
 } from "./plan/import-plan";
-import type { Proposal } from "./proposal";
+import { NO_RESULT, SavedParts, type StoredResult } from "./saved-parts";
 import { WorldSnapshots } from "./world-snapshots";
 
-/**
- * How many records and gallery pictures one part holds. A part is one
- * transaction and one history entry: it keeps the world's other writers
- * waiting, undo takes it back whole, and it must fit in the history that the
- * smallest plan keeps (see AuditLedgerService.batch).
- */
-export const PART_SIZE = 100;
 /** The most warnings of saving that are kept. */
 const WARNINGS_MAX = 200;
 
@@ -52,22 +54,11 @@ const BUILT_IN_COLUMNS = {
   ORGANIZATION: "organization",
 } as const;
 
-/** An import's result as its row stores it. */
-export type StoredResult = Omit<ImportResult, "parts"> & {
-  parts: Omit<ImportPart, "undo">[];
-};
-
-export const NO_RESULT: StoredResult = {
-  created: 0,
-  updated: 0,
-  pictures: 0,
-  parts: [],
-  warnings: [],
-  moreWarnings: 0,
-};
-
 /** Stops the save with a reason that the author can do something about. */
 export class ImportStopped extends Error {}
+
+/** This run may not write any more: it stalled, and another one goes on. */
+export class SaveTakenOver extends Error {}
 
 /**
  * Writes a confirmed import into its world with the services that ordinary
@@ -91,9 +82,15 @@ export class ImportSaver {
     private gallery: GalleryService,
     private files: ImportFiles,
     private snapshots: WorldSnapshots,
+    private savedParts: SavedParts,
+    private planner: ImportPlanner,
+    private clock: Clock,
   ) {}
 
-  async save(row: WorldImport & { userId: string }): Promise<void> {
+  async save(
+    row: WorldImport & { userId: string },
+    run: string,
+  ): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: row.userId },
       select: { id: true, username: true },
@@ -104,86 +101,111 @@ export class ImportSaver {
       label: user.username,
     };
     const projectId =
-      row.projectId ?? (await this.newWorld(row, user.id, audit));
-    // They may have lost their place in the world since they confirmed.
-    const { project } = await this.worldAccess.resolveById(
-      projectId,
-      { userId: user.id },
-      "author",
-    );
+      row.projectId ?? (await this.newWorld(row, user.id, audit, run));
+    const { project } = await this.assertAuthor(projectId, user.id);
 
-    const proposal = await this.files.proposal(row.id);
-    const saved = row.saved as unknown as Record<string, SavedRecord>;
-    const plan = new ImportPlan(
-      proposal,
-      {
+    const world = await this.snapshots.of(projectId);
+    const saved = await this.savedParts.records(row, world);
+    const input = {
+      proposal: await this.files.proposal(row.id),
+      choices: {
         ...(row.choices as ImportChoices),
         records: row.confirmed as ImportChoices["records"],
       },
-      await this.snapshots.of(projectId),
+      world,
       saved,
-    );
-    const order = inOrder(plan);
-    if (!order.length) return;
-    await this.assertRoom(project.ownerId, proposal, plan);
-    await this.prisma.worldImport.update({
-      where: { id: row.id },
-      data: {
-        progressTotal: Object.keys(saved).length + order.length,
-        progressDone: Object.keys(saved).length,
-      },
+    };
+    await this.planner.hold(input, async (plan) => {
+      const { parts, typeChanges, pictureBytes } = await plan.ask("saving");
+      if (!parts.length) return;
+      await this.assertRoom(project.ownerId, pictureBytes);
+      const from = Object.keys(saved).length;
+      await this.keep(row.id, run, {
+        progressDone: from,
+        progressTotal: parts.reduce(
+          (total, { records }) => total + records.length,
+          from,
+        ),
+        savingFrom: from,
+        savingSince: this.clock.now(),
+      });
+      let done: Done = {
+        saved,
+        result: (row.result as StoredResult | null) ?? NO_RESULT,
+      };
+      for (const [at, part] of parts.entries()) {
+        done = await this.savePart(
+          {
+            ...part,
+            importId: row.id,
+            run,
+            projectId,
+            userId: user.id,
+            audit,
+            plan,
+          },
+          done,
+          at === 0 ? typeChanges : [],
+        );
+      }
     });
-
-    const part = {
-      importId: row.id,
-      projectId,
-      userId: user.id,
-      audit,
-      plan,
-      proposal,
-    };
-    let done = {
-      saved,
-      result: (row.result as StoredResult | null) ?? NO_RESULT,
-    };
-    for (const [at, records] of inParts(order, plan).entries()) {
-      done = await this.savePart({ ...part, records }, done, at === 0);
-    }
   }
 
-  /** The new world is kept when saving fails: trying again goes on in it. */
+  /** They can lose their place in the world at any moment of a long save. */
+  private assertAuthor(projectId: string, userId: string) {
+    return this.worldAccess.resolveById(projectId, { userId }, "author");
+  }
+
+  /**
+   * Writes to the import's row while this run is the one that saves it. Inside
+   * a part's transaction it takes the part back when another run has taken
+   * over, so that no record is saved twice.
+   */
+  private async keep(
+    id: string,
+    run: string,
+    data: Prisma.WorldImportUncheckedUpdateManyInput,
+  ): Promise<void> {
+    const { count } = await this.prisma.worldImport.updateMany({
+      where: { id, state: "SAVING", savingRun: run },
+      data,
+    });
+    if (!count) throw new SaveTakenOver();
+  }
+
+  /**
+   * The new world is kept when saving fails: trying again goes on in it. It
+   * has the import's id, so a run that takes over finds it.
+   */
   private async newWorld(
     row: WorldImport,
     userId: string,
     audit: AuditContext,
+    run: string,
   ): Promise<string> {
     if (row.newWorldName === null || Object.keys(row.saved as object).length) {
       throw new ImportStopped(
         "The world of this import was deleted. Start a new import.",
       );
     }
-    const { id } = await this.projects.create(
-      userId,
-      { name: row.newWorldName },
-      audit,
-    );
-    await this.prisma.worldImport.update({
-      where: { id: row.id },
-      data: { projectId: id },
+    const made = await this.prisma.project.findFirst({
+      where: { id: row.id, ownerId: userId },
+      select: { id: true },
     });
+    const { id } =
+      made ??
+      (await this.projects.create(
+        userId,
+        { name: row.newWorldName },
+        audit,
+        row.id,
+      ));
+    await this.keep(row.id, run, { projectId: id });
     return id;
   }
 
   /** Checked before the first picture, so that none is left without its record. */
-  private async assertRoom(
-    ownerId: string,
-    proposal: Proposal,
-    plan: ImportPlan,
-  ): Promise<void> {
-    const bytes = [...plan.picturesToSave()].reduce(
-      (total, number) => total + proposal.pictures[number]!.byteSize,
-      0,
-    );
+  private async assertRoom(ownerId: string, bytes: number): Promise<void> {
     if (!bytes) return;
     const { usedBytes, limitBytes } =
       await this.entitlements.imageStorage(ownerId);
@@ -197,26 +219,36 @@ export class ImportSaver {
   private async savePart(
     part: Part,
     before: Done,
-    withTypes: boolean,
+    typeChanges: readonly TypeChange[],
   ): Promise<Done> {
-    const { importId, projectId, audit, records } = part;
+    const { importId, run, projectId, userId, audit, records } = part;
+    await this.assertAuthor(projectId, userId);
     const { ids, warnings: refused } = await this.uploadPictures(part);
+    const contents = await part.plan.ask(
+      "contents",
+      records.map(({ key }) => key),
+      ids,
+    );
     const { result } = await this.auditLedger.batch(
       projectId,
       audit,
       async (): Promise<Done> => {
+        await this.assertAuthor(projectId, userId);
         // The work can run again from the start, so it changes only copies.
         const saved = { ...before.saved };
+        const made: Record<string, Omit<SavedRecord, "entry">> = {};
         const warnings = [...refused];
-        if (withTypes) await this.saveTypes(part);
+        await this.saveTypes(part, typeChanges);
         const typeIds = await this.typeIds(projectId);
-        for (const record of records) {
+        const slugOf = (key: string) => made[key]?.slug ?? saved[key]?.slug;
+        for (const [index, record] of records.entries()) {
           try {
-            saved[record.proposed.key] = {
-              slug: await this.saveRecord(
-                { ...part, ids, typeIds, saved, warnings },
+            made[record.key] = {
+              ...(await this.saveRecord(
+                { ...part, ids, typeIds, slugOf, warnings },
                 record,
-              ),
+                contents[index]!,
+              )),
               kind: record.kind,
               action: record.action === "update" ? "update" : "create",
             };
@@ -224,28 +256,30 @@ export class ImportSaver {
             throw named(error, record);
           }
         }
-        const isUpdate = (r: PlannedRecord) => r.action === "update";
+        const entry = await this.entryId();
+        for (const [key, record] of Object.entries(made)) {
+          saved[key] = { ...record, entry };
+        }
+        const updated = records.filter((r) => r.action === "update").length;
         const all = [...before.result.warnings, ...warnings];
         const result: StoredResult = {
-          created:
-            before.result.created + records.filter((r) => !isUpdate(r)).length,
-          updated: before.result.updated + records.filter(isUpdate).length,
-          pictures: before.result.pictures + ids.size,
           parts: [
             ...before.result.parts,
-            { historyEntryId: await this.entryId(), records: records.length },
+            {
+              historyEntryId: entry,
+              created: records.length - updated,
+              updated,
+              pictures: ids.size,
+            },
           ],
           warnings: all.slice(0, WARNINGS_MAX),
           moreWarnings:
             before.result.moreWarnings + Math.max(0, all.length - WARNINGS_MAX),
         };
-        await this.prisma.worldImport.update({
-          where: { id: importId },
-          data: {
-            saved: saved as unknown as Prisma.InputJsonValue,
-            result: result as unknown as Prisma.InputJsonValue,
-            progressDone: Object.keys(saved).length,
-          },
+        await this.keep(importId, run, {
+          saved: saved as unknown as Prisma.InputJsonValue,
+          result: result as unknown as Prisma.InputJsonValue,
+          progressDone: Object.keys(saved).length,
         });
         return { saved, result };
       },
@@ -271,13 +305,14 @@ export class ImportSaver {
     importId,
     projectId,
     userId,
-    plan,
-    proposal,
-    records,
+    run,
+    pictures,
   }: Part): Promise<{ ids: Map<number, string>; warnings: ImportWarning[] }> {
     const ids = new Map<number, string>();
     const warnings: ImportWarning[] = [];
-    for (const number of plan.picturesToSave(records)) {
+    for (const [index, { number, file }] of pictures.entries()) {
+      // Shows that the save goes on (see ImportsService.freeStalled).
+      if (index % 10 === 0) await this.keep(importId, run, { savingRun: run });
       const buffer = await this.files.picture(importId, number);
       const known = await this.prisma.image.findFirst({
         where: {
@@ -302,7 +337,7 @@ export class ImportSaver {
           throw error;
         }
         warnings.push({
-          place: { file: proposal.pictures[number]!.file },
+          place: { file },
           message: `This picture was left out. ${error.message}`,
         });
       }
@@ -310,8 +345,11 @@ export class ImportSaver {
     return { ids, warnings };
   }
 
-  private async saveTypes({ projectId, audit, plan }: Part): Promise<void> {
-    for (const { kind, slug, fields } of plan.typeChanges) {
+  private async saveTypes(
+    { projectId, audit }: Part,
+    changes: readonly TypeChange[],
+  ): Promise<void> {
+    for (const { kind, slug, fields } of changes) {
       if (!kind.startsWith("TYPE:")) {
         await this.fieldSchemas.upsertSchema(
           projectId,
@@ -345,15 +383,11 @@ export class ImportSaver {
     return new Map(types.map(({ id, name }) => [`TYPE:${name}`, id]));
   }
 
-  /** Writes one record and returns its slug. */
   private async saveRecord(
     at: PartInWork,
-    record: PlannedRecord,
-  ): Promise<string> {
-    const contents = at.plan.contentsOf(
-      record,
-      (picture) => at.ids.get(picture) ?? null,
-    );
+    record: RecordToSave,
+    contents: RecordContents,
+  ): Promise<Written> {
     return contents.type === "entity"
       ? this.saveEntity(at, record, contents)
       : this.saveArticle(at, record, contents);
@@ -361,9 +395,9 @@ export class ImportSaver {
 
   private async saveEntity(
     { projectId, audit, typeIds, ids, warnings }: PartInWork,
-    record: PlannedRecord,
+    record: RecordToSave,
     contents: EntityContents,
-  ): Promise<string> {
+  ): Promise<Written> {
     const { kind, name, secret } = record;
     const { builtIn, custom } = contents;
     const texts = {
@@ -382,9 +416,9 @@ export class ImportSaver {
             customFields: custom,
           },
         };
-    let slug: string;
+    let written: Written;
     if (record.action === "update") {
-      slug = record.existing!;
+      const slug = record.existing!;
       const current = await this.prisma.entity.findUniqueOrThrow({
         where: { projectId_slug: { projectId, slug } },
         select: {
@@ -428,8 +462,9 @@ export class ImportSaver {
         audit,
         Visibility.all(),
       );
+      written = { id: current.id, slug };
     } else {
-      const created = await this.entities.create(
+      written = await this.entities.createUnseen(
         projectId,
         {
           type: kind.startsWith("TYPE:") ? "ITEM" : (kind as BuiltIn),
@@ -443,13 +478,15 @@ export class ImportSaver {
         },
         audit,
       );
-      slug = created.slug;
+    }
+    if (!contents.gallery.some(({ picture }) => ids.has(picture))) {
+      return written;
     }
 
     const shown = new Set(
       (
         await this.prisma.entityImage.findMany({
-          where: { projectId, entity: { slug } },
+          where: { projectId, entityId: written.id },
           select: { imageId: true },
         })
       ).map(({ imageId }) => imageId),
@@ -459,7 +496,7 @@ export class ImportSaver {
       if (!imageId || shown.has(imageId)) continue;
       if (shown.size >= MAX_GALLERY_IMAGES) {
         warnings.push({
-          place: record.proposed.place,
+          place: record.place,
           message: `The gallery of ${name} is full, so some of its pictures were left out.`,
         });
         break;
@@ -467,32 +504,30 @@ export class ImportSaver {
       shown.add(imageId);
       await this.gallery.add(
         projectId,
-        slug,
+        written.slug,
         { imageId, caption: caption || null },
         audit,
         null,
       );
     }
-    return slug;
+    return written;
   }
 
   private async saveArticle(
-    { projectId, audit, saved, plan }: PartInWork,
-    record: PlannedRecord,
+    { projectId, audit, slugOf }: PartInWork,
+    record: RecordToSave,
     contents: ArticleContents,
-  ): Promise<string> {
-    const parentArticleSlug = contents.parent
-      ? (saved[contents.parent]?.slug ??
-        plan.records.find(({ proposed }) => proposed.key === contents.parent)
-          ?.existing ??
-        undefined)
-      : undefined;
+  ): Promise<Written> {
+    const parentArticleSlug =
+      (contents.parent && slugOf(contents.parent)) ??
+      contents.parentSlug ??
+      undefined;
     const common = {
       ...(contents.category && { category: contents.category }),
       ...(record.secret && { secret: true }),
     };
     if (record.action !== "update") {
-      const { slug } = await this.lore.create(
+      const { id, slug } = await this.lore.create(
         projectId,
         {
           ...common,
@@ -506,7 +541,7 @@ export class ImportSaver {
         },
         audit,
       );
-      return slug;
+      return { id, slug };
     }
 
     const slug = record.existing!;
@@ -545,7 +580,7 @@ export class ImportSaver {
       },
       audit,
     );
-    return slug;
+    return { id: current.id, slug };
   }
 
   /**
@@ -587,11 +622,17 @@ export class ImportSaver {
       text = text.replace(from, to);
       more = more.replace(from, to);
     }
+    const known = new Set(text.split("\n\n"));
     const missing = more
       .split("\n\n")
-      .filter((block) => !text.includes(block))
+      .filter((block) => !known.has(block))
       .join("\n\n");
     const next = joined([text, missing]);
+    if (next.length > PROSE_MAX) {
+      throw new BadRequestException(
+        "Its text and what the file adds to it are too long together. Leave this record out, or shorten one of them.",
+      );
+    }
     return next === (current ?? "")
       ? { text: null, sections: [] }
       : { text: next, sections: kept };
@@ -600,62 +641,30 @@ export class ImportSaver {
 
 type BuiltIn = keyof typeof BUILT_IN_COLUMNS;
 
-interface Part {
+interface Part extends PartToSave {
   importId: string;
   projectId: string;
   userId: string;
   audit: AuditContext;
-  plan: ImportPlan;
-  proposal: Proposal;
-  records: PlannedRecord[];
+  /** See ImportSaver.keep. */
+  run: string;
+  plan: PlanThread;
 }
 
 interface PartInWork extends Part {
   /** Ids of the uploaded pictures by their number. */
   ids: Map<number, string>;
   typeIds: Map<ImportKind, string>;
-  saved: Record<string, SavedRecord>;
+  /** The slug of an article that this import saved. */
+  slugOf: (key: string) => string | undefined;
   warnings: ImportWarning[];
 }
+
+type Written = Pick<SavedRecord, "id" | "slug">;
 
 interface Done {
   saved: Record<string, SavedRecord>;
   result: StoredResult;
-}
-
-/** Entities first, then articles, each after the article that it is under. */
-function inOrder(plan: ImportPlan): PlannedRecord[] {
-  const toSave = plan.records.filter(isToSave);
-  const byKey = new Map(toSave.map((r) => [r.proposed.key, r]));
-  const ordered = new Set(toSave.filter(({ kind }) => kind !== "ARTICLE"));
-  for (const record of toSave) {
-    const above: PlannedRecord[] = [];
-    let at: PlannedRecord | undefined = record;
-    while (at && !ordered.has(at) && !above.includes(at)) {
-      above.push(at);
-      at = byKey.get(plan.parentKeyOf(at) ?? "");
-    }
-    for (const next of above.reverse()) ordered.add(next);
-  }
-  return [...ordered];
-}
-
-function inParts(
-  records: readonly PlannedRecord[],
-  plan: ImportPlan,
-): PlannedRecord[][] {
-  const parts: PlannedRecord[][] = [];
-  let size = PART_SIZE;
-  for (const record of records) {
-    const own = 1 + plan.picturesToSave([record]).size;
-    if (size + own > PART_SIZE) {
-      parts.push([]);
-      size = 0;
-    }
-    parts.at(-1)!.push(record);
-    size += own;
-  }
-  return parts;
 }
 
 /** Facts beside an article: the file's value wins, and new ones follow. */
@@ -674,7 +683,7 @@ function mergedFacts(
 }
 
 /** A refusal of the services, with the record that it is about. */
-function named(error: unknown, record: PlannedRecord): unknown {
+function named(error: unknown, record: RecordToSave): unknown {
   if (
     !(error instanceof HttpException) ||
     error.getStatus() >= 500 ||
@@ -683,7 +692,7 @@ function named(error: unknown, record: PlannedRecord): unknown {
   ) {
     return error;
   }
-  const { file, row } = record.proposed.place;
+  const { file, row } = record.place;
   return new ImportStopped(
     `${record.name} (${file}${row ? `, row ${row}` : ""}) couldn't be saved. ${error.message}`,
   );

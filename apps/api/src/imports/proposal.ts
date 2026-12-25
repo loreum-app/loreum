@@ -107,9 +107,16 @@ export function isMark(target: string): boolean {
   return target.startsWith(MARK);
 }
 
-/** The record a link target names, or null for a link the author wrote. */
-export function linkedKey(target: string): string | null {
-  return isMark(target) ? target.slice(1) : null;
+const LINK = /\[\[\uE000([^[\]|]+)(?:\|([^[\]]*))?\]\]/g;
+
+/** The text with each link to a record of the proposal replaced by what `write` gives. */
+export function replaceLinks(
+  text: string,
+  write: (link: string, key: string, label: string | undefined) => string,
+): string {
+  return text.replace(LINK, (link, key: string, label: string | undefined) =>
+    write(link, key, label),
+  );
 }
 
 /** Where the text shows a picture. */
@@ -117,7 +124,9 @@ export function pictureMark(picture: number, caption: string): string {
   return `![${caption.replace(/[[\]\\\r\n]/g, " ").trim()}](${MARK}${picture})`;
 }
 
-const PICTURE_MARK = /!\[([^\]\n]*)\]\(\uE000(\d+)\)/g;
+// Without "[" in the caption, which pictureMark takes out: many "![" in a row
+// would make the search slow.
+const PICTURE_MARK = /!\[([^[\]\n]*)\]\(\uE000(\d+)\)/g;
 
 /** The numbers of the pictures that the text shows. */
 export function picturesIn(text: string): number[] {

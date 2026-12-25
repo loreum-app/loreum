@@ -42,7 +42,7 @@ const world = (more: Partial<WorldSnapshot>): WorldSnapshot => ({
   ...more,
 });
 const withMara = world({
-  records: [{ slug: "mara", name: "Mara", kind: "CHARACTER" }],
+  records: [{ id: "mara1", slug: "mara", name: "Mara", kind: "CHARACTER" }],
 });
 
 const plan = (
@@ -60,7 +60,7 @@ const plan = (
   } = {},
 ) => new ImportPlan(proposal(records, source), choices, into, saved);
 
-const review = (made: ImportPlan) => made.review(() => true);
+const review = (made: ImportPlan) => made.review(Infinity);
 const outcome = (made: ImportPlan) =>
   review(made).records.map(({ name, clash, action }) => [name, clash, action]);
 const entity = (made: ImportPlan, at = 0) =>
@@ -119,7 +119,15 @@ describe("names that clash", () => {
   it("aren't found in what an earlier part of the import saved", () => {
     const made = plan([{ name: "Mara" }, { name: "Mara" }], {
       into: withMara,
-      saved: { r1: { slug: "mara", kind: "CHARACTER", action: "create" } },
+      saved: {
+        r1: {
+          id: "mara1",
+          slug: "mara",
+          kind: "CHARACTER",
+          action: "create",
+          entry: "h1",
+        },
+      },
     });
     expect(review(made).records).toEqual([
       expect.objectContaining({ name: "Mara", saved: true, clash: null }),
@@ -133,6 +141,66 @@ describe("names that clash", () => {
       { kind: "CHARACTER", create: 1, update: 0 },
     ]);
   });
+});
+
+describe("a record that an earlier part saved", () => {
+  const saved = {
+    r1: {
+      id: "mara2",
+      slug: "mara-2",
+      kind: "CHARACTER" as const,
+      action: "create" as const,
+      entry: "h1",
+    },
+  };
+
+  it("is linked by the name that it has in the world", () => {
+    const made = plan(
+      [{ name: "Mara" }, { name: "Tam", text: `With ${linkTo("r1")}.` }],
+      {
+        into: world({
+          records: [
+            ...withMara.records,
+            {
+              id: "mara2",
+              slug: "mara-2",
+              name: "Mara (2)",
+              kind: "CHARACTER",
+            },
+          ],
+        }),
+        saved,
+      },
+    );
+    expect(entity(made, 1).description).toBe("With [[Mara (2)]].");
+  });
+});
+
+describe("the history that saving adds", () => {
+  it("counts records, new tags, categories, types, and gallery pictures", () => {
+    const made = plan(
+      [
+        { name: "Mara", tags: ["crew", "pilot"], pictures: [0, 2] },
+        { name: "Tam", tags: ["Pilot"] },
+        { name: "Tern", kind: "TYPE:Ship" },
+        { name: "Law", kind: "ARTICLE", category: "Rules", pictures: [0] },
+      ],
+      { into: world({ tags: ["Crew"] }) },
+    );
+    expect(made.historyEntries()).toBe(4 + 1 + 1 + 1 + 2);
+  });
+});
+
+describe("fields with the names of JavaScript's own properties", () => {
+  it.each(["constructor", "__proto__", "toString"])(
+    "such as %s become custom fields",
+    (label) => {
+      const made = plan([{ name: "Mara", fields: [{ label, value: "Bob" }] }]);
+      const { builtIn, custom, extra } = entity(made);
+      expect(builtIn).toEqual({});
+      expect(JSON.stringify([custom, extra])).toContain("Bob");
+    },
+  );
 });
 
 describe("kinds", () => {
@@ -332,7 +400,7 @@ describe("pictures", () => {
 
   it("count for the review when a record that is saved shows them", () => {
     const made = plan([record, { name: "Tam", pictures: [1] }]);
-    expect(made.review((bytes) => bytes < 100).pictures).toEqual({
+    expect(made.review(100).pictures).toEqual({
       count: 2,
       bytes: 140,
       fit: false,

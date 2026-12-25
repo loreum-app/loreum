@@ -737,6 +737,32 @@ export class AuditLedgerService {
     };
   }
 
+  /**
+   * What `added` new entries do to a project's history under the rule of
+   * retainedFilter: how many the plan keeps, and whether entries that are
+   * there now are deleted to make room. A null project is one that is made
+   * for them.
+   */
+  async historyAfter(
+    projectId: string | null,
+    ownerId: string,
+    added: number,
+  ): Promise<{ limit: number; losesEarlier: boolean }> {
+    const { historyRetentionDays, minHistoryEntries, maxHistoryEntries } =
+      await this.entitlements.limits(ownerId);
+    const limit = maxHistoryEntries;
+    if (projectId === null) return { limit, losesEarlier: false };
+    const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
+    const [all, inWindow] = await Promise.all([
+      this.prisma.ledgerEntry.count({ where: { projectId } }),
+      this.prisma.ledgerEntry.count({
+        where: { projectId, createdAt: { gte: windowStart } },
+      }),
+    ]);
+    const keep = Math.min(limit, Math.max(minHistoryEntries, inWindow + added));
+    return { limit, losesEarlier: all > 0 && all + added > keep };
+  }
+
   async findByProject(projectId: string, options?: FindOptions) {
     const retained = await this.retainedFilter(projectId);
     const where: Prisma.LedgerEntryWhereInput = {

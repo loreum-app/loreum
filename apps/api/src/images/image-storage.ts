@@ -1,3 +1,5 @@
+import { createReadStream } from "fs";
+import { stat } from "fs/promises";
 import { Readable } from "stream";
 import {
   DeleteObjectCommand,
@@ -18,6 +20,8 @@ export interface ImageStorage {
   /** Prefix prepended to every new object key, e.g. "dev/" or "". */
   readonly keyPrefix: string;
   put(key: string, body: Buffer, contentType: string): Promise<void>;
+  /** As put, for a file on this server, without holding it in memory. */
+  putFile(key: string, path: string, contentType: string): Promise<void>;
   /** The object's bytes, or null when no object has that key. */
   get(key: string): Promise<Readable | null>;
   /** Deletes the object; deleting a missing key succeeds. */
@@ -111,6 +115,19 @@ export class R2ImageStorage implements ImageStorage {
         Body: body,
         ContentType: contentType,
         ContentLength: body.byteLength,
+      }),
+    );
+  }
+
+  async putFile(key: string, path: string, contentType: string): Promise<void> {
+    const { size } = await stat(path);
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: createReadStream(path),
+        ContentType: contentType,
+        ContentLength: size,
       }),
     );
   }

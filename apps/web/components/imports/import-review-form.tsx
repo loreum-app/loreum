@@ -46,6 +46,7 @@ export function ImportReviewForm({
     0,
   );
   const world = data.world?.name ?? data.newWorldName;
+  const refusal = work.saveError ?? review.refusal;
   const picturesOn = choices.pictures !== false;
   const hidden = review.records.filter(
     ({ secret, action }) => secret && action !== "skip",
@@ -149,6 +150,7 @@ export function ImportReviewForm({
           warnings={review.warnings}
           more={review.moreWarnings}
         />
+        <HistoryNotice history={review.history} />
       </section>
 
       {data.tables.length > 0 && !partSaved && (
@@ -231,7 +233,13 @@ export function ImportReviewForm({
       <div className="sticky bottom-0 mt-8 flex flex-wrap items-center gap-3 border-t bg-background py-4">
         <Button
           onClick={() => void save()}
-          disabled={saving || choosing || toSave === 0 || !review.pictures.fit}
+          disabled={
+            saving ||
+            choosing ||
+            toSave === 0 ||
+            !review.pictures.fit ||
+            review.refusal !== null
+          }
         >
           {saving
             ? "Starting..."
@@ -240,8 +248,41 @@ export function ImportReviewForm({
         <p className="text-sm text-muted-foreground">
           Into {world}. Nothing is saved until you press this.
         </p>
+        {refusal && (
+          <p role="alert" className="w-full text-sm text-destructive">
+            {refusal}
+          </p>
+        )}
       </div>
     </>
+  );
+}
+
+/** What the plan's limit on the history means for this import, if anything. */
+function HistoryNotice({ history }: Pick<ImportReview, "history">) {
+  if (!history.losesEarlier && history.canUndoAll) return null;
+  const limit = history.limit.toLocaleString("en");
+  return (
+    <div className="mt-4 rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">
+      <p className="font-medium">
+        This import adds about {history.entries.toLocaleString("en")} changes to
+        the world&apos;s history
+      </p>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {history.losesEarlier && (
+          <li>
+            Older changes are deleted from the history to make room, so you
+            can&apos;t undo those any more. The world itself keeps them.
+          </li>
+        )}
+        {!history.canUndoAll && (
+          <li>
+            You won&apos;t be able to undo all of this import. The history holds{" "}
+            {limit} changes on this plan, and each undo adds to it as well.
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }
 

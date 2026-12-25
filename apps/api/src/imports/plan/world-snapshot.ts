@@ -18,6 +18,7 @@ export interface WorldSnapshot {
 export type BuiltInKind = "CHARACTER" | "LOCATION" | "ORGANIZATION";
 
 export interface WorldRecord {
+  id: string;
   slug: string;
   name: string;
   /** With the type's name as the world writes it; null for an untyped item. */

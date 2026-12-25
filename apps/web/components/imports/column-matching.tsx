@@ -56,7 +56,8 @@ export function ColumnMatching({
       <p className="mt-1 text-sm text-muted-foreground">
         Loreum matched the columns by their headings. Change what isn&apos;t
         right. Two columns that go into Name, such as a first and a last name,
-        make one name.
+        make one name. Players and readers of a public wiki can see Notes; only
+        you and your co-authors see Secrets.
       </p>
       {tables.map((table, index) => {
         const kind = changed[table.id]?.kind ?? table.kind;

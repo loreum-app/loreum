@@ -26,9 +26,9 @@ flowchart LR
 ```
 
 1. `POST /me/imports` keeps the files in private storage and adds an `imports` row.
-2. A job in the `imports` queue turns the files into a **proposal** and deletes nothing.
-3. The review is computed from the proposal, the author's choices, and the world as it is now. Every change of a choice computes it again, so clashes and warnings match what will be saved.
-4. The author confirms, which fixes the name, kind, and action of every record as the review showed them. A second job uploads the pictures and saves the records.
+2. A job in the `imports` queue turns the files into a **proposal** and deletes nothing. A person who reads a spreadsheet again with other columns gets the earlier review back when that fails.
+3. The review is computed from the proposal, the author's choices, and the world as it is now. Every change of a choice computes it again, so clashes and warnings match what will be saved. It also says when the world can't take the import, such as at the plan's limit on worlds.
+4. The author confirms, which fixes the name, kind, and action of every record as the review showed them. A job in the `import-saves` queue uploads the pictures and saves the records. One import of a person is saved at a time.
 5. The files and the proposal are deleted after saving, when the author cancels, and 7 days after the upload.
 
 An import belongs to the person who uploaded it, and nobody else can read it. For an existing world they must be able to write as an author, which is checked at the upload, in the review, and again in the save job.
@@ -55,8 +55,11 @@ A value that doesn't fit its field, and a field past a limit, is added to the re
 
 ## What is secret
 
-- A record is secret when its source says it is private, a draft, hidden, unpublished, or for the GM, and when such a mark can't be understood.
-- Comments, secret callouts, and headings such as "Secrets" or "GM notes" become secret sections.
+- A record is secret when its source says it is private, a draft, hidden, unpublished, a spoiler, or for the GM. The mark can be a property, a column, a tag, or a folder. `text/hiding-words.ts` has the words.
+- Comments, spoilers, secret callouts, and headings such as "Secrets" or "GM notes" become secret sections.
+- A mark that may mean hidden and can't be understood, such as `visibility: friends`, hides too, and the review lists it.
+- A column of notes or comments goes to the record's Secrets, because the public wiki shows Notes. The author can choose Notes instead.
+- A Spoiler column with words in it hides the record and keeps the words in its Secrets.
 - Pictures inside a secret section stay in that section and are not added to a gallery.
 
 The import is available only where secret records and secret sections are turned on, so nothing marked secret can be saved as open.
@@ -65,15 +68,22 @@ The import is available only where secret records and secret sections are turned
 
 All records are saved in one `AuditLedgerService.batch`, which one undo takes back. A large import is saved in parts of up to 100 records and pictures, each with its own entry in the history. The part's result is written to the import's row in the same transaction, so a job that runs again continues after the last saved part and never saves a record twice.
 
+Each run of the save job writes its own id to the row, and a part is saved only while that id is still there. A run that was taken for dead can therefore not save beside its replacement. A save without progress for ten minutes goes back to the review.
+
+Before each part, the job checks that the author may still write in the world. A record counts as saved while it is in the world and its part isn't undone; otherwise the review shows it again and saving creates it again.
+
+A plan limits how many changes a world's history holds. An import can push out older changes, and undoing it adds as many changes again, so its oldest parts can fall out of reach. The review says so before saving, and the undo dialog says how many records will stay. The entries of an import aren't counted as one, because the limit is there to bound what the history stores.
+
 When saving fails, the review opens again with the reason. If earlier parts were saved, it says how many records are in the world and lists their history entries. A world made for the import stays when saving fails, and saving again goes on in it.
 
 Ordinary creation checks everything: the services that REST and MCP use do the writing, so plan limits, name rules, field types, and storage limits are the same.
 
 ## Untrusted files
 
-- Nothing is written to disk, so a path in an archive is only a label. Paths that are absolute or climb out of the archive are refused.
+- Uploads are written to disk under names that Loreum makes up, and archives are unpacked in memory, so a path in an archive is only a label. Paths that are absolute or climb out of the archive are refused.
 - The number of files in an archive, the unpacked size of each, and the total are limited. The limits count the bytes that unpacking really produces, whatever sizes the archive states. An archive that names a file twice is refused.
-- Files are read in a queue job, in a thread of its own with limits on its memory and on the time it may go without an answer, so a hostile file can't hold up the API.
+- Files are read in a queue job, in a thread of its own with limits on its memory, on the time it works, and on the time it takes in all, so a hostile file can't hold up the API.
+- A proposal has limits on its records, on every text and list in a record, on its pictures, on its characters in all, and on its size as JSON. Only planning threads parse it, never the thread that answers requests.
 - A picture is accepted by its content, through `ImagesService.upload`.
 - HTML becomes Markdown. Scripts, styles, and frames are dropped, and links keep only web and mail addresses.
 - No address in a file is ever fetched. A remote picture becomes a link.

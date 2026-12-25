@@ -2,12 +2,13 @@ import { once } from "node:events";
 import { parentPort, workerData } from "node:worker_threads";
 import { FileRefusal } from "./files/refusal";
 import type { ReadAnswer, ReadJob } from "./read-files";
-import { readProposal } from "./readers/read-proposal";
+import { proposalFile, readProposal } from "./readers/read-proposal";
 
-/** Reads the files of one import and answers with its proposal; see read-files.ts. */
+/** Reads the files of one import and answers with what they hold; see read-files.ts. */
 async function main(port: NonNullable<typeof parentPort>): Promise<void> {
   const { files, tables, maxRecords } = workerData as ReadJob;
-  const answer = (message: ReadAnswer) => port.postMessage(message);
+  const answer = (message: ReadAnswer, transfer: ArrayBuffer[] = []) =>
+    port.postMessage(message, transfer);
   try {
     const proposal = await readProposal(files, tables, {
       maxRecords,
@@ -18,7 +19,9 @@ async function main(port: NonNullable<typeof parentPort>): Promise<void> {
         await kept;
       },
     });
-    answer({ proposal });
+    const { source, tables: read } = proposal;
+    const file = proposalFile(proposal);
+    answer({ result: { source, tables: read, proposal: file } }, [file.buffer]);
   } catch (error) {
     // A class doesn't survive the way to another thread.
     if (!(error instanceof FileRefusal)) throw error;

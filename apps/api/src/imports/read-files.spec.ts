@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
+import type { Proposal } from "./proposal";
 import { readFiles } from "./read-files";
 
 const zip = (files: Record<string, string | Uint8Array>) =>
@@ -15,7 +16,7 @@ const zip = (files: Record<string, string | Uint8Array>) =>
 /** The outcome, and the longest time that this thread couldn't do anything else. */
 async function reading(
   files: Record<string, string | Uint8Array>,
-  options: { limitMs?: number } = {},
+  options: { workMs?: number; totalMs?: number; storeMs?: number } = {},
 ) {
   let longest = 0;
   let last = performance.now();
@@ -25,7 +26,7 @@ async function reading(
   }, 10);
   const pictures: number[] = [];
   try {
-    const proposal = await readFiles(
+    const read = await readFiles(
       {
         files: Object.entries(files).map(([name, contents]) => ({
           name,
@@ -36,10 +37,15 @@ async function reading(
       },
       (number, contents) => {
         pictures[number] = contents.byteLength;
-        return Promise.resolve();
+        return new Promise((resolve) =>
+          setTimeout(resolve, options.storeMs ?? 0),
+        );
       },
       options,
     );
+    const proposal = JSON.parse(
+      Buffer.from(read.proposal).toString("utf8"),
+    ) as Proposal;
     return { proposal, pictures, longest };
   } catch (error) {
     return { refused: (error as Error).message, pictures, longest };
@@ -114,12 +120,63 @@ describe("readFiles", () => {
   }, 60_000);
 
   it("refuses files that take too long to read", async () => {
-    const { refused } = await reading(
-      { "Mara.md": "A pilot." },
-      { limitMs: 1 },
-    );
+    const { refused } = await reading({ "Mara.md": "A pilot." }, { workMs: 1 });
     expect(refused).toBe(
       "These files are too large to read. Import them in parts.",
     );
   });
+
+  it("refuses files whose pictures take too long to store", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 50 }, (_, n) => [`${n}.png`, `picture ${n}`]),
+    );
+    const { refused, pictures } = await reading(
+      {
+        ...files,
+        "Mara.md": Object.keys(files)
+          .map((name) => `![[${name}]]`)
+          .join(" "),
+      },
+      { storeMs: 1_000, totalMs: 6_000 },
+    );
+    expect(refused).toMatch(/too large to read/);
+    expect(pictures.length).toBeLessThan(10);
+  }, 30_000);
+
+  it("reads long runs of spaces and brackets quickly", async () => {
+    const spaces = " ".repeat(90_000);
+    const started = performance.now();
+    const { proposal } = await reading({
+      "a.md": `A${spaces}b`,
+      "b.md": `${"[[".repeat(20_000)}${"![".repeat(20_000)}`,
+      "c.md": `# ${"#".repeat(20_000)}x${spaces.slice(40_000)}x`,
+      "d.md": `${"<!--".repeat(10_000)}${"%%".repeat(10_001)}`,
+      "e.md": `${"> ".repeat(40_000)}[!`,
+    });
+    expect(proposal).toMatchObject({
+      warnings: [],
+      records: [
+        { name: "a" },
+        { name: "b" },
+        { name: "c" },
+        { name: "d" },
+        { name: "e" },
+      ],
+    });
+    // Starting the thread takes part of it.
+    expect(performance.now() - started).toBeLessThan(5_000);
+  }, 60_000);
+
+  it("refuses files that become much more text than they hold", async () => {
+    const columns = Array.from({ length: 100 }, (_, n) => `F${n}`);
+    const { refused } = await reading({
+      "people.csv": [
+        ["Name", ...columns].join(","),
+        ...Array.from({ length: 199 }, (_, n) =>
+          [`P${n}`, ...columns.map(() => "x".repeat(1_000))].join(","),
+        ),
+      ].join("\n"),
+    });
+    expect(refused).toMatch(/too large|too much/);
+  }, 60_000);
 });

@@ -8,8 +8,10 @@ import { readSpreadsheets, SHEET_EXTENSIONS } from "./spreadsheet";
 import { readVault } from "./vault";
 import { isWorldAnvilRecord, readWorldAnvil } from "./world-anvil";
 
-/** The most text that the records of one import hold together. */
+/** The most text in one proposal, counting every name, label, and path. */
 const CHARACTERS_MAX = 10_000_000;
+/** The most that a proposal takes as JSON, which it is stored and planned as. */
+const PROPOSAL_MAX_BYTES = 40 * 1024 * 1024;
 /** The most warnings that the author sees one by one. */
 const WARNINGS_MAX = 300;
 /** How many .json files are looked into for World Anvil's names. */
@@ -24,28 +26,31 @@ export async function readProposal(
   tables: Record<string, ImportTableChoice>,
   options: ReadOptions,
 ): Promise<Proposal> {
-  const proposal = await readBySource(inputs, tables, options);
-  const characters = proposal.records.reduce(
-    (total, record) =>
-      total +
-      record.text.length +
-      record.backstory.length +
-      record.notes.length +
-      record.secrets.length +
-      record.sections.reduce((all, { body }) => all + body.length, 0) +
-      record.fields.reduce((all, { value }) => all + value.length, 0),
-    0,
-  );
-  if (characters > CHARACTERS_MAX) {
-    throw new FileRefusal(
-      "These files hold too much text for one import. Import them in parts.",
-    );
-  }
+  const { warnings, ...read } = await readBySource(inputs, tables, options);
   return {
-    ...proposal,
-    warnings: proposal.warnings.slice(0, WARNINGS_MAX),
-    moreWarnings: Math.max(0, proposal.warnings.length - WARNINGS_MAX),
+    ...read,
+    warnings: warnings.slice(0, WARNINGS_MAX),
+    moreWarnings: Math.max(0, warnings.length - WARNINGS_MAX),
   };
+}
+
+/** The proposal as JSON, or a refusal when it is too large to work with. */
+export function proposalFile(proposal: Proposal): Uint8Array<ArrayBuffer> {
+  if (charactersIn(proposal) > CHARACTERS_MAX) throw new FileRefusal(TOO_MUCH);
+  const bytes = new TextEncoder().encode(JSON.stringify(proposal));
+  if (bytes.byteLength > PROPOSAL_MAX_BYTES) throw new FileRefusal(TOO_MUCH);
+  return bytes;
+}
+
+const TOO_MUCH =
+  "These files hold too much text for one import. Import them in parts.";
+
+function charactersIn(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  if (typeof value !== "object" || value === null) return 0;
+  let characters = 0;
+  for (const inner of Object.values(value)) characters += charactersIn(inner);
+  return characters;
 }
 
 async function readBySource(

@@ -333,9 +333,12 @@ note and needs a maintenance window.
   `imports` table. Importing is available where `COLLABORATION_ENABLED` and
   `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
   in front of `/v1/me/imports` must allow request bodies of that size. The API
-  process holds an upload in memory while it is stored, and reads up to two
-  imports at once in threads that can use 768 MB each, so leave the host room
-  for that. Uploaded files are kept under `imports/` in the image bucket until
+  writes an upload to `loreum-imports` in the server's temporary folder until
+  it is in the image bucket, so that folder needs a few hundred MB free. Files
+  are read and imports are planned in threads of the API process: up to two
+  that can use 768 MB each, and up to four that can use 512 MB each. They
+  rarely need that much, but leave the host room for it. There are two new
+  queues, `imports` and `import-saves`. Uploaded files are kept under `imports/` in the image bucket until
   the import is saved, cancelled, or 7 days old. After a rollback, unfinished
   imports wait, and their files stay, until this release runs again.
 - **0.16.3:** No migrations, environment variables, or backfills.

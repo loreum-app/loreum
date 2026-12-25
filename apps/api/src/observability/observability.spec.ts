@@ -139,9 +139,17 @@ describe("Observability (integration)", () => {
         'loreum_queue_failed_jobs{queue="notifications"} <count>',
         'loreum_queue_failed_jobs{queue="search-index"} <count>',
         'loreum_queue_failed_jobs{queue="maintenance"} <count>',
+        'loreum_queue_failed_jobs{queue="imports"} <count>',
+        'loreum_queue_failed_jobs{queue="import-saves"} <count>',
       ]);
       expect(withCounts("loreum_queue_jobs")).toEqual(
-        ["notifications", "search-index", "maintenance"].flatMap((queue) =>
+        [
+          "notifications",
+          "search-index",
+          "maintenance",
+          "imports",
+          "import-saves",
+        ].flatMap((queue) =>
           ["waiting", "active", "delayed"].map(
             (state) =>
               `loreum_queue_jobs{queue="${queue}",state="${state}"} <count>`,

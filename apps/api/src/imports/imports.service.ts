@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   BadRequestException,
@@ -12,14 +13,15 @@ import {
   IMPORT_LIMITS,
   type ImportChoices,
   type ImportRecordPreview,
-  type ImportResult,
   type ImportReview,
   type ImportSource,
   type ImportTable,
   type WorldImport as WorldImportView,
 } from "@loreum/types";
 import { Prisma, type WorldImport } from "../../generated/prisma/client";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { PlanLimitsService } from "../billing/plan-limits.service";
 import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
@@ -30,18 +32,34 @@ import {
   type ImportJobName,
 } from "./import-events";
 import { filesOf, ImportFiles } from "./import-files";
-import { ImportSaver, ImportStopped, type StoredResult } from "./import-saver";
-import type { SavedRecord } from "./plan/decide";
-import { ImportPlan } from "./plan/import-plan";
+import { ImportPlanner, type PlanThread } from "./import-planner";
+import { ImportSaver, ImportStopped, SaveTakenOver } from "./import-saver";
 import { readFiles } from "./read-files";
+import { SavedParts } from "./saved-parts";
+import { deleteOldUploads } from "./upload-folder";
 import { WorldSnapshots } from "./world-snapshots";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a step may run before the sweep takes its import for abandoned. */
 const ABANDONED_MS = DAY_MS;
+/**
+ * A save that has written nothing for this long has stalled. A part takes two
+ * minutes at most, and its pictures are counted as they are stored.
+ */
+const STALLED_MS = 10 * 60_000;
+/** The same for a save that still waits in the queue. */
+const LOST_MS = 60 * 60_000;
+/** Pictures are counted before they are stored, this many at a time. */
+const PICTURE_BLOCK = 100;
 
 const UNEXPECTED =
   "Something went wrong at Loreum, and it was reported to us. Try again in a moment.";
+
+const STALLED =
+  "Saving stopped before it was done. What is saved stays saved; save again to go on.";
+
+const WORLD_DELETED =
+  "The world of this import was deleted. Start a new import.";
 
 const withWorld = {
   project: { select: { id: true, slug: true, name: true, ownerId: true } },
@@ -51,10 +69,17 @@ type ImportRow = Prisma.WorldImportGetPayload<{ include: typeof withWorld }>;
 /** Where an upload goes: a world of the author's, or a new one. */
 export type ImportTarget = { projectSlug: string } | { worldName: string };
 
+export interface Upload {
+  originalname: string;
+  /** Of the file on this server. */
+  path: string;
+  size: number;
+}
+
 /**
  * An author's imports, from the upload to the saved records. An import can be
  * seen and used only by the person who uploaded it. Reading and saving are
- * jobs of the "imports" queue.
+ * jobs of the "imports" and "import-saves" queues.
  */
 @Injectable()
 export class ImportsService {
@@ -64,22 +89,41 @@ export class ImportsService {
     private prisma: PrismaService,
     private worldAccess: WorldAccessService,
     private entitlements: EntitlementsService,
+    private planLimits: PlanLimitsService,
+    private auditLedger: AuditLedgerService,
     private files: ImportFiles,
     private snapshots: WorldSnapshots,
+    private savedParts: SavedParts,
+    private planner: ImportPlanner,
     private saver: ImportSaver,
     private events: EventEmitter2,
     private clock: Clock,
   ) {}
 
+  /** Refuses another upload while the person has too many unfinished imports. */
+  async assertRoomForUpload(
+    userId: string,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<void> {
+    const open = await tx.worldImport.count({
+      where: { userId, state: { notIn: ["DONE", "FAILED"] } },
+    });
+    if (open >= IMPORT_LIMITS.open) {
+      throw new ConflictException(
+        `You have ${open} unfinished imports. Finish or cancel one first.`,
+      );
+    }
+  }
+
   async create(
     userId: string,
-    uploads: readonly { originalname: string; buffer: Buffer }[],
+    uploads: readonly Upload[],
     target: ImportTarget,
   ): Promise<WorldImportView> {
     if (!uploads.length) {
       throw new BadRequestException("Choose at least one file to import.");
     }
-    const total = uploads.reduce((sum, { buffer }) => sum + buffer.length, 0);
+    const total = uploads.reduce((sum, { size }) => sum + size, 0);
     if (total > IMPORT_LIMITS.bytes) {
       throw new BadRequestException(
         "The files can have 50 MB together. Import them in parts.",
@@ -97,33 +141,25 @@ export class ImportsService {
         : null;
     const now = this.clock.now().getTime();
     const { id } = await this.prisma.$transaction(async (tx) => {
-      // Uploads of one person wait for each other, so that they are counted.
-      const lock = `imports:${userId}`;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))`;
-      const open = await tx.worldImport.count({
-        where: { userId, state: { notIn: ["DONE", "FAILED"] } },
-      });
-      if (open >= IMPORT_LIMITS.open) {
-        throw new ConflictException(
-          `You have ${open} unfinished imports. Finish or cancel one first.`,
-        );
-      }
+      await this.lockImportsOf(userId, tx);
+      await this.assertRoomForUpload(userId, tx);
+      await this.assertWorldTakes(project?.id ?? null, userId, tx);
       return tx.worldImport.create({
         data: {
           userId,
           projectId: project?.id,
           newWorldName: "worldName" in target ? target.worldName : null,
-          files: uploads.map(({ originalname, buffer }) => ({
+          files: uploads.map(({ originalname, size }) => ({
             name: originalname.slice(-200),
-            byteSize: buffer.length,
+            byteSize: size,
           })),
           expiresAt: new Date(now + IMPORT_LIMITS.days * DAY_MS),
         },
       });
     });
     try {
-      for (const [index, { buffer }] of uploads.entries()) {
-        await this.files.putFile(id, index, buffer);
+      for (const [index, { path }] of uploads.entries()) {
+        await this.files.putFile(id, index, path);
       }
       await this.queue("read-import", id);
     } catch (error) {
@@ -135,16 +171,18 @@ export class ImportsService {
 
   /** The author's imports, newest first, without their reviews. */
   async list(userId: string): Promise<WorldImportView[]> {
+    await this.freeStalled({ userId });
     const rows = await this.prisma.worldImport.findMany({
       where: { userId },
       include: withWorld,
       orderBy: { createdAt: "desc" },
       take: 20,
     });
-    return Promise.all(rows.map((row) => this.view(row, { review: null })));
+    return Promise.all(rows.map((row) => this.view(row, { brief: true })));
   }
 
   async get(userId: string, id: string): Promise<WorldImportView> {
+    await this.freeStalled({ userId });
     return this.view(await this.rowOf(userId, id));
   }
 
@@ -154,7 +192,9 @@ export class ImportsService {
     key: string,
   ): Promise<ImportRecordPreview> {
     const row = await this.readyRow(userId, id);
-    const preview = (await this.planOf(row)).preview(key);
+    const preview = await this.withPlan(row, (plan) =>
+      plan.ask("preview", key),
+    );
     if (!preview) throw new NotFoundException("Record not found");
     return preview;
   }
@@ -174,31 +214,40 @@ export class ImportsService {
       choices.tables ?? {},
       before.tables ?? {},
     );
-    if (readAgain && Object.keys(row.saved as object).length) {
+    if (readAgain && (await this.hasSaved(row))) {
       throw new ConflictException(
         "Part of this spreadsheet is saved already, so its columns can't be matched in another way. Start a new import for the rest.",
       );
     }
     await this.move(id, "READY", {
       choices: choices as Prisma.InputJsonValue,
-      ...(readAgain && { state: "READING", error: null }),
+      ...(readAgain && {
+        state: "READING",
+        error: null,
+        // Reading may fail, and then the review goes on with these.
+        readyChoices: before as Prisma.InputJsonValue,
+      }),
     });
     if (readAgain) {
-      await this.queueOr("read-import", id, { state: "READY" });
+      await this.queueOr("read-import", id, {
+        state: "READY",
+        choices: before as Prisma.InputJsonValue,
+        readyChoices: Prisma.DbNull,
+      });
     }
     return this.view(await this.rowOf(userId, id));
   }
 
   /** Starts saving what the review shows. */
   async save(userId: string, id: string): Promise<WorldImportView> {
+    await this.freeStalled({ userId });
     const row = await this.readyRow(userId, id);
-    if (row.newWorldName === null && !row.project) {
-      throw new ConflictException(
-        "The world of this import was deleted. Start a new import.",
-      );
-    }
-    const plan = await this.planOf(row);
-    const review = await this.reviewOf(row, plan);
+    await this.assertTarget(row);
+    // The job does what the author saw, whatever the world gets meanwhile.
+    const { review, confirmed } = await this.withPlan(row, async (plan) => ({
+      review: await this.reviewOf(row, plan),
+      confirmed: await plan.ask("confirmed"),
+    }));
     if (!review.counts.length) {
       throw new BadRequestException(
         "Every record is left out, so there is nothing to save.",
@@ -209,32 +258,43 @@ export class ImportsService {
         "The pictures don't fit in the world owner's image storage. Import without pictures, or make room first.",
       );
     }
-    if (row.project) {
-      await this.entitlements.assertProjectWritable(
-        this.prisma,
-        row.project.id,
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockImportsOf(userId, tx);
+      // So that one person can't keep everyone else's saves waiting.
+      const saving = await tx.worldImport.count({
+        where: { userId, state: "SAVING", id: { not: id } },
+      });
+      if (saving) {
+        throw new ConflictException(
+          "Another import of yours is being saved. Save this one when it is done.",
+        );
+      }
+      await this.move(
+        id,
+        "READY",
+        {
+          state: "SAVING",
+          confirmed: confirmed as Prisma.InputJsonValue,
+          error: null,
+          progressDone: 0,
+          progressTotal: 0,
+          savingRun: null,
+          savingSince: null,
+          savingFrom: 0,
+        },
+        tx,
       );
-    }
-    // The job does what the author saw, whatever the world gets meanwhile.
-    const confirmed: ImportChoices["records"] = Object.fromEntries(
-      plan.records.map(({ proposed, name, kind, action, secret }) => [
-        proposed.key,
-        { name, kind, action, secret },
-      ]),
-    );
-    await this.move(id, "READY", {
-      state: "SAVING",
-      confirmed: confirmed as Prisma.InputJsonValue,
-      error: null,
-      progressDone: 0,
-      progressTotal: 0,
     });
-    await this.queueOr("save-import", id, { state: "READY" });
+    await this.queueOr("save-import", id, {
+      state: "READY",
+      confirmed: Prisma.DbNull,
+    });
     return this.view(await this.rowOf(userId, id));
   }
 
   /** Deletes the import and its files. What it saved stays in the world. */
   async remove(userId: string, id: string): Promise<void> {
+    await this.freeStalled({ userId });
     const row = await this.rowOf(userId, id);
     if (row.state === "SAVING") {
       throw new ConflictException(
@@ -260,7 +320,7 @@ export class ImportsService {
           bytes: new Uint8Array(await this.files.file(id, index)),
         })),
       );
-      const proposal = await readFiles(
+      const { source, tables, proposal } = await readFiles(
         {
           files,
           tables: (row.choices as ImportChoices).tables ?? {},
@@ -268,19 +328,22 @@ export class ImportsService {
         },
         async (picture, contents) => {
           // Counted first, so that whatever is stored is deleted later.
-          pictureCount = Math.max(pictureCount, picture + 1);
-          await this.prisma.worldImport.update({
-            where: { id },
-            data: { pictureCount },
-          });
+          if (picture >= pictureCount) {
+            pictureCount = picture + PICTURE_BLOCK;
+            await this.prisma.worldImport.update({
+              where: { id },
+              data: { pictureCount },
+            });
+          }
           await this.files.putPicture(id, picture, Buffer.from(contents));
         },
       );
       await this.files.putProposal(id, proposal);
       await this.move(id, "READING", {
         state: "READY",
-        source: proposal.source,
-        tables: proposal.tables as unknown as Prisma.InputJsonValue,
+        source,
+        tables: tables as unknown as Prisma.InputJsonValue,
+        readyChoices: Prisma.DbNull,
         error: null,
       });
     } catch (error) {
@@ -294,45 +357,74 @@ export class ImportsService {
     }
   }
 
-  /** Saves a confirmed import. Runs again safely after a crash. */
+  /**
+   * Saves a confirmed import. Runs again safely after a crash, and beside a
+   * run that was taken for dead: only the last one to start can write.
+   */
   async runSave(id: string): Promise<void> {
-    const row = await this.prisma.worldImport.findUnique({ where: { id } });
-    if (row?.state !== "SAVING" || row.userId === null) return;
+    const savingRun = randomUUID();
+    const mine = { id, state: "SAVING", savingRun } as const;
+    const { count } = await this.prisma.worldImport.updateMany({
+      where: { id, state: "SAVING", userId: { not: null } },
+      data: { savingRun },
+    });
+    if (!count) return;
+    const row = await this.prisma.worldImport.findUniqueOrThrow({
+      where: { id },
+    });
     try {
-      await this.saver.save({ ...row, userId: row.userId });
+      await this.saver.save({ ...row, userId: row.userId! }, savingRun);
     } catch (error) {
+      if (error instanceof SaveTakenOver) {
+        this.logger.warn(`Import ${id} is saved by another run; this one ends`);
+        return;
+      }
       const isRefusal =
         error instanceof ImportStopped ||
         (error instanceof HttpException && error.getStatus() < 500);
+      await this.prisma.worldImport.updateMany({
+        where: mine,
+        data: isRefusal
+          ? {
+              state: "READY",
+              confirmed: Prisma.DbNull,
+              savingRun: null,
+              error: error.message,
+            }
+          : { savingRun: null },
+      });
       if (!isRefusal) throw error;
-      await this.stopSaving(id, error.message);
       return;
     }
-    const done = await this.prisma.worldImport.update({
-      where: { id },
+    const done = await this.prisma.worldImport.updateMany({
+      where: mine,
       data: {
         state: "DONE",
         choices: {},
         confirmed: Prisma.DbNull,
         saved: {},
+        savingRun: null,
         error: null,
       },
     });
-    await this.files.deleteAll(done);
+    if (done.count) await this.files.deleteAll(row);
   }
 
   /** Called when a job has failed its last try. */
   async giveUp({ name, importId }: ImportJob): Promise<void> {
     if (name === "read-import") await this.stopReading(importId, UNEXPECTED);
-    else await this.stopSaving(importId, UNEXPECTED);
+    else await this.stopSaving({ id: importId, savingRun: null }, UNEXPECTED);
   }
 
   /**
    * Deletes imports whose time is over or whose person is gone, with their
-   * files. Returns how many.
+   * files, and uploads that a crash left on this server. Returns how many
+   * imports.
    */
   async sweep(): Promise<number> {
+    await this.freeStalled({});
     const now = this.clock.now();
+    await deleteOldUploads(now);
     const rows = await this.prisma.worldImport.findMany({
       where: {
         OR: [{ expiresAt: { lt: now } }, { userId: null }],
@@ -361,16 +453,88 @@ export class ImportsService {
   private async stopReading(id: string, error: string): Promise<void> {
     const row = await this.prisma.worldImport.findUnique({ where: { id } });
     if (row?.state !== "READING") return;
+    if (row.readyChoices !== null) {
+      // The files were read before, in the way that the author chose then.
+      await this.move(id, "READING", {
+        state: "READY",
+        choices: row.readyChoices,
+        readyChoices: Prisma.DbNull,
+        error: `The files couldn't be read with your last choices, so the earlier ones are back. ${error}`,
+      });
+      return;
+    }
     await this.move(id, "READING", { state: "FAILED", error });
     // Nothing more can be done with them.
     await this.files.deleteAll(row);
   }
 
-  private async stopSaving(id: string, error: string): Promise<void> {
+  private async stopSaving(
+    where: Prisma.WorldImportWhereInput,
+    error: string,
+  ): Promise<void> {
     await this.prisma.worldImport.updateMany({
-      where: { id, state: "SAVING" },
-      data: { state: "READY", confirmed: Prisma.DbNull, error },
+      where: { ...where, state: "SAVING" },
+      data: {
+        state: "READY",
+        confirmed: Prisma.DbNull,
+        savingRun: null,
+        error,
+      },
     });
+  }
+
+  /**
+   * Takes saves that have stopped without a word back to the review. A run
+   * that is alive after all can't write any more, because it isn't the
+   * import's `savingRun`.
+   */
+  private async freeStalled(
+    of: Pick<Prisma.WorldImportWhereInput, "userId">,
+  ): Promise<void> {
+    const before = (ms: number) => ({
+      lt: new Date(this.clock.now().getTime() - ms),
+    });
+    await this.stopSaving(
+      {
+        ...of,
+        OR: [
+          { savingRun: { not: null }, updatedAt: before(STALLED_MS) },
+          { updatedAt: before(LOST_MS) },
+        ],
+      },
+      STALLED,
+    );
+  }
+
+  /** Makes one person's uploads and saves wait for each other to be counted. */
+  private async lockImportsOf(
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const lock = `imports:${userId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))`;
+  }
+
+  /** Refuses a world that is read-only, or a new one past the plan's limit. */
+  private async assertWorldTakes(
+    projectId: string | null,
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (projectId) {
+      await this.entitlements.assertProjectWritable(tx, projectId);
+    } else await this.planLimits.assertRoomForWorld(tx, userId);
+  }
+
+  private async assertTarget(row: ImportRow): Promise<void> {
+    // A new world that this import made and saved into is gone, too.
+    const isGone =
+      !row.project &&
+      (row.newWorldName === null || Object.keys(row.saved as object).length);
+    if (isGone) throw new ConflictException(WORLD_DELETED);
+    await this.prisma.$transaction((tx) =>
+      this.assertWorldTakes(row.project?.id ?? null, row.userId!, tx),
+    );
   }
 
   /** Changes an import that is still in the state it was read in. */
@@ -378,8 +542,9 @@ export class ImportsService {
     id: string,
     from: WorldImport["state"],
     data: Prisma.WorldImportUpdateManyMutationInput,
+    tx: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
-    const { count } = await this.prisma.worldImport.updateMany({
+    const { count } = await tx.worldImport.updateMany({
       where: { id, state: from },
       data,
     });
@@ -434,56 +599,93 @@ export class ImportsService {
     return row;
   }
 
-  private async planOf(row: ImportRow): Promise<ImportPlan> {
-    const [proposal, world] = await Promise.all([
-      this.files.proposal(row.id),
-      this.snapshots.of(row.project?.id ?? null),
-    ]);
-    return new ImportPlan(
-      proposal,
-      row.choices as ImportChoices,
-      world,
-      row.saved as unknown as Record<string, SavedRecord>,
-    );
+  private withPlan<T>(
+    row: ImportRow,
+    use: (plan: PlanThread) => Promise<T>,
+  ): Promise<T> {
+    const load = async () => {
+      const [proposal, world] = await Promise.all([
+        this.files.proposal(row.id),
+        this.snapshots.of(row.project?.id ?? null),
+      ]);
+      return {
+        proposal,
+        choices: row.choices as ImportChoices,
+        world,
+        saved: await this.savedParts.records(row, world),
+      };
+    };
+    return this.planner.answer(row.userId!, load, use);
+  }
+
+  /** Whether the world holds any record that this import saved. */
+  private async hasSaved(row: ImportRow): Promise<boolean> {
+    if (!Object.keys(row.saved as object).length) return false;
+    const world = await this.snapshots.of(row.project?.id ?? null);
+    const saved = await this.savedParts.records(row, world);
+    return Object.keys(saved).length > 0;
   }
 
   private async reviewOf(
     row: ImportRow,
-    plan: ImportPlan,
+    plan: PlanThread,
   ): Promise<ImportReview> {
-    const { usedBytes, limitBytes } = await this.entitlements.imageStorage(
-      row.project?.ownerId ?? row.userId!,
+    const ownerId = row.project?.ownerId ?? row.userId!;
+    const { usedBytes, limitBytes } =
+      await this.entitlements.imageStorage(ownerId);
+    const { review, historyEntries } = await plan.ask(
+      "review",
+      limitBytes - usedBytes,
     );
-    return plan.review((bytes) => usedBytes + bytes <= limitBytes);
+    const { limit, losesEarlier } = await this.auditLedger.historyAfter(
+      row.project?.id ?? null,
+      ownerId,
+      historyEntries,
+    );
+    return {
+      ...review,
+      refusal: await this.refusalOf(row),
+      history: {
+        entries: historyEntries,
+        limit,
+        losesEarlier,
+        canUndoAll: historyEntries * 2 <= limit,
+      },
+    };
   }
 
-  /** The result with whether each part can still be undone. */
-  private async resultOf(row: ImportRow): Promise<ImportResult | null> {
-    const stored = row.result as StoredResult | null;
-    if (!stored) return null;
-    const entries = await this.prisma.ledgerEntry.findMany({
-      where: { id: { in: stored.parts.map((part) => part.historyEntryId) } },
-      select: { id: true, undoneByEntryId: true },
-    });
+  private async refusalOf(row: ImportRow): Promise<string | null> {
+    try {
+      await this.assertTarget(row);
+      return null;
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() >= 500) {
+        throw error;
+      }
+      return error.message;
+    }
+  }
+
+  private progressOf(row: ImportRow): WorldImportView["progress"] {
+    const { progressDone: done, progressTotal: total, savingSince } = row;
+    const saved = done - row.savingFrom;
+    const elapsedMs =
+      this.clock.now().getTime() - (savingSince?.getTime() ?? 0);
     return {
-      ...stored,
-      parts: stored.parts.map((part) => {
-        const entry = entries.find(({ id }) => id === part.historyEntryId);
-        const undo = !entry
-          ? "expired"
-          : entry.undoneByEntryId
-            ? "done"
-            : "possible";
-        return { ...part, undo };
-      }),
+      done,
+      total,
+      secondsLeft:
+        row.state === "SAVING" && savingSince && saved > 0
+          ? Math.ceil((elapsedMs / saved / 1000) * (total - done))
+          : null,
     };
   }
 
   private async view(
     row: ImportRow,
-    given: { review?: null } = {},
+    { brief = false } = {},
   ): Promise<WorldImportView> {
-    const showsReview = row.state === "READY" && given.review !== null;
+    const showsReview = row.state === "READY" && !brief;
     if (showsReview && row.project) {
       // The review names the world's records.
       await this.worldAccess.resolveById(
@@ -499,14 +701,16 @@ export class ImportsService {
       files: filesOf(row),
       world: row.project && { slug: row.project.slug, name: row.project.name },
       newWorldName: row.newWorldName,
-      progress: { done: row.progressDone, total: row.progressTotal },
+      progress: this.progressOf(row),
       error: row.error,
       choices: row.choices as ImportChoices,
       tables: row.tables as unknown as ImportTable[],
       review: showsReview
-        ? await this.reviewOf(row, await this.planOf(row))
+        ? await this.withPlan(row, (plan) => this.reviewOf(row, plan))
         : null,
-      result: await this.resultOf(row),
+      result: await this.savedParts.result(row, {
+        findsBeyond: !brief && row.state !== "SAVING",
+      }),
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
     };

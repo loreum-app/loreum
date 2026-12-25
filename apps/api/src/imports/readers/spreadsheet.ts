@@ -9,16 +9,22 @@ import { FileRefusal } from "../files/refusal";
 import type { Sheet, SheetRow } from "../files/sheet";
 import { readWorkbook } from "../files/xlsx";
 import { proposedRecord, withoutMarks, type ProposedRecord } from "../proposal";
-import { HiddenParts } from "../text/hidden-parts";
-import { hidesByHeading, hidesByProperty } from "../text/hiding-words";
+import { HiddenParts, withoutComments } from "../text/hidden-parts";
+import {
+  isStateProperty,
+  markOfName,
+  markOfProperty,
+  type Mark,
+} from "../text/hiding-words";
 import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
+import { oneLine } from "../text/lines";
 import {
   extensionOf,
-  TEXT_MAX,
   Warnings,
   type FileProposal,
   type InputFile,
 } from "./input";
+import { found } from "./record-limits";
 import { kindNamed, knownKind } from "./kinds";
 import { otherNamesOf, safeName } from "./names";
 
@@ -58,7 +64,7 @@ export async function readSpreadsheets(
       "These spreadsheets have no rows under their headings.",
     );
   }
-  return { records, tables, warnings: warnings.list, pictures: [] };
+  return { tables, ...found(records, warnings) };
 }
 
 const nameOf = (table: Pick<ImportTable, "file" | "sheet">) =>
@@ -76,8 +82,8 @@ function tableOf(
     for (const [index, cell] of cells) {
       const known = samples.get(index) ?? [];
       if (!("text" in cell) || known.length >= SAMPLES) continue;
-      const text = withoutMarks(cell.text).slice(0, SAMPLE_LENGTH);
-      samples.set(index, [...known, text]);
+      known.push(withoutMarks(cell.text).slice(0, SAMPLE_LENGTH));
+      samples.set(index, known);
     }
   }
   const indexes = [...new Set([...titles!.cells.keys(), ...samples.keys()])];
@@ -99,7 +105,12 @@ function tableOf(
         index,
         heading,
         samples: samples.get(index) ?? [],
-        use: guessedUse(heading),
+        use: guessedUse(heading, () =>
+          rows.map(({ cells }) => {
+            const cell = cells.get(index);
+            return cell && "text" in cell ? cell.text : "";
+          }),
+        ),
       };
     });
   // One column holds the names: the first that says so, or the first of all.
@@ -165,19 +176,37 @@ const USES: [ImportColumnUse, RegExp][] = [
     /^(?:description|text|content|body|about|details|bio|biography|article)$/,
   ],
   ["backstory", /^(?:backstory|background|history)$/],
-  ["notes", /^(?:notes?|comments?)$/],
+  // Authors write these for themselves, and the public wiki shows a record's
+  // notes, so they become notes only when the author says so.
+  ["secrets", /^(?:notes?|comments?|remarks?)$/],
   ["category", /^category$/],
 ];
 
-function guessedUse(heading: string): ImportColumnUse {
+/** What a column fills, by its heading and, where that isn't enough, its values. */
+function guessedUse(
+  heading: string,
+  values: () => readonly string[],
+): ImportColumnUse {
   const word = heading
     .toLowerCase()
     .replace(/[\s_-]+/g, " ")
     .trim();
-  if (hidesByHeading(heading) && !/^(?:secret|hidden|private)$/.test(word)) {
-    return "secrets";
+  const marks = () => values().map((value) => markOfProperty(heading, value));
+  if (isStateProperty(heading)) {
+    return marks().some((mark) => mark === "hidden" || mark === "unclear")
+      ? "secret"
+      : "field";
   }
-  if (hidesByProperty(heading, "yes") !== null) return "secret";
+  // "GM" can head a mark or the GM's words.
+  if (/^(?:gm|dm)s?$/.test(word)) {
+    return values().some(
+      (value) => value.trim() && markOfProperty(heading, value) !== "unclear",
+    )
+      ? "secret"
+      : "secrets";
+  }
+  if (markOfProperty(heading, "yes") !== null) return "secret";
+  if (markOfName(heading) !== null) return "secrets";
   return USES.find(([, pattern]) => pattern.test(word))?.[0] ?? "field";
 }
 
@@ -188,14 +217,29 @@ function recordsOf(
   warnings: Warnings,
 ): ProposedRecord[] {
   const group = nameOf(table);
+  const names = [table.sheet ?? "", table.file.replace(/\.[^.]+$/, "")];
   return rows.flatMap((row): ProposedRecord[] => {
-    const draft = draftOf(table, row, (heading) =>
-      warnings.add(
-        group,
-        `The column "${heading}" holds an error in this row, so it was left empty.`,
-        row.number,
-      ),
-    );
+    const key = `${table.id}r${row.number}`;
+    const draft = draftOf(table, row, {
+      error: (heading) =>
+        warnings.add(
+          group,
+          `The column "${heading}" holds an error in this row, so it was left empty.`,
+          row.number,
+        ),
+      unclear: (what) => warnings.hidUnclear(what, group, key),
+    });
+    for (const [what, name] of [
+      ...names.map((name) => ["name", name] as const),
+      ...draft.tags.map((tag) => ["tag", tag] as const),
+      ["category", draft.category ?? ""] as const,
+    ]) {
+      const mark = markOfName(name);
+      if (mark !== null) draft.secret = true;
+      if (mark === "unclear") {
+        warnings.hidUnclear(`The ${what} "${name}"`, group, key);
+      }
+    }
     const name = safeName(draft.names.join(" "));
     if (!name) {
       warnings.add(
@@ -213,30 +257,24 @@ function recordsOf(
       );
     }
     const texts = cleanTexts(draft.texts);
-    if (Object.values(texts.texts).some((text) => text.length > TEXT_MAX)) {
-      warnings.add(
-        group,
-        "A text in this row is too long, so the row was left out. Split it into two records.",
-        row.number,
-      );
-      return [];
-    }
     return [
       proposedRecord({
-        key: `${table.id}r${row.number}`,
+        key,
         kind: table.kind,
         name,
         group,
         place: { file: group, row: row.number },
         secret: hidden || draft.secret,
-        summary: texts.texts.summary.replace(/\s*\n\s*/g, " "),
+        summary: oneLine(texts.texts.summary),
         text: texts.texts.description,
         backstory: texts.texts.backstory,
         notes: texts.texts.notes,
         secrets: texts.texts.secrets,
         sections: texts.sections,
         otherNames: otherNamesOf(name, draft.otherNames),
-        tags: [...new Set(draft.tags)],
+        tags: [...new Set(draft.tags)].filter(
+          (tag) => markOfName(tag) !== "hidden",
+        ),
         fields: draft.fields,
         category: draft.category,
       }),
@@ -249,7 +287,10 @@ type TextUse = "summary" | "description" | "backstory" | "notes" | "secrets";
 function draftOf(
   table: ImportTable,
   { cells }: SheetRow,
-  onError: (heading: string) => void,
+  tell: {
+    error: (heading: string) => void;
+    unclear: (what: string) => void;
+  },
 ) {
   const draft = {
     names: [] as string[],
@@ -266,16 +307,55 @@ function draftOf(
       secrets: "",
     },
   };
+  const labelled = (heading: string, words: string) =>
+    `**${heading}**\n\n${words}`;
+  const addSecret = (words: string) => {
+    draft.texts.secrets = joined(draft.texts.secrets, words);
+  };
+  const hasManySecrets =
+    table.columns.filter(({ use }) => use === "secrets").length > 1;
   for (const { index, heading, use } of table.columns) {
     const cell = cells.get(index);
-    if (!cell || use === "ignore") continue;
-    if (!("text" in cell)) {
-      onError(heading);
-      // An error can't say that the row is open.
-      if (use === "secret") draft.secret = true;
+    if (use === "ignore") continue;
+    if (use === "secret") {
+      if (cell && !("text" in cell)) {
+        tell.error(heading);
+        // An error can't say that the row is open.
+        draft.secret = true;
+        continue;
+      }
+      const value = cell ? withoutMarks(cell.text) : "";
+      const mark = markOfCell(heading, value);
+      if (mark === null) {
+        if (value) draft.fields.push({ label: heading, value });
+      } else if (mark !== "open") {
+        draft.secret = true;
+        if (mark === "unclear") {
+          tell.unclear(`The column "${heading}"`);
+          // What isn't only a mark can be the secret itself.
+          if (value) addSecret(labelled(heading, value));
+        }
+      }
       continue;
     }
-    const value = withoutMarks(cell.text);
+    if (!cell) continue;
+    if (!("text" in cell)) {
+      tell.error(heading);
+      continue;
+    }
+    const written = withoutMarks(cell.text);
+    if (use === "secrets") {
+      addSecret(hasManySecrets ? labelled(heading, written) : written);
+      continue;
+    }
+    const isText = use in draft.texts;
+    const value = isText
+      ? written
+      : withoutComments(written, (comment) => {
+          if (comment.trim()) addSecret(labelled(heading, comment.trim()));
+          return "";
+        });
+    if (!value.trim()) continue;
     switch (use) {
       case "name":
         draft.names.push(value);
@@ -294,20 +374,26 @@ function draftOf(
       case "category":
         draft.category ??= value.replace(/\s+/g, " ").slice(0, 100).trim();
         break;
-      case "secret":
-        draft.secret ||=
-          hidesByProperty(heading, value) ?? hidesByProperty("secret", value)!;
-        break;
       case "field":
         draft.fields.push({ label: heading, value });
         break;
       default:
-        draft.texts[use] = [draft.texts[use], value]
-          .filter(Boolean)
-          .join("\n\n");
+        draft.texts[use] = joined(draft.texts[use], value);
     }
   }
   return draft;
+}
+
+const joined = (...texts: string[]) => texts.filter(Boolean).join("\n\n");
+
+/**
+ * What a cell says about its row in a column that the author or Loreum took
+ * for a mark. Null for a fact in a column such as "Status".
+ */
+function markOfCell(heading: string, value: string): Mark | null {
+  const mark = markOfProperty(heading, value);
+  if (mark !== null || isStateProperty(heading)) return mark;
+  return markOfProperty("secret", value);
 }
 
 /** The texts without HTML. What a comment hides becomes a section of the description. */

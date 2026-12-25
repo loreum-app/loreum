@@ -97,6 +97,7 @@ describe("readWorldAnvil", () => {
     ["a draft", { isDraft: true }, true],
     ["an article for subscribers", { subscribergroups: [{ id: "g" }] }, true],
     ["an article without a state", { state: undefined }, true],
+    ["work in progress", { isWip: true }, true],
     ["a public article", {}, false],
   ])("with %s, sets secret to match", async (_what, more, secret) => {
     const { records } = await read({ "a.json": person(more) });
@@ -141,6 +142,34 @@ describe("readWorldAnvil", () => {
     expect(fields).toEqual([]);
     expect(warnings).toEqual([]);
   });
+
+  it("keeps a spoiler in an excerpt or a tag for spoilers out of the open", async () => {
+    const { records } = await read({
+      "a.json": person({
+        content: "Open.",
+        excerpt: "A pilot. [spoiler]And a spy.[/spoiler]",
+      }),
+      "b.json": person({ id: "p-2", title: "Tam", tags: "spoiler" }),
+    });
+    expect(records[0]).toMatchObject({ summary: "A pilot.", secret: false });
+    expect(records[0]!.text).not.toContain("spy");
+    expect(records[0]!.sections.map(({ body }) => body)).toEqual([
+      "And a spy.",
+    ]);
+    expect(records[1]!.secret).toBe(true);
+  });
+
+  it.each(["constructor", "__proto__"])(
+    "reads a property and a kind named %s like any other",
+    async (name) => {
+      const { records } = await read({
+        "a.json": `{"id":"p-1","title":"Mara","entityClass":"Person","state":"public","${name}":"Bob"}`,
+        "b.json": person({ id: "p-2", title: "Tam", entityClass: name }),
+      });
+      const mara = records.find((record) => record.name === "Mara")!;
+      expect(JSON.stringify([mara.fields, mara.text])).toContain("Bob");
+    },
+  );
 
   it("names a secret that belongs to no article", async () => {
     const { warnings } = await read({

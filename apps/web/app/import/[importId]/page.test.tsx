@@ -59,6 +59,13 @@ const review = (given: Partial<ImportReview> = {}): ImportReview => ({
   warnings: [],
   moreWarnings: 0,
   pictures: { count: 0, bytes: 0, fit: true },
+  refusal: null,
+  history: {
+    entries: 1,
+    limit: 25_000,
+    losesEarlier: false,
+    canUndoAll: true,
+  },
   ...given,
 });
 
@@ -69,7 +76,7 @@ const imported = (given: Partial<WorldImport> = {}): WorldImport => ({
   files: [{ name: "vault.zip", byteSize: 100 }],
   world: { slug: "saltmere", name: "Saltmere" },
   newWorldName: null,
-  progress: { done: 0, total: 0 },
+  progress: { done: 0, total: 0, secondsLeft: null },
   error: null,
   choices: {},
   tables: [],
@@ -110,7 +117,10 @@ describe("the review", () => {
     ).toBeInTheDocument();
     expect(sent).toEqual([]);
 
-    stored = imported({ state: "SAVING", progress: { done: 0, total: 1 } });
+    stored = imported({
+      state: "SAVING",
+      progress: { done: 0, total: 1, secondsLeft: null },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save 1 record" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Saving: 0 of 1",
@@ -170,6 +180,63 @@ describe("the review", () => {
     await waitFor(() => expect(sent[0]!.body).toEqual({ pictures: false }));
   });
 
+  it("shows a refused save beside the button, until something changes", async () => {
+    render(<ImportDetailPage />);
+    const button = await screen.findByRole("button", { name: "Save 1 record" });
+    mockedApi.mockRejectedValueOnce(new ApiError(409, {}, "One at a time."));
+    fireEvent.click(button);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("One at a time.");
+    expect(button.parentElement).toContainElement(alert);
+    expect(button).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hidden: Mara" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("can't be saved while the plan has no room for the world", async () => {
+    stored = imported({
+      review: review({ refusal: "Your plan allows 1 project." }),
+    });
+    render(<ImportDetailPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your plan allows 1 project.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Save 1 record" }),
+    ).toBeDisabled();
+  });
+
+  it("says what the plan's history limit means only when it matters", async () => {
+    const { unmount } = render(<ImportDetailPage />);
+    await screen.findByText("What will be saved");
+    expect(screen.queryByText(/to the world's history/)).toBeNull();
+    unmount();
+
+    stored = imported({
+      review: review({
+        history: {
+          entries: 1_500,
+          limit: 2_000,
+          losesEarlier: true,
+          canUndoAll: false,
+        },
+      }),
+    });
+    render(<ImportDetailPage />);
+    expect(
+      await screen.findByText(
+        /adds about 1,500 changes to the world's history/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Older changes are deleted from the history/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/won't be able to undo all of this import/),
+    ).toHaveTextContent("2,000 changes on this plan");
+  });
+
   it("matches the columns of a spreadsheet only when they are applied", async () => {
     stored = imported({
       source: "SPREADSHEET",
@@ -219,6 +286,17 @@ it("looks again while the files are being read", async () => {
   expect(screen.getByText("What will be saved")).toBeInTheDocument();
 });
 
+it("says about how long saving still takes", async () => {
+  stored = imported({
+    state: "SAVING",
+    progress: { done: 200, total: 1_400, secondsLeft: 170 },
+  });
+  render(<ImportDetailPage />);
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Saving: 200 of 1,400, about 3 minutes left",
+  );
+});
+
 describe("the result", () => {
   const result = {
     created: 150,
@@ -265,6 +343,27 @@ describe("the result", () => {
     expect(sent.map(({ path }) => path)).toEqual([
       "POST /projects/saltmere/history/h1/undo",
     ]);
+  });
+
+  it("says before an undo how many records it can't reach", async () => {
+    stored = imported({
+      state: "DONE",
+      result: {
+        ...result,
+        parts: [{ ...result.parts[0]!, undo: "beyond" }, result.parts[1]!],
+      },
+    });
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Undo this import" }),
+    );
+    expect(
+      await screen.findByText(/so 100 records stay as they are/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.path).toBe("POST /projects/saltmere/history/h2/undo");
+    expect(screen.queryByText("The import was undone")).toBeNull();
   });
 
   it("offers no undo when the history doesn't go back that far", async () => {

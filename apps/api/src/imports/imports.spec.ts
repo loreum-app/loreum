@@ -1,4 +1,7 @@
-import { INestApplication } from "@nestjs/common";
+import { readdir } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ForbiddenException, INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { ImportState, WorldImport } from "@loreum/types";
 import { strToU8, zipSync } from "fflate";
@@ -13,13 +16,20 @@ import {
   vi,
 } from "vitest";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  EntitlementsService,
+  PLAN_LIMITS,
+} from "../billing/entitlements.service";
+import { PlanLimitsService } from "../billing/plan-limits.service";
 import { LoreService } from "../lore/lore.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { worldMembersFixture, type Session } from "../test/world-members";
-import { PART_SIZE } from "./import-saver";
+import { ImportStopped } from "./import-saver";
 import { ImportsService } from "./imports.service";
+import { PART_SIZE } from "./plan/import-plan";
+import { UPLOAD_FOLDER } from "./upload-folder";
 
 type Files = Record<string, string | Uint8Array>;
 
@@ -396,6 +406,270 @@ describe("Imports (integration)", () => {
     await undo(done.result!.parts[0]!.historyEntryId).expect(200);
     expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
   }, 90_000);
+
+  /** A spreadsheet of people that needs two parts. */
+  const twoParts = {
+    "people.csv": `Name\n${Array.from({ length: PART_SIZE + 20 }, (_, n) => `P${n}`).join("\n")}`,
+  };
+
+  /** Runs `meanwhile` before the ledger's batch with this number, from 1. */
+  function beforeBatch(number: number, meanwhile: () => Promise<unknown>) {
+    const ledger = module.get(AuditLedgerService);
+    const batch = ledger.batch.bind(ledger);
+    let calls = 0;
+    vi.spyOn(ledger, "batch").mockImplementation(async (...given) => {
+      calls += 1;
+      if (calls === number) await meanwhile();
+      return batch(...(given as Parameters<typeof batch>)) as never;
+    });
+  }
+
+  const countPeople = () => prisma.entity.count({ where: { projectId } });
+
+  it("saves a part again that was undone while the import was stopped", async () => {
+    const read = await start(twoParts);
+    beforeBatch(2, () => Promise.reject(new ImportStopped("Not now.")));
+    const stopped = await save(read.id);
+    expect(stopped).toMatchObject({
+      state: "READY",
+      error: "Not now.",
+      result: { created: PART_SIZE, parts: [{ undo: "possible" }] },
+    });
+
+    await undo(stopped.result!.parts[0]!.historyEntryId).expect(200);
+    const undone = await settled(read.id);
+    expect(undone.review!.records.some(({ saved }) => saved)).toBe(false);
+    expect(undone.result).toMatchObject({ created: 0 });
+    const done = await save(read.id);
+
+    expect(await countPeople()).toBe(PART_SIZE + 20);
+    expect(done.result).toMatchObject({
+      created: PART_SIZE + 20,
+      parts: [{ undo: "done" }, { undo: "possible" }, { undo: "possible" }],
+    });
+  }, 90_000);
+
+  it("stops at the next part when its author loses their place in the world", async () => {
+    const author = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+    const { body } = await upload(
+      twoParts,
+      { projectSlug: "saltmere" },
+      author,
+    ).expect(201);
+    await settled(body.id, author);
+    beforeBatch(2, () =>
+      prisma.worldMember.update({
+        where: { id: author.memberId },
+        data: { status: "REMOVED" },
+      }),
+    );
+    await people
+      .as(author, "post", `/v1/me/imports/${body.id}/save`)
+      .expect(202);
+
+    await vi.waitFor(
+      async () => {
+        const row = await prisma.worldImport.findUniqueOrThrow({
+          where: { id: body.id },
+        });
+        expect(row.state).toBe("READY");
+      },
+      { timeout: 20_000, interval: 100 },
+    );
+    expect(await countPeople()).toBe(PART_SIZE);
+  }, 60_000);
+
+  it("saves every record once when a second run takes over from the first", async () => {
+    const read = await start(twoParts);
+    beforeBatch(2, () => module.get(ImportsService).runSave(read.id));
+
+    const done = await save(read.id);
+
+    expect(done).toMatchObject({
+      state: "DONE",
+      result: { created: PART_SIZE + 20 },
+    });
+    expect(await countPeople()).toBe(PART_SIZE + 20);
+  }, 60_000);
+
+  it("takes a save that stalled back to the review", async () => {
+    const read = await start({ "a.csv": "Name\nMara" });
+    const stalled = (minutes: number) => prisma.$executeRaw`
+      UPDATE "imports" SET "state" = 'SAVING', "savingRun" = 'r1', "confirmed" = '{}',
+        "updatedAt" = now() at time zone 'utc' - make_interval(mins => ${minutes}::int)
+      WHERE "id" = ${read.id}`;
+    const now = () =>
+      people.as(owner, "get", `/v1/me/imports/${read.id}`).expect(200);
+
+    await stalled(5);
+    expect((await now()).body.state).toBe("SAVING");
+    await stalled(11);
+    const { body } = await now();
+    expect(body.state).toBe("READY");
+    expect(body.error).toMatch(/^Saving stopped before it was done\./);
+    expect((await save(read.id)).state).toBe("DONE");
+  }, 40_000);
+
+  it("saves one import of a person at a time, and estimates the time left", async () => {
+    const files = { "a.csv": "Name\nMara" };
+    const first = await start(files);
+    const second = await start(files);
+    await prisma.worldImport.update({
+      where: { id: first.id },
+      data: {
+        state: "SAVING",
+        savingRun: "r1",
+        savingSince: new Date(Date.now() - 10_000),
+        savingFrom: 100,
+        progressDone: 200,
+        progressTotal: 400,
+      },
+    });
+
+    const refused = await people
+      .as(owner, "post", `/v1/me/imports/${second.id}/save`)
+      .expect(409);
+
+    expect(refused.body.message).toContain("Another import of yours");
+    const { body } = await people.as(
+      owner,
+      "get",
+      `/v1/me/imports/${first.id}`,
+    );
+    expect(body.progress).toMatchObject({ done: 200, total: 400 });
+    expect(body.progress.secondsLeft).toBeGreaterThanOrEqual(20);
+    expect(body.progress.secondsLeft).toBeLessThan(25);
+  }, 40_000);
+
+  describe("in a world whose plan keeps little history", () => {
+    const keepAtMost = (maxHistoryEntries: number) =>
+      vi.spyOn(module.get(EntitlementsService), "limits").mockResolvedValue({
+        ...PLAN_LIMITS.TEAM,
+        maxHistoryEntries,
+      });
+
+    it("says before saving what the history loses and that not all can be undone", async () => {
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/entities")
+        .send({ type: "CHARACTER", name: "Ana" })
+        .expect(201);
+      const files = {
+        "people.csv": `Name,Tags\n${Array.from({ length: 30 }, (_, n) => `P${n},crew`).join("\n")}`,
+      };
+      const read = await start(files);
+      expect(read.review!.history).toMatchObject({
+        entries: 31,
+        losesEarlier: false,
+        canUndoAll: true,
+      });
+
+      keepAtMost(31);
+      const { review } = await settled(read.id);
+      expect(review!.history).toEqual({
+        entries: 31,
+        limit: 31,
+        losesEarlier: true,
+        canUndoAll: false,
+      });
+
+      vi.restoreAllMocks();
+      const before = await prisma.ledgerEntry.count({ where: { projectId } });
+      await save(read.id);
+      const after = await prisma.ledgerEntry.count({ where: { projectId } });
+      expect(after - before).toBe(31);
+    }, 40_000);
+
+    it("names the parts that undoing the newer ones pushes out", async () => {
+      const read = await start(twoParts);
+      await save(read.id);
+      const undoStates = async () =>
+        (await settled(read.id)).result!.parts.map((part) => part.undo);
+      const all = PART_SIZE + 20;
+
+      keepAtMost(all + 20);
+      expect(await undoStates()).toEqual(["possible", "possible"]);
+      keepAtMost(all + 19);
+      expect(await undoStates()).toEqual(["beyond", "possible"]);
+    }, 60_000);
+  });
+
+  it("goes back to the review and the earlier choices when reading again fails", async () => {
+    const read = await start({ "list.csv": "Who,What\nMara,Pilot" });
+    const earlier = { records: { t1r2: { secret: true } } };
+    await choose(read.id, earlier).expect(200);
+    const file = [...storage.objects.keys()].find((key) =>
+      key.endsWith("/files/0"),
+    )!;
+    const stored = storage.objects.get(file)!;
+    storage.objects.delete(file);
+
+    const table = { t1: { columns: { 1: "summary" } } };
+    await choose(read.id, { ...earlier, tables: table }).expect(200);
+    const failed = await settled(read.id);
+
+    expect(failed).toMatchObject({ state: "READY", choices: earlier });
+    expect(failed.error).toContain("the earlier ones are back");
+    expect(failed.review!.records).toEqual([
+      expect.objectContaining({ name: "Mara", secret: true }),
+    ]);
+    // The same choice works once the file can be read.
+    storage.objects.set(file, stored);
+    await choose(read.id, { tables: table }).expect(200);
+    expect(await settled(read.id)).toMatchObject({
+      state: "READY",
+      error: null,
+      choices: { tables: table },
+    });
+  }, 60_000);
+
+  it("refuses a new world past the plan's limit at the upload, and says so in the review", async () => {
+    const files = { "a.csv": "Name\nMara" };
+    const into = { worldName: "The Tern" } as never;
+    const read = await start(files, into);
+    expect(read.review!.refusal).toBeNull();
+    vi.spyOn(
+      module.get(PlanLimitsService),
+      "assertRoomForWorld",
+    ).mockRejectedValue(new ForbiddenException("Your plan allows 1 project."));
+
+    await upload(files, into).expect(403);
+    expect((await settled(read.id)).review!.refusal).toBe(
+      "Your plan allows 1 project.",
+    );
+    await people
+      .as(owner, "post", `/v1/me/imports/${read.id}/save`)
+      .expect(403);
+  }, 40_000);
+
+  it("refuses a fourth import before its files are sent, and keeps no upload on the server", async () => {
+    const files = { "a.csv": "Name\nMara" };
+    for (let n = 0; n < 3; n += 1) await start(files);
+    expect(await readdir(UPLOAD_FOLDER)).toEqual([]);
+
+    if (!app.getHttpServer().listening) await app.listen(0);
+    const { port } = app.getHttpServer().address() as AddressInfo;
+    const status = await new Promise((resolve, reject) => {
+      const sent = httpRequest({
+        port,
+        method: "POST",
+        path: "/v1/me/imports",
+        headers: {
+          cookie: owner.cookie,
+          "x-csrf-token": owner.csrfToken,
+          "content-type": "multipart/form-data; boundary=x",
+          "content-length": 1_000_000,
+        },
+      });
+      sent.on("response", (response) => {
+        resolve(response.statusCode);
+        sent.destroy();
+      });
+      sent.on("error", reject);
+      // The body never follows.
+      sent.flushHeaders();
+    });
+    expect(status).toBe(409);
+  }, 40_000);
 
   it("saves nothing of a part that is refused, and names the record", async () => {
     const read = await start({

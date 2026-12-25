@@ -93,12 +93,43 @@ describe("readSpreadsheets", () => {
     ["Secret", "", false],
     ["Published", "no", true],
     ["Published", "yes", false],
+    ["Draft", "yes", true],
+    ["Draft", "no", false],
+    ["Status", "draft", true],
+    ["Visibility", "private", true],
   ])("with %s set to %j, is secret: %s", async (heading, value, secret) => {
     const { records } = await read({
       "a.csv": `Name,${heading}\nOne,${value}\nTwo,x`,
     });
     expect(records[0]!.secret).toBe(secret);
   });
+
+  it("keeps the words of a Spoiler column, as a secret", async () => {
+    const { records } = await read({
+      "a.csv": "Name,Spoiler\nMira,She dies\nTomas,",
+    });
+    expect(records[0]).toMatchObject({ secret: true, text: "", fields: [] });
+    expect(records[0]!.secrets).toContain("She dies");
+    expect(records[1]).toMatchObject({ secret: false, secrets: "" });
+  });
+
+  it("imports comments and notes as secrets, unless the author chooses Notes", async () => {
+    const files = { "a.csv": "Name,Comments\nMira,Kill her off" };
+    const { records, tables } = await read(files);
+    expect(tables[0]!.columns[1]!.use).toBe("secrets");
+    expect(records[0]).toMatchObject({ notes: "" });
+    expect(records[0]!.secrets).toContain("Kill her off");
+    const chosen = await read(files, { t1: { columns: { 1: "notes" } } });
+    expect(chosen.records[0]).toMatchObject({ notes: "Kill her off" });
+  });
+
+  it.each(["constructor", "__proto__"])(
+    "reads a column named %s as a field",
+    async (heading) => {
+      const { records } = await read({ "a.csv": `Name,${heading}\nMira,Bob` });
+      expect(records[0]!.fields).toEqual([{ label: heading, value: "Bob" }]);
+    },
+  );
 
   it("leaves out rows without a name, and names the row", async () => {
     const { records, warnings } = await read({
@@ -118,8 +149,10 @@ describe("readSpreadsheets", () => {
       "people.csv":
         'Name,Description,Notes\nMara,"<b>Bold</b><script>x</script>","Late <!-- a spy -->"',
     });
-    const { text, notes, sections } = records[0]!;
-    expect(notes).toBe("Late");
+    const { text, notes, secrets, sections } = records[0]!;
+    expect(notes).toBe("");
+    // Notes can be seen on the public wiki, and an author's column of them is private.
+    expect(secrets).toContain("Late");
     expect(sections.map((s) => s.body)).toEqual(["a spy"]);
     expect(text).toBe(`**Bold**\n\n<!-- loreum:section ${sections[0]!.id} -->`);
   });

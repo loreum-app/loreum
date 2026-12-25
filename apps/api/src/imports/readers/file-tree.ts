@@ -1,7 +1,7 @@
 import { FileRefusal } from "../files/refusal";
 import { ZipArchive } from "../files/zip-archive";
 import { knownKind } from "./kinds";
-import { extensionOf, type InputFile } from "./input";
+import { extensionOf, PATH_MAX, type InputFile } from "./input";
 
 export interface TreeFile {
   /** With the folders that the archive has, or only the file's name. */
@@ -42,6 +42,11 @@ export async function openTree(
   const own = files.filter(({ path }) => !OWN.test(path));
   if (!own.length) {
     throw new FileRefusal("These files hold nothing that Loreum can read.");
+  }
+  if (own.some(({ path }) => path.length > PATH_MAX)) {
+    throw new FileRefusal(
+      `A file is in folders whose names together are longer than ${PATH_MAX} characters. Give the folders shorter names.`,
+    );
   }
   const root = sharedRoot(own);
   return {

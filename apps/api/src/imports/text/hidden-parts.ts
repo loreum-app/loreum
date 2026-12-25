@@ -11,6 +11,18 @@ export function newSectionId(): string {
   return [...randomBytes(24)].map((byte) => alphabet[byte % 36]).join("");
 }
 
+/** The words without comments, whose words `hide` gets: %% %% as in Obsidian, and HTML's. */
+export function withoutComments(
+  words: string,
+  hide: (hidden: string) => string,
+): string {
+  return words
+    .replace(/%%([\s\S]*?)%%/g, (_comment, hidden: string) => hide(hidden))
+    .replace(/<!--([\s\S]*?)(?:-->|$)/g, (_comment, hidden: string) =>
+      hide(hidden),
+    );
+}
+
 /** The parts of one record's text that its source hides from readers. */
 export class HiddenParts {
   private readonly bodies: (string | null)[] = [];

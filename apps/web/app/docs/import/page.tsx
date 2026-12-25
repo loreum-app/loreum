@@ -59,13 +59,15 @@ export default function ImportDocsPage() {
       <H2 id="secrets">Secrets</H2>
       <P>
         What a file marks as secret is hidden in Loreum from the start. A record
-        is hidden when a property, column, or tag calls it secret, private,
-        hidden, or for the GM (the person who runs a tabletop game), or when it
-        is a draft or unpublished. Text under a heading such as <Ui>Secrets</Ui>{" "}
-        or <Ui>GM notes</Ui>, in a comment, or in a spoiler becomes a{" "}
+        is hidden when a property, column, tag, or folder calls it secret,
+        private, hidden, a spoiler, or for the GM (the person who runs a
+        tabletop game), or when it is a draft or unpublished. Text under a
+        heading such as <Ui>Secrets</Ui> or <Ui>GM notes</Ui>, in a comment, or
+        in a spoiler becomes a{" "}
         <DocLink href="/docs/members">secret section</DocLink>. When Loreum
-        can&apos;t tell, it hides. You can change whether a record is hidden in
-        the review, and share secrets with players after the import.
+        can&apos;t tell, it hides, and the review lists what it hid. You can
+        change whether a record is hidden in the review, and share secrets with
+        players after the import.
       </P>
 
       <H2 id="spreadsheets">Spreadsheets</H2>
@@ -74,7 +76,9 @@ export default function ImportDocsPage() {
         the headings. Each row becomes a record, and each sheet one kind of
         record. Loreum matches the columns by their headings, and you can change
         each match under <Ui>Columns</Ui>. A column that matches nothing becomes
-        a field of its own. Separate several tags or other names with commas.
+        a field of its own. Separate several tags or other names with commas. A
+        column of notes or comments goes into Secrets, because your public wiki
+        shows Notes. Choose <Ui>Notes</Ui> for it if readers may see it.
         Formulas are imported as their last result.
       </P>
 
@@ -129,7 +133,9 @@ export default function ImportDocsPage() {
         back from the newest to the oldest. If saving stops partway, the page
         says what is saved already, and saving again adds the rest. How far back
         you can undo depends on how much history your plan keeps, so the oldest
-        entries of a very large import can be out of reach.
+        entries of a very large import can be out of reach. The review tells you
+        before you save when that will happen, or when the import pushes older
+        changes out of the history.
       </P>
 
       <H2 id="not-included">What isn&apos;t imported</H2>

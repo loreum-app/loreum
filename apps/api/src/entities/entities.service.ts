@@ -849,157 +849,12 @@ export class EntitiesService {
     input: CreateEntityDto,
     audit?: AuditContext,
   ) {
-    this.assertFieldsMatchType(input.type, input);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const dto = await this.withItemTypeId(tx, projectId, input);
-      await this.assertReferences(tx, projectId, dto);
-      await this.assertNameAvailable(
-        tx,
-        projectId,
-        dto.type,
-        dto.name,
-        dto.item?.itemTypeId ?? null,
-      );
-      const names = dto.names
-        ? await prepareNames(tx, projectId, dto.name, dto.names)
-        : [];
-      const statuses = dto.statuses
-        ? await prepareStatuses(tx, projectId, null, dto.statuses)
-        : [];
-      const slug = await uniqueEntitySlug(tx, projectId, dto.name);
-      const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
-
-      const entity = await tx.entity.create({
-        data: {
-          projectId,
-          type: dto.type,
-          name: dto.name,
-          slug,
-          kind,
-          summary: dto.summary,
-          description: dto.description,
-          backstory: dto.backstory,
-          secrets: dto.secrets,
-          notes: dto.notes,
-          imageUrl: dto.imageUrl,
-          secret: secretFlag(this.config, dto.secret),
-        },
-      });
-
-      switch (dto.type) {
-        case "CHARACTER":
-          await tx.character.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.characterData(
-                tx,
-                projectId,
-                dto.character ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "LOCATION":
-          await tx.location.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.extensionData(
-                tx,
-                projectId,
-                "location",
-                dto.location ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "ORGANIZATION":
-          await tx.organization.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.extensionData(
-                tx,
-                projectId,
-                "organization",
-                dto.organization ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "ITEM":
-          await tx.item.create({
-            data: {
-              entityId: entity.id,
-              itemTypeId: dto.item?.itemTypeId,
-              fields: await this.itemFieldData(
-                tx,
-                projectId,
-                dto.item?.itemTypeId,
-                dto.item?.fields ?? {},
-                {},
-              ),
-            },
-          });
-          break;
-      }
-
-      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
-      if (tagIds.length) {
-        await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({
-            projectId,
-            entityId: entity.id,
-            tagId,
-          })),
-          skipDuplicates: true,
-        });
-      }
-      await writeNames(tx, entity.id, names);
-      await writeStatuses(tx, entity.id, statuses);
-      await createSections(
-        tx,
-        this.config,
-        { projectId, model: "Entity", sent: dto, sections: dto.sections },
-        entity,
-      );
-      await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
-      await writeListKnowledge(
-        tx,
-        projectId,
-        "name",
-        entity.id,
-        dto.names ?? [],
-      );
-      await writeListKnowledge(
-        tx,
-        projectId,
-        "status",
-        entity.id,
-        dto.statuses ?? [],
-      );
-
-      await ledger.record({
-        projectId,
-        operation: "CREATE",
-        model: "Entity",
-        targetId: entity.id,
-      });
-
+      const { id } = await this.insert(tx, ledger, projectId, input);
       const calendar = await loadStatusCalendar(tx, projectId);
       const [created] = await withAuthorSections(tx, "Entity", [
         await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
+          where: { id },
           include: listInclude,
         }),
       ]);
@@ -1011,6 +866,165 @@ export class EntitiesService {
         tx,
       );
     });
+  }
+
+  /** As create, for callers that make many and don't show them. */
+  async createUnseen(
+    projectId: string,
+    input: CreateEntityDto,
+    audit: AuditContext,
+  ): Promise<{ id: string; slug: string }> {
+    return this.auditLedger.transact(audit, (tx, ledger) =>
+      this.insert(tx, ledger, projectId, input),
+    );
+  }
+
+  private async insert(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    input: CreateEntityDto,
+  ): Promise<{ id: string; slug: string }> {
+    this.assertFieldsMatchType(input.type, input);
+    const dto = await this.withItemTypeId(tx, projectId, input);
+    await this.assertReferences(tx, projectId, dto);
+    await this.assertNameAvailable(
+      tx,
+      projectId,
+      dto.type,
+      dto.name,
+      dto.item?.itemTypeId ?? null,
+    );
+    const names = dto.names
+      ? await prepareNames(tx, projectId, dto.name, dto.names)
+      : [];
+    const statuses = dto.statuses
+      ? await prepareStatuses(tx, projectId, null, dto.statuses)
+      : [];
+    const slug = await uniqueEntitySlug(tx, projectId, dto.name);
+    const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
+
+    const entity = await tx.entity.create({
+      data: {
+        projectId,
+        type: dto.type,
+        name: dto.name,
+        slug,
+        kind,
+        summary: dto.summary,
+        description: dto.description,
+        backstory: dto.backstory,
+        secrets: dto.secrets,
+        notes: dto.notes,
+        imageUrl: dto.imageUrl,
+        secret: secretFlag(this.config, dto.secret),
+      },
+    });
+
+    switch (dto.type) {
+      case "CHARACTER":
+        await tx.character.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.characterData(
+              tx,
+              projectId,
+              dto.character ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "LOCATION":
+        await tx.location.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.extensionData(
+              tx,
+              projectId,
+              "location",
+              dto.location ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "ORGANIZATION":
+        await tx.organization.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.extensionData(
+              tx,
+              projectId,
+              "organization",
+              dto.organization ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "ITEM":
+        await tx.item.create({
+          data: {
+            entityId: entity.id,
+            itemTypeId: dto.item?.itemTypeId,
+            fields: await this.itemFieldData(
+              tx,
+              projectId,
+              dto.item?.itemTypeId,
+              dto.item?.fields ?? {},
+              {},
+            ),
+          },
+        });
+        break;
+    }
+
+    const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
+    if (tagIds.length) {
+      await tx.entityTag.createMany({
+        data: tagIds.map((tagId) => ({
+          projectId,
+          entityId: entity.id,
+          tagId,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    await writeNames(tx, entity.id, names);
+    await writeStatuses(tx, entity.id, statuses);
+    await createSections(
+      tx,
+      this.config,
+      { projectId, model: "Entity", sent: dto, sections: dto.sections },
+      entity,
+    );
+    await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
+    await writeListKnowledge(tx, projectId, "name", entity.id, dto.names ?? []);
+    await writeListKnowledge(
+      tx,
+      projectId,
+      "status",
+      entity.id,
+      dto.statuses ?? [],
+    );
+
+    await ledger.record({
+      projectId,
+      operation: "CREATE",
+      model: "Entity",
+      targetId: entity.id,
+    });
+    return { id: entity.id, slug };
   }
 
   /**

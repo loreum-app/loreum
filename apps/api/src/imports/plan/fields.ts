@@ -11,19 +11,25 @@ const KEY_MAX = 64;
 const LINE_MAX = 120;
 
 /** Built-in fields by the headings that mean them. */
-const BUILT_IN: Record<BuiltInKind, Record<string, string>> = {
-  CHARACTER: {
-    age: "age",
-    gender: "gender",
-    sex: "gender",
-    pronouns: "pronouns",
-    species: "species",
-    race: "species",
-    role: "role",
-    occupation: "role",
-  },
-  LOCATION: { region: "region", condition: "condition" },
-  ORGANIZATION: { ideology: "ideology", territory: "territory" },
+const BUILT_IN: Record<BuiltInKind, ReadonlyMap<string, string>> = {
+  CHARACTER: new Map(
+    Object.entries({
+      age: "age",
+      gender: "gender",
+      sex: "gender",
+      pronouns: "pronouns",
+      species: "species",
+      race: "species",
+      role: "role",
+      occupation: "role",
+    }),
+  ),
+  LOCATION: new Map(
+    Object.entries({ region: "region", condition: "condition" }),
+  ),
+  ORGANIZATION: new Map(
+    Object.entries({ ideology: "ideology", territory: "territory" }),
+  ),
 };
 /** The longest text of built-in fields that have a limit. */
 const BUILT_IN_MAX: Record<string, number> = { gender: 60, pronouns: 60 };
@@ -66,8 +72,9 @@ export class TypeFields {
       if (known) known.values.push(value);
       else byLabel.set(plain(label), { label, values: [value] });
     }
-    const builtIn =
-      kind in BUILT_IN ? BUILT_IN[kind as BuiltInKind] : undefined;
+    const builtIn = Object.hasOwn(BUILT_IN, kind)
+      ? BUILT_IN[kind as BuiltInKind]
+      : undefined;
     const keys = new Set(existing.map(({ key }) => key));
     const usedBuiltIns = new Set<string>();
     for (const [word, found] of byLabel) {
@@ -75,7 +82,7 @@ export class TypeFields {
         ({ key, label, kind: only }) =>
           only === undefined && (plain(label) === word || plain(key) === word),
       );
-      const name = builtIn?.[word];
+      const name = builtIn?.get(word);
       if (field) this.targets.set(word, { to: "custom", field });
       else if (
         name &&
@@ -106,13 +113,16 @@ export class TypeFields {
       const target = this.targets.get(plain(label)) ?? { to: "text" };
       if (
         target.to === "builtIn" &&
-        !(target.name in fitted.builtIn) &&
+        !Object.hasOwn(fitted.builtIn, target.name) &&
         value.length <= (BUILT_IN_MAX[target.name] ?? LINE_MAX * 4)
       ) {
         fitted.builtIn[target.name] = value;
         continue;
       }
-      if (target.to === "custom" && !(target.field.key in fitted.custom)) {
+      if (
+        target.to === "custom" &&
+        !Object.hasOwn(fitted.custom, target.field.key)
+      ) {
         const read = readValue(target.field, value);
         if (read !== null) {
           fitted.custom[target.field.key] = read;

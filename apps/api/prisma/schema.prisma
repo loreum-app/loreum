@@ -2791,20 +2791,27 @@ model WorldImport {
   source        String?
   /// [{ name, byteSize }], in the order of the stored files.
   files         Json
-  /// How many pictures are stored.
+  /// How many pictures may be stored: room is counted before they are.
   pictureCount  Int         @default(0)
   /// The author's ImportChoices.
   choices       Json        @default("{}")
+  /// The choices of the last review, while the files are read again for new ones.
+  readyChoices  Json?
   /// The ImportTables of a spreadsheet.
   tables        Json        @default("[]")
   /// What the author confirmed, by record, while it is being saved.
   confirmed     Json?
   /// The records that are saved, by their key in the proposal.
   saved         Json        @default("{}")
-  /// An ImportResult, from the first saved part.
+  /// A StoredResult, from the first saved part.
   result        Json?
   progressDone  Int         @default(0)
   progressTotal Int         @default(0)
+  /// The run of the save job that may write. A later run takes it over.
+  savingRun     String?
+  /// When that run started, and how many records were saved before it.
+  savingSince   DateTime?
+  savingFrom    Int         @default(0)
   /// Why the last read or save stopped, in words for the author.
   error         String?
 

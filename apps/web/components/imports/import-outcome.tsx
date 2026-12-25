@@ -25,7 +25,12 @@ export function ImportOutcome({ data }: { data: WorldImport }) {
     .reverse()
     .slice(undone);
   const isUndone =
-    left.length === 0 && parts.every(({ undo }) => undo !== "expired");
+    left.length === 0 &&
+    parts.every(({ undo }) => undo === "done" || undo === "possible");
+  /** Records that an undo of the import can't reach. */
+  const outOfReach = parts
+    .filter(({ undo }) => undo === "expired" || undo === "beyond")
+    .reduce((total, { records }) => total + records, 0);
 
   const undo = async () => {
     for (const { historyEntryId } of left) {
@@ -96,7 +101,13 @@ export function ImportOutcome({ data }: { data: WorldImport }) {
         open={confirming}
         onOpenChange={setConfirming}
         title="Undo this import?"
-        description="What it created is deleted, and what it updated goes back to how it was. The world itself stays. You can undo this in the history too."
+        description={[
+          "What it created is deleted, and what it updated goes back to how it was. The world itself stays. This can't be taken back.",
+          outOfReach > 0 &&
+            `The world's history doesn't hold all of this import, so ${counted(outOfReach, "record")} ${outOfReach === 1 ? "stays" : "stay"} as ${outOfReach === 1 ? "it is" : "they are"}.`,
+        ]
+          .filter(Boolean)
+          .join(" ")}
         confirmLabel="Undo"
         onConfirm={undo}
       />

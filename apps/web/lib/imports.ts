@@ -82,6 +82,12 @@ export function withRecordChoices(
 export const isBusy = ({ state }: WorldImport) =>
   state === "READING" || state === "SAVING";
 
+export function timeLeftLabel(seconds: number): string {
+  if (seconds < 60) return "less than a minute left";
+  const minutes = Math.round(seconds / 60);
+  return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
+}
+
 const POLL_MS = 1_500;
 
 /**
@@ -92,6 +98,8 @@ const POLL_MS = 1_500;
 export function useImport(id: string) {
   const [data, setData] = useState<WorldImport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Why the API refused to save. It is shown beside the button. */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   /** The choices that the page shows, ahead of the API's answer. */
   const [choices, setChoices] = useState<ImportChoices>({});
@@ -136,6 +144,7 @@ export function useImport(id: string) {
       if (sending.current) return;
       sending.current = true;
       setChoosing(true);
+      setSaveError(null);
       try {
         while (waiting.current) {
           const body: ImportChoices = waiting.current;
@@ -163,13 +172,14 @@ export function useImport(id: string) {
   );
 
   const save = useCallback(async () => {
+    setSaveError(null);
     try {
       show(
         await api<WorldImport>(`/me/imports/${id}/save`, { method: "POST" }),
       );
       setError(null);
     } catch (err) {
-      setError(
+      setSaveError(
         err instanceof ApiError ? err.message : "Couldn't start saving.",
       );
     }
@@ -181,6 +191,7 @@ export function useImport(id: string) {
     /** A choice is on its way, so the review may still change. */
     choosing,
     error,
+    saveError,
     notFound,
     reload,
     choose,

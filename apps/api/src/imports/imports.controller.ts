@@ -28,9 +28,10 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { CreateImportDto } from "./dto";
-import { ImportsEnabledGuard, ImportSizeGuard } from "./imports.guard";
-import { ImportsService } from "./imports.service";
+import { ImportsEnabledGuard, ImportUploadGuard } from "./imports.guard";
+import { ImportsService, type Upload } from "./imports.service";
 import { parseChoices } from "./parse-choices";
+import { DeleteUploads, UPLOAD_FOLDER } from "./upload-folder";
 
 /**
  * Bringing files into a world. Signed-in sessions only. An import belongs to
@@ -46,9 +47,11 @@ export class ImportsController {
 
   @Post()
   @Throttle(THROTTLE_TIERS.importUpload)
-  @UseGuards(ImportSizeGuard)
+  @UseGuards(ImportUploadGuard)
   @UseInterceptors(
+    DeleteUploads,
     FilesInterceptor("files", IMPORT_LIMITS.files, {
+      dest: UPLOAD_FOLDER,
       // File names are UTF-8, which Multer doesn't assume.
       defParamCharset: "utf8",
       limits: {
@@ -76,7 +79,7 @@ export class ImportsController {
   })
   create(
     @User() user: AuthUser,
-    @UploadedFiles() files: { originalname: string; buffer: Buffer }[] = [],
+    @UploadedFiles() files: Upload[] = [],
     @Body() { projectSlug, worldName }: CreateImportDto,
   ) {
     const name = worldName?.trim();

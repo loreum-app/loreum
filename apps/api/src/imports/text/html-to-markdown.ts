@@ -1,7 +1,9 @@
 import { Parser } from "htmlparser2";
+import { markOfName } from "./hiding-words";
+import { oneLine, tidyLines } from "./lines";
 
 export interface HtmlOptions {
-  /** Takes what a comment holds and returns what to write in its place. */
+  /** Takes what a comment or a spoiler holds and returns what to write in its place. */
   comment: (text: string) => string;
   /** Returns what to write for a picture. */
   picture: (source: string, caption: string) => string;
@@ -30,7 +32,6 @@ const BLOCKS = new Set([
   "article",
   "aside",
   "center",
-  "details",
   "div",
   "dd",
   "dl",
@@ -43,7 +44,6 @@ const BLOCKS = new Set([
   "nav",
   "p",
   "section",
-  "summary",
 ]);
 /** Only their words are kept. */
 const PLAIN = new Set([
@@ -92,6 +92,7 @@ const FRAMED = new Set([
   "a",
   "blockquote",
   "code",
+  "details",
   "h1",
   "h2",
   "h3",
@@ -101,6 +102,8 @@ const FRAMED = new Set([
   "li",
   "ol",
   "pre",
+  "spoiler",
+  "summary",
   "table",
   "td",
   "th",
@@ -117,6 +120,8 @@ interface Frame {
   /** Of a list: how many items it had. Of a table: its rows. */
   items: number;
   rows: string[][];
+  /** Of a details element: the words that open it. */
+  title: string;
 }
 
 const newFrame = (name: string, attributes: Record<string, string> = {}) => ({
@@ -125,6 +130,7 @@ const newFrame = (name: string, attributes: Record<string, string> = {}) => ({
   text: "",
   items: 0,
   rows: [],
+  title: "",
 });
 
 /**
@@ -146,7 +152,7 @@ export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
 
   const closeFrame = () => {
     const frame = stack.pop()!;
-    if (stack.length) writeFrame(frame, top());
+    if (stack.length) writeFrame(frame, top(), options);
     else stack.push(frame);
   };
 
@@ -210,14 +216,11 @@ export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
 
   const text = top()
     // A line break at the end of a paragraph does nothing.
-    .text.replace(/(?:\\\n)+[ \t]*(?=\n|$)/g, "\n")
-    .replace(/[ \t]+$/gm, (spaces) => (spaces === "  " ? spaces : ""))
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return { text, leftOut: [...leftOut] };
+    .text.replace(/(?:\\\n)+[ \t]*(?=\n|$)/g, "\n");
+  return { text: tidyLines(text), leftOut: [...leftOut] };
 }
 
-function writeFrame(frame: Frame, parent: Frame): void {
+function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
   const { name, attributes, text } = frame;
   const mark = EMPHASIS[name];
   if (mark) {
@@ -234,6 +237,19 @@ function writeFrame(frame: Frame, parent: Frame): void {
           : text;
       return;
     }
+    case "summary":
+      if (parent.name === "details") parent.title = oneLine(text);
+      parent.text += `\n\n${text}\n\n`;
+      return;
+    case "details":
+      parent.text +=
+        markOfName(frame.title) === null
+          ? `\n\n${text}\n\n`
+          : `\n\n${options.comment(text)}\n\n`;
+      return;
+    case "spoiler":
+      parent.text += options.comment(text);
+      return;
     case "code":
       parent.text +=
         parent.name === "pre" || !text.trim()
@@ -283,7 +299,6 @@ function writeFrame(frame: Frame, parent: Frame): void {
   }
 }
 
-const oneLine = (text: string) => text.replace(/\\?\s*\n\s*/g, " ").trim();
 const cellText = (text: string) => oneLine(text).replace(/(?<!\\)\|/g, "\\|");
 const prefixed = (text: string, prefix: string) =>
   text

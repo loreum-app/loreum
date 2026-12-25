@@ -9,18 +9,19 @@ import {
   type ProposedRecord,
 } from "../proposal";
 import { bbcodeToMarkdown } from "../text/bbcode";
-import { hidesByHeading } from "../text/hiding-words";
 import { HiddenParts } from "../text/hidden-parts";
+import { markOfName, markOfProperty } from "../text/hiding-words";
 import { safeAddress } from "../text/html-to-markdown";
+import { oneLine } from "../text/lines";
 import type { FileTree } from "./file-tree";
 import {
   extensionOf,
-  TEXT_MAX,
   tooManyRecords,
   Warnings,
   type FileProposal,
   type ReadOptions,
 } from "./input";
+import { found } from "./record-limits";
 import { nameKey, otherNamesOf, safeName } from "./names";
 import { PictureShelf } from "./picture-shelf";
 
@@ -38,19 +39,21 @@ const FIELD_MAX = 300;
 type Json = Record<string, unknown>;
 
 /** World Anvil's templates that are more than an article in Loreum. */
-const KINDS: Record<string, ImportKind> = {
-  person: "CHARACTER",
-  settlement: "LOCATION",
-  location: "LOCATION",
-  landmark: "LOCATION",
-  organization: "ORGANIZATION",
-  formation: "ORGANIZATION",
-  militaryformation: "ORGANIZATION",
-  item: "TYPE:Item",
-  spell: "TYPE:Spell",
-  species: "TYPE:Species",
-  vehicle: "TYPE:Vehicle",
-};
+const KINDS = new Map<string, ImportKind>(
+  Object.entries({
+    person: "CHARACTER",
+    settlement: "LOCATION",
+    location: "LOCATION",
+    landmark: "LOCATION",
+    organization: "ORGANIZATION",
+    formation: "ORGANIZATION",
+    militaryformation: "ORGANIZATION",
+    item: "TYPE:Item",
+    spell: "TYPE:Spell",
+    species: "TYPE:Species",
+    vehicle: "TYPE:Vehicle",
+  } as const),
+);
 const ARTICLES = new Set([
   "article",
   "condition",
@@ -124,7 +127,7 @@ export async function readWorldAnvil(
     );
   }
   await shelf.fill(options.keepPicture);
-  return { records, warnings: warnings.list, pictures: shelf.pictures };
+  return found(records, warnings, shelf.pictures);
 }
 
 async function readEntries(
@@ -170,7 +173,7 @@ const isJson = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const word = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const isArticle = (template: string) =>
-  template in KINDS || ARTICLES.has(template);
+  KINDS.has(template) || ARTICLES.has(template);
 
 function templateOf(json: Json): string {
   for (const key of ["entityClass", "templateType", "template"]) {
@@ -235,7 +238,7 @@ class WorldAnvilReader {
   }
 
   records(): ProposedRecord[] {
-    const records = this.articles.flatMap((entry) => this.record(entry) ?? []);
+    const records = this.articles.map((entry) => this.record(entry));
     const placed = new Set(this.usedSecrets);
     const lost = [...this.secrets].filter(([id]) => !placed.has(id));
     for (const [, json] of lost) {
@@ -260,7 +263,7 @@ class WorldAnvilReader {
     json,
     template,
     key,
-  }: Entry & { key: string }): ProposedRecord | null {
+  }: Entry & { key: string }): ProposedRecord {
     const title = textOf(json.title) || textOf(json.name);
     const name = safeName(title) || "Untitled";
     if (name !== title) {
@@ -269,7 +272,7 @@ class WorldAnvilReader {
         `Its name was changed to "${name}", because names can't be that long or hold those characters.`,
       );
     }
-    const kind = KINDS[template] ?? "ARTICLE";
+    const kind = KINDS.get(template) ?? "ARTICLE";
     const hidden = new HiddenParts();
     const leftOut = new Set<string>();
     const placed = new Set<string>();
@@ -297,6 +300,17 @@ class WorldAnvilReader {
       convert(source, (words) => hidden.hide(words));
     const closed = (source: string) => convert(source, (words) => words);
 
+    /** Words for a place that can't hold a hidden part: it follows the text. */
+    const hiddenElsewhere: string[] = [];
+    const openOnly = (source: string) =>
+      convert(source, (words) => {
+        hiddenElsewhere.push(words);
+        return "";
+      });
+
+    const summary = oneLine(
+      openOnly(textOf(json.excerpt) || textOf(json.subheading)),
+    );
     const text = [open(textOf(json.content) || textOf(json.vignette))];
     const secrets: string[] = [];
     const backstory: string[] = [];
@@ -305,10 +319,10 @@ class WorldAnvilReader {
     for (const [property, value] of this.properties(json)) {
       const what = word(property);
       if (AUTHOR_ONLY.has(what)) secrets.push(closed(value));
-      else if (hidesByHeading(labelOf(property))) {
+      else if (markOfName(labelOf(property)) !== null) {
         secrets.push(`**${labelOf(property)}**\n\n${closed(value)}`);
       } else if (OTHER_NAMES.has(what))
-        otherNames.push(...value.split(/[,;\n]/));
+        otherNames.push(...openOnly(value).split(/[,;\n]/));
       else if (BACKSTORY.has(what) && kind !== "ARTICLE") {
         backstory.push(open(value));
       } else if (PAGE_PARTS.has(what)) text.push(open(value));
@@ -326,6 +340,7 @@ class WorldAnvilReader {
       }
     }
 
+    text.push(...hiddenElsewhere.map((words) => hidden.hide(words)));
     // The article's secrets that its text doesn't show follow the text.
     for (const id of [
       ...listOf(json.secrets).map((secret) => {
@@ -362,17 +377,10 @@ class WorldAnvilReader {
     ]
       .filter(Boolean)
       .join("\n\n");
-    if (
-      [whole, past, ...secrets, ...sections.map(({ body }) => body)].some(
-        (words) => words.length > TEXT_MAX,
-      )
-    ) {
-      this.warnings.add(
-        file,
-        "This article is too long to import. Split it into smaller articles.",
-      );
-      return null;
-    }
+    const tags = tagsOf(json.tags);
+    const category = isJson(json.category)
+      ? textOf(json.category.title) || null
+      : null;
     const pictures = [json.portrait, json.cover].flatMap((value) => {
       const number = this.shelved(value);
       return number === null ? [] : [number];
@@ -383,21 +391,16 @@ class WorldAnvilReader {
       name,
       group: groupOf(json, template),
       place: { file },
-      secret: this.isSecret(file, json),
-      summary: closed(textOf(json.excerpt) || textOf(json.subheading)).replace(
-        /\\?\s*\n\s*/g,
-        " ",
-      ),
+      secret: this.isSecret(file, key, json, tags, category),
+      summary,
       text: whole,
       backstory: past,
       secrets: secrets.filter(Boolean).join("\n\n"),
       sections,
       otherNames: otherNamesOf(name, otherNames),
-      tags: tagsOf(json.tags),
+      tags: tags.filter((tag) => markOfName(tag) !== "hidden"),
       fields,
-      category: isJson(json.category)
-        ? textOf(json.category.title) || null
-        : null,
+      category,
       parent:
         this.keys.get(idOf(json.articleParent) || idOf(json.parent)) ?? null,
       pictures: [...new Set(pictures)],
@@ -494,7 +497,38 @@ class WorldAnvilReader {
   private readonly opening = new Set<string>();
 
   /** Open only when World Anvil shows it to everyone. */
-  private isSecret(file: string, json: Json): boolean {
+  private isSecret(
+    file: string,
+    key: string,
+    json: Json,
+    tags: readonly string[],
+    category: string | null,
+  ): boolean {
+    const hides = (what: string, mark: string | null) => {
+      if (mark === "unclear") this.warnings.hidUnclear(what, file, key);
+      return mark === "hidden" || mark === "unclear";
+    };
+    const isMarked = [
+      ...tags.map((tag) => hides(`The tag "${tag}"`, markOfName(tag))),
+      category !== null &&
+        hides(`The category "${category}"`, markOfName(category)),
+      // World Anvil shows an article in progress to everyone.
+      json.isWip !== undefined &&
+        !isNo(json.isWip) &&
+        hides('The mark "work in progress"', "unclear"),
+      // Marks that Loreum doesn't know from World Anvil.
+      ...Object.entries(json).map(([property, value]) => {
+        const said = typeof value === "boolean" ? String(value) : textOf(value);
+        return (
+          !["state", "isdraft", "iswip"].includes(word(property)) &&
+          said !== "" &&
+          hides(
+            `The property "${labelOf(property)}"`,
+            markOfProperty(property, said),
+          )
+        );
+      }),
+    ].includes(true);
     const state = json.state === undefined ? "" : word(textOf(json.state));
     if (state !== "public" && state !== "private") {
       this.warnings.add(
@@ -503,6 +537,7 @@ class WorldAnvilReader {
       );
     }
     return (
+      isMarked ||
       state !== "public" ||
       (json.isDraft !== undefined && !isNo(json.isDraft)) ||
       listOf(json.subscribergroups).length > 0

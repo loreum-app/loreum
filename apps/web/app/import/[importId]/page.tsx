@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import type { WorldImport } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { useAuth } from "@/lib/auth-context";
-import { IMPORT_SOURCES, useImport } from "@/lib/imports";
+import { IMPORT_SOURCES, timeLeftLabel, useImport } from "@/lib/imports";
 import { useRouteParams } from "@/lib/use-route-params";
 import {
   filesLabel,
@@ -107,6 +107,7 @@ function ImportSteps({ id }: { id: string }) {
           title="Saving"
           done={data.progress.done}
           total={data.progress.total}
+          secondsLeft={data.progress.secondsLeft}
           note="You can leave this page. Saving goes on without it."
         />
       )}
@@ -136,11 +137,13 @@ function Progress({
   note,
   done = 0,
   total = 0,
+  secondsLeft = null,
 }: {
   title: string;
   note: string;
   done?: number;
   total?: number;
+  secondsLeft?: number | null;
 }) {
   return (
     <div role="status" className="mt-10 space-y-3">
@@ -148,7 +151,7 @@ function Progress({
         {title}
         {total > 0 &&
           `: ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`}
-        ...
+        {secondsLeft === null ? "..." : `, ${timeLeftLabel(secondsLeft)}`}
       </p>
       <progress
         aria-label={title}

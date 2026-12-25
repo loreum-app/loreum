@@ -1,6 +1,7 @@
 import { HiddenParts } from "../text/hidden-parts";
-import { hidesByHeading, hidesByName } from "../text/hiding-words";
+import { markOfName } from "../text/hiding-words";
 import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
+import { tidyLines } from "../text/lines";
 import { isMark } from "../proposal";
 import { nameKey } from "./names";
 
@@ -23,6 +24,8 @@ export interface NoteText {
   tags: string[];
   /** The names of HTML elements that were left out. */
   leftOut: string[];
+  /** Headings and boxes that were hidden though they may not mean it. */
+  unclear: string[];
 }
 
 /** Turns one note's Markdown into the Markdown that Loreum keeps. */
@@ -33,8 +36,14 @@ export function noteText(
   partHeadings: readonly RegExp[],
 ): NoteText {
   const hidden = new HiddenParts();
+  const unclear = new Set<string>();
+  const hides = (what: string, words: string): boolean => {
+    const mark = markOfName(words);
+    if (mark === "unclear") unclear.add(`The ${what} "${words.slice(0, 80)}"`);
+    return mark !== null;
+  };
   const code = keepCode(source);
-  let text = code.text
+  let text = withReferences(code.text)
     .replace(
       /(\\?)(!?)\[\[([^[\]\n|]*?)(?:\\?\|([^[\]\n]*))?\]\]/g,
       (
@@ -62,9 +71,12 @@ export function noteText(
         const address = angled ?? bare ?? "";
         // Written by links.wiki above.
         if (isMark(address)) return whole;
-        return bang
-          ? links.picture(address, label)
-          : (links.link(address, label) ?? whole);
+        if (bang) return links.picture(address, label);
+        // Angle brackets would be read as HTML further on.
+        const bracketless = angled
+          ? `[${label}](${angled.replace(/[\s()]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)})`
+          : whole;
+        return links.link(address, label) ?? bracketless;
       },
     );
 
@@ -72,13 +84,19 @@ export function noteText(
   text = text.replace(/%%([\s\S]*?)%%/g, (_comment, words: string) =>
     hidden.hide(words),
   );
-  text = callouts(text, hidden);
+  text = callouts(text, hidden, hides);
 
   const html = htmlToMarkdown(text, {
     comment: (words) => hidden.hide(words),
     picture: links.picture,
   });
-  const { open, parts } = takeHeadings(html.text, name, hidden, partHeadings);
+  const { open, parts } = takeHeadings(
+    html.text,
+    name,
+    hidden,
+    hides,
+    partHeadings,
+  );
   const { rest, tags } = takeTags(open);
   const settled = hidden.settle(rest);
   // Parts can hold hidden words too. They follow the text, as sections do.
@@ -94,11 +112,7 @@ export function noteText(
       own.text,
     );
   });
-  const finish = (words: string) =>
-    code
-      .restore(words)
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+  const finish = (words: string) => tidyLines(code.restore(words));
   return {
     text: finish(settled.text),
     sections: settled.sections.map(({ id, body }) => ({
@@ -108,38 +122,150 @@ export function noteText(
     parts: kept.map(finish),
     tags,
     leftOut: html.leftOut,
+    unclear: [...unclear],
   };
 }
 
-/** Obsidian's boxes, "> [!type] Title". Secret ones are hidden, others are quotations. */
-function callouts(text: string, hidden: HiddenParts): string {
+const DEFINITION =
+  /^ {0,3}\[([^[\]\n^][^[\]\n]*)\]:[ \t]*(?:<([^<>\n]+)>|([^\s<][^\s]*))[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))?[ \t]*$/;
+
+/**
+ * Links and pictures whose address is given further on, "![Dock][1]" with
+ * "[1]: dock.png", with the address in them, so that they are read as the
+ * others are. Markdown compares the names without case.
+ */
+function withReferences(text: string): string {
+  if (!text.includes("]:")) return text;
+  const addresses = new Map<string, string>();
+  const lines = text.split("\n").filter((line) => {
+    const [, name, angled, bare] = DEFINITION.exec(line) ?? [];
+    if (name === undefined) return true;
+    const key = nameKey(name);
+    if (!addresses.has(key)) addresses.set(key, (angled ?? bare)!);
+    return false;
+  });
+  if (!addresses.size) return text;
+  const used = new Set<string>();
+  const written = lines
+    .join("\n")
+    .replace(
+      /(\\?)(!?)\[([^[\]\n]+)\](?:\[([^[\]\n]*)\])?(?![[(:])/g,
+      (whole, escaped: string, bang: string, label: string, name?: string) => {
+        const key = nameKey(name || label);
+        const address = addresses.get(key);
+        if (escaped || address === undefined) return whole;
+        used.add(key);
+        return `${bang}[${label}](<${address.replace(/[<>]/g, encodeURIComponent)}>)`;
+      },
+    );
+  // An address that nothing uses is still the author's text.
+  const unused = [...addresses].filter(([key]) => !used.has(key));
+  return [
+    written,
+    ...(unused.length ? [""] : []),
+    ...unused.map(([key, address]) => `[${key}]: ${address}`),
+  ].join("\n");
+}
+
+type Hides = (what: string, words: string) => boolean;
+/** Quotations nested deeper than this aren't opened to look for boxes. */
+const MAX_QUOTES = 20;
+
+/**
+ * Obsidian's boxes, "> [!type] Title", also inside other boxes, quotations,
+ * and lists. Secret ones are hidden, others become quotations.
+ */
+function callouts(
+  text: string,
+  hidden: HiddenParts,
+  hides: Hides,
+  depth = 0,
+): string {
   if (!text.includes("[!")) return text;
+  // Deeper than anyone writes: it can't be read, so it is hidden.
+  if (depth > MAX_QUOTES) return hidden.hide(text);
   const out: string[] = [];
   const lines = text.split("\n");
   for (let at = 0; at < lines.length; at += 1) {
-    const start = /^ {0,3}>\s?\[!([^\]\n]+)\][+-]?\s*(.*)$/.exec(lines[at]!);
-    if (!start) {
+    const [, indent, bullet] =
+      /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+)?>/.exec(lines[at]!) ?? [];
+    if (indent === undefined) {
       out.push(lines[at]!);
       continue;
     }
-    const title = start[2]!.trim();
-    const body: string[] = [];
-    while (/^ {0,3}>/.test(lines[at + 1] ?? "")) {
+    const quoted = [lines[at]!.slice(indent.length + (bullet ?? "").length)];
+    while (/^[ \t]*>/.test(lines[at + 1] ?? "")) {
       at += 1;
-      body.push(lines[at]!.replace(/^ {0,3}> ?/, ""));
+      quoted.push(lines[at]!.trimStart());
     }
-    if (hidesByName(start[1]!) || hidesByHeading(title)) {
-      const words = [title && `**${title}**`, body.join("\n")];
-      out.push("", hidden.hide(words.filter(Boolean).join("\n\n")), "");
-    } else {
-      if (title) out.push(`> **${title}**`, ">");
-      out.push(...body.map((line) => `> ${line}`.trimEnd()));
+    const inner = quoted.map((line) => line.replace(/^> ?/, ""));
+    const start = /^\s?\[!([^\]\n]+)\][+-]?(.*)$/.exec(inner[0]!);
+    const title = start?.[2]!.trim() ?? "";
+    // A box can be named by its type or by its title.
+    const isHidden =
+      start && [hides("box", start[1]!), hides("box", title)].includes(true);
+    if (isHidden) {
+      const words = [title && `**${title}**`, inner.slice(1).join("\n")];
+      out.push(
+        "",
+        (bullet ?? "") + hidden.hide(words.filter(Boolean).join("\n\n")),
+        "",
+      );
+      continue;
     }
+    const body = callouts(
+      (start ? inner.slice(1) : inner).join("\n"),
+      hidden,
+      hides,
+      depth + 1,
+    ).split("\n");
+    const kept = [
+      ...(title ? [`**${title}**`, ""] : []),
+      ...(start && inner.length === 1 ? [] : body),
+    ];
+    out.push(
+      ...kept.map((line, index) =>
+        `${indent}${index ? " ".repeat((bullet ?? "").length) : (bullet ?? "")}> ${line}`.trimEnd(),
+      ),
+    );
   }
   return out.join("\n");
 }
 
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(\S.*)$/;
+const UNDERLINE = /^ {0,3}(?:(=+)|-+)[ \t]*$/;
+/** A line in bold is often used as a heading below all others. */
+const BOLD_LINE = /^ {0,3}(?:\*\*([^*]+)\*\*|__([^_]+)__):?[ \t]*$/;
+
+/** The heading that starts at this line, in any of the ways to write one. */
+function headingAt(
+  lines: readonly string[],
+  at: number,
+): { depth: number; words: string; written: string[] } | null {
+  const line = lines[at]!;
+  const marked = HEADING.exec(line);
+  if (marked) {
+    const words = marked[2]!.trimEnd();
+    let end = words.length;
+    while (words[end - 1] === "#") end -= 1;
+    return {
+      depth: marked[1]!.length,
+      words: words.slice(0, end).trimEnd(),
+      written: [line],
+    };
+  }
+  const underline = UNDERLINE.exec(lines[at + 1] ?? "");
+  if (underline && /^ {0,3}[^\s>|#-]/.test(line)) {
+    return {
+      depth: underline[1] ? 1 : 2,
+      words: line.trim(),
+      written: [line, lines[at + 1]!],
+    };
+  }
+  const bold = BOLD_LINE.exec(line);
+  const words = bold?.[1] ?? bold?.[2];
+  return words === undefined ? null : { depth: 7, words, written: [line] };
+}
 
 /**
  * Hides what is under secret headings, takes out what is under the headings
@@ -149,6 +275,7 @@ function takeHeadings(
   text: string,
   name: string,
   hidden: HiddenParts,
+  hides: Hides,
   partHeadings: readonly RegExp[],
 ): { open: string; parts: string[] } {
   const open: string[] = [];
@@ -162,33 +289,33 @@ function takeHeadings(
     secret = null;
   };
   let secretLevel = 0;
-  for (const line of text.split("\n")) {
-    const heading = HEADING.exec(line);
-    if (heading) {
-      const depth = heading[1]!.length;
-      const words = heading[2]!;
-      if (secret && depth <= secretLevel) endSecret();
-      if (!secret && into !== open && depth <= level) into = open;
-      if (!secret && hidesByHeading(words)) {
-        secret = [line];
-        secretLevel = depth;
-        first = false;
-        continue;
-      }
-      const part = partHeadings.findIndex((pattern) => pattern.test(words));
-      if (!secret && into === open && part !== -1) {
-        into = parts[part]!;
-        level = depth;
-        first = false;
-        continue;
-      }
-      if (first && depth === 1 && nameKey(words) === nameKey(name)) {
-        first = false;
-        continue;
-      }
+  const lines = text.split("\n");
+  for (let at = 0; at < lines.length; at += 1) {
+    const heading = headingAt(lines, at);
+    if (!heading) {
+      if (lines[at]!.trim()) first = false;
+      (secret ?? into).push(lines[at]!);
+      continue;
     }
-    if (line.trim()) first = false;
-    (secret ?? into).push(line);
+    const { depth, words, written } = heading;
+    at += written.length - 1;
+    const isFirst = first;
+    first = false;
+    if (secret && depth <= secretLevel) endSecret();
+    if (!secret && into !== open && depth <= level) into = open;
+    if (!secret && hides("heading", words)) {
+      secret = [...written];
+      secretLevel = depth;
+      continue;
+    }
+    const part = partHeadings.findIndex((pattern) => pattern.test(words));
+    if (!secret && into === open && part !== -1) {
+      into = parts[part]!;
+      level = depth;
+      continue;
+    }
+    if (isFirst && depth === 1 && nameKey(words) === nameKey(name)) continue;
+    (secret ?? into).push(...written);
   }
   endSecret();
   return { open: open.join("\n"), parts: parts.map((part) => part.join("\n")) };
@@ -197,10 +324,18 @@ function takeHeadings(
 /** The #tags in the text. A line that holds nothing else is taken out. */
 function takeTags(text: string): { rest: string; tags: string[] } {
   const tags = new Set<string>();
-  const TAG = /(^|\s)#([\p{L}\p{N}_/-]*[\p{L}_/-][\p{L}\p{N}_/-]*)/gu;
   const lines = text.split("\n").filter((line) => {
-    for (const match of line.matchAll(TAG)) tags.add(match[2]!);
-    return !line.includes("#") || line.replace(TAG, "").trim() !== "";
+    if (!line.includes("#")) return true;
+    const rest = line.replace(
+      /(^|\s)#([\p{L}\p{N}_/-]+)/gu,
+      (whole, _before, tag: string) => {
+        // "#1" is a number and not a tag.
+        if (!/[^\p{N}]/u.test(tag)) return whole;
+        tags.add(tag);
+        return "";
+      },
+    );
+    return rest.trim() !== "";
   });
   return { rest: lines.join("\n"), tags: [...tags] };
 }

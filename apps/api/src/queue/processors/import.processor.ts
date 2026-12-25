@@ -4,17 +4,17 @@ import type { Job } from "bullmq";
 import type { ImportJob } from "../../imports/import-events";
 import { ImportsService } from "../../imports/imports.service";
 
-/**
- * Reads the files of imports and saves confirmed ones. Two at a time: each
- * can use a processor core and hundreds of megabytes of memory. A job that
- * runs again after a crash goes on where the last one stopped.
- * QueueWorkerGate starts the worker (autorun: false).
- */
-@Processor("imports", { concurrency: 2, autorun: false })
-export class ImportProcessor extends WorkerHost {
-  private readonly logger = new Logger(ImportProcessor.name);
+/** Two at a time: each job can use a core and hundreds of megabytes of memory. */
+const OPTIONS = { concurrency: 2, autorun: false };
 
-  constructor(private imports: ImportsService) {
+/**
+ * Runs the steps of imports. A job that runs again after a crash goes on where
+ * the last one stopped. QueueWorkerGate starts the workers (autorun: false).
+ */
+abstract class ImportJobProcessor extends WorkerHost {
+  private readonly logger = new Logger(this.constructor.name);
+
+  constructor(protected imports: ImportsService) {
     super();
   }
 
@@ -47,5 +47,24 @@ export class ImportProcessor extends WorkerHost {
         `Could not tell the author that import ${job.data.importId} failed: ${(failure as Error).message}`,
       );
     }
+  }
+}
+
+/** Reads the files of imports. */
+@Processor("imports", OPTIONS)
+export class ImportProcessor extends ImportJobProcessor {
+  constructor(imports: ImportsService) {
+    super(imports);
+  }
+}
+
+/**
+ * Saves confirmed imports, which can take many minutes, in a queue of their
+ * own, so that nobody waits for them to have a file read.
+ */
+@Processor("import-saves", OPTIONS)
+export class ImportSaveProcessor extends ImportJobProcessor {
+  constructor(imports: ImportsService) {
+    super(imports);
   }
 }

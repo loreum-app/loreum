@@ -1,9 +1,11 @@
-import { extname, join } from "node:path";
-import { Worker } from "node:worker_threads";
-import type { ImportTableChoice } from "@loreum/types";
+import type {
+  ImportSource,
+  ImportTable,
+  ImportTableChoice,
+} from "@loreum/types";
 import { FileRefusal } from "./files/refusal";
-import type { Proposal } from "./proposal";
 import type { InputFile } from "./readers/input";
+import { ranOutOfMemory, startThread } from "./worker-thread";
 
 export interface ReadJob {
   files: InputFile[];
@@ -12,15 +14,23 @@ export interface ReadJob {
   maxRecords: number;
 }
 
+export interface ReadResult {
+  source: ImportSource;
+  tables: ImportTable[];
+  /** The Proposal as JSON. Only planning reads it, in a thread of its own. */
+  proposal: Uint8Array;
+}
+
 export type ReadAnswer =
   | { picture: number; contents: Uint8Array }
-  | { proposal: Proposal }
+  | { result: ReadResult }
   | { refused: string };
 
-/** JavaScript memory that one import's reader may use. */
 const MAX_HEAP_MB = 768;
-/** How long the reader may work without an answer. */
-const LIMIT_MS = 120_000;
+/** How long the reader may work, without the time that storing pictures takes. */
+const WORK_MS = 120_000;
+/** How long a read may take in all. */
+const TOTAL_MS = 10 * 60_000;
 
 const TOO_LARGE = "These files are too large to read. Import them in parts.";
 
@@ -33,34 +43,47 @@ const TOO_LARGE = "These files are too large to read. Import them in parts.";
 export async function readFiles(
   job: ReadJob,
   keepPicture: (picture: number, contents: Uint8Array) => Promise<void>,
-  { limitMs = LIMIT_MS }: { limitMs?: number } = {},
-): Promise<Proposal> {
-  const worker = startWorker(job);
-  let timer: NodeJS.Timeout | undefined;
+  {
+    workMs = WORK_MS,
+    totalMs = TOTAL_MS,
+  }: { workMs?: number; totalMs?: number } = {},
+): Promise<ReadResult> {
+  const worker = startThread("read-files-worker", {
+    heapMb: MAX_HEAP_MB,
+    workerData: job,
+  });
+  let working: NodeJS.Timeout | undefined;
+  let total: NodeJS.Timeout | undefined;
+  let ended = false;
   try {
-    return await new Promise<Proposal>((resolve, reject) => {
-      const watch = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => reject(new FileRefusal(TOO_LARGE)), limitMs);
+    return await new Promise<ReadResult>((resolve, reject) => {
+      const giveUp = () => reject(new FileRefusal(TOO_LARGE));
+      total = setTimeout(giveUp, totalMs);
+      let left = workMs;
+      let since = 0;
+      const work = () => {
+        since = performance.now();
+        working = setTimeout(giveUp, left);
       };
-      watch();
+      const pause = () => {
+        clearTimeout(working);
+        left = Math.max(0, left - (performance.now() - since));
+      };
+      work();
       worker.on("message", (answer: ReadAnswer) => {
-        if ("proposal" in answer) resolve(answer.proposal);
+        if ("result" in answer) resolve(answer.result);
         else if ("refused" in answer) reject(new FileRefusal(answer.refused));
         else {
-          clearTimeout(timer);
+          pause();
           keepPicture(answer.picture, answer.contents).then(() => {
-            watch();
+            if (ended) return;
+            work();
             worker.postMessage("kept");
           }, reject);
         }
       });
-      worker.on("error", (error: NodeJS.ErrnoException) =>
-        reject(
-          error.code === "ERR_WORKER_OUT_OF_MEMORY"
-            ? new FileRefusal(TOO_LARGE)
-            : error,
-        ),
+      worker.on("error", (error) =>
+        reject(ranOutOfMemory(error) ? new FileRefusal(TOO_LARGE) : error),
       );
       // Later than the answer or the error, unless there was neither.
       worker.on("exit", () =>
@@ -68,25 +91,9 @@ export async function readFiles(
       );
     });
   } finally {
-    clearTimeout(timer);
+    ended = true;
+    clearTimeout(working);
+    clearTimeout(total);
     await worker.terminate();
   }
-}
-
-const SOURCE = extname(__filename);
-const WORKER = join(__dirname, `read-files-worker${SOURCE}`);
-
-function startWorker(job: ReadJob): Worker {
-  const options = {
-    workerData: job,
-    resourceLimits: { maxOldGenerationSizeMb: MAX_HEAP_MB },
-  };
-  return SOURCE === ".ts"
-    ? // Tests run it from its TypeScript source.
-      new Worker(
-        `require("tsx/cjs/api").register(); require(${JSON.stringify(WORKER)});`,
-        { ...options, eval: true },
-      )
-    : // The thread needs none of the API's secrets.
-      new Worker(WORKER, { ...options, env: {} });
 }

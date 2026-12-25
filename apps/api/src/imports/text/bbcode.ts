@@ -12,27 +12,29 @@ export interface BbcodeOptions {
 }
 
 /** Tags with the HTML element that means the same. */
-const ELEMENTS: Record<string, string> = {
-  b: "b",
-  i: "i",
-  u: "u",
-  s: "s",
-  p: "p",
-  h1: "h1",
-  h2: "h2",
-  h3: "h3",
-  h4: "h4",
-  ul: "ul",
-  list: "ul",
-  ol: "ol",
-  li: "li",
-  table: "table",
-  tr: "tr",
-  th: "th",
-  td: "td",
-  quote: "blockquote",
-  aloud: "blockquote",
-};
+const ELEMENTS = new Map(
+  Object.entries({
+    b: "b",
+    i: "i",
+    u: "u",
+    s: "s",
+    p: "p",
+    h1: "h1",
+    h2: "h2",
+    h3: "h3",
+    h4: "h4",
+    ul: "ul",
+    list: "ul",
+    ol: "ol",
+    li: "li",
+    table: "table",
+    tr: "tr",
+    th: "th",
+    td: "td",
+    quote: "blockquote",
+    aloud: "blockquote",
+  }),
+);
 /** Tags that only change how the page looks. Their words are kept. */
 const LAYOUT = new Set([
   "aligncenter",
@@ -163,7 +165,7 @@ export function bbcodeToMarkdown(
       string | undefined,
     ];
     const tag = name.toLowerCase();
-    const same = ELEMENTS[tag];
+    const same = ELEMENTS.get(tag);
     if (same) return `<${slash}${same}>`;
     if (LAYOUT_BLOCKS.has(tag)) return `<${slash}div>`;
     if (LAYOUT.has(tag)) return "";

@@ -8,20 +8,17 @@ import {
   withoutMarks,
   type ProposedRecord,
 } from "../proposal";
-import {
-  hidesByHeading,
-  hidesByName,
-  hidesByProperty,
-} from "../text/hiding-words";
+import { withoutComments } from "../text/hidden-parts";
+import { markOfName, markOfProperty } from "../text/hiding-words";
 import type { FileTree, TreeFile } from "./file-tree";
 import {
   extensionOf,
-  TEXT_MAX,
   tooManyRecords,
   Warnings,
   type FileProposal,
   type ReadOptions,
 } from "./input";
+import { found } from "./record-limits";
 import { kindNamed, knownKind } from "./kinds";
 import { nameKey, otherNamesOf, safeName } from "./names";
 import { noteText, type NoteLinks } from "./note-text";
@@ -44,6 +41,8 @@ const SETTINGS =
 
 const BACKSTORY = /^(?:backstory|background|history|biography)$/i;
 const NOTES = /^notes$/i;
+/** Properties with words that authors write for themselves. */
+const OWN_NOTES = /^(?:notes?|comments?|remarks?)$/;
 
 interface Note {
   file: TreeFile;
@@ -66,11 +65,9 @@ export async function readVault(
   const notes = await readNotes(tree, options, warnings);
   const shelf = new PictureShelf(tree, warnings);
   const finder = new NoteFinder(notes);
-  const records = notes.flatMap(
-    (note) => recordOf(note, finder, shelf, warnings) ?? [],
-  );
+  const records = notes.map((note) => recordOf(note, finder, shelf, warnings));
   await shelf.fill(options.keepPicture);
-  return { records, warnings: warnings.list, pictures: shelf.pictures };
+  return found(records, warnings, shelf.pictures);
 }
 
 async function readNotes(
@@ -183,7 +180,7 @@ function recordOf(
   finder: NoteFinder,
   shelf: PictureShelf,
   warnings: Warnings,
-): ProposedRecord | null {
+): ProposedRecord {
   const { file, title, folder, key } = note;
   let name = title;
   let summary = "";
@@ -193,7 +190,14 @@ function recordOf(
   const pictures: number[] = [];
   const secrets: string[] = [];
   const fields: ProposedRecord["fields"] = [];
-  let hidden: boolean | null = null;
+  let hidden = false;
+  /** Whether a mark hides something. One that isn't clear is listed. */
+  const hides = (what: string, mark: "hidden" | "unclear" | null): boolean => {
+    if (mark === "unclear") warnings.hidUnclear(what, file.path, key);
+    return mark !== null;
+  };
+  const labelled = (property: string, words: string) =>
+    `**${property.trim()}**\n\n${words}`;
 
   const links = linksOf(note, finder, shelf, warnings);
   for (const [property, value] of note.front) {
@@ -201,16 +205,33 @@ function recordOf(
       .trim()
       .toLowerCase()
       .replace(/[\s_-]+/g, " ");
-    const values = valuesOf(value);
-    const hides = hidesByProperty(word, values.join(" "));
-    if (hides !== null) {
-      hidden = hidden || hides;
+    const written = valuesOf(value);
+    const mark = markOfProperty(property, written.join(" "));
+    if (mark !== null) {
+      if (mark === "open") continue;
+      hidden = true;
+      // What isn't only a mark can be the secret itself.
+      if (mark === "unclear" && written.length) {
+        secrets.push(labelled(property, written.join(", ")));
+      }
+      hides(`The property "${property.trim()}"`, mark);
       continue;
     }
-    if (!values.length || SETTINGS.test(word)) continue;
-    if (hidesByHeading(property)) {
-      secrets.push(`**${property.trim()}**\n\n${values.join(", ")}`);
-    } else if (NAME.test(word)) name = withoutLinks(values.join(" "));
+    if (!written.length || SETTINGS.test(word)) continue;
+    if (markOfName(property) !== null || OWN_NOTES.test(word)) {
+      secrets.push(labelled(property, written.join(", ")));
+      continue;
+    }
+    const values = written
+      .map((words) =>
+        withoutComments(words, (comment) => {
+          if (comment.trim()) secrets.push(labelled(property, comment.trim()));
+          return "";
+        }).trim(),
+      )
+      .filter(Boolean);
+    if (!values.length) continue;
+    if (NAME.test(word)) name = withoutLinks(values.join(" "));
     else if (OTHER_NAMES.test(word)) {
       names.push(...values.map(withoutLinks));
     } else if (TAGS.test(word)) {
@@ -270,6 +291,7 @@ function recordOf(
       `Its ${read.leftOut.join(", ")} parts were left out, because Loreum doesn't keep scripts or embedded pages.`,
     );
   }
+  for (const mark of read.unclear) warnings.hidUnclear(mark, file.path, key);
   tags.push(...read.tags);
   const cleanTags = [
     ...new Map(
@@ -283,14 +305,11 @@ function recordOf(
     ? `\`\`\`\n${note.unread.replaceAll("```", "'''")}\n\`\`\`\n\n${read.text}`.trim()
     : read.text;
   const [backstory = "", notes = ""] = read.parts;
-  if (
-    [text, backstory, notes, ...secrets].some(({ length }) => length > TEXT_MAX)
-  ) {
-    warnings.add(
-      file.path,
-      "This note is too long to import. Split it into smaller notes.",
-    );
-    return null;
+  for (const tag of cleanTags) {
+    if (hides(`The tag "${tag}"`, markOfName(tag))) hidden = true;
+  }
+  for (const part of folder.split("/")) {
+    if (hides(`The folder "${part}"`, markOfName(part))) hidden = true;
   }
   return proposedRecord({
     key,
@@ -298,10 +317,7 @@ function recordOf(
     name: safe,
     group: folder,
     place: { file: file.path },
-    secret:
-      (hidden ?? false) ||
-      cleanTags.some(hidesByName) ||
-      folder.split("/").some(hidesByName),
+    secret: hidden,
     summary,
     text,
     sections: read.sections,
@@ -309,7 +325,7 @@ function recordOf(
     notes,
     secrets: secrets.join("\n\n"),
     otherNames: otherNamesOf(safe, names),
-    tags: cleanTags.filter((tag) => !hidesByName(tag)),
+    tags: cleanTags.filter((tag) => markOfName(tag) !== "hidden"),
     fields,
     category: folder.split("/").at(-1) || null,
     pictures,
@@ -392,7 +408,9 @@ class NoteFinder {
   constructor(notes: readonly Note[]) {
     for (const note of notes) {
       const key = nameKey(note.title);
-      this.byTitle.set(key, [...(this.byTitle.get(key) ?? []), note]);
+      const named = this.byTitle.get(key);
+      if (named) named.push(note);
+      else this.byTitle.set(key, [note]);
     }
   }
 

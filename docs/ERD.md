@@ -1148,22 +1148,25 @@ In-app notification for a user. Rows of type `record_revealed` hold the ids of r
 
 Files that a person brings into a world, from the upload to the saved records. The files, the pictures in them, and what Loreum read are in object storage until the import is saved, cancelled, or expired.
 
-| Column                          | Type        | Constraints                                                     |
-| ------------------------------- | ----------- | --------------------------------------------------------------- |
-| `id`                            | String      | PK, cuid                                                        |
-| `userId`                        | String?     | FK -> User (set null; an hourly job then deletes it)            |
-| `projectId`                     | String?     | FK -> Project (set null); null until a new world is made        |
-| `newWorldName`                  | String?     | Name of the world to make                                       |
-| `state`                         | ImportState | `READING`, `READY`, `SAVING`, `DONE`, or `FAILED`               |
-| `source`                        | String?     | `SPREADSHEET`, `MARKDOWN`, or `WORLD_ANVIL`                     |
-| `files`, `tables`               | Json        | Uploaded files, and the sheets with their columns               |
-| `pictureCount`                  | Int         | Pictures in object storage                                      |
-| `choices`, `confirmed`          | Json        | What the author changed, and every record as they confirmed it  |
-| `saved`, `result`               | Json        | Records saved so far, and the counts with their history entries |
-| `progressDone`, `progressTotal` | Int         | Records saved, of how many                                      |
-| `error`                         | String?     | Why the last read or save stopped                               |
-| `createdAt`, `updatedAt`        | DateTime    |                                                                 |
-| `expiresAt`                     | DateTime    | 7 days after the upload                                         |
+| Column                          | Type           | Constraints                                                     |
+| ------------------------------- | -------------- | --------------------------------------------------------------- |
+| `id`                            | String         | PK, cuid                                                        |
+| `userId`                        | String?        | FK -> User (set null; an hourly job then deletes it)            |
+| `projectId`                     | String?        | FK -> Project (set null); null until a new world is made        |
+| `newWorldName`                  | String?        | Name of the world to make                                       |
+| `state`                         | ImportState    | `READING`, `READY`, `SAVING`, `DONE`, or `FAILED`               |
+| `source`                        | String?        | `SPREADSHEET`, `MARKDOWN`, or `WORLD_ANVIL`                     |
+| `files`, `tables`               | Json           | Uploaded files, and the sheets with their columns               |
+| `pictureCount`                  | Int            | The most pictures that can be in object storage                 |
+| `choices`, `confirmed`          | Json           | What the author changed, and every record as they confirmed it  |
+| `readyChoices`                  | Json?          | The choices to go back to when reading the files again fails    |
+| `saved`, `result`               | Json           | Records saved so far, and the counts with their history entries |
+| `progressDone`, `progressTotal` | Int            | Records saved, of how many                                      |
+| `savingRun`                     | String?        | The run of the save job that may write                          |
+| `savingSince`, `savingFrom`     | DateTime?, Int | When that run started, and how many records were saved then     |
+| `error`                         | String?        | Why the last read or save stopped                               |
+| `createdAt`, `updatedAt`        | DateTime       |                                                                 |
+| `expiresAt`                     | DateTime       | 7 days after the upload                                         |
 
 **Indexes:** `[userId, createdAt]`, `[projectId]`, `[expiresAt]`
 

@@ -3,6 +3,7 @@ import type { FileTree, TreeFile } from "./file-tree";
 import {
   extensionOf,
   PICTURE_MAX_BYTES,
+  PICTURES_MAX,
   PICTURES_MAX_BYTES,
   type ReadOptions,
   type Warnings,
@@ -27,7 +28,9 @@ export class PictureShelf {
     for (const file of tree.files) {
       if (!PictureShelf.holds(file.path)) continue;
       const key = nameKey(file.path.split("/").at(-1)!);
-      this.byName.set(key, [...(this.byName.get(key) ?? []), file]);
+      const named = this.byName.get(key);
+      if (named) named.push(file);
+      else this.byName.set(key, [file]);
     }
   }
 
@@ -66,6 +69,7 @@ export class PictureShelf {
   /** Hands over the contents of the pictures asked for. */
   async fill(keep: ReadOptions["keepPicture"]): Promise<void> {
     let total = 0;
+    let kept = 0;
     for (const [number, file] of this.files.entries()) {
       if (OTHER.has(extensionOf(file.path))) {
         this.warnings.add(
@@ -83,10 +87,11 @@ export class PictureShelf {
         continue;
       }
       total += bytes.byteLength;
-      if (total > PICTURES_MAX_BYTES) {
+      kept += 1;
+      if (kept > PICTURES_MAX || total > PICTURES_MAX_BYTES) {
         this.warnings.add(
           file.path,
-          "This picture and the ones after it were left out, because the pictures together are too large for one import.",
+          "This picture and the ones after it were left out, because one import can hold 2,000 pictures of 150 MB together.",
         );
         break;
       }
