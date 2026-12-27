@@ -257,6 +257,18 @@ export interface OperationOptions<S extends z.ZodObject<z.ZodRawShape>> {
    * characters. Other operations are for authors only.
    */
   forPlayers?: boolean;
+  /**
+   * Runs once for each item before the call's transaction opens, for effects
+   * that a rollback doesn't undo, such as counting toward a limit: the ledger
+   * may run the item itself several times. `earlier` are the arguments of the
+   * items before it in its list. Throwing refuses the item.
+   */
+  beforeCall?: (args: z.infer<S>, earlier: z.infer<S>[]) => Promise<void>;
+  /**
+   * Runs once after the call was rolled back because running this item threw
+   * `error`, so what it writes is kept.
+   */
+  afterRefusal?: (args: z.infer<S>, error: unknown) => Promise<void>;
 }
 
 /**
@@ -268,7 +280,15 @@ export interface Operation {
   description: string;
   input: z.ZodObject<z.ZodRawShape>;
   references?: SourceModel;
+  beforeCall?: (
+    args: Record<string, unknown>,
+    earlier: Record<string, unknown>[],
+  ) => Promise<void>;
   run: (args: Record<string, unknown>) => Promise<unknown>;
+  afterRefusal?: (
+    args: Record<string, unknown>,
+    error: unknown,
+  ) => Promise<void>;
   /** Adds the reference report to a committed result. */
   finish: (data: unknown) => Promise<unknown>;
 }
@@ -280,12 +300,18 @@ export interface PlayerWriteChecks {
     updates: T,
   ): Promise<T>;
   galleryEdit(entitySlug: string): Promise<void>;
-  /** Runs a change to a character under the refused-name limit. */
-  rename<R>(
+  /** Counts a change's names against the player's limit (PlayerRenames.admit). */
+  admitNames(
     entitySlug: string,
     updates: Record<string, unknown>,
-    run: () => Promise<R>,
-  ): Promise<R>;
+    earlier: Record<string, unknown>[],
+  ): Promise<void>;
+  /** Tells the authors about a refused name (PlayerRenames.noteRefusal). */
+  noteRefusedNames(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    error: unknown,
+  ): Promise<void>;
 }
 
 /**
@@ -319,17 +345,28 @@ export class ToolRegistrar {
     return this.requirePlayerWrites().entityUpdate(entitySlug, updates);
   }
 
-  /**
-   * Runs an entity update; a player's runs under the limit on refused names
-   * for their character (PlayerRenames).
-   */
-  async entityWrite<R>(
+  /** Holds a player's entity update to their limit on tested names. */
+  async admitNames(
     entitySlug: string,
     updates: Record<string, unknown>,
-    run: () => Promise<R>,
-  ): Promise<R> {
-    if (!this.isPlayer) return run();
-    return this.requirePlayerWrites().rename(entitySlug, updates, run);
+    earlier: Record<string, unknown>[],
+  ): Promise<void> {
+    if (!this.isPlayer) return;
+    await this.requirePlayerWrites().admitNames(entitySlug, updates, earlier);
+  }
+
+  /** Tells the authors when a player's entity update failed for a name. */
+  async noteRefusedNames(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    error: unknown,
+  ): Promise<void> {
+    if (!this.isPlayer) return;
+    await this.requirePlayerWrites().noteRefusedNames(
+      entitySlug,
+      updates,
+      error,
+    );
   }
 
   async checkGalleryEdit(entitySlug: string): Promise<void> {
@@ -480,7 +517,9 @@ export class ToolRegistrar {
       description: opts.description,
       input: opts.input,
       references: opts.references,
+      beforeCall: opts.beforeCall as Operation["beforeCall"],
       run: run as Operation["run"],
+      afterRefusal: opts.afterRefusal as Operation["afterRefusal"],
       finish: (data) =>
         this.reportOrNote({ references: opts.references }, data, name),
     });

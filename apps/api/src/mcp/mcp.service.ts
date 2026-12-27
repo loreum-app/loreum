@@ -220,12 +220,19 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
             entitySlug,
             updates,
           ),
-        rename: async (entitySlug, updates, run) =>
-          this.playerRenames.guard(
+        admitNames: async (entitySlug, updates, earlier) =>
+          this.playerRenames.admit(
             await mcpViewer(this.worldAccess, ctx, "write"),
             entitySlug,
             updates,
-            run,
+            earlier,
+          ),
+        noteRefusedNames: async (entitySlug, updates, error) =>
+          this.playerRenames.noteRefusal(
+            await mcpViewer(this.worldAccess, ctx, "write"),
+            entitySlug,
+            updates,
+            error,
           ),
         galleryEdit: async (entitySlug) => {
           await assertOwnCharacter(

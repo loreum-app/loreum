@@ -641,6 +641,8 @@ class CallRefused extends Error {
     readonly at: string,
     readonly reason: string,
     readonly position?: { list: string; index?: number },
+    /** The item that threw while it ran, and what it threw. */
+    readonly thrown?: { item: PlannedItem; error: unknown },
   ) {
     super(reason);
   }
@@ -668,13 +670,20 @@ interface Planned {
 }
 
 /** A refusal naming an item of a call's list. */
-function itemRefused(step: Planned, index: number, reason: string) {
+function itemRefused(
+  step: Planned,
+  index: number,
+  reason: string,
+  thrown?: CallRefused["thrown"],
+) {
   return step.single
-    ? new CallRefused(step.list, reason, { list: step.list })
-    : new CallRefused(`${step.list}[${index}]`, reason, {
-        list: step.list,
-        index,
-      });
+    ? new CallRefused(step.list, reason, { list: step.list }, thrown)
+    : new CallRefused(
+        `${step.list}[${index}]`,
+        reason,
+        { list: step.list, index },
+        thrown,
+      );
 }
 
 /** The values of an item's fields that refer to records of a kind. */
@@ -696,7 +705,9 @@ function referencedValues(args: Record<string, unknown>, fields: string[]) {
  * A call that may rename a record whose references are rewritten takes the
  * world's rename lock, so renames run one at a time; other calls take no
  * lock. When the call collides with concurrent work, the ledger rolls it back
- * and runs it again (see AuditLedgerService.batch).
+ * and runs it again (see AuditLedgerService.batch). What must happen once per
+ * call, whatever the ledger rolls back or repeats, is in the operations'
+ * beforeCall and afterRefusal, which run outside the batch.
  */
 async function runPlan(
   tool: string,
@@ -712,6 +723,23 @@ async function runPlan(
         item.args[item.step.renameField] !== undefined,
     ),
   );
+
+  const reasonFor = (err: unknown) =>
+    // A player's item gets one "not found" for hidden and missing records
+    // alike.
+    toolErrorMessage(ctx.role === "PLAYER" ? readerNotFound(err) : err, logger);
+
+  for (const step of plan) {
+    for (const [index, { operation, args }] of step.items.entries()) {
+      if (!operation.beforeCall) continue;
+      const earlier = step.items.slice(0, index).map((item) => item.args);
+      try {
+        await operation.beforeCall(args, earlier);
+      } catch (err) {
+        throw itemRefused(step, index, reasonFor(err));
+      }
+    }
+  }
 
   const { result: outputs, historyEntryId } = await ledger
     .batch(
@@ -763,16 +791,10 @@ async function runPlan(
               // A collision with concurrent work rolls the whole call back;
               // the ledger runs it again rather than blaming this item.
               if (isRetryableConflict(err)) throw err;
-              throw itemRefused(
-                step,
-                index,
-                // A player's item gets one "not found" for hidden and
-                // missing records alike.
-                toolErrorMessage(
-                  ctx.role === "PLAYER" ? readerNotFound(err) : err,
-                  logger,
-                ),
-              );
+              throw itemRefused(step, index, reasonFor(err), {
+                item,
+                error: err,
+              });
             }
             results.push(output);
             const rename = item.step?.renames;
@@ -799,7 +821,11 @@ async function runPlan(
       },
       { lockRenames: renames },
     )
-    .catch((err: unknown) => {
+    .catch(async (err: unknown) => {
+      if (err instanceof CallRefused && err.thrown) {
+        const { item, error } = err.thrown;
+        await item.operation.afterRefusal?.(item.args, error);
+      }
       // The ledger refused the call as a whole: a world busy with a rename for
       // too long, more history than the plan keeps, or collisions with
       // concurrent work that outlasted its retries.

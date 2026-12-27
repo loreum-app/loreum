@@ -727,35 +727,36 @@ export function registerEntityTools(
                 ),
             })
         : updateEntityInput,
+      beforeCall: ({ entitySlug, ...given }, earlier) =>
+        reg.admitNames(
+          entitySlug,
+          given,
+          earlier.filter((item) => item.entitySlug === entitySlug),
+        ),
+      afterRefusal: ({ entitySlug, ...given }, error) =>
+        reg.noteRefusedNames(entitySlug, given, error),
     },
     async ({ entitySlug, ...given }) => {
-      const { before, updated } = await reg.entityWrite(
-        entitySlug,
-        given,
-        async () => {
-          const updates = await reg.checkedEntityUpdate(entitySlug, given);
-          const before =
-            updates.character?.gender !== undefined
-              ? await entities.findBySlug(ctx.projectId, entitySlug)
-              : null;
-          const updated = await entities
-            .update(
-              ctx.projectId,
-              entitySlug,
-              updates as UpdateEntityDto,
-              auditContextFromMcp(ctx),
-              await reg.visibility(),
-            )
-            .catch(
-              reg.isPlayer
-                ? playerNameRefusal(updates as Record<string, unknown>)
-                : (error: unknown) => {
-                    throw error;
-                  },
-            );
-          return { before, updated };
-        },
-      );
+      const updates = await reg.checkedEntityUpdate(entitySlug, given);
+      const before =
+        updates.character?.gender !== undefined
+          ? await entities.findBySlug(ctx.projectId, entitySlug)
+          : null;
+      const updated = await entities
+        .update(
+          ctx.projectId,
+          entitySlug,
+          updates as UpdateEntityDto,
+          auditContextFromMcp(ctx),
+          await reg.visibility(),
+        )
+        .catch(
+          reg.isPlayer
+            ? playerNameRefusal(updates as Record<string, unknown>)
+            : (error: unknown) => {
+                throw error;
+              },
+        );
       const { entityTags, ...rest } = updated;
       const result = withoutHiddenPronouns(
         { ...rest, tags: entityTags.map((t) => t.tag.name) },

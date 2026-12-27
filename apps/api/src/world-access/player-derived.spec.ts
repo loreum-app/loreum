@@ -16,11 +16,13 @@ import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { lockWorld } from "../audit/record-snapshot";
 import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { VisibilityVersions } from "./visibility-versions";
 import { SharedRedis } from "../redis/shared-redis";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
 import { PrismaService } from "../prisma/prisma.service";
+import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import {
   cleanDatabase,
   createAuthenticatedUser,
@@ -738,6 +740,184 @@ describe("What players can derive (integration)", () => {
         Array(40).fill([400, "Choose a different name."]),
       );
       expect(checked).toBe(30);
+    });
+
+    describe("given over MCP", () => {
+      /** How many names each reservation counted against the player's limit. */
+      function reservations() {
+        const reserve = vi.spyOn(module.get(RedisThrottlerStorage), "reserve");
+        return () =>
+          reserve.mock.calls
+            .filter(([key]) => key === `${projectId}:${player.userId}`)
+            .map(([, names]) => names);
+      }
+
+      /** Holds the world, as a large change does, while `work` runs. */
+      async function whileWorldIsHeld(work: () => Promise<void>) {
+        await prisma.$transaction(
+          async (tx) => {
+            await lockWorld(tx, projectId);
+            await work();
+          },
+          { timeout: 30_000 },
+        );
+      }
+
+      const fiveNames = {
+        update: [
+          {
+            entitySlug: "kael",
+            namesPatch: {
+              add: Array.from({ length: 5 }, (_, i) => ({
+                name: `Alias ${i}`,
+              })),
+            },
+          },
+        ],
+      };
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      it("are counted once when the change runs again until a busy world is free", async () => {
+        const client = await mcp(player);
+        const counted = reservations();
+        const attempts = vi.spyOn(prisma, "runInSharedTransaction");
+
+        let change!: ReturnType<TestMcpClient["call"]>;
+        await whileWorldIsHeld(async () => {
+          change = client.call("entities", fiveNames);
+          await vi.waitFor(
+            () => expect(attempts.mock.calls.length).toBeGreaterThan(2),
+            { timeout: 9_000 },
+          );
+        });
+        const saved = await change;
+        const names = await prisma.entityName.findMany({
+          where: { entityId: kaelId },
+          select: { name: true },
+          orderBy: { name: "asc" },
+        });
+
+        expect(saved.ok, saved.text).toBe(true);
+        expect(names.map(({ name }) => name)).toEqual([
+          "Alias 0",
+          "Alias 1",
+          "Alias 2",
+          "Alias 3",
+          "Alias 4",
+        ]);
+        expect(counted()).toEqual([5]);
+      });
+
+      it("are counted once, and the player is told to try again, when the world stays busy", async () => {
+        const client = await mcp(player);
+        const counted = reservations();
+        const ledger = module.get(AuditLedgerService);
+        const { worldWaitMs } = ledger;
+        ledger.worldWaitMs = 500;
+
+        let refused!: Awaited<ReturnType<TestMcpClient["call"]>>;
+        try {
+          await whileWorldIsHeld(async () => {
+            refused = await client.call("entities", fiveNames);
+          });
+        } finally {
+          ledger.worldWaitMs = worldWaitMs;
+        }
+
+        expect(refused.ok).toBe(false);
+        expect(refused.text).toContain(
+          "Another change to this world is in progress. Try again in a moment.",
+        );
+        expect(counted()).toEqual([5]);
+      });
+
+      it("are counted once when two changes in one call give the same name", async () => {
+        const client = await mcp(player);
+        const counted = reservations();
+
+        const saved = await client.call("entities", {
+          update: [
+            { entitySlug: "kael", names: [{ name: "Ash" }] },
+            {
+              entitySlug: "kael",
+              names: [{ name: "Ash" }, { name: "Ember" }],
+            },
+          ],
+        });
+
+        expect(saved.ok, saved.text).toBe(true);
+        expect(counted()).toEqual([1, 1]);
+      });
+
+      it("refuse the item that passes the limit, and save nothing", async () => {
+        const client = await mcp(player);
+        const add = (count: number, word: string) =>
+          Array.from({ length: count }, (_, i) => ({ name: `${word} ${i}` }));
+
+        const refused = await client.call("entities", {
+          update: [
+            { entitySlug: "kael", namesPatch: { add: add(20, "Alias") } },
+            { entitySlug: "kael", namesPatch: { add: add(11, "Title") } },
+          ],
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(JSON.parse(refused.text)).toEqual({
+          error:
+            "update[1] failed, so nothing was saved: Choose a different name.",
+          failed: { list: "update", index: 1 },
+        });
+        expect(
+          await prisma.entityName.count({ where: { entityId: kaelId } }),
+        ).toBe(0);
+        expect(await prisma.memberNote.count({ where: { projectId } })).toBe(0);
+      });
+
+      it("leave the authors one note about a refused name, though the call saves nothing", async () => {
+        const client = await mcp(player);
+        const playerUser = await prisma.user.findUniqueOrThrow({
+          where: { id: player.userId },
+          select: { name: true, username: true },
+        });
+
+        const refused = await client.call("entities", {
+          update: [
+            { entitySlug: "kael", summary: "A sailor." },
+            { entitySlug: "kael", name: "Orrin" },
+          ],
+        });
+        const notes = await prisma.memberNote.findMany({
+          where: { projectId },
+          select: {
+            audience: true,
+            authorUserId: true,
+            title: true,
+            body: true,
+          },
+        });
+        const kael = await prisma.entity.findUniqueOrThrow({
+          where: { id: kaelId },
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(JSON.parse(refused.text)).toEqual({
+          error:
+            "update[1] failed, so nothing was saved: Choose a different name.",
+          failed: { list: "update", index: 1 },
+        });
+        expect(notes).toEqual([
+          {
+            audience: "GM",
+            authorUserId: null,
+            title: "Refused character name",
+            body: `${playerUser.name || playerUser.username} tried to name Kael “Orrin”. Another record can be linked by that name, so Loreum refused it.`,
+          },
+        ]);
+        expect(kael.summary).toBeNull();
+      });
     });
 
     it("keep the character's address when the player renames it", async () => {

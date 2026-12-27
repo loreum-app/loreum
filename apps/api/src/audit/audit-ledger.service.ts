@@ -1264,7 +1264,7 @@ export class AuditLedgerService {
         }
       }
       return { notices: [...new Set(notices)] };
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   private async undoEntry(
