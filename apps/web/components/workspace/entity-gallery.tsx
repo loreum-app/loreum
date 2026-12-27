@@ -35,6 +35,7 @@ import {
   updateGalleryImage,
   uploadImage,
 } from "@/lib/images";
+import { useClosesForOthers } from "@/lib/live/open-sections";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +71,7 @@ export function EntityGallery({
   iconColor,
   gallery,
   editing,
+  onAnotherOpens,
   onChange,
 }: {
   projectSlug: string;
@@ -80,6 +82,11 @@ export function EntityGallery({
   iconColor?: string | null;
   gallery: GalleryImage[];
   editing: boolean;
+  /**
+   * Closes it: called when another section of the page opens, unless a new
+   * position or an upload isn't saved yet.
+   */
+  onAnotherOpens: () => void;
   /** Receives the gallery as saved after each change. */
   onChange: (gallery: GalleryImage[]) => void;
 }) {
@@ -130,6 +137,9 @@ export function EntityGallery({
     repositioning && repositioning.imageId === shown?.imageId
       ? repositioning.crop
       : null;
+  useClosesForOthers(editing, () => {
+    if (!cropDraft && busy === null) onAnotherOpens();
+  });
   // Leaving the page with a moved, unsaved position asks first.
   useUnsavedChangesGuard(
     Boolean(
