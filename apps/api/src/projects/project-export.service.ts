@@ -12,6 +12,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 import { ImagesService } from "../images/images.service";
 import { VARIANT_CONTENT_TYPE } from "../images/image-variants";
+import { readUnsavedTexts } from "./unsaved-texts";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
@@ -88,6 +89,8 @@ interface Section {
   key: string;
   /** Incremental exports send only changed rows; others always send all. */
   incremental: boolean;
+  /** Rows a page holds, ROW_BATCH unless they can be large. */
+  batch?: number;
   /** `caller` is the user exporting; see memberNotes. */
   read(
     tx: Tx,
@@ -129,6 +132,9 @@ const EXPORTED_IMAGE = {
     select: { width: true, byteSize: true, storageKey: true, sha256: true },
   },
 } as const;
+
+/** Each can have several megabytes. */
+const UNSAVED_TEXT_BATCH = 5;
 
 const SECTIONS: Section[] = [
   {
@@ -381,6 +387,17 @@ const SECTIONS: Section[] = [
         orderBy: byId,
         take: ROW_BATCH,
       }),
+  },
+  // Words that authors were told are kept though they aren't saved are in no
+  // record and no history entry. Of the shared documents, only these are
+  // exported: the others hold what their records do. What is kept of removed
+  // sections (removed_sections) is left out, because they are deleted.
+  {
+    key: "unsavedTexts",
+    incremental: false,
+    batch: UNSAVED_TEXT_BATCH,
+    read: (tx, projectId, where) =>
+      readUnsavedTexts(tx, { projectId, ...where }, UNSAVED_TEXT_BATCH),
   },
 ];
 
@@ -859,7 +876,7 @@ export class ProjectExportService {
           caller,
         );
         await emit(rows);
-        if (rows.length < ROW_BATCH) break;
+        if (rows.length < (section.batch ?? ROW_BATCH)) break;
         after = rows[rows.length - 1]!.id;
       }
     }
@@ -1355,7 +1372,8 @@ export class ProjectExportService {
    * A fingerprint of the project as this snapshot sees it, the same for a
    * full and an incremental request, so a client that has applied its last
    * export can send that export's ETag with its new cursor. A write recorded
-   * in history changes the set of entries the snapshot sees, and the counts
+   * in history adds an entry to those the snapshot sees, or gives the entry it
+   * extends (an automatic save) its own transaction id, and the counts
    * and last-update times catch writes that history does not record, such
    * as image uploads and stored resized copies. The set is digested whole,
    * not by its newest entry, so a write whose transaction commits late, with
@@ -1370,7 +1388,8 @@ export class ProjectExportService {
     const inProject = { projectId };
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
-             coalesce(bit_xor(hashtextextended(id, 0)), 0)::text AS digest
+             coalesce(bit_xor(hashtextextended(
+               concat_ws(':', id, "xactId"), 0)), 0)::text AS digest
         FROM ledger_entries
        WHERE "projectId" = ${projectId}`;
     const project = await tx.project.findUniqueOrThrow({
@@ -1479,6 +1498,11 @@ export class ProjectExportService {
       // writing doesn't show through the ETag.
       memberNotes: await tx.memberNote.aggregate({
         where: exportedNotes(projectId, caller),
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      unsavedTexts: await tx.textDocument.aggregate({
+        where: { ...inProject, unsavedState: { not: null } },
         _count: true,
         _max: { updatedAt: true },
       }),

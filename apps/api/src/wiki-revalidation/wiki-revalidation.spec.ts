@@ -112,6 +112,50 @@ describe("Public wiki revalidation after writes (integration)", () => {
     expect(refreshed).toEqual([slug]);
   });
 
+  describe("after automatic saves", () => {
+    let slug: string;
+    let projectId: string;
+
+    beforeEach(async () => {
+      slug = await createWorld("Galaxy", "PUBLIC");
+      ({ id: projectId } = await prisma.project.findUniqueOrThrow({
+        where: { slug },
+        select: { id: true },
+      }));
+    });
+
+    it("waits, and refreshes once when the text's room closes", async () => {
+      revalidation.projectAutosaved(projectId);
+      revalidation.projectAutosaved(projectId);
+      expect(refreshed).toEqual([]);
+
+      await revalidation.flush(projectId);
+
+      expect(refreshed).toEqual([slug]);
+    });
+
+    it("refreshes as soon as usual when someone also makes an ordinary change", async () => {
+      revalidation.projectAutosaved(projectId);
+      revalidation.projectChanged(projectId);
+
+      await revalidation.idle();
+
+      expect(refreshed).toEqual([slug]);
+    });
+
+    it("refreshes during a session that goes on", async () => {
+      revalidation.autosavedMs = 50;
+      try {
+        revalidation.projectAutosaved(projectId);
+        await revalidation.idle();
+      } finally {
+        revalidation.autosavedMs = 30_000;
+      }
+
+      expect(refreshed).toEqual([slug]);
+    });
+  });
+
   it("leaves the web app alone for edits to a private world", async () => {
     const slug = await createWorld("Diary", "PRIVATE");
 

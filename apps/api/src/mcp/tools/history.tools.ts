@@ -1,6 +1,4 @@
-import { ConflictException, HttpException } from "@nestjs/common";
 import { z } from "zod";
-import { PLAYER_UNDO_REFUSED } from "../../world-access/player-edits";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -14,6 +12,7 @@ function shapeEntry(entry: DescribedEntry) {
   return {
     id: entry.id,
     at: entry.createdAt.toISOString(),
+    lastChangedAt: entry.lastChangedAt?.toISOString() ?? null,
     operation: entry.operation,
     summary: entry.summary,
     record: entry.record,
@@ -25,6 +24,7 @@ function shapeEntry(entry: DescribedEntry) {
       label: entry.actorLabel,
       person: entry.person?.name ?? null,
     },
+    contributors: entry.contributors.map((person) => person.name),
     operationId: entry.operationId,
     batch: entry.batch,
     reversible: entry.reversible,
@@ -55,7 +55,7 @@ export function registerHistoryTools(
     {
       title: "List change history",
       description:
-        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (one write tool call, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. batch: true marks the entry that opens a write tool call. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
+        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). When people write in a text in the app, its automatic saves extend one entry: lastChangedAt is then the time of the latest save, and contributors names everyone who wrote. Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (one write tool call, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. batch: true marks the entry that opens a write tool call. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
       access: "read",
       input: z.object({
         targetModel: z
@@ -105,26 +105,15 @@ export function registerHistoryTools(
     },
     async ({ entryId }) => {
       const player = await playerScope();
-      if (player) {
-        await ledger.assertPlayerMayUndo(ctx.projectId, entryId, {
+      const undo = await ledger.undo(
+        await mcpViewer(worldAccess, ctx, "write"),
+        entryId,
+        auditContextFromMcp(ctx),
+        player && {
           userId: player.userId,
           ownCharacterIds: player.visibility.ownCharacters,
-        });
-      }
-      const undo = await ledger
-        .undo(
-          await mcpViewer(worldAccess, ctx, "write"),
-          entryId,
-          auditContextFromMcp(ctx),
-        )
-        .catch((error: unknown) => {
-          // A refusal can name a record the player can't see (a link their
-          // rename rewrote); they get the same answer as on REST.
-          if (player && error instanceof HttpException) {
-            throw new ConflictException(PLAYER_UNDO_REFUSED);
-          }
-          throw error;
-        });
+        },
+      );
       const entry = await ledger.findById(
         ctx.projectId,
         undo.id,

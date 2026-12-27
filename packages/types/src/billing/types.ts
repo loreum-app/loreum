@@ -35,6 +35,7 @@ export type SubscriptionStatus = "ACTIVE" | "PAST_DUE" | "CANCELED";
 
 /** A paid plan bought through Stripe. */
 export interface PaidSubscription {
+  plan: Plan;
   /** PAST_DUE keeps the plan while Stripe retries a failed payment. */
   status: SubscriptionStatus;
   billingInterval: "month" | "year" | null;
@@ -134,6 +135,14 @@ export interface BillingSummary {
   imageStorage: ImageStorageUsage;
   /** The paid plan the account is on, or null on Free. */
   subscription: PaidSubscription | null;
+  /**
+   * Seats of the Team plan the account holds, the owner's own included, and
+   * how many people take one. Null on a plan without seats. While billing is
+   * off, only a complimentary Team plan has them.
+   */
+  teamSeats: { used: number; total: number } | null;
+  /** Whether accounts can buy the Team plan on this server. */
+  teamAvailable: boolean;
   /** Whether the account has a Stripe customer, so the billing portal can open. */
   canManageBilling: boolean;
   /** Set while the account has more worlds than its plan allows. */
@@ -157,6 +166,8 @@ export interface WorldAllowance {
 
 /** Response of GET /billing/availability. */
 export interface BillingAvailability {
-  /** Whether plans can be bought on this server. */
+  /** Whether Pro can be bought on this server. */
   checkout: boolean;
+  /** Whether Team can be bought on this server. */
+  team: boolean;
 }

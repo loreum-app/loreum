@@ -21,6 +21,7 @@ import { countWords } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { lockRecord, Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
 import { PROSE_MAX } from "../common/prose-limits";
@@ -66,6 +67,20 @@ export interface ManuscriptWrite {
   /** "replace" swaps the whole text; "append" adds to the end. */
   mode: "replace" | "append";
   draftStatus?: SceneDraftStatus;
+  /** The text it was written from; see UpdateSceneDto. */
+  baseContentHash?: string;
+}
+
+/** Refuses a save that began from another text than the stored one. */
+function assertSameContent(
+  stored: string | null,
+  baseContentHash: string | undefined,
+): void {
+  if (baseContentHash === undefined || contentHash(stored) === baseContentHash)
+    return;
+  throw new ConflictException(
+    "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
+  );
 }
 
 const plotPointInclude = {
@@ -451,8 +466,12 @@ export class StoryboardService {
     });
   }
 
-  async findPlotlineBySlug(projectId: string, slug: string) {
-    const plotline = await this.prisma.plotline.findUnique({
+  async findPlotlineBySlug(
+    projectId: string,
+    slug: string,
+    db: Tx = this.prisma,
+  ) {
+    const plotline = await db.plotline.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: {
         childPlotlines: true,
@@ -466,11 +485,7 @@ export class StoryboardService {
     if (!plotline) throw new NotFoundException("Plotline not found");
     return {
       ...plotline,
-      plotPoints: await withScenePlaces(
-        this.prisma,
-        projectId,
-        plotline.plotPoints,
-      ),
+      plotPoints: await withScenePlaces(db, projectId, plotline.plotPoints),
     };
   }
 
@@ -487,6 +502,9 @@ export class StoryboardService {
         "Plotline",
         plotline.id,
         "update",
+      );
+      await assertAsExpected(dto.expected, () =>
+        this.findPlotlineBySlug(projectId, slug, tx),
       );
 
       let newSlug = slug;
@@ -667,6 +685,13 @@ export class StoryboardService {
       });
       if (!point) throw new NotFoundException("Plot point not found");
       const before = await ledger.capture(projectId, "PlotPoint", id, "update");
+      await assertAsExpected(dto.expected, async () => {
+        const row = await tx.plotPoint.findUniqueOrThrow({
+          where: { id },
+          include: plotPointInclude,
+        });
+        return (await withScenePlaces(tx, projectId, [row]))[0]!;
+      });
       if (dto.sequenceNumber !== undefined) {
         await this.lockPlotlineOutline(tx, projectId, point.plotlineId);
       }
@@ -942,6 +967,9 @@ export class StoryboardService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const work = await this.findWorkBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Work", work.id, "update");
+      await assertAsExpected(dto.expected, () =>
+        this.findWorkBySlug(projectId, slug, tx),
+      );
 
       let newSlug = slug;
       if (dto.title && dto.title !== work.title) {
@@ -1042,6 +1070,9 @@ export class StoryboardService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const chapter = await this.findChapter(tx, projectId, id);
       const before = await ledger.capture(projectId, "Chapter", id, "update");
+      await assertAsExpected(dto.expected, () =>
+        this.findChapter(tx, projectId, id),
+      );
       if (dto.sequenceNumber !== undefined) {
         await this.lockWorkOutline(tx, projectId, chapter.workId);
       }
@@ -1473,6 +1504,20 @@ export class StoryboardService {
       async (tx, ledger) => {
         const { workId } = await this.findSceneParent(tx, projectId, id);
         const before = await ledger.capture(projectId, "Scene", id, "update");
+        const sceneNow = async () => {
+          const row = await tx.scene.findUniqueOrThrow({
+            where: { id },
+            include: sceneInclude,
+          });
+          const [shown] = await withCastNamesAndAges(
+            tx,
+            projectId,
+            [withCastRoutes(withSceneLists(row))],
+            { includeSecret: true },
+          );
+          return shown!;
+        };
+        await assertAsExpected(dto.expected, sceneNow, ["characters"]);
         if (dto.sequenceNumber !== undefined) {
           await this.lockWorkOutline(tx, projectId, workId);
         }
@@ -1482,11 +1527,7 @@ export class StoryboardService {
             where: { id },
             select: { content: true },
           });
-          if (contentHash(stored.content) !== dto.baseContentHash) {
-            throw new ConflictException(
-              "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
-            );
-          }
+          assertSameContent(stored.content, dto.baseContentHash);
         }
         await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
@@ -1658,6 +1699,7 @@ export class StoryboardService {
         where: { id },
         select: { content: true },
       });
+      assertSameContent(stored.content, write.baseContentHash);
       const content =
         write.mode === "append" && stored.content
           ? `${stored.content.trimEnd()}\n\n${write.content.trimStart()}`

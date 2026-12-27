@@ -37,6 +37,7 @@ describe("AppConfig.observability", () => {
         throttledPerFiveMinutes: 100,
         imageBytesPerHour: 5 * 1024 ** 3,
         exportsPerDay: 50,
+        socketRefusalsPerFiveMinutes: 50,
       },
     });
   });
@@ -52,6 +53,7 @@ describe("AppConfig.observability", () => {
       throttledPerFiveMinutes: 20,
       imageBytesPerHour: 5 * 1024 ** 3,
       exportsPerDay: 50,
+      socketRefusalsPerFiveMinutes: 50,
     });
   });
 
@@ -297,6 +299,7 @@ describe("AppConfig.stripe", () => {
       proYearlyPrice: "price_year",
       storageAddonMonthlyPrice: "price_addon",
       storageAddonYearlyPrice: "price_addon_year",
+      team: null,
       livemode: false,
     });
     expect(
@@ -319,6 +322,32 @@ describe("AppConfig.stripe", () => {
     expect(() => configWith(partial).stripe).toThrow(
       "Stripe settings must be set together; missing STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_YEARLY.",
     );
+  });
+
+  it("sells Team only when both of its prices are set", () => {
+    const teamEnv = {
+      STRIPE_PRICE_TEAM_MONTHLY: "price_team_month",
+      STRIPE_PRICE_TEAM_YEARLY: "price_team_year",
+    };
+    expect(configWith({ ...stripeEnv, ...teamEnv }).stripe?.team).toEqual({
+      monthlyPrice: "price_team_month",
+      yearlyPrice: "price_team_year",
+    });
+    expect(
+      () =>
+        configWith({ ...stripeEnv, STRIPE_PRICE_TEAM_YEARLY: "price_year" })
+          .stripe,
+    ).toThrow(
+      "The Team prices must be set together; missing STRIPE_PRICE_TEAM_MONTHLY.",
+    );
+    expect(
+      () =>
+        configWith({
+          ...stripeEnv,
+          ...teamEnv,
+          STRIPE_PRICE_TEAM_MONTHLY: "12",
+        }).stripe,
+    ).toThrow("STRIPE_PRICE_TEAM_MONTHLY must start with price_.");
   });
 
   it("refuses a price given as a product id", () => {

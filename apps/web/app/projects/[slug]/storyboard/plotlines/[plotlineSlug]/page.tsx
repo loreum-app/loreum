@@ -1,7 +1,7 @@
 "use client";
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { cn } from "@/lib/utils";
@@ -50,6 +50,11 @@ import {
   type TimelineOption,
 } from "@/components/storyboard/plot-point-form";
 import { SaveStructureDialog } from "@/components/storyboard/save-structure-dialog";
+import { DeletedFormWords } from "@/components/storyboard/deleted-form-words";
+import { LiveRecordForm, LiveRecordPage } from "@/components/live/live-record";
+import { useLivePage, useLoadBySlug } from "@/lib/live/live-page";
+import { wordsOf } from "@/lib/live/use-meanwhile";
+import { useRecordForm } from "@/lib/live/use-record-form";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import {
   confirmNavigation,
@@ -65,6 +70,7 @@ import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import { RecordHeader } from "@/components/storyboard/record-header";
+import type { RecordText } from "@/components/co-editing/edited-together";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
@@ -125,6 +131,26 @@ function pointValues(point: PlotPoint): PointFormValues {
   };
 }
 
+/** What the fields of a plot point's update are called in the plot point. */
+const POINT_NAMES = {
+  entitySlugs: "entities",
+  locationSlug: "location",
+  timelineEventId: "timelineEvent",
+  sceneId: "scene",
+};
+
+const POINT_LABELS = {
+  title: "Title",
+  description: "What happens",
+  label: "Type",
+  entitySlugs: "Entities",
+  locationSlug: "Location",
+  timelineEventId: "Timeline event",
+  sceneId: "Scene",
+  guidance: "Guidance",
+  position: "Usual position (%)",
+};
+
 interface PointForm {
   /** The plot point being edited, or null for a new one. */
   id: string | null;
@@ -180,10 +206,44 @@ export default function PlotlineDetailPage() {
 
   const [pointDraft, setPointDraft] = useState<PointForm | null>(null);
   const [submittingPoint, setSubmittingPoint] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [entities, setEntities] = useState<EntityOption[]>([]);
+  const [timelineEvents, setTimelineEvents] = useState<TimelineOption[]>([]);
+  const fetchPlotline = useLoadBySlug<Plotline>(
+    `${base}/plotlines`,
+    params.plotlineSlug,
+  );
   // The open plot point form asks before its edits are lost: leaving the
   // page, or opening another plot point in its place.
   const editedPoint = pointDraft?.id ? points[pointDraft.id] : undefined;
-  const pointBaseline = editedPoint ? pointValues(editedPoint) : emptyPoint;
+  const pointEdit = useRecordForm<PointFormValues, PlotPoint>({
+    record: editedPoint ?? null,
+    // Plot points are read with their plotline; for one that is gone, the
+    // save says so.
+    read: async (last) =>
+      (await fetchPlotline()).plotPoints.find(({ id }) => id === last.id) ??
+      last,
+    valuesOf: pointValues,
+    values: pointDraft?.values ?? emptyPoint,
+    setValues: (values) => setPointDraft((prev) => prev && { ...prev, values }),
+    words: wordsOf(POINT_LABELS, {
+      entitySlugs: (slugs) =>
+        (slugs as string[])
+          .map((slug) => entities.find((e) => e.slug === slug)?.name ?? slug)
+          .join(", ") || undefined,
+      locationSlug: (slug) => entities.find((e) => e.slug === slug)?.name,
+      timelineEventId: (id) => timelineEvents.find((e) => e.id === id)?.name,
+      sceneId: (id) =>
+        id === ""
+          ? undefined
+          : (Object.values(points).find((p) => p.scene?.id === id)?.scene
+              ?.title ?? "Another scene"),
+    }),
+    names: POINT_NAMES,
+  });
+  const pointBaseline = pointDraft?.id
+    ? (pointEdit.opened ?? emptyPoint)
+    : emptyPoint;
   const pointDirty =
     pointDraft !== null &&
     JSON.stringify(pointDraft.values) !== JSON.stringify(pointBaseline);
@@ -193,6 +253,7 @@ export default function PlotlineDetailPage() {
     plotline ? pointFormKey(project.id, plotline.id) : null,
     pointDraft,
     pointDirty,
+    pointEdit.live ? pointBaseline : undefined,
   );
   const [pointRestored, markPointRestored] = useRestoredDraft(pointDirty);
   const leavePoint = useUnsavedChangesGuard(pointDirty, () => {
@@ -205,14 +266,7 @@ export default function PlotlineDetailPage() {
     plotline?.id ?? "",
   );
 
-  const [entities, setEntities] = useState<EntityOption[]>([]);
-  const [timelineEvents, setTimelineEvents] = useState<TimelineOption[]>([]);
   const sensors = useReorderSensors();
-
-  const fetchPlotline = useCallback(
-    () => api<Plotline>(`${base}/plotlines/${params.plotlineSlug}`),
-    [base, params.plotlineSlug],
-  );
 
   const applyPlotline = useCallback(
     (loaded: Plotline) => {
@@ -224,14 +278,41 @@ export default function PlotlineDetailPage() {
     [replaceOrder],
   );
 
+  const live = useLivePage({
+    ...(plotline && {
+      record: { model: "Plotline" as const, id: plotline.id },
+    }),
+    shown: plotline && {
+      ...plotline,
+      plotPoints: order.order.flatMap((id) => points[id] ?? []),
+    },
+    load: fetchPlotline,
+    show: (loaded) => {
+      applyPlotline(loaded);
+      setHistoryKey((k) => k + 1);
+    },
+    saved: plotline && { ...plotline },
+    hold: dragging || order.saving,
+  });
+
+  // The open form counts its changes from what it opened with.
+  const beginPoint = useRef(pointEdit.begin);
+  // The plotline whose kept form was reopened: a later load (at a renamed
+  // plotline's new address, say) must not close or replace an open form.
+  const formRestoredFor = useRef<string | null>(null);
   useEffect(() => {
     let stale = false;
     fetchPlotline()
       .then((loaded) => {
         if (stale) return;
         applyPlotline(loaded);
+        if (formRestoredFor.current === loaded.id) return;
+        formRestoredFor.current = loaded.id;
         const restored = restorePointForm(project.id, loaded);
         if (restored) markPointRestored();
+        const point = loaded.plotPoints.find(({ id }) => id === restored?.id);
+        if (point)
+          beginPoint.current(point, pointFormKey(project.id, loaded.id));
         setPointDraft(restored);
       })
       .catch((err: unknown) => {
@@ -289,7 +370,7 @@ export default function PlotlineDetailPage() {
 
   const saveOrder = (next: string[]) =>
     void order.move(next, async () => {
-      await api(`${base}/plotlines/${params.plotlineSlug}/points/order`, {
+      await api(`${base}/plotlines/${plotline!.slug}/points/order`, {
         method: "PUT",
         body: JSON.stringify({ plotPointIds: next }),
       });
@@ -297,6 +378,7 @@ export default function PlotlineDetailPage() {
     });
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    setDragging(false);
     if (!over || active.id === over.id) return;
     const from = order.order.indexOf(String(active.id));
     const to = order.order.indexOf(String(over.id));
@@ -312,15 +394,37 @@ export default function PlotlineDetailPage() {
     body: Partial<Pick<Plotline, "name" | "description" | "thematicStatement">>,
   ) => {
     if (!plotline) return;
-    const updated = await api<Plotline>(`${base}/plotlines/${plotline.slug}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    });
+    const updated = await live.save(body, (sent) =>
+      api<Plotline>(`${base}/plotlines/${plotline.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
+    );
     setPlotline((prev) => (prev ? { ...prev, ...updated } : prev));
-    if (updated.slug !== params.plotlineSlug) {
+    if (updated.slug !== plotline.slug) {
       router.replace(`${base}/plotlines/${updated.slug}`);
     }
   };
+
+  const recordText = (
+    field: "description" | "thematicStatement",
+  ): RecordText | undefined =>
+    plotline
+      ? {
+          model: "Plotline",
+          id: plotline.id,
+          field,
+          recordName: plotline.name,
+          reload: async () => {
+            // Only the texts: the plot points may be moving meanwhile.
+            const { description, thematicStatement } = await fetchPlotline();
+            setPlotline(
+              (prev) => prev && { ...prev, description, thematicStatement },
+            );
+            setHistoryKey((k) => k + 1);
+          },
+        }
+      : undefined;
 
   const handleDelete = async () => {
     if (!plotline) return;
@@ -342,24 +446,30 @@ export default function PlotlineDetailPage() {
     setError(null);
     try {
       if (pointDraft.id) {
-        const updated = await api<PlotPoint>(
-          `${base}/points/${pointDraft.id}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              title: v.title.trim(),
-              description: v.description.trim() || null,
-              label: v.label || null,
-              entitySlugs: v.entitySlugs,
-              locationSlug: v.locationSlug || null,
-              timelineEventId: v.timelineEventId || null,
-              sceneId: v.sceneId || null,
-              guidance: v.guidance.trim() || null,
-              targetPosition,
-            }),
+        const saved = await pointEdit.save(
+          async ({ values, record, checked }) => {
+            const update = {
+              title: values.title.trim(),
+              description: values.description.trim() || null,
+              label: values.label || null,
+              entitySlugs: values.entitySlugs,
+              locationSlug: values.locationSlug || null,
+              timelineEventId: values.timelineEventId || null,
+              sceneId: values.sceneId || null,
+              guidance: values.guidance.trim() || null,
+              targetPosition: positionFrom(
+                values.position,
+                record.targetPosition,
+              ),
+            };
+            const updated = await api<PlotPoint>(
+              `${base}/points/${record.id}`,
+              { method: "PATCH", body: JSON.stringify(checked(update)) },
+            );
+            setPoints((prev) => ({ ...prev, [updated.id]: updated }));
           },
         );
-        setPoints((prev) => ({ ...prev, [updated.id]: updated }));
+        if (!saved) return;
       } else {
         const created = await api<PlotPoint>(
           `${base}/plotlines/${plotline.slug}/points`,
@@ -404,7 +514,7 @@ export default function PlotlineDetailPage() {
       </div>
     );
   }
-  if (notFound) {
+  if (notFound || live.hidden) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Plotline not found</p>
@@ -423,9 +533,10 @@ export default function PlotlineDetailPage() {
     );
   }
 
-  const pointForm = (idPrefix: string) =>
+  const pointForm = (idPrefix: string, others?: React.ReactNode) =>
     pointDraft && (
       <>
+        {others}
         {pointRestored && <RestoredDraftNote className="mb-3" />}
         <PlotPointForm
           idPrefix={idPrefix}
@@ -441,14 +552,16 @@ export default function PlotlineDetailPage() {
           onCancel={() => setPointDraft(null)}
           submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
           submitting={submittingPoint}
+          conflicts={pointDraft.id ? pointEdit.conflicts : []}
         />
       </>
     );
 
   const editPoint = (point: PlotPoint) =>
-    leavePoint(() =>
-      setPointDraft({ id: point.id, values: pointValues(point) }),
-    );
+    leavePoint(() => {
+      pointEdit.begin(point);
+      setPointDraft({ id: point.id, values: pointValues(point) });
+    });
   const inOrder = order.order.flatMap((id) => points[id] ?? []);
   const written = inOrder.filter(isWritten).length;
   const severalWorks = worksOf(inOrder).length > 1;
@@ -518,281 +631,315 @@ export default function PlotlineDetailPage() {
     </dl>
   );
 
+  // An open form is part of a row, which goes when someone else deletes it.
+  const pointRowGone =
+    pointDraft?.id != null && !order.order.includes(pointDraft.id);
+
   return (
-    <EntityRecord
-      header={header}
-      rail={<SignalPanel label="Details">{rail}</SignalPanel>}
-    >
-      <RecordTextSection
-        projectSlug={params.slug}
-        title="Description"
-        icon={FileText}
-        value={plotline.description}
-        draftKey={sectionKey("description")}
-        onSave={(description) => patch({ description })}
-        rows={4}
-        placeholder="What is this plotline about?"
-      />
-
-      <RecordTextSection
-        projectSlug={params.slug}
-        title="Thematic statement"
-        icon={Quote}
-        value={plotline.thematicStatement}
-        draftKey={sectionKey("thematic-statement")}
-        onSave={(thematicStatement) => patch({ thematicStatement })}
-        rows={3}
-        placeholder="The central theme or message"
-        textClassName="italic text-muted-foreground"
-      />
-
-      <WorkspaceSection
-        title="Plot points"
-        icon={Milestone}
-        count={order.order.length}
-        action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {order.saving && (
-              <span className="eyebrow text-muted-foreground">
-                Saving order
-              </span>
-            )}
-            {hasGuidance && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setGuidanceHidden(!guidanceHidden)}
-              >
-                {guidanceHidden ? "Show guidance" : "Hide guidance"}
-              </Button>
-            )}
-            {!readOnly && inOrder.length > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => leavePoint(() => setSavingStructure(true))}
-              >
-                Save as a structure
-              </Button>
-            )}
-            {!pointDraft && !readOnly && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setPointDraft({ id: null, values: emptyPoint })}
-              >
-                <Plus />
-                Add plot point
-              </Button>
-            )}
-          </div>
-        }
+    <LiveRecordPage live={live} model="Plotline" id={plotline.id}>
+      <EntityRecord
+        header={header}
+        rail={<SignalPanel label="Details">{rail}</SignalPanel>}
       >
-        {inOrder.length > 0 && (
-          <div className="mb-4 space-y-4">
-            <PlaceStrip points={inOrder} />
-            <p className="text-sm text-muted-foreground">
-              {written} of {inOrder.length} written
-            </p>
-          </div>
-        )}
-        {order.order.length === 0 && !pointDraft ? (
-          <div className="rounded-xl border border-dashed py-12 text-center">
-            <p className="mb-1 font-medium">No plot points yet</p>
-            <WhenWritable>
-              <p className="mb-5 text-sm text-muted-foreground">
-                Add the beats of this plotline, then drag them into order.
-              </p>
-              <Button
-                onClick={() => setPointDraft({ id: null, values: emptyPoint })}
-              >
-                <Plus />
-                Add plot point
-              </Button>
-            </WhenWritable>
-          </div>
-        ) : (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-            accessibility={{
-              announcements: reorderAnnouncements(
-                (id) => `plot point ${points[String(id)]?.title ?? ""}`,
-              ),
-              screenReaderInstructions: reorderInstructions,
-            }}
-          >
-            <SortableContext
-              items={order.order}
-              strategy={verticalListSortingStrategy}
-            >
-              <ol
-                aria-label="Plot points"
-                className={order.order.length ? "space-y-2.5" : "hidden"}
-              >
-                {order.order.map((id, index) => {
-                  const point = points[id];
-                  if (!point) return null;
-                  if (pointDraft?.id === point.id) {
-                    return (
-                      <li key={id} className="rounded-xl border bg-card p-4">
-                        {point.guidance && !guidanceHidden && (
-                          <Guidance text={point.guidance} className="mb-4" />
-                        )}
-                        {pointForm(`point-${id}`)}
-                      </li>
-                    );
+        <RecordTextSection
+          projectSlug={params.slug}
+          title="Description"
+          icon={FileText}
+          value={plotline.description}
+          text={recordText("description")}
+          draftKey={sectionKey("description")}
+          onSave={(description) => patch({ description })}
+          rows={4}
+          placeholder="What is this plotline about?"
+        />
+
+        <RecordTextSection
+          projectSlug={params.slug}
+          title="Thematic statement"
+          icon={Quote}
+          value={plotline.thematicStatement}
+          text={recordText("thematicStatement")}
+          draftKey={sectionKey("thematic-statement")}
+          onSave={(thematicStatement) => patch({ thematicStatement })}
+          rows={3}
+          placeholder="The central theme or message"
+          textClassName="italic text-muted-foreground"
+        />
+
+        <WorkspaceSection
+          title="Plot points"
+          icon={Milestone}
+          count={order.order.length}
+          action={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {order.saving && (
+                <span className="eyebrow text-muted-foreground">
+                  Saving order
+                </span>
+              )}
+              {hasGuidance && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setGuidanceHidden(!guidanceHidden)}
+                >
+                  {guidanceHidden ? "Show guidance" : "Hide guidance"}
+                </Button>
+              )}
+              {!readOnly && inOrder.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => leavePoint(() => setSavingStructure(true))}
+                >
+                  Save as a structure
+                </Button>
+              )}
+              {!pointDraft && !readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setPointDraft({ id: null, values: emptyPoint })
                   }
-                  const filled = isWritten(point);
-                  const place = placeSentence(point, severalWorks);
-                  return (
-                    <SortableRow
-                      key={id}
-                      id={id}
-                      className={
-                        filled
-                          ? "rounded-xl border bg-card"
-                          : "rounded-xl border border-dashed"
-                      }
-                    >
-                      {(handle) => (
-                        <div className="flex items-start gap-2 px-2 py-3 sm:px-3">
-                          <DragHandle
-                            label={`Reorder plot point ${point.title}`}
-                            handle={handle}
-                          />
-                          <span className="mt-1 w-6 shrink-0 font-mono text-xs text-muted-foreground">
-                            {String(index + 1).padStart(2, "0")}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-baseline gap-2">
-                              <span className="font-medium">{point.title}</span>
-                              {point.label && point.label !== point.title && (
-                                <span className="rounded-md border px-1.5 py-px text-xs text-muted-foreground">
-                                  {point.label}
+                >
+                  <Plus />
+                  Add plot point
+                </Button>
+              )}
+            </div>
+          }
+        >
+          {inOrder.length > 0 && (
+            <div className="mb-4 space-y-4">
+              <PlaceStrip points={inOrder} />
+              <p className="text-sm text-muted-foreground">
+                {written} of {inOrder.length} written
+              </p>
+            </div>
+          )}
+          {pointRowGone && pointDirty && (
+            <DeletedFormWords
+              note="Someone deleted the plot point you were editing. Copy the words you need."
+              words={[
+                pointDraft.values.title,
+                pointDraft.values.description,
+                pointDraft.values.guidance,
+              ]}
+              onClose={() => {
+                clearDraft(pointFormKey(project.id, plotline.id));
+                setPointDraft(null);
+              }}
+            />
+          )}
+          {order.order.length === 0 && !pointDraft ? (
+            <div className="rounded-xl border border-dashed py-12 text-center">
+              <p className="mb-1 font-medium">No plot points yet</p>
+              <WhenWritable>
+                <p className="mb-5 text-sm text-muted-foreground">
+                  Add the beats of this plotline, then drag them into order.
+                </p>
+                <Button
+                  onClick={() =>
+                    setPointDraft({ id: null, values: emptyPoint })
+                  }
+                >
+                  <Plus />
+                  Add plot point
+                </Button>
+              </WhenWritable>
+            </div>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={() => setDragging(true)}
+              onDragCancel={() => setDragging(false)}
+              onDragEnd={handleDragEnd}
+              accessibility={{
+                announcements: reorderAnnouncements(
+                  (id) => `plot point ${points[String(id)]?.title ?? ""}`,
+                ),
+                screenReaderInstructions: reorderInstructions,
+              }}
+            >
+              <SortableContext
+                items={order.order}
+                strategy={verticalListSortingStrategy}
+              >
+                <ol
+                  aria-label="Plot points"
+                  className={order.order.length ? "space-y-2.5" : "hidden"}
+                >
+                  {order.order.map((id, index) => {
+                    const point = points[id];
+                    if (!point) return null;
+                    if (pointDraft?.id === point.id) {
+                      return (
+                        <li key={id} className="rounded-xl border bg-card p-4">
+                          {point.guidance && !guidanceHidden && (
+                            <Guidance text={point.guidance} className="mb-4" />
+                          )}
+                          <LiveRecordForm model="PlotPoint" id={id}>
+                            {(others) => pointForm(`point-${id}`, others)}
+                          </LiveRecordForm>
+                        </li>
+                      );
+                    }
+                    const filled = isWritten(point);
+                    const place = placeSentence(point, severalWorks);
+                    return (
+                      <SortableRow
+                        key={id}
+                        id={id}
+                        className={
+                          filled
+                            ? "rounded-xl border bg-card"
+                            : "rounded-xl border border-dashed"
+                        }
+                      >
+                        {(handle) => (
+                          <div className="flex items-start gap-2 px-2 py-3 sm:px-3">
+                            <DragHandle
+                              label={`Reorder plot point ${point.title}`}
+                              handle={handle}
+                            />
+                            <span className="mt-1 w-6 shrink-0 font-mono text-xs text-muted-foreground">
+                              {String(index + 1).padStart(2, "0")}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline gap-2">
+                                <span className="font-medium">
+                                  {point.title}
                                 </span>
+                                {point.label && point.label !== point.title && (
+                                  <span className="rounded-md border px-1.5 py-px text-xs text-muted-foreground">
+                                    {point.label}
+                                  </span>
+                                )}
+                              </div>
+                              {point.guidance && !guidanceHidden && (
+                                <Guidance
+                                  text={point.guidance}
+                                  className="mt-1"
+                                />
+                              )}
+                              {point.description && (
+                                <p className="mt-1 text-sm">
+                                  <InlineReferences
+                                    projectSlug={params.slug}
+                                    text={point.description}
+                                  />
+                                </p>
+                              )}
+                              <PointFacts
+                                point={point}
+                                projectSlug={params.slug}
+                              />
+                              {place && (
+                                <p className="mt-1.5 text-sm text-muted-foreground">
+                                  {place}
+                                </p>
                               )}
                             </div>
-                            {point.guidance && !guidanceHidden && (
-                              <Guidance
-                                text={point.guidance}
-                                className="mt-1"
-                              />
-                            )}
-                            {point.description && (
-                              <p className="mt-1 text-sm">
-                                <InlineReferences
-                                  projectSlug={params.slug}
-                                  text={point.description}
-                                />
-                              </p>
-                            )}
-                            <PointFacts
-                              point={point}
-                              projectSlug={params.slug}
-                            />
-                            {place && (
-                              <p className="mt-1.5 text-sm text-muted-foreground">
-                                {place}
-                              </p>
-                            )}
-                          </div>
-                          <WhenWritable>
-                            <Button
-                              size="sm"
-                              variant={filled ? "ghost" : "outline"}
-                              aria-label={
-                                filled
-                                  ? `Edit ${point.title}`
-                                  : `Write this: ${point.title}`
-                              }
-                              onClick={() => editPoint(point)}
-                            >
-                              {filled ? "Edit" : "Write this"}
-                            </Button>
-                            <RowMenu
-                              label={`Actions for plot point ${point.title}`}
-                              onMoveUp={
-                                index > 0
-                                  ? () => saveOrder(moveBy(order.order, id, -1))
-                                  : undefined
-                              }
-                              onMoveDown={
-                                index < order.order.length - 1
-                                  ? () => saveOrder(moveBy(order.order, id, 1))
-                                  : undefined
-                              }
-                            >
-                              <DropdownMenuItem
+                            <WhenWritable>
+                              <Button
+                                size="sm"
+                                variant={filled ? "ghost" : "outline"}
+                                aria-label={
+                                  filled
+                                    ? `Edit ${point.title}`
+                                    : `Write this: ${point.title}`
+                                }
                                 onClick={() => editPoint(point)}
                               >
-                                <Pencil />
-                                Edit plot point
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() => setPendingDelete(point)}
+                                {filled ? "Edit" : "Write this"}
+                              </Button>
+                              <RowMenu
+                                label={`Actions for plot point ${point.title}`}
+                                onMoveUp={
+                                  index > 0
+                                    ? () =>
+                                        saveOrder(moveBy(order.order, id, -1))
+                                    : undefined
+                                }
+                                onMoveDown={
+                                  index < order.order.length - 1
+                                    ? () =>
+                                        saveOrder(moveBy(order.order, id, 1))
+                                    : undefined
+                                }
                               >
-                                <Trash2 />
-                                Delete plot point
-                              </DropdownMenuItem>
-                            </RowMenu>
-                          </WhenWritable>
-                        </div>
-                      )}
-                    </SortableRow>
-                  );
-                })}
-              </ol>
-            </SortableContext>
-          </DndContext>
-        )}
+                                <DropdownMenuItem
+                                  onClick={() => editPoint(point)}
+                                >
+                                  <Pencil />
+                                  Edit plot point
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onClick={() => setPendingDelete(point)}
+                                >
+                                  <Trash2 />
+                                  Delete plot point
+                                </DropdownMenuItem>
+                              </RowMenu>
+                            </WhenWritable>
+                          </div>
+                        )}
+                      </SortableRow>
+                    );
+                  })}
+                </ol>
+              </SortableContext>
+            </DndContext>
+          )}
 
-        {pointDraft && pointDraft.id === null && (
-          <div className="mt-4 rounded-xl border border-dashed p-4">
-            {pointForm("new-point")}
-          </div>
-        )}
-      </WorkspaceSection>
+          {pointDraft && pointDraft.id === null && (
+            <div className="mt-4 rounded-xl border border-dashed p-4">
+              {pointForm("new-point")}
+            </div>
+          )}
+        </WorkspaceSection>
 
-      <HistorySection
-        projectSlug={params.slug}
-        targetModel="PlotlineOutline"
-        targetId={plotline.id}
-        title="Order history"
-        reloadKey={historyKey}
-        onUndone={() =>
-          void fetchPlotline()
-            .then(applyPlotline)
-            .catch(() =>
-              setError("Undone. Reload the page to see the restored order."),
-            )
-        }
-      />
-
-      <ConfirmDeleteDialog
-        open={pendingDelete !== null}
-        onOpenChange={(open) => !open && setPendingDelete(null)}
-        title={`Delete ${pendingDelete?.title ?? ""}?`}
-        description="This removes the plot point from the plotline. You can restore it from the project history."
-        confirmLabel="Delete plot point"
-        onConfirm={confirmDeletePoint}
-      />
-      {savingStructure && (
-        <SaveStructureDialog
+        <HistorySection
           projectSlug={params.slug}
-          plotline={plotline}
-          onClose={() => setSavingStructure(false)}
-          onSaved={(structure) =>
-            confirmNavigation(() =>
-              router.push(newPlotlineHref(params.slug, structure.id)),
-            )
+          targetModel="PlotlineOutline"
+          targetId={plotline.id}
+          title="Order history"
+          reloadKey={historyKey}
+          onUndone={() =>
+            void fetchPlotline()
+              .then(applyPlotline)
+              .catch(() =>
+                setError("Undone. Reload the page to see the restored order."),
+              )
           }
         />
-      )}
-      {pickerCreateDialog}
-    </EntityRecord>
+
+        <ConfirmDeleteDialog
+          open={pendingDelete !== null}
+          onOpenChange={(open) => !open && setPendingDelete(null)}
+          title={`Delete ${pendingDelete?.title ?? ""}?`}
+          description="This removes the plot point from the plotline. You can restore it from the project history."
+          confirmLabel="Delete plot point"
+          onConfirm={confirmDeletePoint}
+        />
+        {savingStructure && (
+          <SaveStructureDialog
+            projectSlug={params.slug}
+            plotline={plotline}
+            onClose={() => setSavingStructure(false)}
+            onSaved={(structure) =>
+              confirmNavigation(() =>
+                router.push(newPlotlineHref(params.slug, structure.id)),
+              )
+            }
+          />
+        )}
+        {pickerCreateDialog}
+      </EntityRecord>
+    </LiveRecordPage>
   );
 }
 

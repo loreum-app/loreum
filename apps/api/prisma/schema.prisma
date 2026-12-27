@@ -404,11 +404,13 @@ model Project {
   entityFormerSlugs EntityFormerSlug[]
 
   // Storyboard
-  plotlines      Plotline[]
-  plotStructures PlotStructure[]
-  works          Work[]
-  quests         Quest[]
-  conversations  Conversation[]
+  plotlines       Plotline[]
+  plotStructures  PlotStructure[]
+  textDocuments   TextDocument[]
+  removedSections RemovedSection[]
+  works           Work[]
+  quests          Quest[]
+  conversations   Conversation[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -1955,6 +1957,16 @@ model LedgerEntry {
   /// key or connection. Null on entries written before the column existed.
   actorUserId String?
 
+  /// Set on an entry that automatic saves of one text extend (a sitting):
+  /// when the first of them was made. Null on every other entry.
+  sittingOpenedAt    DateTime?
+  /// When a sitting's latest save was made. Null on every other entry, whose
+  /// change was made at createdAt.
+  lastChangedAt      DateTime?
+  /// Everyone whose changes a sitting holds, each once, actorUserId included.
+  /// Empty on every other entry, whose one author is actorUserId.
+  contributorUserIds String[]  @default([])
+
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, createdAt])
@@ -2487,6 +2499,88 @@ model TextSection {
   @@map("text_sections")
 }
 
+/// The shared document of a text that authors edit together (co-editing). The
+/// record's own column stays the text everyone reads: `state` always holds
+/// what `syncedText` and `syncedSections` say, and a column that differs from
+/// them was changed by something else, whose change is then merged in. A
+/// release without this table only makes the row out of date.
+model TextDocument {
+  id        String @id @default(cuid())
+  projectId String
+  /// The text: a record by model and id, and its field. There is no foreign
+  /// key to the record; a daily job deletes rows whose record is gone.
+  model     String
+  targetId  String
+  field     String
+
+  /// Names one start of the document. Copies from two epochs can't be merged.
+  epoch         String
+  /// COLLAB_SCHEMA_VERSION of the release that last wrote the state.
+  schemaVersion Int
+  /// Raised by every write of the document, its unsaved state included.
+  version       Int     @default(1)
+  /// Whether tables are shown as tables, decided when the epoch started.
+  tables        Boolean
+
+  /// A Yjs update that holds the whole document.
+  state          Bytes
+  syncedText     String @db.Text
+  /// The secret sections in syncedText: [{ "id": string, "body": string }].
+  syncedSections Json
+
+  /// Secret sections that nobody can read because of what happened to them, not
+  /// by an author's choice: copies, and ones that came back without their
+  /// readers. Kept until an author has seen the notice.
+  unsharedSectionIds String[] @default([])
+
+  /// The state with changes that can't be saved as text yet, such as those of
+  /// a text over the length limit, and who made them.
+  unsavedState   Bytes?
+  unsavedByIds   String[] @default([])
+  /// A CollabUnsavedReason, and what the authors were told. Null for a state
+  /// that a stopping server stored without trying to save it.
+  unsavedReason  String?
+  unsavedMessage String?  @db.Text
+  /// The last states that could not be read or merged, up to a limit, kept so
+  /// that an operator can recover words from them.
+  damagedState   Bytes?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([model, targetId, field])
+  @@index([projectId])
+  @@map("text_documents")
+}
+
+/// Who could read a secret section that was removed from its text. Only
+/// sections that someone could read are listed. When the section comes back
+/// with the same words, as after an undo in the open text, its grants are put
+/// back. Otherwise its authors are told that nobody can read it. After 30 days
+/// a daily job empties `body` and `grants`; the row stays with its record, so
+/// that a later return is still noticed.
+model RemovedSection {
+  /// The section's id.
+  id        String   @id
+  projectId String
+  /// The record that had it. There is no foreign key to it; the daily job
+  /// deletes rows whose record is gone.
+  model     String
+  recordId  String
+  body      String   @db.Text
+  /// The KnowledgeGrant rows, or [] when they must not be put back.
+  grants    Json
+  removedAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([recordId])
+  @@map("removed_sections")
+}
+
 /// Every email the API tried to send, without its body (see OutboundMail).
 model OutboundEmail {
   id                String    @id @default(cuid())
@@ -2551,10 +2645,11 @@ model WorldMember {
   /// The owner chose to keep this member active while the account has more
   /// members than its plan allows (see PlanLimitsService).
   keptOverLimit Boolean      @default(false)
-  /// Joined while billing was off, so plan limits never count or touch this
-  /// membership, as with grandfathered worlds. Set when billing first starts
-  /// (PlanLimitsService.recordBillingStart) and on joining while it is off;
-  /// cleared when the member's role changes.
+  /// Plan limits never count or touch this membership, as with grandfathered
+  /// worlds. Set on players who join while billing is off, and on every
+  /// player when it first starts (PlanLimitsService.recordBillingStart);
+  /// cleared when the member's role changes. Authors/GMs have it only from
+  /// before they took seats; a new one never gets it.
   grandfathered Boolean      @default(false)
   /// Authors/GMs only: the admin rights switch.
   isAdmin       Boolean      @default(true)

@@ -22,11 +22,13 @@ import { VisibilityVersions } from "../world-access/visibility-versions";
 import {
   isPlayerEditableChange,
   PLAYER_SNAPSHOT_KEYS,
+  PLAYER_UNDO_REFUSED,
 } from "../world-access/player-edits";
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -46,6 +48,7 @@ import { actorUserId, AuditContext } from "./audit.types";
 import type {
   FieldDefinition,
   HistoryPerson,
+  HistoryText,
   UndoPreview,
 } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
@@ -95,6 +98,8 @@ import {
   changedRowsOnly,
   compactForStorage,
   deleteCreated,
+  emptyRestore,
+  existingRecords,
   expandStored,
   isOutlineModel,
   grantsOfDeleted,
@@ -109,15 +114,21 @@ import {
   restoreDeleted,
   restoreOutline,
   restoreUpdated,
+  sameView,
+  sectionsReplaced,
+  stateBefore,
   stopSharing,
   StoredRestore,
   Table,
   tryLockRenames,
   Tx,
-  unsharedData,
+  withUnshared,
   updateViews,
   viewOf,
 } from "./record-snapshot";
+import { RecordChanges } from "./record-changes";
+import { canHaveSittings, isOpenSitting, removesMostOfAText } from "./sittings";
+import { textsOfVersion } from "./version-texts";
 import {
   NOTHING_UNSHARED,
   planUnsharing,
@@ -148,6 +159,25 @@ export interface LedgerRecordInput {
    * as `operationId` on the other entries; undoing this entry undoes them all.
    */
   opensOperation?: boolean;
+  /**
+   * Marks an automatic save of a record's text. It extends the record's newest
+   * entry when that entry is a sitting still open (see sittings.ts) and the
+   * record is as the entry left it, and starts a new sitting otherwise. Only
+   * for an UPDATE of one record, outside a batch or operation, that renames
+   * nothing and passes `before`, without which it can't be extended.
+   */
+  sitting?: {
+    /**
+     * Everyone whose edits this save holds, credited on the entry. The person
+     * in the audit context is always credited.
+     */
+    contributorUserIds: readonly string[];
+  };
+  /**
+   * What the restore of an older version left shared with nobody, by grantKey.
+   * Kept so that undoing an older entry doesn't share it again.
+   */
+  unshared?: ReadonlySet<string>;
 }
 
 /**
@@ -272,6 +302,7 @@ export class AuditLedgerService {
     private events: EventEmitter2,
     private visibilityVersions: VisibilityVersions,
     private committed: CommittedReads,
+    private recordChanges: RecordChanges,
   ) {}
 
   /**
@@ -299,18 +330,25 @@ export class AuditLedgerService {
     return this.retryConflicts(async () => {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
+      const autosavedProjects = new Set<string>();
       let madePrivate: string[] = [];
-      let xactId: bigint | null = null;
+      let written: WrittenEntry[] = [];
       let hiding: HidingFound = { pictures: [], changed: new Set() };
       let reveals: WorldRecordRevealed[] = [];
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
-          this.writer(tx, audit, touchedProjects, changedProjects, null),
+          this.writer(
+            tx,
+            audit,
+            touchedProjects,
+            changedProjects,
+            null,
+            autosavedProjects,
+          ),
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
-        xactId = await currentTransactionId(tx);
-        const written = await entriesWrittenIn(tx, xactId);
+        written = await entriesWrittenIn(tx, await currentTransactionId(tx));
         hiding = await this.picturesItHides(tx, written);
         reveals = await this.recordsItReveals(tx, written, hiding, audit);
         return done;
@@ -318,9 +356,10 @@ export class AuditLedgerService {
       await this.afterCommit(
         touchedProjects,
         madePrivate,
-        xactId,
+        written,
         hiding,
         reveals,
+        autosavedProjects,
       );
       return result;
     });
@@ -379,7 +418,7 @@ export class AuditLedgerService {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
-      let xactId: bigint | null = null;
+      let written: WrittenEntry[] = [];
       let hiding: HidingFound = { pictures: [], changed: new Set() };
       let reveals: WorldRecordRevealed[] = [];
       const operation: BatchOperation = {
@@ -402,8 +441,7 @@ export class AuditLedgerService {
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
           madePrivate = await projectsMadePrivate(tx, changedProjects);
-          xactId = await currentTransactionId(tx);
-          const written = await entriesWrittenIn(tx, xactId);
+          written = await entriesWrittenIn(tx, await currentTransactionId(tx));
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
@@ -411,7 +449,7 @@ export class AuditLedgerService {
         await this.afterCommit(
           touchedProjects,
           madePrivate,
-          xactId,
+          written,
           hiding,
           reveals,
         );
@@ -489,7 +527,8 @@ export class AuditLedgerService {
   /**
    * A ledger writer bound to one transaction. With `batch`, every entry joins
    * the batch's operation, the first one opening it, and the transaction
-   * already holds the rename lock.
+   * already holds the rename lock. Worlds in which it records an automatic
+   * save are added to `autosavedProjects`.
    */
   private writer(
     tx: Tx,
@@ -497,6 +536,7 @@ export class AuditLedgerService {
     touchedProjects: Set<string>,
     changedProjects: Set<string>,
     batch: BatchOperation | null,
+    autosavedProjects?: Set<string>,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
     // rewrite the references that used the old name.
@@ -569,6 +609,10 @@ export class AuditLedgerService {
           );
         }
         let operationId = batch ? batch.id : input.operationId;
+        if (input.sitting) {
+          assertCanBeSitting(input, batch !== null || rename !== null);
+          autosavedProjects?.add(input.projectId);
+        }
         if (audit) {
           const id = await this.appendEntry(
             tx,
@@ -605,7 +649,10 @@ export class AuditLedgerService {
     return ledger;
   }
 
-  /** Writes one ledger entry inside the caller's transaction. */
+  /**
+   * Writes one ledger entry inside the caller's transaction, or for an
+   * automatic save extends the open sitting. Resolves to the entry's id.
+   */
   async appendEntry(
     tx: Tx,
     input: LedgerRecordInput,
@@ -627,6 +674,24 @@ export class AuditLedgerService {
             );
     const before = input.before ?? null;
     const [beforeView, afterView] = updateViews(before, after);
+    const now = new Date();
+    const writers = input.sitting
+      ? withoutRepeats([
+          actorUserId(actor),
+          ...input.sitting.contributorUserIds,
+        ])
+      : [];
+    if (input.sitting && before && after) {
+      const extended = await extendSitting(tx, input, {
+        before,
+        after,
+        beforeView,
+        afterView,
+        writers,
+        now,
+      });
+      if (extended) return extended;
+    }
     const reversible =
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null);
@@ -640,12 +705,24 @@ export class AuditLedgerService {
         targetId: input.targetId,
         beforeData: json(beforeView),
         afterData: json(afterView),
-        restoreData: restoreDataFor(input.operation, before, beforeView, after),
+        restoreData: restoreDataFor(
+          input.operation,
+          before,
+          beforeView,
+          after,
+          input.unshared,
+        ),
         reversible,
         actorType: actor.type,
         actorId: actor.id,
         actorLabel: actor.label,
         actorUserId: actorUserId(actor),
+        ...(input.sitting && {
+          createdAt: now,
+          sittingOpenedAt: now,
+          lastChangedAt: now,
+          contributorUserIds: writers,
+        }),
       },
       select: { id: true },
     });
@@ -663,6 +740,9 @@ export class AuditLedgerService {
    * that started it, it is never undone in part, and the plan's cap is never
    * exceeded. The project then keeps fewer than the newest N entries by the
    * operation's remaining entries.
+   * An older sitting whose last save came after the oldest kept entry is kept
+   * on top of those: its latest change is as new as they are, and an
+   * incremental export relies on no change being deleted before an older one.
    * Entries outside it are hidden and cannot be undone even before the prune
    * that deletes them has run, so the rule is exact. Returns null when every
    * entry is kept.
@@ -704,6 +784,14 @@ export class AuditLedgerService {
         {
           createdAt: oldestKept.createdAt,
           sequence: { gte: oldestKept.sequence },
+        },
+        {
+          // Without the null check, NOT of this whole filter would be null,
+          // not true, for every entry that isn't a sitting.
+          AND: [
+            { lastChangedAt: { not: null } },
+            { lastChangedAt: { gte: oldestKept.createdAt } },
+          ],
         },
       ],
     };
@@ -759,7 +847,7 @@ export class AuditLedgerService {
     const [entries, total] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
         where,
-        omit: { restoreData: true },
+        omit: ENTRY_OMIT,
         orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
@@ -771,16 +859,18 @@ export class AuditLedgerService {
       entries: await this.describe(
         projectId,
         await asSeenBy(entries, options?.player?.visibility),
+        options?.player,
       ),
       total,
     };
   }
 
   /**
-   * The entries a player's history lists: those they made, about records they
-   * can see. Of an operation, such as a rename and the links it rewrote, they
-   * get its first entry and the ones that changed something they can see on
-   * their own characters. An entry for a rewritten link in a secret section,
+   * The entries a player's history lists: those they alone made, about records
+   * they can see. A sitting others wrote in too holds their words, some of
+   * which the player may never have seen. Of an operation, such as a rename
+   * and the links it rewrote, they get its first entry and the ones that
+   * changed something they can see on their own characters. An entry for a rewritten link in a secret section,
    * or in another record, would tell them that something they can't see
    * there links to their character.
    */
@@ -830,6 +920,12 @@ export class AuditLedgerService {
     return {
       actorUserId: userId,
       AND: [
+        {
+          OR: [
+            { contributorUserIds: { isEmpty: true } },
+            { contributorUserIds: { equals: [userId] } },
+          ],
+        },
         visibility.where.ledgerEntry(),
         {
           OR: [
@@ -857,12 +953,13 @@ export class AuditLedgerService {
           ...(player ? [await this.playerEntries(projectId, player)] : []),
         ],
       },
-      omit: { restoreData: true },
+      omit: ENTRY_OMIT,
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
     const [described] = await this.describe(
       projectId,
       await asSeenBy([entry], player?.visibility),
+      player,
     );
     return described!;
   }
@@ -891,20 +988,18 @@ export class AuditLedgerService {
     );
   }
 
-  /** Adds each entry's record, summary, and field changes (see describeEntry). */
-  private async describe<
-    T extends DescribableEntry & { actorUserId: string | null },
-  >(
+  /**
+   * Adds what the history shows of each entry: its record, summary, and field
+   * changes (see describeEntry), its people, and the texts it can restore.
+   */
+  private async describe<T extends DescribableEntry & ListedEntry>(
     projectId: string,
     entries: T[],
-  ): Promise<Array<T & EntryDescription & { person: HistoryPerson | null }>> {
+    player: FindOptions["player"],
+  ): Promise<Array<T & EntryDescription & EntryPeople & EntryTexts>> {
     if (entries.length === 0) return [];
-    const personIds = [
-      ...new Set(
-        entries.flatMap((e) => (e.actorUserId ? [e.actorUserId] : [])),
-      ),
-    ];
-    const [builtIn, itemTypes, project, persons] = await Promise.all([
+    const personIds = withoutRepeats(entries.flatMap(writersOf));
+    const [builtIn, itemTypes, project, persons, texts] = await Promise.all([
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
         select: { entityType: true, fieldSchema: true },
@@ -923,6 +1018,8 @@ export class AuditLedgerService {
             where: { id: { in: personIds } },
             select: { id: true, name: true, username: true },
           }),
+      // Players can't restore a text.
+      player ? null : this.restorableTexts(projectId, entries),
     ]);
     const people = new Map(
       persons.map((p): [string, HistoryPerson] => [
@@ -987,12 +1084,63 @@ export class AuditLedgerService {
       ...entry,
       ...describeEntry(entry, context),
       person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
+      contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
+      restorableTexts: texts?.get(entry.id) ?? [],
     }));
   }
 
   /**
+   * The texts each entry can restore, by entry id: those of its version (see
+   * textsOfVersion), unless it is the record's newest entry, whose texts are
+   * the current ones, or the record is gone.
+   */
+  private async restorableTexts(
+    projectId: string,
+    entries: (DescribableEntry & ListedEntry)[],
+  ): Promise<Map<string, HistoryText[]>> {
+    const versions = entries.flatMap((entry) => {
+      const texts = textsOfVersion(entry);
+      return texts.length ? [{ entry, texts }] : [];
+    });
+    if (!versions.length) return new Map();
+    const idsByModel = new Map<LedgerModel, Set<string>>();
+    for (const { entry } of versions) {
+      const model = entry.targetModel as LedgerModel;
+      idsByModel.set(
+        model,
+        (idsByModel.get(model) ?? new Set()).add(entry.targetId),
+      );
+    }
+    const targetIds = [...new Set(versions.map(({ entry }) => entry.targetId))];
+    const [newest, ...existing] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT DISTINCT ON ("targetModel", "targetId") "id"
+        FROM "ledger_entries"
+        WHERE "projectId" = ${projectId}
+          AND "targetModel" = ANY(${[...idsByModel.keys()]}::text[])
+          AND "targetId" = ANY(${targetIds}::text[])
+        ORDER BY "targetModel", "targetId", "createdAt" DESC, "sequence" DESC`,
+      ...[...idsByModel].map(async ([model, ids]) => {
+        const found = await existingRecords(this.prisma, model, [...ids]);
+        return [model, found] as const;
+      }),
+    ]);
+    const current = new Set(newest.map((row) => row.id));
+    const present = new Map<string, Set<string>>(existing);
+    return new Map(
+      versions
+        .filter(
+          ({ entry }) =>
+            !current.has(entry.id) &&
+            present.get(entry.targetModel)?.has(entry.targetId),
+        )
+        .map(({ entry, texts }) => [entry.id, texts]),
+    );
+  }
+
+  /**
    * Throws unless a player may undo the entry: it opens its operation (or
-   * stands alone), they made every entry of the operation, and each one is
+   * stands alone), they alone made every entry of the operation, and each one is
    * an update of a character they may still
    * edit that changed only what a player may change (isPlayerEditableChange),
    * or, after a rename of such a character, a rewrite of the links to it.
@@ -1000,16 +1148,25 @@ export class AuditLedgerService {
    * as an Author/GM that changed a status is refused, and one that changed
    * only the backstory undoes the way a player's own edit would.
    */
-  async assertPlayerMayUndo(
+  private async assertPlayerMayUndo(
+    db: Tx,
     projectId: string,
     entryId: string,
-    player: { userId: string; ownCharacterIds: ReadonlySet<string> },
+    player: UndoingPlayer,
   ): Promise<void> {
-    const entry = await this.prisma.ledgerEntry.findFirst({
+    const entry = await db.ledgerEntry.findFirst({
       where: { id: entryId, projectId },
-      select: { operationId: true, actorUserId: true },
+      select: {
+        operationId: true,
+        actorUserId: true,
+        contributorUserIds: true,
+      },
     });
-    if (!entry || entry.actorUserId !== player.userId) {
+    if (
+      !entry ||
+      entry.actorUserId !== player.userId ||
+      writersOf(entry).some((id) => id !== player.userId)
+    ) {
       throw new NotFoundException("Ledger entry not found");
     }
     // Only an operation's first entry, which undoes all of it: undoing one
@@ -1019,7 +1176,7 @@ export class AuditLedgerService {
         "Players can undo only their own changes to their characters",
       );
     }
-    const group = await this.prisma.ledgerEntry.findMany({
+    const group = await db.ledgerEntry.findMany({
       where: {
         projectId,
         OR: [{ id: entryId }, { operationId: entry.operationId ?? entryId }],
@@ -1052,7 +1209,7 @@ export class AuditLedgerService {
           names.to !== null &&
           referenceKey(names.from) !== referenceKey(names.to),
       );
-    const prefixes = await loadPrefixes(this.prisma, projectId);
+    const prefixes = await loadPrefixes(db, projectId);
     const isRewrite = (row: (typeof group)[number]) =>
       rename !== undefined &&
       row.operation === "UPDATE" &&
@@ -1083,17 +1240,37 @@ export class AuditLedgerService {
    * undo leaves all sharing as it is: they undo only their own edits to a
    * character they read in full, and could type the same words again.
    *
+   * Pass `player` when a player undoes: only a change assertPlayerMayUndo
+   * accepts is undone. Any other refusal can name a record changed since that
+   * they can't see, so it becomes PLAYER_UNDO_REFUSED.
+   *
    * The returned `notices` tell the person what the undo left out.
    */
-  async undo(viewer: WorldViewer, entryId: string, actor: AuditContext) {
+  async undo(
+    viewer: WorldViewer,
+    entryId: string,
+    actor: AuditContext,
+    player?: UndoingPlayer,
+  ) {
     const projectId = viewer.project.id;
+    if (player) {
+      await this.assertPlayerMayUndo(this.prisma, projectId, entryId, player);
+    }
     // An undo can rename the world or change its visibility; the wiki pages
     // of the address it had then need their own refresh (see afterCommit).
     const wikiBefore = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: { slug: true, visibility: true },
     });
-    const result = await this.undoEntry(viewer, entryId, actor);
+    const result = await this.undoEntry(viewer, entryId, actor, player).catch(
+      (error: unknown) => {
+        if (error instanceof PlayerMayNotUndo) throw error.refusal;
+        if (player && error instanceof HttpException) {
+          throw new ConflictException(PLAYER_UNDO_REFUSED);
+        }
+        throw error;
+      },
+    );
     // An undo writes its entries directly, not through record; afterCommit
     // finds its world by the transaction's entries and refreshes it.
     if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
@@ -1146,6 +1323,7 @@ export class AuditLedgerService {
     viewer: WorldViewer,
     entryId: string,
     actor: AuditContext,
+    player: UndoingPlayer | undefined,
   ) {
     const projectId = viewer.project.id;
     const retained = await this.retainedFilter(projectId);
@@ -1175,7 +1353,8 @@ export class AuditLedgerService {
       // Waits for any write or undo in flight on the records this undo
       // changes, so the checks below see their committed results. An
       // operation's entries were all written in one transaction and never
-      // change, so they can be read before locking; locking them all up
+      // change (an entry that automatic saves extend is in no operation), so
+      // they can be read before locking; locking them all up
       // front, in the order writes use, keeps the undo from deadlocking
       // with a write that holds one of them.
       const members =
@@ -1213,6 +1392,17 @@ export class AuditLedgerService {
       }
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
+      }
+      // Again under the lock: someone else's automatic save may have joined
+      // the entry since the first check.
+      if (player) {
+        await this.assertPlayerMayUndo(tx, projectId, entryId, player).catch(
+          (error: unknown) => {
+            throw error instanceof HttpException
+              ? new PlayerMayNotUndo(error)
+              : error;
+          },
+        );
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
@@ -1268,7 +1458,10 @@ export class AuditLedgerService {
           where: { id: undone.entry.id },
           data: {
             restoreData: json(
-              unsharedData(refOf(projectId, entry), plan.unshared),
+              withUnshared(
+                undone.replaced ?? emptyRestore(refOf(projectId, entry)),
+                plan.unshared,
+              ),
             ),
           },
           select: { id: true },
@@ -1347,18 +1540,17 @@ export class AuditLedgerService {
   private async afterCommit(
     touchedProjects: Set<string>,
     madePrivate: string[],
-    xactId: bigint | null,
+    written: readonly WrittenEntry[],
     hiding: HidingFound,
     reveals: readonly WorldRecordRevealed[],
+    autosavedProjects: ReadonlySet<string> = new Set(),
   ) {
     this.announcePrivate(madePrivate);
     // What readers may see can change with any write, an undo included.
-    const changed = new Set(touchedProjects);
-    if (xactId !== null) {
-      for (const projectId of await this.projectsWrittenIn(xactId)) {
-        changed.add(projectId);
-      }
-    }
+    const changed = new Set([
+      ...touchedProjects,
+      ...written.map((entry) => entry.projectId),
+    ]);
     // Every process drops its cached visibility before the edge cache drops
     // the pictures, so a picture requested in between can't be cached again
     // under the old rules.
@@ -1384,12 +1576,17 @@ export class AuditLedgerService {
     }
     // After the versions moved, so a listener that reads for a recipient
     // sees what they see now.
+    this.recordChanges.announce(written, autosavedProjects);
     for (const reveal of reveals) {
       this.events.emit(WORLD_RECORD_REVEALED_EVENT, reveal);
     }
     for (const projectId of changed) {
       this.schedulePrune(projectId);
-      this.wikiRevalidation.projectChanged(projectId);
+      if (autosavedProjects.has(projectId)) {
+        this.wikiRevalidation.projectAutosaved(projectId);
+      } else {
+        this.wikiRevalidation.projectChanged(projectId);
+      }
       this.events.emit(WORLD_ACTIVITY_EVENT, {
         projectId,
       } satisfies WorldActivity);
@@ -1398,16 +1595,6 @@ export class AuditLedgerService {
         await this.refreshHiddenRecordCount(projectId);
       }
     }
-  }
-
-  /** The worlds a committed transaction wrote history entries for. */
-  private async projectsWrittenIn(xactId: bigint): Promise<string[]> {
-    const rows = await this.prisma.ledgerEntry.findMany({
-      where: { xactId },
-      distinct: ["projectId"],
-      select: { projectId: true },
-    });
-    return rows.map((row) => row.projectId);
   }
 
   /**
@@ -1813,6 +2000,7 @@ function restoreDataFor(
   before: RecordSnapshot | null,
   beforeView: Record<string, unknown> | null,
   after: RecordSnapshot | null,
+  unshared?: ReadonlySet<string>,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
   if (isOutlineModel(before.model)) {
@@ -1824,11 +2012,14 @@ function restoreDataFor(
   }
   const restore =
     operation === "UPDATE" ? changedRowsOnly(before, after) : before;
-  return compactForStorage(
+  const stored = compactForStorage(
     restore,
     beforeView,
     operation === "UPDATE" ? after : null,
-  ) as unknown as Prisma.InputJsonValue;
+  );
+  return (unshared?.size
+    ? withUnshared(stored, unshared)
+    : stored) as unknown as Prisma.InputJsonValue;
 }
 
 function json(
@@ -1864,6 +2055,131 @@ async function renameOf(
 }
 
 type EntryRow = Awaited<ReturnType<Tx["ledgerEntry"]["findFirstOrThrow"]>>;
+
+/** A player who undoes a change, and the characters they play. */
+export interface UndoingPlayer {
+  userId: string;
+  ownCharacterIds: ReadonlySet<string>;
+}
+
+/** What the history never shows of an entry. */
+const ENTRY_OMIT = { restoreData: true, sittingOpenedAt: true } as const;
+
+/** What describe reads of an entry besides what describeEntry does. */
+interface ListedEntry {
+  id: string;
+  targetModel: string;
+  targetId: string;
+  actorUserId: string | null;
+  contributorUserIds: string[];
+}
+
+export interface EntryPeople {
+  /** The person who made the entry or opened the sitting. */
+  person: HistoryPerson | null;
+  /** Everyone whose changes the entry holds. */
+  contributors: HistoryPerson[];
+}
+
+export interface EntryTexts {
+  restorableTexts: HistoryText[];
+}
+
+function withoutRepeats(ids: readonly (string | null)[]): string[] {
+  return [...new Set(ids.filter((id): id is string => id !== null))];
+}
+
+/** Everyone whose changes an entry holds; none when nobody was recorded. */
+function writersOf(
+  entry: Pick<ListedEntry, "actorUserId" | "contributorUserIds">,
+): string[] {
+  return entry.contributorUserIds.length
+    ? entry.contributorUserIds
+    : withoutRepeats([entry.actorUserId]);
+}
+
+/** Refuses a caller's mistake: a sitting is one text's plain update. */
+function assertCanBeSitting(
+  input: LedgerRecordInput,
+  inOperation: boolean,
+): void {
+  if (
+    input.operation !== "UPDATE" ||
+    !input.before ||
+    !canHaveSittings(input.model) ||
+    inOperation ||
+    input.operationId !== undefined ||
+    input.opensOperation
+  ) {
+    throw new Error(
+      `This ${input.operation} of ${input.model} ${input.targetId} can't be part of a sitting`,
+    );
+  }
+}
+
+/**
+ * Extends the record's newest entry with an automatic save and returns its
+ * id, or returns null when the save starts a new entry. The caller holds the
+ * record's lock, so no other write or undo of it runs meanwhile.
+ *
+ * The entry then reads as one change from before its first save to after this
+ * one. It takes this transaction's id, by which the work after the commit and
+ * incremental exports find what changed.
+ *
+ * Comparing the record with what the entry left catches every change in
+ * between that wrote no entry for this record, such as a deleted tag's: undo
+ * would otherwise attribute it to the sitting and reverse it.
+ */
+async function extendSitting(
+  tx: Tx,
+  input: LedgerRecordInput,
+  save: {
+    before: RecordSnapshot;
+    after: RecordSnapshot;
+    beforeView: Record<string, unknown> | null;
+    afterView: Record<string, unknown> | null;
+    writers: string[];
+    now: Date;
+  },
+): Promise<string | null> {
+  const newest = await tx.ledgerEntry.findFirst({
+    where: {
+      projectId: input.projectId,
+      targetModel: input.model,
+      targetId: input.targetId,
+    },
+    orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+  });
+  if (
+    !newest ||
+    !isOpenSitting(newest, save.now) ||
+    !sameView(newest.afterData, save.beforeView) ||
+    removesMostOfAText(save.beforeView, save.afterView)
+  ) {
+    return null;
+  }
+  const original = stateBefore(restoreOf(newest)!, save.before);
+  const { count } = await tx.ledgerEntry.updateMany({
+    where: { id: newest.id },
+    data: {
+      afterData: json(save.afterView),
+      restoreData: restoreDataFor(
+        "UPDATE",
+        original,
+        newest.beforeData as Record<string, unknown> | null,
+        save.after,
+      ),
+      contributorUserIds: withoutRepeats([
+        ...newest.contributorUserIds,
+        ...save.writers,
+      ]),
+      lastChangedAt: save.now,
+      xactId: await currentTransactionId(tx),
+    },
+  });
+  // Zero when retention deleted the entry just now.
+  return count === 1 ? newest.id : null;
+}
 
 type PlacedEntry = EntryRow & { sequence: bigint };
 
@@ -2093,6 +2409,13 @@ function nameIn(data: unknown): string | null {
   return typeof name === "string" ? referenceKey(name) : null;
 }
 
+/** A player's undo that assertPlayerMayUndo refused once it had the lock. */
+class PlayerMayNotUndo extends Error {
+  constructor(readonly refusal: HttpException) {
+    super(refusal.message);
+  }
+}
+
 /**
  * Reverses one entry: appends its UNDO entry, claims it, and restores, leaving
  * the things in `unshared` shared with nobody (see planUnsharing).
@@ -2167,16 +2490,21 @@ async function reverseEntry(
     await reindexRestored(tx, entry.projectId, restore);
   }
 
-  const [beforeView, afterView] = updateViews(
-    current,
-    await captureRecord(tx, ref, { dependents: false }),
-  );
+  const restored = await captureRecord(tx, ref, { dependents: false });
+  const [beforeView, afterView] = updateViews(current, restored);
+  const replaced = sectionsReplaced(current, restored);
   const undone = await tx.ledgerEntry.update({
     where: { id: undoEntry.id },
-    data: { beforeData: json(beforeView), afterData: json(afterView) },
-    omit: { restoreData: true },
+    data: {
+      beforeData: json(beforeView),
+      afterData: json(afterView),
+      ...(replaced && {
+        restoreData: replaced as unknown as Prisma.InputJsonValue,
+      }),
+    },
+    omit: ENTRY_OMIT,
   });
-  return { entry: undone, notShared };
+  return { entry: undone, notShared, replaced };
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */

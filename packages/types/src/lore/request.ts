@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import type { LoreInfoboxField } from "./types";
 import type { RecordKnowledgeChange } from "../knowledge";
 
@@ -22,7 +23,7 @@ export interface CreateLoreArticleRequest {
   infobox?: LoreInfoboxField[];
 }
 
-export interface UpdateLoreArticleRequest {
+export interface UpdateLoreArticleRequest extends ExpectsValues {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   title?: string;

@@ -21,6 +21,7 @@ import {
   sideRows,
   type SideRow,
 } from "@/components/relationships/relationship-text";
+import { OnlyAuthorsReadContext } from "@/components/rich-text/secret-section";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { cn } from "@/lib/utils";
 import {
@@ -33,6 +34,11 @@ import {
 import { useMembership } from "@/lib/membership-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useRouteParams } from "@/lib/use-route-params";
+import { wordsOf } from "@/lib/live/use-meanwhile";
+import {
+  EditedTogether,
+  type RecordText,
+} from "@/components/co-editing/edited-together";
 import { RichTextField } from "@/components/workspace/rich-text-field";
 import {
   EditableSection,
@@ -44,6 +50,7 @@ import { SignalPanel } from "@/components/signal-panel";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { Clock, Network, Pencil, ScrollText } from "lucide-react";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 const TYPE_ROUTE: Record<string, string> = {
   CHARACTER: "entities/characters",
@@ -316,15 +323,66 @@ export function LoreSection({
  * its own. Saves an emptied field as null.
  */
 export function RichTextSection({
-  title,
-  value,
-  draftKey,
-  onSave,
-  secretSections,
-  rows = 6,
-  placeholder,
-  privateNote,
-}: {
+  text,
+  ...form
+}: Omit<RichTextFormProps, "startsOpen" | "readView"> & {
+  /**
+   * The text as authors write it together, where that is turned on. Left out
+   * for a text that is always saved with the form.
+   */
+  text?: RecordText;
+}) {
+  const { slug } = useRouteParams<{ slug: string }>();
+  const { title, value, secretSections, privateNote } = form;
+  const readView = value ? (
+    <ProjectReferenceMarkdown
+      projectSlug={slug}
+      sections={secretSections?.sections}
+      className="max-w-[72ch]"
+    >
+      {value}
+    </ProjectReferenceMarkdown>
+  ) : (
+    <p className="text-sm text-muted-foreground">
+      No {title.toLowerCase()} yet.
+    </p>
+  );
+  const section = (
+    <EditedTogether
+      text={text}
+      title={title}
+      editLabel={title.toLowerCase()}
+      draftKey={form.draftKey}
+      value={value}
+      sections={secretSections?.sections}
+      rows={form.rows ?? DEFAULT_ROWS}
+      placeholder={form.placeholder}
+      readView={readView}
+      form={(startsOpen) => (
+        <RichTextForm {...form} startsOpen={startsOpen} readView={readView} />
+      )}
+    >
+      {(editButton, body) => (
+        <WorkspaceSection
+          title={title}
+          privateNote={privateNote}
+          action={editButton}
+        >
+          {body}
+        </WorkspaceSection>
+      )}
+    </EditedTogether>
+  );
+  return (
+    <OnlyAuthorsReadContext value={secretSections?.field === "notes"}>
+      {section}
+    </OnlyAuthorsReadContext>
+  );
+}
+
+const DEFAULT_ROWS = 6;
+
+interface RichTextFormProps {
   title: string;
   value: string | null;
   /** From sectionDraftKey. */
@@ -352,13 +410,32 @@ export function RichTextSection({
   placeholder?: string;
   /** Marks content the public wiki never shows. */
   privateNote?: string;
-}) {
+  startsOpen: boolean;
+  readView: React.ReactNode;
+}
+
+function RichTextForm({
+  title,
+  value,
+  draftKey,
+  onSave,
+  secretSections,
+  rows = DEFAULT_ROWS,
+  placeholder,
+  privateNote,
+  startsOpen,
+  readView,
+}: RichTextFormProps) {
   const { slug } = useRouteParams<{ slug: string }>();
   const isPlayer = useMembership()?.role === "PLAYER";
   const section = useSectionEdit({
     draftKey,
     initial: sectionedText(value, secretSections?.sections),
     upgradeDraft: upgradeTextDraft,
+    startsOpen,
+    // The server compares the text of a player's form with what they read
+    // now (see changedSince), so that form doesn't merge.
+    meanwhile: isPlayer && secretSections ? null : wordsOf({ "": title }),
     onSave: (edited) => {
       const text = edited.text.trim() || null;
       if (!secretSections) return onSave(text);
@@ -408,19 +485,7 @@ export function RichTextSection({
         </>
       }
     >
-      {value ? (
-        <ProjectReferenceMarkdown
-          projectSlug={slug}
-          sections={secretSections?.sections}
-          className="max-w-[72ch]"
-        >
-          {value}
-        </ProjectReferenceMarkdown>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          No {title.toLowerCase()} yet.
-        </p>
-      )}
+      {readView}
     </EditableSection>
   );
 }
@@ -457,6 +522,9 @@ export function FactsPanel({
     initial: Object.fromEntries(
       fields.map((field) => [field.key, values[field.key] ?? ""]),
     ),
+    meanwhile: wordsOf(
+      Object.fromEntries(fields.map((field) => [field.key, field.label])),
+    ),
     onSave: (edited) =>
       onSave(
         Object.fromEntries(
@@ -475,25 +543,27 @@ export function FactsPanel({
         <SectionEditButton section={section} label={label.toLowerCase()} />
       }
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <EntityFacts
+              fields={fields}
+              values={section.values}
+              editing
+              onChange={(key, value) =>
+                section.setValues((current) => ({ ...current, [key]: value }))
+              }
+            />
+          </SectionForm>
+        ) : (
           <EntityFacts
             fields={fields}
-            values={section.values}
-            editing
-            onChange={(key, value) =>
-              section.setValues((current) => ({ ...current, [key]: value }))
-            }
+            values={values}
+            editing={false}
+            extraRows={extraRows}
           />
-        </SectionForm>
-      ) : (
-        <EntityFacts
-          fields={fields}
-          values={values}
-          editing={false}
-          extraRows={extraRows}
-        />
-      )}
+        )}
+      </SmoothHeight>
       {children}
     </SignalPanel>
   );

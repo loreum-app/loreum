@@ -279,6 +279,7 @@ export function CreateEntityDialog({
               <div className="space-y-2">
                 <Label>Type</Label>
                 <Select
+                  items={ENTITY_TYPES}
                   value={type}
                   onValueChange={(v) => setType(v as EntityType)}
                 >

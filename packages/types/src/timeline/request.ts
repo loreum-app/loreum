@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import { Significance } from "./types";
 import type { RecordKnowledgeChange } from "../knowledge";
 
@@ -27,7 +28,7 @@ export interface CreateTimelineEventRequest {
   tags?: string[];
 }
 
-export interface UpdateTimelineEventRequest {
+export interface UpdateTimelineEventRequest extends ExpectsValues {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   name?: string;

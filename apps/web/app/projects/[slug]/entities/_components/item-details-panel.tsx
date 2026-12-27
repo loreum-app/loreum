@@ -27,6 +27,8 @@ import {
   fieldsPlacedIn,
   type FieldValues,
 } from "@/lib/field-values";
+import { useFieldWords } from "@/lib/live/field-words";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -93,8 +95,20 @@ export function ItemDetailsPanel({
       : (itemTypes.find((t) => t.id === typeId)?.fieldSchema ??
         (itemType?.id === typeId ? itemType.fieldSchema : []));
 
+  const typeName = (typeId: string) =>
+    itemTypes.find((type) => type.id === typeId)?.name ?? "No type";
+  const fieldWords = useFieldWords(projectSlug, schemaOf(storedTypeId));
   const section = useSectionEdit<DetailsValues>({
     draftKey,
+    meanwhile: {
+      ...fieldWords.words,
+      label: (path, value) =>
+        path[0] === "itemTypeId" ? "Type" : fieldWords.words.label(path, value),
+      show: (path, value) =>
+        path[0] === "itemTypeId"
+          ? typeName(value as string)
+          : fieldWords.words.show?.(path, value),
+    },
     // The form starts from the stored values; inputs read legacy strings as
     // their type, and only fields the user changes are sent.
     initial: { itemTypeId: storedTypeId, fields: storedFields },
@@ -116,6 +130,7 @@ export function ItemDetailsPanel({
       if (Object.keys(change).length > 0) await onSave(change);
     },
   });
+  fieldWords.showing(section.conflicts);
 
   const editTypeId = section.values.itemTypeId;
   const setFields = (fields: FieldValues) =>
@@ -139,67 +154,67 @@ export function ItemDetailsPanel({
       label="Details"
       action={<SectionEditButton section={section} label="details" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-          <div className="space-y-1 border-b p-4">
-            <Label htmlFor="item-type">Type</Label>
-            <Select
-              value={editTypeId}
-              onValueChange={(v) =>
-                v &&
-                section.setValues((current) => ({ ...current, itemTypeId: v }))
-              }
-            >
-              <SelectTrigger id="item-type" className="w-full">
-                <SelectValue>
-                  {editTypeId === UNTYPED_VALUE
-                    ? "No type"
-                    : (itemTypes.find((t) => t.id === editTypeId)?.name ??
-                      "No type")}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
-                {itemTypes.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <div className="space-y-1 border-b p-4">
+              <Label htmlFor="item-type">Type</Label>
+              <Select
+                value={editTypeId}
+                onValueChange={(v) =>
+                  v &&
+                  section.setValues((current) => ({
+                    ...current,
+                    itemTypeId: v,
+                  }))
+                }
+              >
+                <SelectTrigger id="item-type" className="w-full">
+                  <SelectValue>{typeName(editTypeId)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
+                  {itemTypes.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <FieldList
+              projectSlug={projectSlug}
+              schema={schemaOf(editTypeId)}
+              stored={storedFields}
+              calculated={calculated}
+              editing
+              values={section.values.fields}
+              onValuesChange={setFields}
+              idPrefix="item-field"
+            />
+          </SectionForm>
+        ) : (
           <FieldList
             projectSlug={projectSlug}
-            schema={schemaOf(editTypeId)}
+            schema={itemType?.fieldSchema ?? []}
             stored={storedFields}
             calculated={calculated}
-            editing
-            values={section.values.fields}
-            onValuesChange={setFields}
+            editing={false}
+            values={storedFields}
+            onValuesChange={() => {}}
+            // A type whose fields are all on the sheet has nothing to say here.
+            emptyText={
+              onlySheetFields(itemType?.fieldSchema ?? [])
+                ? undefined
+                : "No details yet."
+            }
             idPrefix="item-field"
           />
-        </SectionForm>
-      ) : (
-        <FieldList
-          projectSlug={projectSlug}
-          schema={itemType?.fieldSchema ?? []}
-          stored={storedFields}
-          calculated={calculated}
-          editing={false}
-          values={storedFields}
-          onValuesChange={() => {}}
-          // A type whose fields are all on the sheet has nothing to say here.
-          emptyText={
-            onlySheetFields(itemType?.fieldSchema ?? [])
-              ? undefined
-              : "No details yet."
-          }
-          idPrefix="item-field"
-        />
-      )}
-      {!section.editing && itemType && (
-        <AddFieldButton projectSlug={projectSlug} typeSlug={itemType.slug} />
-      )}
+        )}
+        {!section.editing && itemType && (
+          <AddFieldButton projectSlug={projectSlug} typeSlug={itemType.slug} />
+        )}
+      </SmoothHeight>
     </SignalPanel>
   );
 

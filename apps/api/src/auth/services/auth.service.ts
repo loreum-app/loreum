@@ -7,6 +7,7 @@ import {
 import { JwtService } from "@nestjs/jwt";
 import * as crypto from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
+import { AccessChanges } from "../../collab/access-changes";
 import { AppConfig } from "../../config/app.config";
 import type { OAuthProvider } from "@loreum/types";
 import { Prisma, User } from "../../../generated/prisma/client";
@@ -38,6 +39,7 @@ export class AuthService {
     private jwtService: JwtService,
     private config: AppConfig,
     private emailVerification: EmailVerificationService,
+    private accessChanges: AccessChanges,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -306,6 +308,7 @@ export class AuthService {
         where: { id: session.id },
         data: { isValid: false },
       });
+      await this.accessChanges.publish({ userId: session.userId });
       throw new UnauthorizedException("Session expired");
     }
 
@@ -323,6 +326,7 @@ export class AuthService {
           where: { id: session.id },
           data: { isValid: false },
         });
+        await this.accessChanges.publish({ userId: session.userId });
         this.logger.warn(
           `Session ${session.id} ended: a superseded token was used`,
         );
@@ -451,10 +455,12 @@ export class AuthService {
         throw new ForbiddenException("Cannot invalidate this session");
       }
     }
-    await this.prisma.session.update({
+    const ended = await this.prisma.session.update({
       where: { id: sessionId },
       data: { isValid: false },
+      select: { userId: true },
     });
+    await this.accessChanges.publish({ userId: ended.userId });
   }
 
   async invalidateAllUserSessions(
@@ -469,6 +475,7 @@ export class AuthService {
       },
       data: { isValid: false },
     });
+    await this.accessChanges.publish({ userId });
     return result.count;
   }
 

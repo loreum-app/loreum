@@ -20,6 +20,9 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     actorId: "user1",
     actorLabel: null,
     person: null,
+    contributors: [],
+    lastChangedAt: null,
+    restorableTexts: [],
     beforeData: null,
     afterData: null,
     record: { kind: "character", name: "Brother Ostin" },
@@ -129,6 +132,46 @@ describe("HistoryEntryItem", () => {
     expect(
       screen.getByRole("button", { name: "Hide changes" }),
     ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("names everyone who wrote in a text, and when its last save was made", () => {
+    const { container } = render(
+      <HistoryEntryItem
+        entry={entry({
+          createdAt: new Date(2026, 11, 1, 15, 4).toISOString(),
+          lastChangedAt: new Date(2026, 11, 1, 16, 10).toISOString(),
+          person: { id: "dana", name: "Dana" },
+          contributors: ["Dana", "Ravi", "Vela"].map((name) => ({
+            id: name,
+            name,
+          })),
+        })}
+        showRecord={false}
+      />,
+    );
+
+    expect(container).toHaveTextContent("Dana, Ravi, and Vela");
+    expect(container).toHaveTextContent(/Dec 1, 2026.* 3:04 PM to 4:10 PM/);
+  });
+
+  it("offers Restore only for entries with an older version of a text", () => {
+    const onRestore = vi.fn();
+    const { rerender } = render(
+      <HistoryEntryItem entry={entry({})} showRecord onRestore={onRestore} />,
+    );
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+
+    rerender(
+      <HistoryEntryItem
+        entry={entry({
+          restorableTexts: [{ field: "description", label: "Description" }],
+        })}
+        showRecord
+        onRestore={onRestore}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    expect(onRestore).toHaveBeenCalledOnce();
   });
 
   it("offers Undo only for entries that can be undone", () => {

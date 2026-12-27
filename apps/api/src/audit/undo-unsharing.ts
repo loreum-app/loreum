@@ -6,6 +6,7 @@ import {
 } from "../references/reference-index";
 import { referenceKey, splitTarget } from "@loreum/references";
 import {
+  isAuthorsOnlyText,
   isSectionModel,
   markerIds,
   sectionFieldsOf,
@@ -33,7 +34,8 @@ import { LINK } from "./view-text";
  * an undo brings back. Every secret thing a grant can be about (a record, one
  * of its other names, status changes, or secret sections) is therefore left
  * shared with nobody when it gets earlier words back or comes back after it
- * was deleted.
+ * was deleted. So is a section that comes out of a text that only authors read
+ * (see isAuthorsOnlyText).
  */
 
 type Row = Record<string, unknown>;
@@ -139,6 +141,7 @@ export async function planUnsharing(
       ]),
     );
     const markers = returningMarkers(record.model, now, rows);
+    const leaving = leavingAuthorsText(record.model, now, rows);
     if (record.model === "Entity") {
       revealed.push(
         ...(await membershipsBroughtBack(
@@ -164,8 +167,9 @@ export async function planUnsharing(
       }
       if (!thing.secret) continue;
       const stored = before.get(thing.key);
-      if (!stored || markers.has(thing.key)) returned.set(thing.key, thing);
-      else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
+      if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
+        returned.set(thing.key, thing);
+      } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
         reworded.set(thing.key, thing);
       }
     }
@@ -183,7 +187,9 @@ export async function planUnsharing(
     const added = new Set(
       returning.filter((grant) => !heldIds.has(grant.id)).map(grantKey),
     );
-    const since = await broughtBackSince(tx, entry, [...added]);
+    const since = await broughtBackSince(tx, entry, record.targetId, [
+      ...added,
+    ]);
     for (const thing of things) {
       if (since.has(thing.key)) again.set(thing.key, thing);
     }
@@ -608,6 +614,26 @@ function returningMarkers(
   );
 }
 
+/** The sections that go from a text that only authors read to another one. */
+function leavingAuthorsText(
+  model: LedgerModel,
+  now: TableRows,
+  then: TableRows,
+): Set<string> {
+  const inside = new Set(
+    (now.textSection ?? [])
+      .filter((row) => isAuthorsOnlyText(model, row.field))
+      .map((row) => row.id),
+  );
+  return new Set(
+    (then.textSection ?? [])
+      .filter(
+        (row) => inside.has(row.id) && !isAuthorsOnlyText(model, row.field),
+      )
+      .map((row) => `sectionId:${String(row.id)}`),
+  );
+}
+
 // ── Comparing words ───────────────────────────────────────────────────────
 
 type SameWords = (a: string, b: string) => boolean;
@@ -741,6 +767,26 @@ function named(things: Thing[]): Named[] {
         : `a ${one} of ${owner}`,
     };
   });
+}
+
+/**
+ * What an author is told of the secret sections of one record that the restore
+ * of an older version leaves shared with nobody, in the words of an undo.
+ */
+export function restoredSectionNotices(
+  ref: { model: LedgerModel; targetId: string },
+  recordRow: Row,
+  sections: { reworded: string[]; returning: string[] },
+  tense: "will" | "did",
+): string[] {
+  const id = ref.targetId;
+  const record = { model: ref.model, id, name: nameOf(recordRow) };
+  const parts = (ids: string[]) =>
+    ids.map((sectionId) => sectionPart(record, { id: sectionId }));
+  return [
+    ...wordsNotice(parts(sections.reworded), tense, record),
+    ...returnNotice(parts(sections.returning), tense, record),
+  ];
 }
 
 /** The first of a list by name, and how many things more there are. */

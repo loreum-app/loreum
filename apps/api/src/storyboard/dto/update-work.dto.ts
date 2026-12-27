@@ -8,6 +8,7 @@ import {
   ValidateIf,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import type { WorkFormat } from "@loreum/types";
 import { WORK_FORMATS } from "./work-format";
 
@@ -20,6 +21,9 @@ const WORK_STATUS = [
 ] as const;
 
 export class UpdateWorkDto {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

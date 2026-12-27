@@ -12,6 +12,7 @@ import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
 import { roleLabel } from "@/lib/members";
 import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
+import { LostTexts } from "@/components/co-editing/kept-texts-notice";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
@@ -109,6 +110,13 @@ export default function ProjectsPage() {
           New world
         </Link>
       </div>
+
+      {user && (
+        <LostTexts
+          userId={user.id}
+          openWorldIds={[...projects, ...shared].map(({ id }) => id)}
+        />
+      )}
 
       {pendingFreeLimit !== null && (
         <div

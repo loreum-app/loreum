@@ -68,6 +68,7 @@ import { QuestsService } from "../quests/quests.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { Visibility } from "../world-access/visibility";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 export const MCP_SERVER_NAME = "loreum";
 export const MCP_SERVER_VERSION = "0.2.0";
@@ -204,7 +205,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       },
     );
 
-    const reg = new ToolRegistrar(
+    // A player's change is checked with what they see after the changes before
+    // it in the same call, which a viewer of its own wouldn't know.
+    const playerWriter = async (): Promise<WorldViewer> => ({
+      ...(await mcpViewer(this.worldAccess, ctx, "write")),
+      visibility: () => reg.visibility(),
+    });
+    const reg: ToolRegistrar = new ToolRegistrar(
       server,
       ctx,
       this.logger,
@@ -214,13 +221,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
         entityUpdate: async (entitySlug, updates) =>
           playerEntityUpdate(
             this.prisma,
-            await mcpViewer(this.worldAccess, ctx, "write"),
+            await playerWriter(),
             entitySlug,
             updates,
           ),
         rename: async (entitySlug, updates, run) =>
           this.playerRenames.guard(
-            await mcpViewer(this.worldAccess, ctx, "write"),
+            await playerWriter(),
             entitySlug,
             updates,
             run,

@@ -9,6 +9,7 @@ import {
   IsEnum,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   SecretSectionDto,
@@ -23,6 +24,9 @@ import {
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
 export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

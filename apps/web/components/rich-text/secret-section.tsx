@@ -24,11 +24,26 @@ const SectionKnowledgeContext = createContext<
 
 export const SectionKnowledgeProvider = SectionKnowledgeContext.Provider;
 
+/**
+ * How many people know each secret section of a text that is written
+ * together, by the section's id. That text doesn't hold it itself.
+ */
+export const SectionGrantsContext = createContext<ReadonlyMap<
+  string,
+  number
+> | null>(null);
+
+/**
+ * Set around a text that only the world's authors read, such as an entity's
+ * notes. Its sections can't be shared, so nothing offers it.
+ */
+export const OnlyAuthorsReadContext = createContext(false);
+
 /** States who knows a section, and opens the control that changes it. */
 export function SectionChip({
   projectSlug,
   sectionId,
-  grantCount,
+  grantCount: ownGrantCount,
 }: {
   projectSlug: string;
   sectionId: string;
@@ -36,17 +51,24 @@ export function SectionChip({
   grantCount: number | null;
 }) {
   const renderKnowledge = useContext(SectionKnowledgeContext);
-  if (grantCount !== null && renderKnowledge) {
+  const onlyAuthorsRead = useContext(OnlyAuthorsReadContext);
+  const grants = useContext(SectionGrantsContext);
+  const grantCount = ownGrantCount ?? grants?.get(sectionId) ?? null;
+  if (grantCount !== null && renderKnowledge && !onlyAuthorsRead) {
     return renderKnowledge({ projectSlug, sectionId, grantCount });
   }
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
       <Lock aria-hidden className="size-3 shrink-0" />
-      {grantCount === null
-        ? "Secret. You can share it after saving."
-        : grantCount > 0
-          ? "Secret, shared"
-          : "Secret"}
+      {onlyAuthorsRead
+        ? "Secret"
+        : grantCount === null
+          ? grants
+            ? "Secret. You can share it once you are done writing."
+            : "Secret. You can share it after saving."
+          : grantCount > 0
+            ? "Secret, shared"
+            : "Secret"}
     </span>
   );
 }

@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import type { BuiltInPlotStructureKey, PlotBeat } from "./plot-structures";
 import { SceneDraftStatus, WorkFormat, WorkStatus } from "./types";
 
@@ -29,7 +30,7 @@ export interface UpdatePlotStructureRequest {
   beats?: PlotBeatInput[];
 }
 
-export interface UpdatePlotlineRequest {
+export interface UpdatePlotlineRequest extends ExpectsValues {
   name?: string;
   description?: string;
   thematicStatement?: string;
@@ -49,7 +50,7 @@ export interface CreatePlotPointRequest {
   locationSlug?: string;
 }
 
-export interface UpdatePlotPointRequest {
+export interface UpdatePlotPointRequest extends ExpectsValues {
   title?: string;
   description?: string;
   label?: string;
@@ -71,7 +72,7 @@ export interface CreateWorkRequest {
   format?: WorkFormat;
 }
 
-export interface UpdateWorkRequest {
+export interface UpdateWorkRequest extends ExpectsValues {
   title?: string;
   chronologicalOrder?: number;
   releaseOrder?: number;
@@ -87,7 +88,7 @@ export interface CreateChapterRequest {
   notes?: string;
 }
 
-export interface UpdateChapterRequest {
+export interface UpdateChapterRequest extends ExpectsValues {
   title?: string;
   sequenceNumber?: number;
   notes?: string;
@@ -114,7 +115,7 @@ export interface CreateSceneRequest {
   draftStatus?: SceneDraftStatus;
 }
 
-export interface UpdateSceneRequest {
+export interface UpdateSceneRequest extends ExpectsValues {
   title?: string;
   sequenceNumber?: number;
   description?: string;

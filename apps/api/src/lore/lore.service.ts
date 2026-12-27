@@ -14,6 +14,7 @@ import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "./dto/update-lore-article.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
@@ -266,6 +267,16 @@ export class LoreService {
     };
   }
 
+  /** The same article, by its id. */
+  async findById(projectId: string, id: string) {
+    const row = await this.prisma.loreArticle.findFirst({
+      where: { id, projectId },
+      select: { slug: true },
+    });
+    if (!row) throw new NotFoundException("Lore article not found");
+    return this.findBySlug(projectId, row.slug);
+  }
+
   private async findRow(projectId: string, slug: string, db: Tx = this.prisma) {
     const article = await db.loreArticle.findUnique({
       where: { projectId_slug: { projectId, slug } },
@@ -293,6 +304,9 @@ export class LoreService {
         article.id,
         "update",
         { newName: dto.title },
+      );
+      await assertAsExpected(dto.expected, async () =>
+        this.authorView(tx, await this.findRow(projectId, slug, tx)),
       );
 
       const data: Prisma.LoreArticleUncheckedUpdateInput = {};

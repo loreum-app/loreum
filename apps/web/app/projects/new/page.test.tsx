@@ -106,6 +106,8 @@ function freeAccount(overrides: Partial<BillingSummary>): BillingSummary {
     planLimits: FREE_LIMITS,
     imageStorage: { usedBytes: 0, limitBytes: 250 * 1024 ** 2, source: "plan" },
     subscription: null,
+    teamSeats: null,
+    teamAvailable: false,
     canManageBilling: false,
     overLimit: null,
     membersOverLimit: null,
@@ -139,7 +141,7 @@ function serve({
     if (path === "/billing/me") {
       return billing[Math.min(billingReads++, billing.length - 1)];
     }
-    if (path === "/billing/availability") return { checkout };
+    if (path === "/billing/availability") return { checkout, team: false };
     throw new Error(`unexpected ${path}`);
   });
 }

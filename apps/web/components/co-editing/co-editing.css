@@ -1,0 +1,35 @@
+@reference "tailwindcss";
+@reference "../../app/globals.css";
+
+/* Where the others are in a shared text. --person is their color. */
+
+.co-editing-caret {
+  @apply pointer-events-none relative inline-block select-none;
+  height: 1.2em;
+  margin-inline: -1px;
+  border-left: 2px solid var(--person);
+  vertical-align: text-bottom;
+}
+
+.co-editing-caret-name {
+  @apply absolute z-10 truncate rounded-sm rounded-bl-none px-1 font-sans text-[0.6875rem] font-medium not-italic text-white;
+  bottom: 100%;
+  left: -2px;
+  max-width: 9rem;
+  line-height: 1.35;
+  background: var(--person);
+}
+
+.co-editing-selection {
+  background: color-mix(in srgb, var(--person) 25%, transparent);
+}
+
+@media (forced-colors: active) {
+  .co-editing-caret {
+    border-color: CanvasText;
+  }
+
+  .co-editing-caret-name {
+    @apply border border-current;
+  }
+}

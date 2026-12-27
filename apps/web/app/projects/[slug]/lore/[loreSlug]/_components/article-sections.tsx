@@ -23,6 +23,11 @@ import {
   sectionsToSave,
   upgradeTextDraft,
 } from "@/lib/text-sections";
+import { wordsOf } from "@/lib/live/use-meanwhile";
+import {
+  EditedTogether,
+  type RecordText,
+} from "@/components/co-editing/edited-together";
 import { CategoryPicker } from "@/components/lore/category-picker";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
@@ -34,6 +39,7 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { InfoboxEditor, InfoboxRows } from "./article-infobox";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 interface EntityOption {
   id: string;
@@ -115,8 +121,47 @@ export function InfoboxPanel({
   draftKey: string;
   onSave: (change: InfoboxChange) => Promise<void>;
 }) {
+  // The form's choices load while it is open, and name what it chose.
+  const [editing, setEditing] = useState(false);
+  const articles = useOptions<LoreArticleSummary>(
+    `/projects/${projectSlug}/lore`,
+    editing,
+    "articles",
+  );
+
+  const events = useOptions<TimelineEvent>(
+    `/projects/${projectSlug}/timeline`,
+    editing,
+    "timeline events",
+  );
+  const eras = useOptions<Era>(
+    `/projects/${projectSlug}/timeline/eras`,
+    editing,
+    "eras",
+  );
+
   const section = useSectionEdit<InfoboxValues>({
     draftKey,
+    meanwhile: wordsOf(
+      {
+        category: "Category",
+        parentSlug: "Sub-article of",
+        timelineEventId: "Timeline event",
+        eraSlug: "Era",
+        infobox: "Facts",
+      },
+      {
+        parentSlug: (slug) =>
+          articles.options.find((one) => one.slug === slug)?.title,
+        timelineEventId: (id) =>
+          events.options.find((one) => one.id === id)?.name,
+        eraSlug: (slug) => eras.options.find((one) => one.slug === slug)?.name,
+        infobox: (facts) =>
+          (facts as LoreInfoboxField[])
+            .map(({ label, value }) => `${label}: ${value}`)
+            .join("\n") || undefined,
+      },
+    ),
     initial: {
       category: article.category ?? "",
       parentSlug: article.parentArticle?.slug ?? "",
@@ -135,22 +180,7 @@ export function InfoboxPanel({
           .filter((f) => f.label && f.value),
       }),
   });
-  const articles = useOptions<LoreArticleSummary>(
-    `/projects/${projectSlug}/lore`,
-    section.editing,
-    "articles",
-  );
-
-  const events = useOptions<TimelineEvent>(
-    `/projects/${projectSlug}/timeline`,
-    section.editing,
-    "timeline events",
-  );
-  const eras = useOptions<Era>(
-    `/projects/${projectSlug}/timeline/eras`,
-    section.editing,
-    "eras",
-  );
+  if (section.editing !== editing) setEditing(section.editing);
 
   const blockedParents = selfAndDescendants(article.id, articles.options);
   const parentOptions = articles.options
@@ -167,94 +197,100 @@ export function InfoboxPanel({
       label="Infobox"
       action={<SectionEditButton section={section} label="infobox" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} className="p-4">
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <Label>Category</Label>
-              <CategoryPicker
-                categories={categories}
-                value={values.category}
-                onValueChange={(category) =>
-                  setValues((v) => ({ ...v, category }))
-                }
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Sub-article of</Label>
-              <div className="flex items-center gap-1.5">
-                <Combobox
-                  options={parentOptions}
-                  value={values.parentSlug}
-                  onValueChange={(parentSlug) =>
-                    setValues((v) => ({ ...v, parentSlug }))
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} className="p-4">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label>Category</Label>
+                <CategoryPicker
+                  categories={categories}
+                  value={values.category}
+                  onValueChange={(category) =>
+                    setValues((v) => ({ ...v, category }))
                   }
-                  placeholder="None (top level)"
-                  searchPlaceholder="Search articles..."
                 />
-                {values.parentSlug && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Clear parent article"
-                    onClick={() => setValues((v) => ({ ...v, parentSlug: "" }))}
-                  >
-                    <X />
-                  </Button>
+              </div>
+              <div className="space-y-1">
+                <Label>Sub-article of</Label>
+                <div className="flex items-center gap-1.5">
+                  <Combobox
+                    options={parentOptions}
+                    value={values.parentSlug}
+                    onValueChange={(parentSlug) =>
+                      setValues((v) => ({ ...v, parentSlug }))
+                    }
+                    placeholder="None (top level)"
+                    searchPlaceholder="Search articles..."
+                  />
+                  {values.parentSlug && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Clear parent article"
+                      onClick={() =>
+                        setValues((v) => ({ ...v, parentSlug: "" }))
+                      }
+                    >
+                      <X />
+                    </Button>
+                  )}
+                </div>
+                {articles.error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {articles.error}
+                  </p>
                 )}
               </div>
-              {articles.error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {articles.error}
-                </p>
-              )}
-            </div>
-            <OptionalPicker
-              label="About the event"
-              clearLabel="Clear the event"
-              options={events.options.map((e) => ({
-                value: e.id,
-                label: e.name,
-                sublabel: e.date,
-              }))}
-              value={values.timelineEventId}
-              onValueChange={(timelineEventId) =>
-                setValues((v) => ({ ...v, timelineEventId }))
-              }
-              placeholder="None"
-              searchPlaceholder="Search events..."
-              error={events.error}
-            />
-            <OptionalPicker
-              label="About the era"
-              clearLabel="Clear the era"
-              options={eras.options.map((e) => ({
-                value: e.slug,
-                label: e.name,
-              }))}
-              value={values.eraSlug}
-              onValueChange={(eraSlug) => setValues((v) => ({ ...v, eraSlug }))}
-              placeholder="None"
-              searchPlaceholder="Search eras..."
-              error={eras.error}
-            />
-            <div className="space-y-1">
-              <Label>Facts</Label>
-              <InfoboxEditor
-                fields={values.infobox}
-                onChange={(infobox) => setValues((v) => ({ ...v, infobox }))}
+              <OptionalPicker
+                label="About the event"
+                clearLabel="Clear the event"
+                options={events.options.map((e) => ({
+                  value: e.id,
+                  label: e.name,
+                  sublabel: e.date,
+                }))}
+                value={values.timelineEventId}
+                onValueChange={(timelineEventId) =>
+                  setValues((v) => ({ ...v, timelineEventId }))
+                }
+                placeholder="None"
+                searchPlaceholder="Search events..."
+                error={events.error}
               />
+              <OptionalPicker
+                label="About the era"
+                clearLabel="Clear the era"
+                options={eras.options.map((e) => ({
+                  value: e.slug,
+                  label: e.name,
+                }))}
+                value={values.eraSlug}
+                onValueChange={(eraSlug) =>
+                  setValues((v) => ({ ...v, eraSlug }))
+                }
+                placeholder="None"
+                searchPlaceholder="Search eras..."
+                error={eras.error}
+              />
+              <div className="space-y-1">
+                <Label>Facts</Label>
+                <InfoboxEditor
+                  fields={values.infobox}
+                  onChange={(infobox) => setValues((v) => ({ ...v, infobox }))}
+                />
+              </div>
             </div>
-          </div>
-        </SectionForm>
-      ) : (
-        <InfoboxRows
-          projectSlug={projectSlug}
-          fields={article.infobox}
-          extraRows={extraRows}
-        />
-      )}
+          </SectionForm>
+        ) : (
+          <InfoboxRows
+            projectSlug={projectSlug}
+            fields={article.infobox}
+            extraRows={extraRows}
+          />
+        )}
+      </SmoothHeight>
     </SignalPanel>
   );
 }
@@ -313,18 +349,71 @@ function OptionalPicker({
 
 // ── Article text ──
 
-/**
- * The article's text as its own section: the rendered body, or the editor
- * with Cancel and Save.
- */
+const ARTICLE_TEXT = "Article text";
+
+const ARTICLE_HINT = (
+  <p className="text-sm text-muted-foreground">
+    Open with a short summary. Each ## heading starts a section and each ###
+    heading a subsection; the contents list is built from them.
+  </p>
+);
+
+/** The article's text as its own section: the rendered body, or the editor. */
 export function ArticleTextSection({
-  projectSlug,
-  content,
-  secretSections,
-  draftKey,
-  onSave,
+  text,
+  children,
+  ...form
+}: Omit<ArticleTextFormProps, "startsOpen" | "readView"> & {
+  /** The text as authors write it together, where that is turned on. */
+  text: RecordText;
+  /** The read view. */
+  children: React.ReactNode;
+}) {
+  return (
+    <EditedTogether
+      text={text}
+      title={ARTICLE_TEXT}
+      editLabel="article text"
+      draftKey={form.draftKey}
+      value={form.content}
+      sections={form.secretSections}
+      editorClassName="min-h-[480px]"
+      hint={ARTICLE_HINT}
+      readView={children}
+      form={(startsOpen) => (
+        <ArticleTextForm
+          {...form}
+          startsOpen={startsOpen}
+          readView={children}
+        />
+      )}
+    >
+      {(editButton, body) => (
+        <ArticleTextFrame editButton={editButton}>{body}</ArticleTextFrame>
+      )}
+    </EditedTogether>
+  );
+}
+
+function ArticleTextFrame({
+  editButton,
   children,
 }: {
+  editButton: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label="Article">
+      <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+        <span className="eyebrow text-muted-foreground">Article</span>
+        {editButton}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+interface ArticleTextFormProps {
   projectSlug: string;
   content: string;
   /** The article's secret sections as the API sent them. */
@@ -336,52 +425,61 @@ export function ArticleTextSection({
     content: string,
     sections: { sections?: SecretSectionInput[] },
   ) => Promise<void>;
-  /** The read view. */
-  children: React.ReactNode;
-}) {
+  startsOpen: boolean;
+  readView: React.ReactNode;
+}
+
+/** The article's text with Cancel and Save. */
+function ArticleTextForm({
+  projectSlug,
+  content,
+  secretSections,
+  draftKey,
+  onSave,
+  startsOpen,
+  readView,
+}: ArticleTextFormProps) {
   const section = useSectionEdit({
     draftKey,
     initial: sectionedText(content, secretSections),
     upgradeDraft: upgradeTextDraft,
+    startsOpen,
+    meanwhile: wordsOf({ "": ARTICLE_TEXT }),
     onSave: (edited) =>
       onSave(edited.text.trim(), sectionsToSave("content", edited)),
   });
 
   return (
-    <section aria-label="Article">
-      <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
-        <span className="eyebrow text-muted-foreground">Article</span>
-        <SectionEditButton section={section} label="article text" />
-      </div>
-      {section.editing ? (
-        <SectionForm section={section}>
-          <div className="space-y-2">
-            <Label htmlFor="lore-content">Article text</Label>
-            <p className="text-sm text-muted-foreground">
-              Open with a short summary. Each ## heading starts a section and
-              each ### heading a subsection; the contents list is built from
-              them.
-            </p>
-            <ReferenceTextarea
-              projectSlug={projectSlug}
-              id="lore-content"
-              value={section.values.text}
-              sections={section.values.sections}
-              onValueChange={(text, sections) =>
-                section.setValues((current) => ({
-                  ...current,
-                  text,
-                  sections: current.sections && sections,
-                }))
-              }
-              className="min-h-[480px]"
-            />
-          </div>
-        </SectionForm>
-      ) : (
-        children
-      )}
-    </section>
+    <ArticleTextFrame
+      editButton={<SectionEditButton section={section} label="article text" />}
+    >
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section}>
+            <div className="space-y-2">
+              <Label htmlFor="lore-content">{ARTICLE_TEXT}</Label>
+              {ARTICLE_HINT}
+              <ReferenceTextarea
+                projectSlug={projectSlug}
+                id="lore-content"
+                value={section.values.text}
+                sections={section.values.sections}
+                onValueChange={(text, sections) =>
+                  section.setValues((current) => ({
+                    ...current,
+                    text,
+                    sections: current.sections && sections,
+                  }))
+                }
+                className="min-h-[480px]"
+              />
+            </div>
+          </SectionForm>
+        ) : (
+          readView
+        )}
+      </SmoothHeight>
+    </ArticleTextFrame>
   );
 }
 
@@ -401,16 +499,30 @@ export function RelatedEntitiesSection({
   /** Receives the slugs of every related entity. */
   onSave: (entitySlugs: string[]) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState(false);
+  const all = useOptions<EntityOption>(
+    `/projects/${projectSlug}/entities`,
+    editing,
+    "entities",
+  );
+  const namesOf = (slugs: string[]) =>
+    slugs
+      .map(
+        (slug) =>
+          [...entities, ...all.options].find((one) => one.slug === slug)
+            ?.name ?? slug,
+      )
+      .join(", ") || undefined;
   const section = useSectionEdit<string[]>({
     draftKey,
     initial: entities.map((e) => e.slug),
     onSave,
+    meanwhile: wordsOf(
+      { "": "Related entities" },
+      { "": (slugs) => namesOf(slugs as string[]) },
+    ),
   });
-  const all = useOptions<EntityOption>(
-    `/projects/${projectSlug}/entities`,
-    section.editing,
-    "entities",
-  );
+  if (section.editing !== editing) setEditing(section.editing);
   const { openCreate, dialog } = usePickerCreate(projectSlug);
 
   return (
@@ -420,48 +532,50 @@ export function RelatedEntitiesSection({
       count={section.editing ? section.values.length : entities.length}
       action={<SectionEditButton section={section} label="related entities" />}
     >
-      {section.editing ? (
-        <SectionForm section={section}>
-          <RelatedEntitiesEditor
-            allEntities={[...entities, ...all.options]}
-            selected={section.values}
-            onChange={section.setValues}
-            onCreate={(name) =>
-              openCreate({
-                kind: "entity",
-                name,
-                onCreated: (entity) => {
-                  all.setOptions((prev) => [...prev, entity]);
-                  section.setValues((prev) => [...prev, entity.slug]);
-                },
-              })
-            }
-          />
-          {all.error && (
-            <p role="alert" className="mt-3 text-sm text-destructive">
-              {all.error}
-            </p>
-          )}
-        </SectionForm>
-      ) : entities.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5">
-          {entities.map((entity) => (
-            <li key={entity.id}>
-              <Link
-                href={appHrefForEntity(projectSlug, entity)}
-                className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm transition-colors hover:bg-muted/50"
-              >
-                {entity.name}
-                <span className="text-xs capitalize text-muted-foreground">
-                  {entity.type.toLowerCase()}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No related entities.</p>
-      )}
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section}>
+            <RelatedEntitiesEditor
+              allEntities={[...entities, ...all.options]}
+              selected={section.values}
+              onChange={section.setValues}
+              onCreate={(name) =>
+                openCreate({
+                  kind: "entity",
+                  name,
+                  onCreated: (entity) => {
+                    all.setOptions((prev) => [...prev, entity]);
+                    section.setValues((prev) => [...prev, entity.slug]);
+                  },
+                })
+              }
+            />
+            {all.error && (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {all.error}
+              </p>
+            )}
+          </SectionForm>
+        ) : entities.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5">
+            {entities.map((entity) => (
+              <li key={entity.id}>
+                <Link
+                  href={appHrefForEntity(projectSlug, entity)}
+                  className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm transition-colors hover:bg-muted/50"
+                >
+                  {entity.name}
+                  <span className="text-xs capitalize text-muted-foreground">
+                    {entity.type.toLowerCase()}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No related entities.</p>
+        )}
+      </SmoothHeight>
       {/* Outside the form, so keys typed in the dialog do not save it. */}
       {dialog}
     </WorkspaceSection>

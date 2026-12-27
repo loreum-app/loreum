@@ -24,8 +24,9 @@ export default function ChangeHistoryDocsPage() {
       <P>
         Creating, updating, and deleting entities, relationships, lore, timeline
         events, eras, storyboard items, custom types, the style guide, and world
-        settings each add an entry. The log is append-only: entries are never
-        edited.
+        settings each add an entry. Automatic saves of the same text are grouped
+        into one entry. A new entry starts after 5 minutes without changes,
+        after 15 minutes of writing, and when most of a text is removed at once.
       </P>
       <DefinitionTable
         mono
@@ -50,7 +51,8 @@ export default function ChangeHistoryDocsPage() {
       </P>
       <P>
         Each entry names its author: <Ui>You</Ui>, an API key, or the connected
-        MCP client.
+        MCP client. When several people write in the same text together, the
+        entry names all of them.
       </P>
 
       <H2 id="where">Where to find it</H2>
@@ -61,8 +63,9 @@ export default function ChangeHistoryDocsPage() {
             world, newest first, and can be filtered by kind of record.
           </>,
           <>
-            Entity, lore, and scene pages have a <Ui>Change History</Ui> card
-            with the changes to that one record.
+            Entity and lore pages have a <Ui>Change history</Ui> card with the
+            changes to that one record. A scene&apos;s page opens the same list
+            with <Ui>History</Ui> at the top.
           </>,
         ]}
       />
@@ -72,7 +75,8 @@ export default function ChangeHistoryDocsPage() {
         Choose <Ui>Undo</Ui> on an entry to see the changes it will reverse,
         then confirm. Undoing adds a new entry, such as &ldquo;Undid a change to
         character Brother Ostin&rdquo;, rather than erasing the original, so the
-        record of what happened stays complete.
+        record of what happened stays complete. Undoing an entry that several
+        people wrote reverses what all of them wrote in it.
       </P>
       <P>
         When an undo gives something secret its earlier words back, or brings it
@@ -81,6 +85,38 @@ export default function ChangeHistoryDocsPage() {
         changes, and whole secret records. Someone may have joined your world or
         been given a character since those words were written. Loreum tells you
         what is affected before you confirm and after the undo.
+      </P>
+      <P>
+        Undoing the deletion of a character also shares with that character what
+        you had shared before. Loreum leaves out a secret section whose words
+        may have changed since the deletion, and anything whose sharing you
+        undid since, and tells you which records those are so that you can share
+        them again.
+      </P>
+
+      <H2 id="restore">Restore an older version of a text</H2>
+      <P>
+        Choose <Ui>Restore</Ui> on an entry that changed a description, article,
+        manuscript, or other long text to read the version it left, then
+        confirm. Loreum saves the older version as a new change, so the text it
+        replaces stays in the history. Only Authors/GMs can restore a text.
+      </P>
+      <P>
+        Secret sections go back to that version too. A section that gets its
+        earlier words back, or that was deleted since then, is shared with
+        nobody until you share it again. A section whose words stay the same
+        stays shared as it is. A section you added after that version is removed
+        from the text, and a section you moved in from another text of the
+        record stays. The confirmation says which of these will happen. When you
+        undo a restore, the sections that get their words back are shared with
+        nobody too.
+      </P>
+      <P>
+        An older version can have open sentences that you have since moved into
+        a secret section. The confirmation shows those sentences, because
+        everyone who can read the record will see them after the restore. It
+        doesn&apos;t show sentences of one or two words, or ones you have
+        reworded since, so read the version before you confirm.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

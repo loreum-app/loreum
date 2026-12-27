@@ -15,9 +15,16 @@ import {
 } from "@loreum/ui/select";
 import { api } from "@/lib/api";
 import { DRAFT_STATUSES } from "@/lib/storyboard";
+import { cn } from "@/lib/utils";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { ChipPicker } from "@/components/chip-picker";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import {
+  wordsOf,
+  type ConflictWords,
+  type OpenConflict,
+} from "@/lib/live/use-meanwhile";
 
 /** A scene as the outline shows it: everything but the prose. */
 export interface OutlineScene {
@@ -89,6 +96,46 @@ export function sceneUpdateBody(values: SceneFormValues) {
   };
 }
 
+/** What the fields of a scene's update are called in the scene. */
+export const SCENE_NAMES = {
+  plotlineSlugs: "plotlines",
+  povCharacterSlugs: "characters",
+  characterSlugs: "characters",
+  locationSlugs: "locations",
+  timelineEventId: "timelineEvent",
+};
+
+export function sceneConflictWords(pickers: ScenePickers): ConflictWords {
+  const namesFrom =
+    (options: { name: string; slug: string }[]) => (slugs: unknown) =>
+      (slugs as string[])
+        .map((slug) => options.find((o) => o.slug === slug)?.name ?? slug)
+        .join(", ") || undefined;
+  return wordsOf(
+    {
+      title: "Title",
+      description: "Description",
+      draftStatus: "Draft status",
+      plotlineSlugs: "Plotlines",
+      povSlugs: "POV characters",
+      locationSlugs: "Locations",
+      timelineEventId: "Timeline event",
+      characterSlugs: "Characters",
+      styleNotes: "Style notes",
+    },
+    {
+      draftStatus: (value) =>
+        DRAFT_STATUSES.find((s) => s.value === value)?.label,
+      plotlineSlugs: namesFrom(pickers.plotlines),
+      povSlugs: namesFrom(pickers.characters),
+      locationSlugs: namesFrom(pickers.locations),
+      timelineEventId: (id) =>
+        pickers.timelineEvents.find((event) => event.id === id)?.name,
+      characterSlugs: namesFrom(pickers.castMembers),
+    },
+  );
+}
+
 /** The POST body for a new scene; empty fields are left out. */
 export function sceneCreateBody(values: SceneFormValues) {
   return {
@@ -106,19 +153,22 @@ export function sceneCreateBody(values: SceneFormValues) {
 
 const nonEmpty = (slugs: string[]) => (slugs.length ? slugs : undefined);
 
-interface EntityOption {
+interface PickerOption {
   id: string;
   name: string;
   slug: string;
+}
+
+interface EntityOption extends PickerOption {
   type: string;
 }
 
 export interface ScenePickers {
-  plotlines: { id: string; name: string; slug: string }[];
-  characters: EntityOption[];
+  plotlines: PickerOption[];
+  characters: PickerOption[];
   /** Who can be in the cast besides the POV: characters and items (droids). */
-  castMembers: EntityOption[];
-  locations: EntityOption[];
+  castMembers: PickerOption[];
+  locations: PickerOption[];
   timelineEvents: { id: string; name: string; date: string }[];
   createEntity: (
     name: string,
@@ -132,8 +182,14 @@ export interface ScenePickers {
 /**
  * Options for the scene pickers, and create rows that add a new character,
  * location, plotline, or timeline event and select it. Render `dialog` once.
+ * The options load once `needed`. What `scene` has chosen is among them from
+ * the start, so the form shows its names while they load.
  */
-export function useScenePickers(projectSlug: string) {
+export function useScenePickers(
+  projectSlug: string,
+  needed = true,
+  scene?: OutlineScene,
+) {
   const [entities, setEntities] = useState<EntityOption[]>([]);
   const [plotlines, setPlotlines] = useState<ScenePickers["plotlines"]>([]);
   const [timelineEvents, setTimelineEvents] = useState<
@@ -144,6 +200,7 @@ export function useScenePickers(projectSlug: string) {
   // Picker options are a convenience: if one list fails to load, its picker
   // starts empty and still offers its create row.
   useEffect(() => {
+    if (!needed) return;
     let stale = false;
     api<EntityOption[]>(`/projects/${projectSlug}/entities`)
       .then((data) => !stale && setEntities(data))
@@ -159,16 +216,25 @@ export function useScenePickers(projectSlug: string) {
     return () => {
       stale = true;
     };
-  }, [projectSlug]);
+  }, [projectSlug, needed]);
 
+  const cast = scene?.characters.map((c) => c.entity) ?? [];
+  const event = scene?.timelineEvent;
   const pickers: ScenePickers = {
-    plotlines,
-    characters: entities.filter((e) => e.type === "CHARACTER"),
-    castMembers: entities.filter(
-      (e) => e.type === "CHARACTER" || e.type === "ITEM",
+    plotlines: withChosen(plotlines, scene?.plotlines),
+    characters: withChosen(
+      entities.filter((e) => e.type === "CHARACTER"),
+      cast.filter((e) => e.type === "CHARACTER"),
     ),
-    locations: entities.filter((e) => e.type === "LOCATION"),
-    timelineEvents,
+    castMembers: withChosen(
+      entities.filter((e) => e.type === "CHARACTER" || e.type === "ITEM"),
+      cast,
+    ),
+    locations: withChosen(
+      entities.filter((e) => e.type === "LOCATION"),
+      scene?.locations,
+    ),
+    timelineEvents: withChosen(timelineEvents, event ? [event] : []),
     createEntity: (name, entityType, select) =>
       openCreate({
         kind: "entity",
@@ -201,6 +267,15 @@ export function useScenePickers(projectSlug: string) {
   return { pickers, dialog };
 }
 
+/** The options, with the chosen ones that aren't among them. */
+function withChosen<T extends { id: string }>(
+  options: T[],
+  chosen: T[] = [],
+): T[] {
+  const missing = chosen.filter((c) => !options.some((o) => o.id === c.id));
+  return missing.length ? [...options, ...missing] : options;
+}
+
 /** Fields of a scene's outline, for adding a scene or editing one. */
 export function SceneForm({
   projectSlug,
@@ -212,6 +287,8 @@ export function SceneForm({
   onCancel,
   submitLabel,
   submitting,
+  conflicts = [],
+  withStatus = true,
 }: {
   projectSlug: string;
   /** Keeps label ids unique when several forms are open. */
@@ -223,6 +300,10 @@ export function SceneForm({
   onCancel: () => void;
   submitLabel: string;
   submitting: boolean;
+  /** What someone else changed too since the form opened. */
+  conflicts?: OpenConflict[];
+  /** False where the draft status has a control of its own. */
+  withStatus?: boolean;
 }) {
   const set = <K extends keyof SceneFormValues>(
     key: K,
@@ -232,13 +313,19 @@ export function SceneForm({
 
   return (
     <form
-      className="space-y-4"
+      // Its columns follow the width of the form, which can be a side panel.
+      className="@container space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit();
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
+      <div
+        className={cn(
+          "grid gap-4",
+          withStatus && "@md:grid-cols-[minmax(0,1fr)_11rem]",
+        )}
+      >
         <div className="space-y-1.5">
           <Label htmlFor={id("title")}>Title</Label>
           <Input
@@ -249,26 +336,29 @@ export function SceneForm({
             autoFocus
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={id("status")}>Draft status</Label>
-          <Select
-            value={values.draftStatus}
-            onValueChange={(v) =>
-              v && set("draftStatus", v as SceneDraftStatus)
-            }
-          >
-            <SelectTrigger id={id("status")} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {DRAFT_STATUSES.map((s) => (
-                <SelectItem key={s.value} value={s.value}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        {withStatus && (
+          <div className="space-y-1.5">
+            <Label htmlFor={id("status")}>Draft status</Label>
+            <Select
+              items={DRAFT_STATUSES}
+              value={values.draftStatus}
+              onValueChange={(v) =>
+                v && set("draftStatus", v as SceneDraftStatus)
+              }
+            >
+              <SelectTrigger id={id("status")} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DRAFT_STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={id("description")}>Description</Label>
@@ -313,7 +403,7 @@ export function SceneForm({
         createLabel="New plotline"
         onCreate={(name, add) => pickers.createPlotline(name, add)}
       />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @md:grid-cols-2">
         <div className="space-y-1.5">
           <Label>Timeline event</Label>
           <Combobox
@@ -357,8 +447,9 @@ export function SceneForm({
           placeholder="Scene-specific style guidance"
         />
       </div>
+      <EditConflicts conflicts={conflicts} />
       <div className="flex gap-2">
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={submitting || conflicts.length > 0}>
           {submitting ? "Saving..." : submitLabel}
         </Button>
         <Button type="button" variant="ghost" onClick={onCancel}>

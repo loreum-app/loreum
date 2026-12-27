@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
+Authors can write in the same text at the same time, and texts save by themselves.
+
+### Writing together
+
+- Authors of a world can write in the same text at the same time, and see each other's names and cursors.
+- Texts save by themselves while you write, and say when they are saved.
+- You can go on writing when the connection drops. Your changes are saved when you reconnect.
+- A scene's page has its history, where you can restore an earlier version.
+- Open pages show what others save without a reload, for players too.
+- You can see who else has a record open, and who is editing it.
+- When two authors change the same record, both changes are kept, and Loreum asks which to keep where they differ.
+- AI assistants can check that a text hasn't changed before they replace it.
+- Editing one section of a page closes the others, unless they have unsaved changes.
+- On a phone, a scene's outline opens as a drawer over the text.
+- You can edit a scene's outline beside its text, without going to the work's page.
+- Sections slide open and closed when you start and stop editing.
+
+### Fixes
+
+- Dropdowns such as a scene's draft status show the chosen option's name.
+- Spaces at the end of a line no longer leave codes in the text, and codes left earlier are gone.
+- A text that is too complex to show with formatting opens as Markdown.
+- Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
+- A line above a nested list with an empty first item no longer turns into a heading.
+- Two changes in one request no longer show a player's AI assistant the hidden end of a name.
+- Secret passages in Notes no longer offer to be shared, since only authors read Notes.
+- A secret passage that leaves Notes is shared with nobody until you share it again.
+
 ## [0.16.5] - 2026-12-26
 
 Notes are for authors only, and hidden records no longer show through the names around them.

@@ -1,4 +1,8 @@
-import { Test, TestingModule } from "@nestjs/testing";
+import {
+  Test,
+  type TestingModule,
+  type TestingModuleBuilder,
+} from "@nestjs/testing";
 import {
   INestApplication,
   RequestMethod,
@@ -23,6 +27,7 @@ import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { ErrorReportingFilter } from "../common/filters/error-reporting.filter";
 import { HttpAdapterHost } from "@nestjs/core";
+import { shouldRerunTransaction } from "../common/database-conflicts";
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
@@ -30,10 +35,12 @@ import { InMemoryImageStorage } from "./in-memory-image-storage";
 /**
  * Boots a full NestJS app for integration tests.
  * Uses the real AppModule with a test database. Image storage is held in
- * memory unless a test passes its own (the R2 integration test does).
+ * memory unless a test passes its own (the R2 integration test does), and
+ * `override` replaces other providers.
  */
 export async function createTestApp(options?: {
   imageStorage?: ImageStorage;
+  override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }): Promise<{
   app: INestApplication;
   prisma: PrismaService;
@@ -43,12 +50,12 @@ export async function createTestApp(options?: {
   assertTestDatabase();
 
   const imageStorage = options?.imageStorage ?? new InMemoryImageStorage();
-  const module = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule],
   })
     .overrideProvider(IMAGE_STORAGE)
-    .useValue(imageStorage)
-    .compile();
+    .useValue(imageStorage);
+  const module = await (options?.override?.(builder) ?? builder).compile();
 
   const app = module.createNestApplication<NestExpressApplication>();
   installClientIp(app, app.get(AppConfig).trustedProxies);
@@ -163,9 +170,23 @@ export async function giveSubscription(
  * with CASCADE re-truncates each table's whole foreign-key closure on every
  * statement, which made each call about eight times slower and pushed the
  * hook past its timeout when the machine was under load.
+ *
+ * The app under test can still be working on what the previous test started,
+ * such as reading an open page again. When Postgres sees a deadlock between
+ * the two and cancels the TRUNCATE, nothing was emptied, so it runs again.
  */
 export async function cleanDatabase(prisma: PrismaService) {
   assertTestDatabase();
+  for (let left = 4; ; left--) {
+    try {
+      return await truncateTables(prisma);
+    } catch (err) {
+      if (left === 0 || !shouldRerunTransaction(err)) throw err;
+    }
+  }
+}
+
+async function truncateTables(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(`
     DO $$ DECLARE tables text;
     BEGIN

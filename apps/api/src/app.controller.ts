@@ -1,6 +1,7 @@
 import { Controller, Get } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { PrismaService } from "./prisma/prisma.service";
+import { CollabGateway } from "./collab/collab-gateway";
 import { QueueWorkerGate } from "./queue/queue-worker-gate";
 
 @ApiTags("System")
@@ -9,6 +10,7 @@ export class AppController {
   constructor(
     private prisma: PrismaService,
     private queueWorkers: QueueWorkerGate,
+    private coEditing: CollabGateway,
   ) {}
 
   @Get("health")
@@ -31,6 +33,8 @@ export class AppController {
       // Paused in the idle slot of a blue/green deploy; the deploy script
       // reads it. See QueueWorkerGate.
       queueWorkers: this.queueWorkers.state,
+      // Absent while co-editing is off.
+      coEditing: this.coEditing.health(),
     };
   }
 }

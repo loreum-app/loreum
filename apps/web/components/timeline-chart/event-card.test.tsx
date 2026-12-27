@@ -469,7 +469,7 @@ function EditorHarness() {
     onCreated: () => {},
     onDeleted: () => {},
     onEraShifted: () => {},
-    onReload: () => {},
+    onReload: async () => {},
   });
   const event = events[0]!;
   return (

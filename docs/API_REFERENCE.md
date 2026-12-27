@@ -1,6 +1,6 @@
 # API Reference
 
-Complete reference for the Loreum REST API and MCP tools, plus the planned real-time events.
+Complete reference for the Loreum REST API and MCP tools, and the co-editing socket.
 
 **Status key:** Built = implemented and functional | Planned = defined in spec, not yet built
 
@@ -34,6 +34,27 @@ Worlds, entities, entity types, lore articles, eras, plotlines, works, and maps 
 Accented Latin letters lose their accent; ß, æ, œ, ø, đ, ð, ł, þ, and ı are spelled out. Apostrophes are removed, and other punctuation (including every kind of dash), symbols, and emoji separate words. A name with no letters or digits gets `untitled`. When the slug is taken, the API adds `-1`, `-2`, and so on. World slugs are unique across the site; other slugs are unique within their world.
 
 Send a slug percent-encoded in a URL path, as HTTP clients do with non-ASCII characters: `GET /v1/projects/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0`. The API decodes it before looking it up, and a project's MCP URL (`/v1/mcp/<slug>`) and OAuth resource URL use the encoded form.
+
+### Updating a record that someone else may have changed
+
+The `PATCH` of an entity, lore article, relationship, timeline event, era, plotline, plot point, work, chapter, scene, or style guide can carry `expected`: values of the record as the API last returned them, by their name in the response.
+
+```json
+{ "summary": "A retired sailor.", "expected": { "summary": "A sailor." } }
+```
+
+When one of them is different now, the API saves nothing and answers 409 with their names:
+
+```json
+{
+  "statusCode": 409,
+  "error": "changed_meanwhile",
+  "message": "Someone else changed this since you opened it, so nothing was saved. Load it again and check your changes.",
+  "fields": ["summary"]
+}
+```
+
+An object such as `character` or `customFields` can hold only the keys to compare, and a key without a stored value counts as `null`. An empty text and `null` are equal. A name that the response doesn't have is refused with 400. Without `expected`, the update replaces what is stored.
 
 ---
 
@@ -204,9 +225,12 @@ Health check. No authentication required.
 ```json
 {
   "status": "healthy",
-  "checks": { "database": "ok" }
+  "checks": { "database": "ok" },
+  "queueWorkers": "running"
 }
 ```
+
+While `CO_EDITING_ENABLED` is on, the response also has `coEditing`: `{ state, rooms, sockets }` (see DEPLOYMENT.md).
 
 #### `GET /ready` - Built
 
@@ -233,6 +257,15 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 - `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
 
 `GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
+
+`GET /billing/availability` returns `{ checkout, team }`: whether Pro and Team can be bought on this server. `teamSeats: { used, total }` in `GET /billing/me` counts the owner's own seat, and is null on a plan without seats; `teamAvailable` says whether Team is on sale. These routes change what an account pays for, and answer 404 while billing is off:
+
+- `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. 409 when Team isn't on sale or the account already pays for a plan.
+- `PUT /billing/team` takes `{ seats, currentPlan, currentInterval }` and moves a paid Pro plan to Team at the same interval.
+- `PUT /billing/seats` takes `{ seats, currentSeats, currentPlan, currentInterval }`, where `seats` is the new total. More seats are charged at once and work once paid (402 when the payment fails); fewer are credited to the next invoice, and refused with 409 below the seats in use.
+- `PUT /billing/storage-addon` takes `{ blocks, currentBlocks, currentPlan, currentInterval }`, where `blocks` is the new number. It and `PUT /billing/interval` work on Pro and Team.
+
+The `current` fields say what the owner was shown: `currentPlan` is `PRO` or `TEAM`, and `currentInterval` is `month` or `year`. When the subscription differs from them, nothing changes and the answer is 409 with `error: "plan_changed"`. A repeat of a request that already took effect succeeds without a charge.
 
 ---
 
@@ -323,13 +356,13 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
+Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret. For every member, the two responses hold `liveUpdates: true` while an open page can [hear of changes](#post-projectsprojectslugcollabpage-tickets---built).
 
 #### `GET /projects/:slug/export` - Built
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, `unsavedTexts`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. `unsavedTexts` holds each text written together whose latest words are kept but not saved, such as one over the length limit: its `model`, `recordId` and `field`, the `reason` and `message` its authors got, all its words as plain `text`, and its Yjs document as `state` in base64. Every export sends all of them. Secret sections that were removed are not in the export. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -339,7 +372,7 @@ Records are exported as stored, so the owner's export also holds values the work
 
 Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, a `sha256`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet. `sha256` is the SHA-256 of the file's bytes in lowercase hex, so a backup job can also skip a file of another image whose bytes it already holds, such as a second upload of the same picture; Loreum still stores each upload's files separately. A file stored before Loreum recorded fingerprints has `sha256: null` until the operator's backfill reaches it; that fills in the field without changing the file, and changes the export's `ETag`.
 
-The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
+The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see (with the latest save of an entry that automatic saves extended) and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
@@ -1586,11 +1619,15 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 #### `GET /projects/:projectSlug/history` - Built
 
-The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
+The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
 
 `person` is `{ id, name }`, the person who made the change: the signed-in user, or the user who created the API key or AI connection that made it. It is null for an entry written before 0.13.0 whose user, key, or connection was deleted before the operator's backfill ran (see docs/DEPLOYMENT.md). For a change to a quest or conversation, `beforeData` and `afterData` list only the cards, paths, and lines that changed, with digests of their texts. Changes to a table name its rows in `summary` and `changes`: rows added, removed, changed, or moved, and where a moved row went.
 
-A player sees only the entries they made themselves, on records they can still see, with only the fields a player may change.
+Repeated automatic saves of one text extend one entry while the pauses between them stay under 5 minutes, for at most 15 minutes. A save that removes more than half of a text starts a new entry. `lastChangedAt` is the time of the last of those saves, and null for any other entry. `contributors` lists everyone whose changes the entry holds as `{ id, name }`; unless several people wrote in the text, that is only `person`. An extended entry keeps its place in the list, by `createdAt`.
+
+`restorableTexts` lists the texts whose version the restore route below can bring back, each as `{ field, label }`. It is empty for a record's newest entry, for a record that was deleted, and for a player.
+
+A player sees only the entries they made themselves, without another contributor, on records they can still see, with only the fields a player may change.
 
 #### `GET /projects/:projectSlug/history/:id` - Built
 
@@ -1598,7 +1635,7 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 #### `POST /projects/:projectSlug/history/:id/undo` - Built
 
-Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights.
+Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights. Undoing an entry that automatic saves extended reverses all of its saves, whoever made them.
 
 Something secret that a grant can be about (a record, or one of its other names, status changes, or secret sections) is shared with nobody after an undo gives it earlier words back, or brings it back after a delete, until an author shares it again. What it says includes names, texts, pictures, field values, dates, and links to other records; positions, order, colors, and `secrets` don't count. For a secret record it also includes a name, status change, or text that the undo makes no longer secret, and an open relationship of a secret entity. When the undo makes the entity at the other end of a relationship open again, the secret entity keeps its sharing. It keeps its sharing when an undo leaves its words the same; the old name that the undo of a rename puts back in a link doesn't count as other words. Undoing an older change of who knows it doesn't share it again either. A player's own undo leaves all sharing as it is. An undo can't be undone, so nothing but sharing it again brings its sharing back.
 
@@ -1607,6 +1644,27 @@ The response also has `notices`: sentences that name what the undo left shared w
 #### `GET /projects/:projectSlug/history/:id/undo` - Built
 
 What undoing the entry would do now, as `{ notices }`: the sentences the undo would answer with, in the future tense, or an empty list. It changes nothing. An entry that is an undo or can't be undone gets 400, and one already undone 409. A player always gets an empty list.
+
+#### `GET /projects/:projectSlug/history/:id/restore` - Built
+
+What restoring the entry would do now, as `{ notices, sections: { removed, staying }, otherTexts, exposed }`. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below.
+
+- `notices` says which secret sections the restore would leave shared with nobody, in the sentences of an undo.
+- `sections` counts the record's secret sections that are removed because they were added since, and that stay in the text because the version had them in another one.
+- `otherTexts` lists, as `{ field, label }`, the texts the entry didn't change that lose a section to one it did.
+- `exposed` lists sentences of the restored open text that are in a secret section now. After the restore, everyone who can read the record can read them. Sentences of one or two words are left out.
+
+#### `POST /projects/:projectSlug/history/:id/restore` - Built
+
+Puts the texts an entry changed back to the version it left, and returns the new entry. Authors/GMs only; the route takes no body. The restore is a change like any other, so the text it replaces stays in the history and can be undone or restored in turn. Only the texts in `restorableTexts` change; the record's other fields keep their values.
+
+[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change, or that was deleted since, is then shared with nobody until an author shares it again, as after an undo. The response names those sections in `notices`. A section whose words stay the same stays shared as it is. A section added since is removed from the text, and one that the version had in another text stays. Undoing the restore brings back the replaced words by the rules of an undo.
+
+| Status | When                                                                                                                                                                                           |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The entry changed no text that can be restored, or a deleted secret section can't come back because the record has too many or the server doesn't allow new ones yet.                          |
+| 404    | The history no longer has the entry, or it belongs to another world.                                                                                                                           |
+| 409    | The version is the current text, the record no longer exists, another record uses the id of a deleted section, or the history can't tell which words one of the version's secret sections had. |
 
 ---
 
@@ -1619,9 +1677,9 @@ These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed
 Anyone with a role in the world. Returns `{ world, viewer, members, invites, allowance, limitNotice }`.
 
 - `world` is `{ slug, name, kind }`, and `viewer` is `{ userId, role, isAdmin }`.
-- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, and `overLimit`. `email` is null unless the caller has admin rights.
+- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, `overLimit`, and `usesSeat`, which says whether they count toward the seats of the owner's plan. `email` and `usesSeat` are null unless the caller has admin rights.
 - `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `url`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `url` is the invite link, or null when only the owner can manage the invite or when the server's `JWT_SECRET` changed after it was made; resending the invite then gives it a link again. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
-- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. Until the Team plan is available, `teamPlanAvailable` and `includesAuthors` are false. `held` counts the places pending player invites hold. A null `total` or `limit` means no limit, as while billing is off.
+- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, planSource, billingInterval, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. `includesAuthors` says whether the plan has seats for other Authors/GMs, and `teamPlanAvailable` whether the owner has the Team plan or could buy it. `authorSeats` leaves out the owner's own seat. `billingInterval` is `month` or `year` for a plan bought through Stripe, otherwise null. `held` counts the places pending player invites hold. A null `limit` means no limit, as while billing is off.
 - `limitNotice` and each member's `overLimit` are described in [Plan limits](#plan-limits-for-members).
 
 #### `GET /projects/:projectSlug/members/me` - Built
@@ -1642,7 +1700,7 @@ Admin rights. Invites one email address, for one use.
 
 **Response:** `{ invite, url, emailSent }`. `url` is the link, which the members list also returns. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Accepting it takes an account whose verified address is `email`, or a code emailed there (`POST /invites/:token/code`).
 
-A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or replaced is not sent.
+A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. An Author/GM invite is refused with 403 when it comes from anyone but the owner, when the owner's plan has no seats (while billing is off, only a complimentary Team plan has them), and when every seat is taken, unless the address belongs to someone who already uses one. It doesn't hold a seat. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or replaced is not sent.
 
 #### `POST /projects/:projectSlug/members/invites/:inviteId/resend` - Built
 
@@ -1662,15 +1720,15 @@ Signed-in session. Emails a 6-digit code to the invited address, for a caller wh
 
 #### `POST /invites/:token/accept` - Built
 
-Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A caller whose address isn't the invited one sends `{ "code": "042917" }` from the route above; 400 with `error: "code_wrong"`, or `"code_expired"` when the code expired, ran out of tries, was replaced, or was never sent. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't verified, or isn't the invited one, compared without regard to case, and no code is given; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or for an Author/GM invite before the Team plan. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
+Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A caller whose address isn't the invited one sends `{ "code": "042917" }` from the route above; 400 with `error: "code_wrong"`, or `"code_expired"` when the code expired, ran out of tries, was replaced, or was never sent. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't verified, or isn't the invited one, compared without regard to case, and no code is given; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or, for an Author/GM invite, no longer has seats at all. Someone who already uses a seat in another of the owner's worlds needs no new one.
 
 #### `GET /memberships` - Built
 
-Signed-in session. The worlds the caller belongs to without owning them: `[{ slug, name, description, kind, theme, role, isAdmin, status }]`.
+Signed-in session. The worlds the caller belongs to without owning them: `[{ id, slug, name, description, kind, theme, role, isAdmin, status }]`.
 
 #### `PATCH /projects/:projectSlug/members/:memberId` - Built
 
-The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM waits for the Team plan and then needs a free seat, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
+The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM needs a free seat on the owner's Team plan, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
 
 #### `PUT /projects/:projectSlug/members/:memberId/characters` - Built
 
@@ -1690,7 +1748,7 @@ Admin rights; only the owner removes an Author/GM. The member's characters stay 
 
 #### Plan limits for members
 
-While `BILLING_ENABLED` is on, the owner's plan limits a world's members:
+While `BILLING_ENABLED` is on, the owner's plan limits a world's members. While it is off, players have no limit, and only an active complimentary Team plan has seats for Authors/GMs:
 
 | Plan | Players in each world | Authors/GMs                                              |
 | ---- | --------------------- | -------------------------------------------------------- |
@@ -1698,7 +1756,7 @@ While `BILLING_ENABLED` is on, the owner's plan limits a world's members:
 | Pro  | 10                    | None                                                     |
 | Team | 10 per seat           | One per seat beyond the owner's, across all their worlds |
 
-The limits are in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). An Author/GM in several of the owner's worlds takes one seat. Members who joined while billing was off, and those who were members when billing started, are grandfathered: they never count toward a limit and never become read-only, until the owner changes their role.
+The limits are in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). An Author/GM in several of the owner's worlds takes one seat. Players who joined while billing was off, and those who were players when billing started, are grandfathered: they never count toward a limit and never become read-only, until the owner changes their role. So are Authors/GMs who joined before they needed a seat; later ones always count. When a complimentary Team plan ends while billing is off, its Authors/GMs keep editing.
 
 When a plan stops covering everyone, such as after a downgrade, the owner is emailed, and everyone stays active for 30 days. `limitNotice` on the Members page is then `{ readOnlyAfter, passed, authors, players }`, where `authors` and `players` are `{ limit, count }` for the group that is over, or null. After `readOnlyAfter`, the members over the limit become read-only: those the owner didn't choose to keep, the most recently joined first. Each member's `overLimit` is `{ kept, staysActive }` while their group is over; both are shown only to callers with admin rights. When a seat or place frees up, a read-only member takes it.
 
@@ -1787,7 +1845,7 @@ List public worlds a page at a time. Unlisted and private worlds are never liste
 | `limit`  | 24        | Worlds per page, 1 to 60.                                                                                                                              |
 | `offset` | 0         | Worlds to skip; pass the previous page's `nextOffset`.                                                                                                 |
 
-Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `description`, `credit`, `recordCount` (entities), and `updatedAt` (ISO time of its latest history entry, or of its own settings if later). `nextOffset` is null on the last page. The `active` window is 7 days because the Free plan keeps 7 days of history.
+Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `description`, `credit`, `recordCount` (entities), and `updatedAt` (ISO time of its latest history entry or of the last save that extended one, or of its own settings if later). `nextOffset` is null on the last page. The `active` window is 7 days because the Free plan keeps 7 days of history.
 
 #### `GET /worlds/:slug` - Built
 
@@ -1839,16 +1897,43 @@ Returns `{ plotlines: [...], works: [...] }`. A plotline leaves out the plot poi
 
 ---
 
-## Real-time Events (Planned)
+## Writing together
 
-Nothing below is implemented yet. The transport decision is made: one-way server-to-client events use **Server-Sent Events** (an `EventSource`-compatible `text/event-stream` endpoint under `/v1`, authenticated by the same session cookie), and **WebSockets are reserved for bidirectional collaboration** (Yjs document sync, presence). The endpoint path and event payloads will be defined with the first event.
+While `CO_EDITING_ENABLED` is off, the routes answer 404 and the socket doesn't exist. Only signed-in sessions can use them; API keys and AI connections can't. The rooms of texts and records are for the owner and Authors/GMs, and every member can get a ticket for the page they have open. The types are in `packages/types/src/collab`.
 
-| Event                  | Transport | Description                               | Status  |
-| ---------------------- | --------- | ----------------------------------------- | ------- |
-| `entity:updated`       | SSE       | An entity was modified                    | Planned |
-| `entity:deleted`       | SSE       | An entity was deleted                     | Planned |
-| `storyboard:updated`   | SSE       | A storyboard scene was modified           | Planned |
-| `relationship:updated` | SSE       | A relationship was added/modified/removed | Planned |
+#### `POST /projects/:projectSlug/collab/tickets` - Built
+
+`{ model, id, field?, schemaVersion? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's. `schemaVersion` is required with `field`: the `COLLAB_SCHEMA_VERSION` that the page was built with.
+
+**Response:** `{ room, ticket, userId, mode, epoch }`. The ticket admits this session to this room once, within 60 seconds. `userId` is the person it admits. A page that another account opened must not use it, because the server would take what that page sends for this person's. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets, or when a later release stored the text's document.
+
+`epoch` names the text's document, and is null for a record's room. A copy that a browser kept from another epoch can't be merged, because its text would be repeated. Compare the epochs before loading such a copy into a document that joins.
+
+A text that can't be edited together answers 409 with one of these as `error`:
+
+- `schema_changed`: the page was built with another `schemaVersion`. Reload it, and merge nothing.
+- `too_complex`: the text can't be shown with formatting, or has too many paragraphs, list items, or table cells to be edited together. Edit it in the record's form.
+
+#### `POST /projects/:projectSlug/collab/page-tickets` - Built
+
+`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity` or `LoreArticle` with the record's `id`, or `Timeline` or `Relationships` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
+
+The response is that of `collab/tickets`, with `epoch` null.
+
+#### `WebSocket /collab` - Built
+
+Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the token, and one socket can join several rooms. The request must come from the web app's origin (403 otherwise). It is refused with 429 after too many connections from one address, and with 503 while this server is not accepting sockets or is full.
+
+- A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
+- Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save. Once "saved" arrives, everyone who reads the record reads the changes.
+- `{ type: "unsaved", save, reason, message }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. `message` says it in words for the authors. The server keeps the changes, also after a restart, and the next save that fits holds them. Someone who joins a text that holds such changes gets the message too, with the number of the last save, which can be 0.
+- `{ type: "sections-separated", ids }`: nobody can read these secret sections, though no author decided that. Each is a copy, was pasted from another text, or came back after it was removed and no longer has its readers. Only connections with the mode `edit` get it, when a section is added and on joining. It always lists all of them.
+- A client that sends `{ type: "save-now" }` as a stateless message makes the server save at once, and gets `saving` and `saved` (or `unsaved`) as the answer, also when there was nothing to save. Send it after each sync, because a save that ended while the client was away was not announced to it.
+- `{ type: "changed" }` in a page's room: load the page's data again. It is sent on every joining, because a change can have been missed before, and at most every 2 seconds afterwards. An author's page can get `texts` with it, the ids of records: only their texts were saved since the last message, so a page that shows none of them has nothing to load.
+- A client in a record's room sends `{ type: "editing", editing }` when it opens or closes one of the record's forms or texts. The people in that room's roster have `editing` accordingly.
+- A client sends `{ type: "sections-seen", ids }` once an author has seen that notice. Until then, or until someone shares the section, the notice is sent again to everyone who joins.
+- In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
+- Close codes: 1012, connect again with new tickets, because the server restarts, the text's document was started again under another epoch, the server lacks a change that the client's last one builds on, or it removed content from the client's last change that no editor writes, which has the reason `content removed`; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
 
 ---
 
@@ -1961,7 +2046,7 @@ Read (all credentials):
 | `list_plot_structures`               | —                                          | Built-in and own plot structures with their beats                                                                                                                                                                                                                                                                                 |
 | `get_work`                           | `workSlug`                                 | Work with chapters                                                                                                                                                                                                                                                                                                                |
 | `list_scenes`                        | `chapterId`                                | Scenes with their outline, draft status, POV, location, plotline, and word count; prose comes from `get_scene_manuscript`                                                                                                                                                                                                         |
-| `get_scene_manuscript`               | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with the previous and next scene                                                                                                                                                                                                                                                              |
+| `get_scene_manuscript`               | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with its `contentHash` and the previous and next scene                                                                                                                                                                                                                                        |
 | `get_style_guide`                    | —                                          | The world's style guide                                                                                                                                                                                                                                                                                                           |
 | `list_maps`                          | —                                          | Maps with their image, the place each shows, and pin counts                                                                                                                                                                                                                                                                       |
 | `get_map`                            | `mapSlug`, `at?`, `within?`, `entitySlug?` | A map with its layers, pins, routes, regions, and journeys, with lengths when the map has a scale; with `at`, where entities are then (`onTheWay` with progress during a journey) and the events and scenes within `within` of it; with `entitySlug`, the places that entity went, with `byRoute` on a stop reached along a route |
@@ -1982,7 +2067,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                                                                        |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                                                                             |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
 In `maps`, layers are named: `layer` on a pin, route, or region is a layer's name, and `set_layers` adds a layer or changes the one with that name (`newName` renames it), then applies `order`, the names of all the layers. `set_regions` draws regions, or changes the ones with the given `id`, with their `shapes` in the format of [the REST route](#map-layers-and-regions).
 
@@ -2000,10 +2085,10 @@ How a write or delete call runs:
 
 History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` needs a read-write credential:
 
-| Tool           | Input                                                      | Returns                                                                                                                                                                                                                            |
-| -------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `summary`, `changes`, `operationId`, `batch`, but without the raw snapshots |
-| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                        |
+| Tool           | Input                                                      | Returns                                                                                                                                                                                                                                                                     |
+| -------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `lastChangedAt`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `contributors` (names), `summary`, `changes`, `operationId`, `batch`, but without the raw snapshots |
+| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                                                                 |
 
 Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules in [Quests and conversations](#quests-and-conversations):
 
@@ -2121,6 +2206,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `OAUTH_ALLOWED_REDIRECT_URIS`                                           | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                                                               |
 | `BILLING_ENABLED`                                                       | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                                                            |
 | `COLLABORATION_ENABLED`                                                 | `false`                  | World members, invite links, comments, notes, and secret records. Off, those routes answer 404 and the owner is a world's only role. See DEPLOYMENT.md before turning it on |
+| `CO_EDITING_ENABLED`                                                    | `false`                  | The co-editing socket and its tickets. See DEPLOYMENT.md before turning it on                                                                                               |
 | `QUESTS_ENABLED`                                                        | `false`                  | Quests and conversations. Off, their routes answer 404 and their MCP tools aren't registered. See DEPLOYMENT.md before turning it on                                        |
 | `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
 | `MAP_LAYERS_ENABLED`                                                    | `false`                  | Making a [map layer](#map-layers-and-regions) secret. Off, only that is refused; turn it on once the previous deploy color has drained.                                     |
@@ -2147,6 +2233,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `ABUSE_THROTTLED_PER_5_MIN`                                             | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                                                           |
 | `ABUSE_IMAGE_GIB_PER_HOUR`                                              | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                                                             |
 | `ABUSE_EXPORTS_PER_DAY`                                                 | `50`                     | Exports requested by one client in a day that raise an alert                                                                                                                |
+| `ABUSE_SOCKET_REFUSALS_PER_5_MIN`                                       | `50`                     | Co-editing sockets of one client refused or closed over a limit in 5 minutes that raise an alert                                                                            |
 
 ---
 

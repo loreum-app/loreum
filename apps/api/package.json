@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.16.5",
+  "version": "0.17.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -22,6 +22,7 @@
     "db:backfill-event-locations": "tsx prisma/backfill-event-locations.ts",
     "db:backfill-actor-users": "tsx prisma/backfill-actor-users.ts",
     "db:backfill-sheet-options": "tsx prisma/backfill-sheet-options.ts",
+    "db:backfill-space-codes": "tsx prisma/backfill-space-codes.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",
@@ -30,7 +31,9 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
     "@aws-sdk/s3-request-presigner": "3.1180.0",
+    "@hocuspocus/server": "4.11.0",
     "@loreum/references": "workspace:*",
+    "@loreum/rich-text": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
@@ -49,6 +52,7 @@
     "@prisma/client": "^7.10.0",
     "@prometheus-io/client": "^0.16.1",
     "@sentry/node": "^11.27.0",
+    "@tiptap/core": "3.34.0",
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -71,9 +75,13 @@
     "saxes": "6.0.0",
     "sharp": "0.35.6",
     "stripe": "23.3.0",
+    "ws": "8.23.4",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "@hocuspocus/provider": "4.11.0",
     "@loreum/typescript-config": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
     "@nestjs/cli": "^12.0.0",
@@ -86,6 +94,7 @@
     "@types/passport-oauth2": "^1.8.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "@types/ws": "8.18.2",
     "@vitest/coverage-v8": "^5.0.0",
     "eslint": "^10.10.0",
     "nock": "^15.0.7",

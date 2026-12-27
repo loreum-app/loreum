@@ -13,6 +13,7 @@ const replace = vi.fn();
 let searchParams = new URLSearchParams();
 let user: { id: string } | null = null;
 let checkoutAvailable = false;
+let teamAvailable = false;
 const apiCalls: [string, RequestInit | undefined][] = [];
 
 vi.mock("next/navigation", () => ({
@@ -29,7 +30,7 @@ vi.mock("@/lib/api", () => ({
   api: async (path: string, options?: RequestInit) => {
     apiCalls.push([path, options]);
     if (path === "/billing/availability")
-      return { checkout: checkoutAvailable };
+      return { checkout: checkoutAvailable, team: teamAvailable };
     if (path === "/billing/checkout") {
       return { url: "https://checkout.stripe.com/c/pay/cs_test_1" };
     }
@@ -43,6 +44,7 @@ beforeEach(() => {
   searchParams = new URLSearchParams();
   user = null;
   checkoutAvailable = false;
+  teamAvailable = false;
   apiCalls.length = 0;
 });
 
@@ -174,6 +176,46 @@ describe("Pricing page", () => {
       "/auth/signin?return_to=%2Fpricing%3Fcheckout%3Dyear",
     );
     expect(apiCalls.map(([path]) => path)).toEqual(["/billing/availability"]);
+  });
+
+  it("sells Team by the seat once it is on sale", async () => {
+    checkoutAvailable = true;
+    teamAvailable = true;
+    render(<PricingPage />);
+
+    fireEvent.change(await screen.findByLabelText(/^Seats, counting yours/), {
+      target: { value: "4" },
+    });
+    expect(screen.getByText("$48 a month or $480 a year")).toBeInTheDocument();
+    expect(screen.queryByText("Coming soon")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Go Team monthly" }));
+
+    expect(push).toHaveBeenCalledWith(
+      `/auth/signin?return_to=${encodeURIComponent("/pricing?checkout=month&plan=team&seats=4")}`,
+    );
+  });
+
+  it("starts only the Team checkout when a visitor who chose it comes back signed in", async () => {
+    checkoutAvailable = true;
+    teamAvailable = true;
+    user = { id: "u1" };
+    searchParams = new URLSearchParams("checkout=year&plan=team&seats=4");
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+
+    render(<PricingPage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(apiCalls.slice(1)).toEqual([
+      [
+        "/billing/checkout",
+        {
+          method: "POST",
+          body: JSON.stringify({ interval: "year", plan: "TEAM", seats: 4 }),
+        },
+      ],
+    ]);
+    vi.unstubAllGlobals();
   });
 
   it("starts the chosen checkout when a visitor comes back signed in", async () => {

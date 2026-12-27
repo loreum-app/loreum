@@ -11,12 +11,23 @@ import type {
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
-import { formatBillingDate, openBillingPortal, planName } from "@/lib/billing";
+import {
+  changeStorage,
+  formatBillingDate,
+  moveToTeam,
+  openBillingPortal,
+  planName,
+  type ShowBilling,
+} from "@/lib/billing";
 import { roleLabel } from "@/lib/members";
+import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 import { SignalPanel } from "@/components/signal-panel";
+import { ConfirmMemberDialog } from "@/components/members/member-dialogs";
+import { SeatControls } from "./seat-controls";
 
 /**
- * The account page's plan section: the plan and its renewal, image storage
+ * The account page's plan section: the plan and its renewal, Team seats or
+ * the move from Pro to Team, image storage
  * and add-on blocks, the button to Stripe's billing portal, and the notices
  * for an account with more worlds or members than its plan allows.
  */
@@ -32,6 +43,7 @@ export function BillingPanel({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const subscription = billing?.subscription;
 
   const manage = async () => {
     setOpening(true);
@@ -44,6 +56,14 @@ export function BillingPanel({
       );
       setOpening(false);
     }
+  };
+
+  // After a refusal, the control for seats or for the move to Team is gone
+  // when the account turns out to be on another plan, so the panel says why.
+  const showSeats: ShowBilling = (next, refusal) => {
+    const samePlan = next.subscription?.plan === billing?.subscription?.plan;
+    setError(refusal !== undefined && !samePlan ? refusal : null);
+    onChange(next);
   };
 
   return (
@@ -85,15 +105,20 @@ export function BillingPanel({
                 </p>
               )}
               <PlanDescription billing={billing} onChange={onChange} />
+              <TeamSeats billing={billing} onChange={showSeats} />
               <ImageStorageMeter usage={billing.imageStorage} />
-              {billing.subscription && billing.limits.addonBlockBytes && (
-                <StorageAddon
-                  blocks={billing.subscription.addonBlocks}
-                  blockBytes={billing.limits.addonBlockBytes}
-                  yearly={billing.subscription.billingInterval === "year"}
-                  onChange={onChange}
-                />
-              )}
+              {subscription &&
+                subscription.plan !== "FREE" &&
+                subscription.billingInterval &&
+                billing.limits.addonBlockBytes && (
+                  <StorageAddon
+                    blocks={subscription.addonBlocks}
+                    blockBytes={billing.limits.addonBlockBytes}
+                    plan={subscription.plan}
+                    interval={subscription.billingInterval}
+                    onChange={onChange}
+                  />
+                )}
               {billing.billingEnabled && (
                 <div className="mt-5 flex flex-wrap gap-3 border-t pt-4">
                   {billing.canManageBilling && (
@@ -127,6 +152,9 @@ export function BillingPanel({
   );
 }
 
+const EXCEPT_CO_AUTHORS =
+  " except inviting co-authors and co-GMs, which comes with the Team plan";
+
 function PlanDescription({
   billing,
   onChange,
@@ -149,16 +177,16 @@ function PlanDescription({
           : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
         {billing.billingEnabled
           ? "Every feature and limit of the plan applies."
-          : "Loreum is in early access, so every feature is open to you, and your image storage is the plan's allowance."}
+          : `Loreum is in early access, so every feature is open to you${complimentary.plan === "TEAM" ? "" : EXCEPT_CO_AUTHORS}, and your image storage is the plan's allowance.`}
       </p>
     );
   }
   if (!billing.billingEnabled) {
     return (
       <p className={text}>
-        Loreum is in early access, so every feature is open to you. Image
-        storage is the one limit that applies: every account gets the Free
-        allowance for now.
+        Loreum is in early access, so every feature is open to you
+        {EXCEPT_CO_AUTHORS}. Image storage is the one limit that applies: every
+        account gets the Free allowance for now.
       </p>
     );
   }
@@ -184,13 +212,14 @@ function PlanDescription({
           className="mt-2 text-sm leading-relaxed text-destructive"
         >
           Your last payment didn&apos;t go through. Stripe is trying again;
-          update your card under Manage billing to keep Pro.
+          update your card under Manage billing to keep{" "}
+          {planName(subscription.plan)}.
         </p>
       )}
       {periodEnd && (
         <p className={text}>
           {subscription.cancelAtPeriodEnd
-            ? `Pro ends on ${periodEnd}. You can renew it under Manage billing until then.`
+            ? `${planName(subscription.plan)} ends on ${periodEnd}. You can renew it under Manage billing until then.`
             : `Renews on ${periodEnd}.`}
         </p>
       )}
@@ -205,7 +234,7 @@ function PlanDescription({
 }
 
 /**
- * Switches Pro between monthly and yearly. Loreum does it rather than the
+ * Switches a paid plan between monthly and yearly. Loreum does it rather than the
  * billing portal so storage blocks move to the new interval's price too.
  */
 function IntervalSwitch({
@@ -263,6 +292,120 @@ function IntervalSwitch({
   );
 }
 
+/**
+ * The seats of the Team plan the account holds, with the buttons to change
+ * them when it pays for the plan; or, for a paid Pro plan, the move to Team.
+ */
+function TeamSeats({
+  billing,
+  onChange,
+}: {
+  billing: BillingSummary;
+  onChange: ShowBilling;
+}) {
+  const { teamSeats, subscription, planSource } = billing;
+  const section = "mt-5 space-y-2 border-t pt-4 text-sm";
+  if (teamSeats) {
+    const interval = subscription?.billingInterval;
+    return (
+      <div className={section}>
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-medium">Seats</span>
+          <span className="text-muted-foreground">
+            {teamSeats.used} of {teamSeats.total} used
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          You are one seat, and so is each author or GM you invite, however many
+          of your worlds they help with.
+        </p>
+        {planSource === "paid" && interval && (
+          <SeatControls
+            {...teamSeats}
+            interval={interval}
+            onChange={onChange}
+          />
+        )}
+      </div>
+    );
+  }
+  if (
+    !billing.teamAvailable ||
+    planSource !== "paid" ||
+    subscription?.plan !== "PRO" ||
+    !subscription.billingInterval
+  ) {
+    return null;
+  }
+  return (
+    <div className={section}>
+      <MoveToTeam interval={subscription.billingInterval} onChange={onChange} />
+    </div>
+  );
+}
+
+function MoveToTeam({
+  interval,
+  onChange,
+}: {
+  interval: "month" | "year";
+  onChange: ShowBilling;
+}) {
+  const [seats, setSeats] = useState(2);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <label htmlFor="team-seats" className="font-medium">
+        Move to Team
+        <span className="block text-xs font-normal text-muted-foreground">
+          Seats for you and each co-author or co-GM, at {teamPrice(1, interval)}{" "}
+          each, plus tax
+        </span>
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id="team-seats"
+          type="number"
+          min={1}
+          max={MAX_TEAM_SEATS}
+          value={seats}
+          onChange={(event) =>
+            setSeats(
+              Math.min(
+                MAX_TEAM_SEATS,
+                Math.max(1, Math.floor(Number(event.target.value) || 1)),
+              ),
+            )
+          }
+          className="h-9 w-20 rounded-md border bg-background px-2 text-right"
+        />
+        <Button variant="outline" onClick={() => setConfirming(true)}>
+          Move to Team
+        </Button>
+      </div>
+      {confirming && (
+        <ConfirmMemberDialog
+          title="Move to Team?"
+          confirmLabel="Move to Team"
+          onOpenChange={setConfirming}
+          onConfirm={() =>
+            moveToTeam(
+              { seats, currentPlan: "PRO", currentInterval: interval },
+              onChange,
+            )
+          }
+        >
+          <p>
+            Team with {seats === 1 ? "1 seat" : `${seats} seats`} is{" "}
+            {teamPrice(seats, interval)}, plus tax. The rest of this {interval}{" "}
+            is charged now, with credit for the unused part of Pro.
+          </p>
+        </ConfirmMemberDialog>
+      )}
+    </div>
+  );
+}
+
 /** Uploaded image storage: every image in projects this account owns. */
 function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
   const share =
@@ -297,18 +440,21 @@ function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
   );
 }
 
-/** Extra storage in blocks on a monthly Pro plan. */
+/** Extra storage in blocks on a paid plan. */
 function StorageAddon({
   blocks,
   blockBytes,
-  yearly,
+  plan,
+  interval,
   onChange,
 }: {
   blocks: number;
   blockBytes: number;
-  yearly: boolean;
+  plan: "PRO" | "TEAM";
+  interval: "month" | "year";
   onChange: (billing: BillingSummary) => void;
 }) {
+  const yearly = interval === "year";
   const [wanted, setWanted] = useState(blocks);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -318,11 +464,17 @@ function StorageAddon({
     setSaving(true);
     setError(null);
     try {
-      onChange(
-        await api<BillingSummary>("/billing/storage-addon", {
-          method: "PUT",
-          body: JSON.stringify({ blocks: wanted }),
-        }),
+      await changeStorage(
+        {
+          blocks: wanted,
+          currentBlocks: blocks,
+          currentPlan: plan,
+          currentInterval: interval,
+        },
+        (billing) => {
+          setWanted(billing.subscription?.addonBlocks ?? 0);
+          onChange(billing);
+        },
       );
     } catch (err) {
       setError(

@@ -31,6 +31,7 @@ import {
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { actorUserId, AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
 import {
@@ -1148,17 +1149,19 @@ export class EntitiesService {
       projectId,
       slug,
     );
-    const entity =
-      id &&
-      (await this.prisma.entity.findUnique({
-        where: { id },
-        include: hubInclude,
-      }));
+    if (!id) throw new NotFoundException("Entity not found");
+    return this.findByIdWithHub(projectId, id, visibility);
+  }
 
-    if (!entity) {
-      throw new NotFoundException("Entity not found");
-    }
-
+  /** The same entity, by its id. */
+  async findByIdWithHub(projectId: string, id: string, visibility: Visibility) {
+    const entity = visibility.hides(id)
+      ? null
+      : await this.prisma.entity.findFirst({
+          where: { id, projectId },
+          include: hubInclude,
+        });
+    if (!entity) throw new NotFoundException("Entity not found");
     return this.hubView(this.prisma, entity, visibility);
   }
 
@@ -1365,6 +1368,18 @@ export class EntitiesService {
       where: { id },
       include: listInclude,
     });
+    await assertAsExpected(dto.expected, async () =>
+      writer.redact(
+        await this.hubView(
+          tx,
+          await tx.entity.findUniqueOrThrow({
+            where: { id },
+            include: hubInclude,
+          }),
+          writer,
+        ),
+      ),
+    );
     await this.assertReferences(tx, projectId, dto);
     this.assertFieldsMatchType(entity.type, dto);
 

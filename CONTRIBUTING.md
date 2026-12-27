@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Loreum! This guide covers everyth
 
 ### Prerequisites
 
-- Node.js 22.12+
+- Node.js 22.19+
 - pnpm 12 (`corepack enable` picks up the pinned version from `package.json`)
 - Docker (for PostgreSQL and Redis)
 
@@ -51,6 +51,7 @@ apps/
   web/          Next.js frontend (App Router, React Three Fiber relationship map)
 packages/
   types/        Shared TypeScript interfaces (@loreum/types)
+  rich-text/    Rich text document model and its Markdown conversion (@loreum/rich-text)
   ui/           Shared UI primitives (@loreum/ui, shadcn on top of Base UI)
   typescript-config/
   eslint-config/

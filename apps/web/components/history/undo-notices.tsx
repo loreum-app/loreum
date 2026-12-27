@@ -1,12 +1,12 @@
 import { Button } from "@loreum/ui/button";
 
 interface UndoNoticesProps {
-  /** What the last undo didn't share again, one sentence each. */
+  /** What the last undo or restore stopped sharing, one sentence each. */
   notices: string[];
   onDismiss: () => void;
 }
 
-/** Tells the person who undid a change what they may want to share again. */
+/** Tells the person who undid or restored a change what they may want to share again. */
 export function UndoNotices({ notices, onDismiss }: UndoNoticesProps) {
   return (
     <div role="status">

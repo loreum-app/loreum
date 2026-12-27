@@ -276,13 +276,19 @@ describe("Undo and who can read something secret (integration)", () => {
         [field]: marker("field"),
         sections: [{ id: id("field"), field, body }],
       });
+    // Written directly: an entity's notes can't be shared any more, but what
+    // an earlier release shared in them is still stored.
+    const shareField = () =>
+      prisma.knowledgeGrant.create({
+        data: { projectId, sectionId: id("field"), audience: "ALL_PLAYERS" },
+      });
     await edit(OLDER);
-    await share({ set: [toAllPlayers] }, "field");
+    await shareField();
     await edit(NEWER);
 
     const rewrite = await undo(await latest(recordId));
     const afterRewrite = await grants();
-    await share({ set: [toAllPlayers] }, "field");
+    await shareField();
     await save("delete", at);
     const deletion = await undo(await latest(recordId));
 
@@ -297,6 +303,43 @@ describe("Undo and who can read something secret (integration)", () => {
       expect.stringMatching(/^A secret section of the .* came back and is/),
     ]);
   });
+
+  it.each([
+    ["REST", undo],
+    ["MCP", undoByMcp],
+  ])(
+    "unshares a section that the undo of a move into Notes through %s takes out of them, and says so",
+    async (_channel, undoEntry) => {
+      const section = (field: string) => [
+        { id: id("oath"), field, body: OLDER },
+      ];
+      await save("patch", "/entities/kael", {
+        description: text(OPEN, marker("oath")),
+        sections: section("description"),
+      });
+      await share({ set: [toAllPlayers] }, "oath");
+      await save("patch", "/entities/kael", {
+        notes: marker("oath"),
+        sections: section("notes"),
+      });
+      const move = await latest(kaelId);
+
+      const preview = await api(dana, "get", `/history/${move}/undo`).expect(
+        200,
+      );
+      const undone = await undoEntry(move);
+
+      expect(preview.body.notices).toEqual([
+        "This section comes back and will be shared with nobody until you share it again.",
+      ]);
+      expect(undone.notices).toEqual([
+        'A secret section of the entity "Kael" came back and is shared with nobody until you share it again.',
+      ]);
+      expect(await grants()).toBe(0);
+      const kael = await api(mira, "get", "/entities/kael").expect(200);
+      expect(kael.body.description).toBe(OPEN);
+    },
+  );
 
   describe("another name and a status change", () => {
     let nameId: string;
@@ -1127,6 +1170,23 @@ describe("Undo and who can read something secret (integration)", () => {
         expect(undone.notices).toEqual([NOT_SHARED]);
       },
     );
+
+    it("stays unshared when the character comes back after a restore of the words they knew", async () => {
+      const version = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { targetId: tidesId, operation: "CREATE" },
+      });
+      await save("delete", "/entities/kael");
+      const deletion = await latest(kaelId);
+      await reword(NEWER);
+      await save("post", `/history/${version.id}/restore`);
+      expect(await words()).toBe(OLDER);
+
+      const undone = await undo(deletion);
+      await play(mira, [kaelId]);
+
+      expect(await reads(mira)).toBe(OPEN);
+      expect(undone.notices).toEqual([NOT_SHARED]);
+    });
 
     it("is shared with the character again while no undo changed its words", async () => {
       await save("delete", "/entities/kael");

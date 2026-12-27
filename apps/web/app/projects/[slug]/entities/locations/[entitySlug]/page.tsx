@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
+import { useLiveEntity } from "@/lib/live/use-live-entity";
+import { LiveRecordPage } from "@/components/live/live-record";
 import { clearRecordDrafts } from "@/lib/drafts";
 import type { FieldValues } from "@/lib/field-values";
 import {
@@ -16,6 +18,8 @@ import {
   RichTextSection,
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
+import type { RecordText } from "@/components/co-editing/edited-together";
+import type { TextSectionField } from "@/lib/text-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
@@ -153,15 +157,22 @@ export default function LocationDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
+  const live = useLiveEntity(params.slug, entity, (updated) => {
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+  });
+
   /**
    * Saves one section's fields. Rejects on failure so the section shows the
    * error and keeps its form open.
    */
   const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    const updated = await api<EntityHub>(
-      `/projects/${params.slug}/entities/${entity.slug}`,
-      { method: "PATCH", body: JSON.stringify(body) },
+    const updated = await live.save(body, (sent) =>
+      api<EntityHub>(`/projects/${params.slug}/entities/${entity.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
     );
     setEntity(updated);
     setHistoryKey((k) => k + 1);
@@ -173,6 +184,24 @@ export default function LocationDetailPage() {
   };
   const saveLocation = (fields: Record<string, unknown>) =>
     patch({ location: fields });
+
+  const recordText = (field: TextSectionField): RecordText | undefined =>
+    entity
+      ? {
+          model: "Entity",
+          id: entity.id,
+          field,
+          recordName: entity.name,
+          reload: async () => {
+            setEntity(
+              await api<EntityHub>(
+                `/projects/${params.slug}/entities/${params.entitySlug}`,
+              ),
+            );
+            setHistoryKey((k) => k + 1);
+          },
+        }
+      : undefined;
 
   const handleDelete = async () => {
     if (!entity) return;
@@ -200,7 +229,7 @@ export default function LocationDetailPage() {
         }}
       />
     );
-  if (notFound || !entity)
+  if (notFound || !entity || live.hidden)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Location not found</p>
@@ -211,211 +240,218 @@ export default function LocationDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <CustomFieldsSection
-      projectSlug={params.slug}
-      entityType="LOCATION"
-      customFields={entity.location?.customFields ?? {}}
-      calculated={entity.calculated}
-      kind={entity.kind}
-      onKindChange={(kind) => patch({ kind })}
-      draftKey={draftKey("custom-fields")}
-      onSave={(customFields: FieldValues) => saveLocation({ customFields })}
-      sheetTitle="Sheet"
-    >
-      {(customFieldParts) => (
-        <EntityRecord
-          gallery={
-            <GallerySection
-              projectSlug={params.slug}
-              entitySlug={entity.slug}
-              entityName={entity.name}
-              icon={MapPin}
-              iconColor={iconColor}
-              gallery={entity.gallery}
-              onChange={(gallery) => {
-                setEntity((current) => current && { ...current, gallery });
-                setHistoryKey((k) => k + 1);
-              }}
-            />
-          }
-          header={
-            <EntityHeader
-              projectSlug={params.slug}
-              recordId={entity.id}
-              kind="Location"
-              name={entity.name}
-              summary={entity.summary}
-              secret={entity.secret}
-              draftKey={draftKey("header")}
-              onSave={patch}
-              onDelete={handleDelete}
-              names={
-                <NamesSection
-                  projectSlug={params.slug}
-                  names={entity.names}
-                  formerSlugs={entity.formerSlugs}
-                  draftKey={draftKey("names")}
-                  onSave={(names) => patch({ names })}
-                />
-              }
-              tags={
-                <TagsSection
-                  projectSlug={params.slug}
-                  tags={entity.entityTags.map((t) => t.tag)}
-                  draftKey={draftKey("tags")}
-                  onSave={(tags) => patch({ tags })}
-                  className="mt-3"
-                />
-              }
-            />
-          }
-          rail={
-            <>
-              {entity.location?.waypoint && (
-                <section
-                  aria-label="Waypoint"
-                  className="space-y-2 rounded-lg border p-3 text-sm"
-                >
-                  <p>
-                    This place is a waypoint: maps draw it as a small dot, and
-                    the list of locations leaves it out unless you show
-                    waypoints.
-                  </p>
-                  {!readOnly && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setWaypointError(null);
-                        saveLocation({ waypoint: false }).catch(
-                          (error: unknown) =>
-                            setWaypointError(
-                              error instanceof Error
-                                ? error.message
-                                : String(error),
-                            ),
-                        );
-                      }}
-                    >
-                      Make it a full place
-                    </Button>
-                  )}
-                  {waypointError && (
-                    <p role="alert" className="text-destructive">
-                      Couldn&apos;t make it a full place. {waypointError}
-                    </p>
-                  )}
-                </section>
-              )}
-              <StatusSection
+    <LiveRecordPage live={live} model="Entity" id={entity.id}>
+      <CustomFieldsSection
+        projectSlug={params.slug}
+        entityType="LOCATION"
+        customFields={entity.location?.customFields ?? {}}
+        calculated={entity.calculated}
+        kind={entity.kind}
+        onKindChange={(kind) => patch({ kind })}
+        draftKey={draftKey("custom-fields")}
+        onSave={(customFields: FieldValues) => saveLocation({ customFields })}
+        sheetTitle="Sheet"
+      >
+        {(customFieldParts) => (
+          <EntityRecord
+            gallery={
+              <GallerySection
                 projectSlug={params.slug}
-                statuses={entity.statuses}
-                draftKey={draftKey("statuses")}
-                onSave={(statuses) => patch({ statuses })}
-              />
-              <FactsPanel
-                label="Survey"
-                fields={LOCATION_FIELDS}
-                values={{
-                  region: entity.location?.region,
-                  condition: entity.location?.condition,
+                entitySlug={entity.slug}
+                entityName={entity.name}
+                icon={MapPin}
+                iconColor={iconColor}
+                gallery={entity.gallery}
+                onChange={(gallery) => {
+                  setEntity((current) => current && { ...current, gallery });
+                  setHistoryKey((k) => k + 1);
                 }}
-                draftKey={draftKey("facts")}
-                onSave={saveLocation}
-              >
-                {customFieldParts.summary}
-              </FactsPanel>
-            </>
-          }
-        >
-          <RichTextSection
-            title="Description"
-            value={entity.description}
-            draftKey={draftKey("description")}
-            secretSections={{
-              field: "description",
-              sections: entity.sections,
-            }}
-            onSave={(description, sections) =>
-              patch({ description, ...sections })
+              />
             }
-            placeholder="Detailed description..."
-          />
-          {customFieldParts.sheet}
-          <RichTextSection
-            title="Backstory"
-            value={entity.backstory}
-            draftKey={draftKey("backstory")}
-            secretSections={{
-              field: "backstory",
-              sections: entity.sections,
-            }}
-            onSave={(backstory, sections) => patch({ backstory, ...sections })}
-            placeholder="Location history..."
-          />
-          <RelationshipsSection
-            entityName={entity.name}
-            sourceRelationships={entity.sourceRelationships}
-            targetRelationships={entity.targetRelationships}
-            projectSlug={params.slug}
-            onChanged={() => setReloadKey((k) => k + 1)}
-          />
-          <TimelineSection
-            events={entity.timelineEventEntities}
-            projectSlug={params.slug}
-          />
-          <LoreSection
-            articles={entity.loreArticleEntities}
-            projectSlug={params.slug}
-          />
-          <RichTextSection
-            title="Secrets"
-            value={entity.secrets}
-            draftKey={draftKey("secrets")}
-            onSave={(secrets) => patch({ secrets })}
-            rows={4}
-            placeholder="Hidden information..."
-            privateNote="Private. Never shown on the public wiki."
-          />
-          {/* Notes are the authors' own; the API leaves them out for
-              players. */}
-          {!readsAsPlayer && (
+            header={
+              <EntityHeader
+                projectSlug={params.slug}
+                recordId={entity.id}
+                kind="Location"
+                name={entity.name}
+                summary={entity.summary}
+                secret={entity.secret}
+                draftKey={draftKey("header")}
+                onSave={patch}
+                onDelete={handleDelete}
+                names={
+                  <NamesSection
+                    projectSlug={params.slug}
+                    names={entity.names}
+                    formerSlugs={entity.formerSlugs}
+                    draftKey={draftKey("names")}
+                    onSave={(names) => patch({ names })}
+                  />
+                }
+                tags={
+                  <TagsSection
+                    projectSlug={params.slug}
+                    tags={entity.entityTags.map((t) => t.tag)}
+                    draftKey={draftKey("tags")}
+                    onSave={(tags) => patch({ tags })}
+                    className="mt-3"
+                  />
+                }
+              />
+            }
+            rail={
+              <>
+                {entity.location?.waypoint && (
+                  <section
+                    aria-label="Waypoint"
+                    className="space-y-2 rounded-lg border p-3 text-sm"
+                  >
+                    <p>
+                      This place is a waypoint: maps draw it as a small dot, and
+                      the list of locations leaves it out unless you show
+                      waypoints.
+                    </p>
+                    {!readOnly && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setWaypointError(null);
+                          saveLocation({ waypoint: false }).catch(
+                            (error: unknown) =>
+                              setWaypointError(
+                                error instanceof Error
+                                  ? error.message
+                                  : String(error),
+                              ),
+                          );
+                        }}
+                      >
+                        Make it a full place
+                      </Button>
+                    )}
+                    {waypointError && (
+                      <p role="alert" className="text-destructive">
+                        Couldn&apos;t make it a full place. {waypointError}
+                      </p>
+                    )}
+                  </section>
+                )}
+                <StatusSection
+                  projectSlug={params.slug}
+                  statuses={entity.statuses}
+                  draftKey={draftKey("statuses")}
+                  onSave={(statuses) => patch({ statuses })}
+                />
+                <FactsPanel
+                  label="Survey"
+                  fields={LOCATION_FIELDS}
+                  values={{
+                    region: entity.location?.region,
+                    condition: entity.location?.condition,
+                  }}
+                  draftKey={draftKey("facts")}
+                  onSave={saveLocation}
+                >
+                  {customFieldParts.summary}
+                </FactsPanel>
+              </>
+            }
+          >
             <RichTextSection
-              title="Notes"
-              value={entity.notes}
-              draftKey={draftKey("notes")}
+              title="Description"
+              value={entity.description}
+              text={recordText("description")}
+              draftKey={draftKey("description")}
               secretSections={{
-                field: "notes",
+                field: "description",
                 sections: entity.sections,
               }}
-              onSave={(notes, sections) => patch({ notes, ...sections })}
-              rows={4}
-              placeholder="Notes for you and your co-authors. Readers and players never see them."
-              privateNote="Private. Never shown to players or on the public wiki."
+              onSave={(description, sections) =>
+                patch({ description, ...sections })
+              }
+              placeholder="Detailed description..."
             />
-          )}
+            {customFieldParts.sheet}
+            <RichTextSection
+              title="Backstory"
+              value={entity.backstory}
+              text={recordText("backstory")}
+              draftKey={draftKey("backstory")}
+              secretSections={{
+                field: "backstory",
+                sections: entity.sections,
+              }}
+              onSave={(backstory, sections) =>
+                patch({ backstory, ...sections })
+              }
+              placeholder="Location history..."
+            />
+            <RelationshipsSection
+              entityName={entity.name}
+              sourceRelationships={entity.sourceRelationships}
+              targetRelationships={entity.targetRelationships}
+              projectSlug={params.slug}
+              onChanged={() => setReloadKey((k) => k + 1)}
+            />
+            <TimelineSection
+              events={entity.timelineEventEntities}
+              projectSlug={params.slug}
+            />
+            <LoreSection
+              articles={entity.loreArticleEntities}
+              projectSlug={params.slug}
+            />
+            <RichTextSection
+              title="Secrets"
+              value={entity.secrets}
+              draftKey={draftKey("secrets")}
+              onSave={(secrets) => patch({ secrets })}
+              rows={4}
+              placeholder="Hidden information..."
+              privateNote="Private. Never shown on the public wiki."
+            />
+            {/* Notes are the authors' own; the API leaves them out for
+                players. */}
+            {!readsAsPlayer && (
+              <RichTextSection
+                title="Notes"
+                value={entity.notes}
+                text={recordText("notes")}
+                draftKey={draftKey("notes")}
+                secretSections={{
+                  field: "notes",
+                  sections: entity.sections,
+                }}
+                onSave={(notes, sections) => patch({ notes, ...sections })}
+                rows={4}
+                placeholder="Notes for you and your co-authors. Readers and players never see them."
+                privateNote="Private. Never shown to players or on the public wiki."
+              />
+            )}
 
-          <LinkedFromSection
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-            reloadKey={historyKey}
-          />
-          <WorkspaceComments
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-          />
+            <LinkedFromSection
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+              reloadKey={historyKey}
+            />
+            <WorkspaceComments
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+            />
 
-          <HistorySection
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-            reloadKey={historyKey}
-            onUndone={() => setReloadKey((k) => k + 1)}
-          />
-        </EntityRecord>
-      )}
-    </CustomFieldsSection>
+            <HistorySection
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+              reloadKey={historyKey}
+              onUndone={() => setReloadKey((k) => k + 1)}
+            />
+          </EntityRecord>
+        )}
+      </CustomFieldsSection>
+    </LiveRecordPage>
   );
 }

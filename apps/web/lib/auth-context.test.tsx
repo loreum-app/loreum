@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { AuthProvider, useAuth } from "./auth-context";
+import { COPY_TIMES, keepCopy, leftCopies } from "./co-editing/kept-copies";
 
 function SignedInAs() {
   const { user, loading, logout } = useAuth();
@@ -60,7 +62,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
+const usualCopyTimes = { ...COPY_TIMES };
+
 afterEach(() => {
+  Object.assign(COPY_TIMES, usualCopyTimes);
   vi.unstubAllGlobals();
 });
 
@@ -76,6 +81,52 @@ describe("signing out", () => {
       "You have unsaved changes in 2 places. Signing out discards them.",
     );
     expect(logoutRequests()).toEqual([]);
+  });
+
+  it("counts a text that is written together, and deletes only this account's copy of it", async () => {
+    const copy = {
+      editor: "closed-tab",
+      place: {
+        projectSlug: "saltmere",
+        projectId: "p1",
+        model: "Scene",
+        id: "scene-1",
+        field: "content",
+        label: "The lamp",
+        href: "/projects/saltmere",
+      },
+      epoch: "first",
+      state: new Uint8Array(),
+      at: 1,
+    } as const;
+    await keepCopy({ ...copy, userId: "u1" });
+    await keepCopy({ ...copy, editor: "another", userId: "u2" });
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "You have unsaved changes in 1 place. Signing out discards them.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => expect(logoutRequests()).toHaveLength(1));
+    await waitFor(async () => expect(await leftCopies("u1")).toEqual([]));
+    expect((await leftCopies("u2")).map(({ editor }) => editor)).toEqual([
+      "another",
+    ]);
+  });
+
+  it("signs out and removes the drafts when the browser's database never answers", async () => {
+    COPY_TIMES.answerMs = 20;
+    vi.stubGlobal("indexedDB", { open: () => ({}) });
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
   });
 
   it("keeps the drafts and the session when the question is cancelled", async () => {

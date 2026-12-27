@@ -168,9 +168,15 @@ importers:
       "@aws-sdk/s3-request-presigner":
         specifier: 3.1180.0
         version: 3.1180.0
+      "@hocuspocus/server":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/references":
         specifier: workspace:*
         version: link:../../packages/references
+      "@loreum/rich-text":
+        specifier: workspace:*
+        version: link:../../packages/rich-text
       "@loreum/types":
         specifier: workspace:*
         version: link:../../packages/types
@@ -225,6 +231,9 @@ importers:
       "@sentry/node":
         specifier: ^11.27.0
         version: 11.27.0(rollup@4.71.0)
+      "@tiptap/core":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/pm@3.34.0)
       bullmq:
         specifier: ^6.3.4
         version: 6.3.4(ioredis@6.0.0)(pg@8.23.0)
@@ -291,10 +300,22 @@ importers:
       stripe:
         specifier: 23.3.0
         version: 23.3.0(@types/node@26.4.1)
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+      y-protocols:
+        specifier: 1.0.7
+        version: 1.0.7(yjs@13.6.33)
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
       zod:
         specifier: ^4.5.4
         version: 4.5.4
     devDependencies:
+      "@hocuspocus/provider":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/typescript-config":
         specifier: workspace:*
         version: link:../../packages/typescript-config
@@ -331,6 +352,9 @@ importers:
       "@types/supertest":
         specifier: ^7.2.1
         version: 7.2.1
+      "@types/ws":
+        specifier: 8.18.2
+        version: 8.18.2
       "@vitest/coverage-v8":
         specifier: ^5.0.0
         version: 5.0.0(vitest@5.0.0)
@@ -373,9 +397,15 @@ importers:
       "@dnd-kit/utilities":
         specifier: ^3.2.2
         version: 3.2.2(react@19.2.8)
+      "@hocuspocus/provider":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/references":
         specifier: workspace:*
         version: link:../../packages/references
+      "@loreum/rich-text":
+        specifier: workspace:*
+        version: link:../../packages/rich-text
       "@loreum/types":
         specifier: workspace:*
         version: link:../../packages/types
@@ -400,12 +430,12 @@ importers:
       "@tiptap/core":
         specifier: 3.34.0
         version: 3.34.0(@tiptap/pm@3.34.0)
-      "@tiptap/extension-code":
+      "@tiptap/extension-collaboration":
         specifier: 3.34.0
-        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
-      "@tiptap/extension-table":
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
+      "@tiptap/extension-collaboration-caret":
         specifier: 3.34.0
-        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
       "@tiptap/extensions":
         specifier: 3.34.0
         version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
@@ -415,12 +445,12 @@ importers:
       "@tiptap/react":
         specifier: 3.34.0
         version: 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      "@tiptap/starter-kit":
-        specifier: 3.34.0
-        version: 3.34.0
       "@tiptap/suggestion":
         specifier: 3.34.0
         version: 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/y-tiptap":
+        specifier: 3.3.3
+        version: 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@xyflow/react":
         specifier: 13.1.0
         version: 13.1.0(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
@@ -466,9 +496,6 @@ importers:
       remark-parse:
         specifier: ^11.0.0
         version: 11.0.0
-      remark-stringify:
-        specifier: ^11.0.0
-        version: 11.0.0
       shadcn:
         specifier: ^4.21.0
         version: 4.21.0(typescript@6.0.3)
@@ -487,7 +514,16 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      y-protocols:
+        specifier: 1.0.7
+        version: 1.0.7(yjs@13.6.33)
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
     devDependencies:
+      "@hocuspocus/server":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/eslint-config":
         specifier: workspace:*
         version: link:../../packages/eslint-config
@@ -527,6 +563,9 @@ importers:
       eslint:
         specifier: ^10.10.0
         version: 10.10.0(jiti@2.7.0)
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.9
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1(@noble/hashes@1.8.0)
@@ -581,6 +620,76 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+
+  packages/rich-text:
+    dependencies:
+      "@loreum/references":
+        specifier: workspace:*
+        version: link:../references
+      "@tiptap/core":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/extension-code":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-table":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/pm":
+        specifier: 3.34.0
+        version: 3.34.0
+      "@tiptap/starter-kit":
+        specifier: 3.34.0
+        version: 3.34.0
+      "@tiptap/y-tiptap":
+        specifier: 3.3.3
+        version: 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      "@types/mdast":
+        specifier: 4.0.4
+        version: 4.0.4
+      remark-gfm:
+        specifier: 4.0.1
+        version: 4.0.1
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      remark-stringify:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
+      y-protocols:
+        specifier: 1.0.7
+        version: 1.0.7(yjs@13.6.33)
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
+    devDependencies:
+      "@loreum/eslint-config":
+        specifier: workspace:*
+        version: link:../eslint-config
+      "@loreum/typescript-config":
+        specifier: workspace:*
+        version: link:../typescript-config
+      "@tiptap/extension-collaboration":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
+      "@types/node":
+        specifier: 26.4.1
+        version: 26.4.1
+      eslint:
+        specifier: 10.10.0
+        version: 10.10.0(jiti@2.7.0)
+      jsdom:
+        specifier: 30.0.1
+        version: 30.0.1(@noble/hashes@1.8.0)
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.0.0
+        version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@26.4.1)(@vitest/coverage-v8@5.0.0)(jsdom@30.0.1(@noble/hashes@1.8.0))(vite@8.2.2(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
   packages/types:
     devDependencies:
@@ -1636,6 +1745,31 @@ packages:
         integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==,
       }
 
+  "@hocuspocus/common@4.11.0":
+    resolution:
+      {
+        integrity: sha512-4EsNF/YR3LUgkKMM1EmLxnfg6HfOB7FFornYAQ2Yk6VYUiUSs5/+ee17eW2qfvaTN6nEbITDqJTlE8OThdjRiQ==,
+      }
+
+  "@hocuspocus/provider@4.11.0":
+    resolution:
+      {
+        integrity: sha512-X0aYuC33vU3hZAfJ8xirrzBjTmZ1bEr4U1oks9NRfQlpyJ33F6PpIaeG2lhMq5DuLVqImT0MHTx6ll/OtcDbHg==,
+      }
+    peerDependencies:
+      y-protocols: ^1.0.6
+      yjs: ^13.6.8
+
+  "@hocuspocus/server@4.11.0":
+    resolution:
+      {
+        integrity: sha512-/Ld5obh4nKmK5J+0XpAWfl/ZEawI/JflTelDxz58OfSMT2cDeBK0WOtKm4KM04JvUok2joEd93b00VuyG6sbWw==,
+      }
+    engines: { node: ">=22" }
+    peerDependencies:
+      y-protocols: ^1.0.6
+      yjs: ^13.6.8
+
   "@hono/node-server@1.19.17":
     resolution:
       {
@@ -2182,6 +2316,12 @@ packages:
     resolution:
       {
         integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==,
+      }
+
+  "@lifeomic/attempt@3.1.0":
+    resolution:
+      {
+        integrity: sha512-QZqem4QuAnAyzfz+Gj5/+SLxqwCAw2qmt7732ZXodr6VDWGeYLG6w1i/vYLa55JQM9wRuBKLmXmiZ2P0LtE5rw==,
       }
 
   "@lukeed/csprng@1.1.0":
@@ -4115,6 +4255,27 @@ packages:
     peerDependencies:
       "@tiptap/core": 3.34.0
 
+  "@tiptap/extension-collaboration-caret@3.34.0":
+    resolution:
+      {
+        integrity: sha512-8s5/JI+9/Xn/UZNIcsbdLmOTSlAIlIkw0w/FJy6V4z0DQGNarBJ0lZYn6Ctf9He1V24jwGZSCiM0NcDtX+qpFA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": ^3.0.7
+
+  "@tiptap/extension-collaboration@3.34.0":
+    resolution:
+      {
+        integrity: sha512-z4Cv6oi7d1QwUkbVAGOz+CMYG/JmIUac302S1ofrkWRvX9RLXOuh9bIsb1sxM6bMNXwotPoRi+dUDrqW22RnmA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": ^3.0.7
+      yjs: ^13
+
   "@tiptap/extension-document@3.34.0":
     resolution:
       {
@@ -4308,6 +4469,18 @@ packages:
       "@floating-ui/dom": ^1.0.0
       "@tiptap/core": 3.34.0
       "@tiptap/pm": 3.34.0
+
+  "@tiptap/y-tiptap@3.3.3":
+    resolution:
+      {
+        integrity: sha512-j5IndF3hmKTkOStaqTUUM6oYsPM5+mDRbDUo+yu4kVOSiewF2x9GZSHhIRKQGEF/2hmL8cNWeONgDS18fNljFg==,
+      }
+    peerDependencies:
+      prosemirror-model: ^1.7.1
+      prosemirror-state: ^1.2.3
+      prosemirror-view: ^1.9.10
+      y-protocols: ^1.0.1
+      yjs: ^13.6.13
 
   "@tokenizer/inflate@0.4.1":
     resolution:
@@ -4802,6 +4975,12 @@ packages:
         integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==,
       }
 
+  "@types/ws@8.18.2":
+    resolution:
+      {
+        integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==,
+      }
+
   "@typescript-eslint/eslint-plugin@8.69.0":
     resolution:
       {
@@ -5209,6 +5388,12 @@ packages:
     resolution:
       {
         integrity: sha512-UPAgKJFSEGMWSDr3LX4tqnAb4f7KGT8O40Tyx8wbYmmZ/yn58lNCm8h3svs3eXgiGd5AXxz8NDOvXWvicq+rJA==,
+      }
+
+  async-mutex@0.5.0:
+    resolution:
+      {
+        integrity: sha512-1A94B18jkJ3DYq284ohPxoXbfTA5HsQ7/Mf4DEhcyLx3Bz27Rh59iScbB6EPiP+B+joue6YCxcMXSbFC1tZKwA==,
       }
 
   asynckit@0.4.0:
@@ -5767,6 +5952,17 @@ packages:
         integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==,
       }
     engines: { node: ">= 8" }
+
+  crossws@0.4.17:
+    resolution:
+      {
+        integrity: sha512-YG2kyfafNXKmu7e6k64yrj6whrw7m5sBIsOSXOlJ/72X3TQWRQuw8DhvXFDcBk8HF77PnTSygnm7xpYCTnFpow==,
+      }
+    peerDependencies:
+      srvx: ">=0.11.5"
+    peerDependenciesMeta:
+      srvx:
+        optional: true
 
   css-tree@3.2.1:
     resolution:
@@ -6578,6 +6774,13 @@ packages:
       {
         integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==,
       }
+
+  fake-indexeddb@6.2.9:
+    resolution:
+      {
+        integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==,
+      }
+    engines: { node: ">=18" }
 
   fast-check@3.23.2:
     resolution:
@@ -7396,6 +7599,12 @@ packages:
       }
     engines: { node: ">=18" }
 
+  isomorphic.js@0.2.5:
+    resolution:
+      {
+        integrity: sha512-PIeMbHqMt4DnUP3MA/Flc0HElYjMXArsw1qwJZcm9sqR8mq3l8NYizFMty0pWwE/tzIGH3EKK5+jes5mAr85yw==,
+      }
+
   iterare@1.2.1:
     resolution:
       {
@@ -7571,6 +7780,14 @@ packages:
         integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==,
       }
     engines: { node: ">= 0.8.0" }
+
+  lib0@0.2.121:
+    resolution:
+      {
+        integrity: sha512-w86wgI9XTeaTaqkl7SRAKE18in8zsPsYXmAEZZddCNj2LiqPk8x76w8ukr6Y4SroVdPJ35Bq2JqG+rJW3GR+tQ==,
+      }
+    engines: { node: ">=16" }
+    hasBin: true
 
   libphonenumber-js@1.13.12:
     resolution:
@@ -10701,6 +10918,21 @@ packages:
         integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==,
       }
 
+  ws@8.23.4:
+    resolution:
+      {
+        integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==,
+      }
+    engines: { node: ">=10.0.0" }
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: ">=5.0.2"
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@1.0.0:
     resolution:
       {
@@ -10728,6 +10960,15 @@ packages:
       }
     engines: { node: ">=0.4" }
 
+  y-protocols@1.0.7:
+    resolution:
+      {
+        integrity: sha512-YSVsLoXxO67J6eE/nV4AtFtT3QEotZf5sK5BHxFBXso7VDUT3Tx07IfA6hsu5Q5OmBdMkQVmFZ9QOA7fikWvnw==,
+      }
+    engines: { node: ">=16.0.0", npm: ">=8.0.0" }
+    peerDependencies:
+      yjs: ^13.0.0
+
   yallist@3.1.1:
     resolution:
       {
@@ -10741,6 +10982,13 @@ packages:
       }
     engines: { node: ">= 14.6" }
     hasBin: true
+
+  yjs@13.6.33:
+    resolution:
+      {
+        integrity: sha512-q/UYvr1gOk4XII+Cu1CW2dINjYqJJFifTzogEaIARznrvX7uOlHsdTEXcnOBMuIsrCGEEKdNxi74kyMLZlKVfw==,
+      }
+    engines: { node: ">=16.0.0", npm: ">=8.0.0" }
 
   yocto-queue@0.1.0:
     resolution:
@@ -11530,6 +11778,30 @@ snapshots:
 
   "@floating-ui/utils@0.2.12": {}
 
+  "@hocuspocus/common@4.11.0":
+    dependencies:
+      lib0: 0.2.121
+
+  "@hocuspocus/provider@4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)":
+    dependencies:
+      "@hocuspocus/common": 4.11.0
+      "@lifeomic/attempt": 3.1.0
+      lib0: 0.2.121
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+
+  "@hocuspocus/server@4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)":
+    dependencies:
+      "@hocuspocus/common": 4.11.0
+      async-mutex: 0.5.0
+      crossws: 0.4.17
+      kleur: 4.1.5
+      lib0: 0.2.121
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+    transitivePeerDependencies:
+      - srvx
+
   "@hono/node-server@1.19.17(hono@4.13.7)":
     dependencies:
       hono: 4.13.7
@@ -11824,6 +12096,8 @@ snapshots:
       keyv: 5.6.0
 
   "@keyv/serialize@1.1.1": {}
+
+  "@lifeomic/attempt@3.1.0": {}
 
   "@lukeed/csprng@1.1.0": {}
 
@@ -12930,6 +13204,19 @@ snapshots:
     dependencies:
       "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
 
+  "@tiptap/extension-collaboration-caret@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+
+  "@tiptap/extension-collaboration@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      yjs: 13.6.33
+
   "@tiptap/extension-document@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
     dependencies:
       "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
@@ -13080,6 +13367,16 @@ snapshots:
       "@floating-ui/dom": 1.8.0
       "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
       "@tiptap/pm": 3.34.0
+
+  "@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)":
+    dependencies:
+      lib0: 0.2.121
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
 
   "@tokenizer/inflate@0.4.1":
     dependencies:
@@ -13350,6 +13647,10 @@ snapshots:
   "@types/validator@13.15.10": {}
 
   "@types/webxr@0.5.24": {}
+
+  "@types/ws@8.18.2":
+    dependencies:
+      "@types/node": 26.4.1
 
   "@typescript-eslint/eslint-plugin@8.69.0(@typescript-eslint/parser@8.69.0(eslint@10.10.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.10.0(jiti@2.7.0))(typescript@6.0.3)":
     dependencies:
@@ -13658,6 +13959,10 @@ snapshots:
       estree-walker: 3.0.3
       js-tokens: 10.0.0
 
+  async-mutex@0.5.0:
+    dependencies:
+      tslib: 2.8.1
+
   asynckit@0.4.0: {}
 
   atomically@1.7.0: {}
@@ -13939,6 +14244,8 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  crossws@0.4.17: {}
 
   css-tree@3.2.1:
     dependencies:
@@ -14426,6 +14733,8 @@ snapshots:
 
   extend@3.0.2: {}
 
+  fake-indexeddb@6.2.9: {}
+
   fast-check@3.23.2:
     dependencies:
       pure-rand: 6.1.0
@@ -14839,6 +15148,8 @@ snapshots:
 
   isexe@3.1.5: {}
 
+  isomorphic.js@0.2.5: {}
+
   iterare@1.2.1: {}
 
   its-fine@2.1.1(@types/react@19.2.18)(react@19.2.8):
@@ -14950,6 +15261,10 @@ snapshots:
     dependencies:
       prelude-ls: 1.2.1
       type-check: 0.4.0
+
+  lib0@0.2.121:
+    dependencies:
+      isomorphic.js: 0.2.5
 
   libphonenumber-js@1.13.12: {}
 
@@ -17009,6 +17324,8 @@ snapshots:
 
   wrappy@1.0.2: {}
 
+  ws@8.23.4: {}
+
   wsl-utils@1.0.0:
     dependencies:
       is-wsl: 3.1.1
@@ -17020,10 +17337,19 @@ snapshots:
 
   xtend@4.0.2: {}
 
+  y-protocols@1.0.7(yjs@13.6.33):
+    dependencies:
+      lib0: 0.2.121
+      yjs: 13.6.33
+
   yallist@3.1.1: {}
 
   yaml@2.9.0:
     optional: true
+
+  yjs@13.6.33:
+    dependencies:
+      lib0: 0.2.121
 
   yocto-queue@0.1.0: {}
 

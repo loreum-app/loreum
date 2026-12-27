@@ -152,6 +152,53 @@ describe("MCP history: the plan's cap and access by credential (integration)", (
     });
   });
 
+  it("tells which secret section the undo of a delete doesn't share again", async () => {
+    const article = await write<{ id: string }>("create_lore_article", {
+      title: "Tides",
+      content: "Open.",
+    });
+    const kael = await write<{ id: string }>("create_entity", {
+      type: "CHARACTER",
+      name: "Kael",
+    });
+    await prisma.textSection.create({
+      data: {
+        id: "heir",
+        projectId,
+        loreArticleId: article.id,
+        field: "content",
+        body: "Kael is the heir.",
+        knowledgeGrants: {
+          create: { audience: "CHARACTER", characterId: kael.id },
+        },
+      },
+    });
+    const deleted = await write<{ historyEntryId: string }>("delete", {
+      items: [{ kind: "entity", slug: "kael" }],
+    });
+    await prisma.ledgerEntry.create({
+      data: {
+        projectId,
+        operation: "UPDATE",
+        targetModel: "LoreArticle",
+        targetId: article.id,
+        beforeData: { content: "Open.", sectionTexts: ["other words"] },
+        afterData: { content: "Opened." },
+        actorType: "user",
+        actorId: "dana",
+      },
+    });
+
+    const undone = await write<{ notices: string[] }>("undo_change", {
+      entryId: deleted.historyEntryId,
+    });
+
+    expect(undone.notices).toEqual([
+      'Not shared again: a secret section of the lore article "Tides", because its words may have changed since the deletion.',
+    ]);
+    expect(await prisma.knowledgeGrant.count()).toBe(0);
+  });
+
   describe("history access by credential", () => {
     const rest = (method: "get" | "post", path: string, key: string) =>
       request(app.getHttpServer())

@@ -19,6 +19,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { Visibility } from "./visibility";
 import { VisibilityVersions } from "./visibility-versions";
+import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
 import { SharedRedis } from "../redis/shared-redis";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
 import { PrismaService } from "../prisma/prisma.service";
@@ -1806,8 +1807,71 @@ describe("What players can derive (integration)", () => {
           expect(ends(answer.data.names)).toEqual(bothEnded);
           expect(ends(read.data.names)).toEqual(bothEnded);
         });
+
+        it("takes the end away again in a second change of one MCP call, as on a name without a hidden end", async () => {
+          const namesPatch = await hidAndOpen();
+          const reopened = {
+            update: namesPatch.update.map(({ id }) => ({ id, end: null })),
+          };
+          const client = await mcp(player);
+
+          const saved = await client.call("entities", {
+            update: [
+              { entitySlug: "kael", namesPatch },
+              { entitySlug: "kael", namesPatch: reopened },
+            ],
+          });
+          const read = await client.run<{ names: Named[] }>("get_entity", {
+            entitySlug: "kael",
+          });
+
+          expect(saved.ok, saved.text).toBe(true);
+          expect(ends(read.data.names)).toEqual([
+            ["Hid", undefined],
+            ["Open", undefined],
+          ]);
+        });
       },
     );
+
+    it("tell the authors of a replaced end when a player's MCP call is run again after a write conflict", async () => {
+      const { id } = await captain();
+      const client = await mcp(player);
+      const refreshed = Visibility.prototype.refreshed;
+      const conflicting = vi
+        .spyOn(Visibility.prototype, "refreshed")
+        .mockImplementationOnce(async function (this: Visibility, tx) {
+          await refreshed.call(this, tx);
+          throw new PrismaClientKnownRequestError("Write conflict", {
+            code: "P2034",
+            clientVersion: "test",
+          });
+        });
+
+      try {
+        const saved = await client.call("entities", {
+          update: [
+            {
+              entitySlug: "kael",
+              namesPatch: { update: [{ id, end: { date: "1450-06-01" } }] },
+            },
+          ],
+        });
+        expect(saved.ok, saved.text).toBe(true);
+        expect(conflicting).toHaveBeenCalledTimes(2);
+      } finally {
+        conflicting.mockRestore();
+      }
+
+      expect(await notesForAuthors()).toEqual([
+        {
+          audience: "GM",
+          authorUserId: null,
+          title: "Name end lost",
+          body: `${await playerName()} saved the other names of Kael, and the save took away these ends after the story cutoff, which players can't see: “Captain” ended 1650-01-01 (end replaced). Set each again if it should stand.`,
+        },
+      ]);
+    });
 
     it("don't save a player's name change when what they see can't be loaded again for the answer", async () => {
       const { id } = await captain();

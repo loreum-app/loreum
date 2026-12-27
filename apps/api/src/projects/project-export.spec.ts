@@ -13,6 +13,9 @@ import {
   it,
   vi,
 } from "vitest";
+import * as Y from "yjs";
+import { COLLAB_FRAGMENT, COLLAB_SCHEMA_VERSION } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 import {
@@ -26,6 +29,7 @@ import {
   createTestApp,
   giveSubscription,
 } from "../test/helpers";
+import { blocksOf, paragraph, section } from "../test/shared-text";
 
 interface Session {
   userId: string;
@@ -283,6 +287,7 @@ describe("Project export (integration)", () => {
         "comments",
         "knowledgeGrants",
         "memberNotes",
+        "unsavedTexts",
         "images",
         "imageLinksExpireAt",
       ].sort(),
@@ -344,6 +349,104 @@ describe("Project export (integration)", () => {
         ],
       },
     ]);
+  });
+
+  describe("of texts that are written together", () => {
+    const stateOf = (...blocks: Y.XmlElement[]) => {
+      const document = new Y.Doc();
+      document.getXmlFragment(COLLAB_FRAGMENT).insert(0, blocks);
+      return new Uint8Array(Y.encodeStateAsUpdate(document));
+    };
+
+    const leia = () =>
+      prisma.entity.findFirstOrThrow({
+        where: { projectId, slug: "leia-organa" },
+      });
+
+    const storeText = async (
+      field: string,
+      data: Partial<Prisma.TextDocumentUncheckedCreateInput> = {},
+    ) =>
+      prisma.textDocument.create({
+        data: {
+          projectId,
+          model: "Entity",
+          targetId: (await leia()).id,
+          field,
+          epoch: "one",
+          schemaVersion: COLLAB_SCHEMA_VERSION,
+          tables: true,
+          state: stateOf(paragraph("Saved.")),
+          syncedText: "Saved.",
+          syncedSections: [],
+          ...data,
+        },
+      });
+
+    it("sends the words that authors were told are kept but not saved, with the shared document", async () => {
+      const kept = await storeText("notes", {
+        state: stateOf(),
+        unsavedState: stateOf(
+          paragraph("Kept words."),
+          section("heir".padEnd(24, "0"), "There is an heir."),
+        ),
+        unsavedReason: "too_long",
+        unsavedMessage: "A text can have at most 100,000 characters.",
+      });
+      await storeText("backstory");
+
+      const { body } = await exportOf("yavin-world").expect(200);
+
+      expect(body.unsavedTexts).toEqual([
+        {
+          id: kept.id,
+          model: "Entity",
+          recordId: kept.targetId,
+          field: "notes",
+          reason: "too_long",
+          message: "A text can have at most 100,000 characters.",
+          text: "Kept words.\n\nThere is an heir.",
+          state: expect.any(String),
+        },
+      ]);
+      const document = new Y.Doc();
+      Y.applyUpdate(
+        document,
+        Buffer.from(body.unsavedTexts[0].state as string, "base64"),
+      );
+      expect(blocksOf(document)).toEqual(["Kept words.", "There is an heir."]);
+    });
+
+    it("answers with a new ETag once other words are kept", async () => {
+      const kept = await storeText("notes", {
+        unsavedState: stateOf(paragraph("One.")),
+      });
+      const { etag } = (await exportOf("yavin-world").expect(200)).headers;
+      await nextDay();
+      await prisma.textDocument.update({
+        where: { id: kept.id },
+        data: { unsavedState: stateOf(paragraph("Two.")) },
+      });
+
+      await exportOf("yavin-world", { "If-None-Match": etag! }).expect(200);
+    });
+
+    it("leaves out a removed section whose readers are still remembered", async () => {
+      await prisma.removedSection.create({
+        data: {
+          id: "heir".padEnd(24, "0"),
+          projectId,
+          model: "Entity",
+          recordId: (await leia()).id,
+          body: "There is an heir.",
+          grants: [],
+        },
+      });
+
+      const { text } = await exportOf("yavin-world").expect(200);
+
+      expect(text).not.toContain("There is an heir.");
+    });
   });
 
   it("leaves out other projects, including the owner's own", async () => {
@@ -524,6 +627,7 @@ describe("Project export (integration)", () => {
         "maps",
         "comments",
         "memberNotes",
+        "unsavedTexts",
         "images",
       ];
       type Body = Record<string, unknown>;

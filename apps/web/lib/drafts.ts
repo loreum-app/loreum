@@ -29,24 +29,38 @@ export function draftKey(...parts: string[]): string {
   return parts.join("/");
 }
 
-export function readDraft(key: string): unknown {
+function readStored(key: string, part: "values" | "opened"): unknown {
   try {
     const raw = window.localStorage.getItem(STORAGE_PREFIX + key);
     if (raw === null) return undefined;
     const parsed: unknown = JSON.parse(raw);
-    return parsed !== null && typeof parsed === "object" && "values" in parsed
-      ? parsed.values
-      : undefined;
+    return isPlainObject(parsed) ? parsed[part] : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function writeDraft(key: string, values: unknown): void {
+export function readDraft(key: string): unknown {
+  return readStored(key, "values");
+}
+
+/**
+ * The stored values that a draft was typed over, or undefined when it was
+ * kept without them. What differs from them now, someone else changed.
+ */
+export function readDraftOpened(key: string): unknown {
+  return readStored(key, "opened");
+}
+
+export function writeDraft(
+  key: string,
+  values: unknown,
+  opened?: unknown,
+): void {
   try {
     window.localStorage.setItem(
       STORAGE_PREFIX + key,
-      JSON.stringify({ values, at: new Date().toISOString() }),
+      JSON.stringify({ values, opened, at: new Date().toISOString() }),
     );
   } catch {
     // Storage full or blocked: the open editor still holds the values.
@@ -251,6 +265,8 @@ export function useStoredDraft(
   key: string | null,
   values: unknown,
   dirty: boolean,
+  /** What the values count their changes from, kept with them (see lib/live). */
+  opened?: unknown,
 ): void {
   // The key whose draft this editor wrote, so that turning clean removes
   // only a draft it stored and never one it has yet to restore.
@@ -258,13 +274,13 @@ export function useStoredDraft(
   useEffect(() => {
     if (key === null) return;
     if (dirty) {
-      writeDraft(key, values);
+      writeDraft(key, values, opened);
       stored.current = key;
     } else if (stored.current === key) {
       clearDraft(key);
       stored.current = null;
     }
-  }, [key, values, dirty]);
+  }, [key, values, dirty, opened]);
 }
 
 /**

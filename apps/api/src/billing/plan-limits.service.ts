@@ -10,6 +10,7 @@ import {
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { Plan, WorldKind } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { AccessChanges } from "../collab/access-changes";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
@@ -114,6 +115,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     private config: AppConfig,
     private clock: Clock,
     private events: EventEmitter2,
+    private accessChanges: AccessChanges,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -122,7 +124,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
 
   /**
    * Records the moment billing first starts and grandfathers every world
-   * that exists then. Does nothing once billing has started before.
+   * and player that exists then. Does nothing once billing has started before.
    *
    * Every API process with billing on runs this before it serves requests,
    * so the first one to insert the row knows that no process has yet created
@@ -146,14 +148,16 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         where: { grandfathered: false },
         data: { grandfathered: true },
       });
-      // Members who joined while billing was off are grandfathered the same
-      // way, including any a release without the column added.
-      const members = await tx.worldMember.updateMany({
-        where: { grandfathered: false },
+      // Players who joined while billing was off are grandfathered the same
+      // way, including any a release without the column added. Authors/GMs
+      // are left as they are: those who joined on a complimentary Team plan
+      // took one of its seats, and keep counting against the plan.
+      const players = await tx.worldMember.updateMany({
+        where: { grandfathered: false, role: "PLAYER" },
         data: { grandfathered: true },
       });
       this.logger.log(
-        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} and ${members.count} member${members.count === 1 ? "" : "s"} from while it was off as grandfathered`,
+        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} and ${players.count} player${players.count === 1 ? "" : "s"} from while it was off as grandfathered`,
       );
     });
   }
@@ -215,6 +219,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         await this.settleMembers(tx, userId),
       ],
     );
+    await this.accessChanges.publish({ ownerId: userId });
     if (opened) await this.sendNotice(userId, opened);
     if (openedMembers) await this.sendMembersNotice(userId, openedMembers);
   }
@@ -492,6 +497,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       });
       await this.settle(tx, userId, now);
     });
+    await this.accessChanges.publish({ ownerId: userId });
   }
 
   /**
@@ -574,6 +580,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       });
       await this.settleMembers(tx, ownerId);
     });
+    await this.accessChanges.publish({ ownerId });
   }
 
   /** The account's open member notice, or null when its plan covers its members. */

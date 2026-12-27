@@ -106,6 +106,8 @@ interface TimelineChartProps {
   editing?: TimelineEditing;
   /** Opens an era's settings; its name in the section header becomes a button. */
   onEraOpen?: (eraId: string) => void;
+  /** Says whether the person is dragging an event or an era. */
+  onDraggingChange?: (dragging: boolean) => void;
   /** Lets the page's own add button add an event on the chart. */
   ref?: React.Ref<TimelineChartHandle>;
 }
@@ -189,6 +191,7 @@ export function TimelineChart({
   projectSlug,
   editing,
   onEraOpen,
+  onDraggingChange,
   ref,
 }: TimelineChartProps) {
   const calendar = useMemo(() => chartCalendar(config), [config]);
@@ -542,8 +545,16 @@ export function TimelineChart({
   const order = placed.map(({ source }) => source);
   const editedId = cardEdit ? selectedId : null;
   const selectedIndex = order.findIndex((event) => event.id === selectedId);
-  const selected = selectedIndex >= 0 ? order[selectedIndex]! : null;
+  // An event that someone else deletes keeps its card while the card has
+  // unsaved edits, so that nothing typed is lost.
+  const [lastSelected, setLastSelected] = useState<TimelineEvent | null>(null);
+  const found = selectedIndex >= 0 ? order[selectedIndex]! : null;
+  if (found && found !== lastSelected) setLastSelected(found);
+  const selected =
+    found ??
+    (cardEdit?.dirty && lastSelected?.id === selectedId ? lastSelected : null);
   const neighbor = (offset: number) => {
+    if (!found) return null;
     const event = order[selectedIndex + offset];
     return event ? { id: event.id, name: event.name } : null;
   };
@@ -600,6 +611,11 @@ export function TimelineChart({
   // Esc cancels a drag wherever focus is: an era dragged by its axis band
   // never focuses the chart.
   const dragging = drag !== null || eraDrag !== null;
+  useEffect(() => {
+    if (!dragging || !onDraggingChange) return;
+    onDraggingChange(true);
+    return () => onDraggingChange(false);
+  }, [dragging, onDraggingChange]);
   const cancelDrag = useCallback(() => {
     gesture.current = null;
     setDrag(null);
@@ -1313,7 +1329,10 @@ export function TimelineChart({
           <EventCard
             key={selected.id}
             event={selected}
-            placement={shownById.get(selected.id)?.placement ?? null}
+            placement={
+              shownById.get(selected.id)?.placement ??
+              eventPlacement(selected, calendar)
+            }
             calendar={calendar}
             eras={sortedEras}
             projectSlug={projectSlug}

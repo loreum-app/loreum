@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@loreum/ui/button";
+import { useCloseOtherSections } from "@/lib/live/open-sections";
 import { EntityGallery } from "./entity-gallery";
 import { SectionEditButton } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 /**
  * The record's image gallery with its own Edit button. The gallery saves
@@ -11,8 +13,12 @@ import { SectionEditButton } from "./section-edit";
  * beneath its controls, where other sections show Cancel and Save.
  */
 export function GallerySection(
-  props: Omit<React.ComponentProps<typeof EntityGallery>, "editing">,
+  props: Omit<
+    React.ComponentProps<typeof EntityGallery>,
+    "editing" | "onAnotherOpens"
+  >,
 ) {
+  const closeOthers = useCloseOtherSections();
   const [editing, setEditing] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
   const closedByDone = useRef(false);
@@ -28,7 +34,10 @@ export function GallerySection(
         <SectionEditButton
           section={{
             editing,
-            open: () => setEditing(true),
+            open: () => {
+              closeOthers();
+              setEditing(true);
+            },
             attachEditButton: (button) => {
               editButton.current = button;
             },
@@ -36,22 +45,28 @@ export function GallerySection(
           label="images"
         />
       </div>
-      <EntityGallery {...props} editing={editing} />
-      {editing && (
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            Changes are saved as you make them.
-          </p>
-          <Button
-            onClick={() => {
-              closedByDone.current = true;
-              setEditing(false);
-            }}
-          >
-            Done
-          </Button>
-        </div>
-      )}
+      <SmoothHeight view={editing}>
+        <EntityGallery
+          {...props}
+          editing={editing}
+          onAnotherOpens={() => setEditing(false)}
+        />
+        {editing && (
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              Changes are saved as you make them.
+            </p>
+            <Button
+              onClick={() => {
+                closedByDone.current = true;
+                setEditing(false);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        )}
+      </SmoothHeight>
     </section>
   );
 }

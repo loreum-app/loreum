@@ -29,6 +29,7 @@ import {
   PURGE_IMAGE_CACHE_EVENT,
   PurgeImageCache,
 } from "../images/edge-cache-purger";
+import { AccessChanges } from "../collab/access-changes";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -164,6 +165,7 @@ export class ProjectsService {
     private liveCredentials: LiveCredentials,
     private events: EventEmitter2,
     private config: AppConfig,
+    private accessChanges: AccessChanges,
   ) {}
 
   /** Without a `kind`, a world is a story. */
@@ -326,20 +328,27 @@ export class ProjectsService {
   }
 
   /**
-   * The project as this viewer reads it. A player gets the fields in
+   * The project as this viewer reads it. Everyone sees whether open pages are
+   * told of changes. A player otherwise gets the fields in
    * PLAYER_PROJECT_FIELDS. Authors get every column, and whether they can
    * create secret sections and secret map layers, so the editors offer them
    * only then.
    */
   view(viewer: WorldViewer, project: WorldViewer["project"]) {
+    const liveUpdates = this.config.coEditing.enabled && {
+      liveUpdates: true as const,
+    };
     if (viewer.role === "PLAYER") {
-      return Object.fromEntries(
+      const fields = Object.fromEntries(
         PLAYER_PROJECT_FIELDS.map((field) => [field, project[field]]),
       ) as Pick<WorldViewer["project"], (typeof PLAYER_PROJECT_FIELDS)[number]>;
+      return { ...fields, ...liveUpdates };
     }
     return {
       ...project,
+      ...liveUpdates,
       secretSectionsEnabled: this.config.secretSections.enabled,
+      coEditingEnabled: this.config.coEditing.enabled,
       secretMapLayersEnabled: this.config.mapLayers.enabled,
     };
   }
@@ -457,6 +466,7 @@ export class ProjectsService {
           imageIds: images.map((image) => image.id),
         };
       });
+    await this.accessChanges.publish({ projectId: project.id });
     await this.liveCredentials.remove(credentialHashes);
     if (project.visibility !== "PRIVATE") {
       void this.wikiRevalidation.worldChanged(project.slug);

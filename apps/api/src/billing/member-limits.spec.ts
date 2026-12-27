@@ -25,10 +25,6 @@ import {
 } from "../test/helpers";
 import { PlanLimitsService } from "./plan-limits.service";
 
-// These tests cover Team seats, so they run as if the Team plan were
-// available (see TEAM_PLAN_AVAILABLE).
-vi.mock("./team-plan", () => ({ TEAM_PLAN_AVAILABLE: true }));
-
 type Session = {
   cookie: string;
   csrfToken: string;
@@ -54,6 +50,10 @@ describe("Plan member limits (integration)", () => {
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
+    // Team is on sale. Set after startup, which refuses Team prices without
+    // the other Stripe settings; these tests never call Stripe.
+    process.env.STRIPE_PRICE_TEAM_MONTHLY = "price_team_month";
+    process.env.STRIPE_PRICE_TEAM_YEARLY = "price_team_year";
     planLimits = module.get(PlanLimitsService);
     module.get(EventEmitter2).on("email.send", (message: OutgoingMessage) => {
       emails.push(message);
@@ -62,6 +62,8 @@ describe("Plan member limits (integration)", () => {
 
   afterAll(async () => {
     delete process.env.COLLABORATION_ENABLED;
+    delete process.env.STRIPE_PRICE_TEAM_MONTHLY;
+    delete process.env.STRIPE_PRICE_TEAM_YEARLY;
     process.env.BILLING_ENABLED = "false";
     await cleanDatabase(prisma);
     await app.close();
@@ -774,9 +776,36 @@ describe("Plan member limits (integration)", () => {
   });
 
   describe("members who joined before billing started", () => {
-    it("are grandfathered when billing first starts and never count or become read-only", async () => {
+    it("counts GMs who joined on a complimentary plan when billing first starts, and leaves earlier grandfathered GMs out", async () => {
+      await prisma.complimentaryPlan.create({
+        data: { userId: owner.userId, plan: "TEAM", seats: 2 },
+      });
+      const ravi = await addMember("Ravi", "AUTHOR", 1);
+      await prisma.worldMember.update({
+        where: { id: ravi.memberId },
+        data: { grandfathered: true },
+      });
+      await addMember("Priya", "AUTHOR", 2);
+
+      await planLimits.recordBillingStart();
+      await planLimits.reconcile(owner.userId);
+
+      expect(await membersNotice()).toBeNull();
+      const res = await as(owner, "get", `/projects/${saltmere.slug}/members`);
+      expect(res.body.allowance.authorSeats).toEqual({ used: 1, total: 1 });
+
+      await prisma.complimentaryPlan.updateMany({ data: { endedAt: now } });
+      await planLimits.reconcile(owner.userId);
+      await daysLater(30);
+
+      expect(await statuses()).toEqual({
+        Ravi: "ACTIVE",
+        Priya: "READ_ONLY (plan_limit)",
+      });
+    });
+
+    it("are grandfathered as players when billing first starts and never count or become read-only", async () => {
       await fourPlayers();
-      await addMember("Ravi", "AUTHOR", 1);
 
       await planLimits.recordBillingStart();
       await planLimits.reconcile(owner.userId);
@@ -784,7 +813,6 @@ describe("Plan member limits (integration)", () => {
 
       expect(await membersNotice()).toBeNull();
       expect(await statuses()).toEqual({
-        Ravi: "ACTIVE",
         Mira: "ACTIVE",
         Tom: "ACTIVE",
         Ana: "ACTIVE",

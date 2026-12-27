@@ -17,7 +17,15 @@ import { CreateSceneDto } from "../../storyboard/dto/create-scene.dto";
 import { UpdateSceneDto } from "../../storyboard/dto/update-scene.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  baseContentHashArg,
+  expectedTexts,
+  idArg,
+  shownTextsArg,
+  slugArg,
+  textResult,
+} from "../tool-utils";
 import { WORK_FORMATS } from "../../storyboard/dto/work-format";
 import { SCENE_DRAFT_STATUSES } from "../../storyboard/dto/scene-draft-status";
 import { pageOfText } from "../../storyboard/manuscript-page";
@@ -188,7 +196,7 @@ export function registerStoryboardTools(
     {
       title: "Read a scene's manuscript",
       description:
-        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene, and castSuggestions: characters and items the scene's text links to with [[...]] that are not in its cast yet, which update_scene can add with addCharacterSlugs.",
+        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene, contentHash, to send with a change as baseContentHash, and castSuggestions: characters and items the scene's text links to with [[...]] that are not in its cast yet, which update_scene can add with addCharacterSlugs.",
       access: "read",
       input: z.object({
         sceneId: idArg("scene (from list_scenes)"),
@@ -226,6 +234,7 @@ export function registerStoryboardTools(
         },
         draftStatus: scene.draftStatus,
         wordCount: scene.wordCount,
+        contentHash: scene.contentHash,
         totalCharacters: page.total,
         offset: page.offset,
         text: page.text,
@@ -286,13 +295,17 @@ export function registerStoryboardTools(
           .string()
           .optional()
           .describe("What the arc is really about"),
+        shownTexts: shownTextsArg("get_plotline", [
+          "description",
+          "thematicStatement",
+        ]),
       }),
     },
-    async ({ plotlineSlug, ...dto }) => {
+    async ({ plotlineSlug, shownTexts, ...dto }) => {
       const { plotline } = await storyboard.updatePlotline(
         ctx.projectId,
         plotlineSlug,
-        dto as UpdatePlotlineDto,
+        { ...dto, ...expectedTexts(shownTexts) } as UpdatePlotlineDto,
         auditContextFromMcp(ctx),
       );
       return plotline;
@@ -544,6 +557,7 @@ export function registerStoryboardTools(
         workSlug: slugArg("work"),
         title: z.string().min(1).max(200).optional(),
         synopsis: z.string().optional(),
+        shownTexts: shownTextsArg("get_work", ["synopsis"]),
         status: z.enum(WORK_STATUS).optional(),
         format: workFormatArg,
         publishManuscript: z
@@ -552,11 +566,11 @@ export function registerStoryboardTools(
           .describe("Show the scenes' manuscript text on the public wiki"),
       }),
     },
-    async ({ workSlug, ...dto }) =>
+    async ({ workSlug, shownTexts, ...dto }) =>
       storyboard.updateWork(
         ctx.projectId,
         workSlug,
-        dto as UpdateWorkDto,
+        { ...dto, ...expectedTexts(shownTexts) } as UpdateWorkDto,
         auditContextFromMcp(ctx),
       ),
   );
@@ -709,6 +723,7 @@ export function registerStoryboardTools(
         sequenceNumber: z.number().int().min(1).optional(),
         description: z.string().nullable().optional(),
         content: z.string().max(PROSE_MAX).nullable().optional(),
+        baseContentHash: baseContentHashArg,
         draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().nullable().optional(),
         povCharacterSlug: z.string().nullable().optional(),
@@ -754,14 +769,15 @@ export function registerStoryboardTools(
         sceneId: idArg("scene"),
         content: z.string().min(1).max(PROSE_MAX),
         mode: z.enum(["replace", "append"]).default("replace"),
+        baseContentHash: baseContentHashArg,
         draftStatus: draftStatusArg.optional(),
       }),
     },
-    async ({ sceneId, content, mode, draftStatus }) =>
+    async ({ sceneId, ...write }) =>
       storyboard.writeManuscript(
         ctx.projectId,
         sceneId,
-        { content, mode, draftStatus },
+        write,
         auditContextFromMcp(ctx),
       ),
   );

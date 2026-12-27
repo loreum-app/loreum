@@ -1,3 +1,9 @@
+import {
+  markerId,
+  markerIds,
+  sectionsInText,
+  type DraftSection,
+} from "@loreum/rich-text/section-markers";
 import type { SecretSection, SecretSectionInput } from "@loreum/types";
 import { sameValues } from "./drafts";
 
@@ -10,14 +16,6 @@ import { sameValues } from "./drafts";
 /** The fields that may hold sections; lore articles have "content". */
 export type TextSectionField =
   "description" | "backstory" | "notes" | "content";
-
-/** A section in a form. */
-export interface DraftSection {
-  id: string;
-  body: string;
-  /** Null until the section is saved. */
-  grantCount: number | null;
-}
 
 /** A field's text in a form: Markdown with markers, and what they stand for. */
 export interface SectionedText {
@@ -47,32 +45,6 @@ export const EMPTY_SECTIONED_TEXT: SectionedText = {
   sections: [],
   opened: { text: "", textKnown: true, sections: [] },
 };
-
-const MARKER = /^[ \t]*<!-- loreum:section ([\w-]+) -->[ \t]*$/;
-
-export function sectionMarker(id: string): string {
-  return `<!-- loreum:section ${id} -->`;
-}
-
-/** The section a line of Markdown stands for, or null for any other line. */
-export function markerId(line: string): string | null {
-  return MARKER.exec(line)?.[1] ?? null;
-}
-
-/** The ids of the sections a text has markers for, each once, in order. */
-export function markerIds(text: string): string[] {
-  const ids = text.split(/\r?\n/).flatMap((line) => markerId(line) ?? []);
-  return [...new Set(ids)];
-}
-
-/** The sections `text` has markers for, in the order of the markers. */
-export function sectionsInText<T extends { id: string }>(
-  text: string,
-  sections: readonly T[],
-): T[] {
-  const byId = new Map(sections.map((section) => [section.id, section]));
-  return markerIds(text).flatMap((id) => byId.get(id) ?? []);
-}
 
 /** The sections a record carries, or undefined when it came without them. */
 export function sectionsOf(record: {
@@ -194,6 +166,23 @@ export function upgradeTextDraft(
       sections: openedSections(sections),
     },
   };
+}
+
+/**
+ * A text for its author to copy, with the text of each secret section between
+ * two lines that say so.
+ */
+export function readableText(
+  text: string,
+  sections: readonly DraftSection[],
+): string {
+  return textParts(text, sections)
+    .map((part) =>
+      part.kind === "text"
+        ? part.text
+        : `[Secret section]\n\n${part.section?.body ?? ""}\n\n[End of secret section]`,
+    )
+    .join("\n\n");
 }
 
 /** One stretch of a text: ordinary Markdown, or a section in its place. */

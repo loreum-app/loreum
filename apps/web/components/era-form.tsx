@@ -42,8 +42,9 @@ export interface EraRequest {
   knowledge?: RecordKnowledgeChange;
 }
 
-export function useEraForm(era?: Era) {
-  const [values, setValues] = useState<EraFormValues>({
+/** The form's values for an era, or for a new one. */
+export function eraFormValues(era?: Era): EraFormValues {
+  return {
     name: era?.name ?? "",
     color: era?.color ?? ERA_COLORS[0]!,
     start: era ? String(era.startDate) : "",
@@ -51,7 +52,11 @@ export function useEraForm(era?: Era) {
     description: era?.description ?? "",
     secret: era?.secret ?? false,
     grants: null,
-  });
+  };
+}
+
+export function useEraForm(era?: Era) {
+  const [values, setValues] = useState(() => eraFormValues(era));
   const set = (patch: Partial<EraFormValues>) =>
     setValues((prev) => ({ ...prev, ...patch }));
   return { values, set };

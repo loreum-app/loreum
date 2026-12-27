@@ -2,7 +2,24 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { UpdateStyleGuideDto } from "./dto/update-style-guide.dto";
+
+/** What a world without a style guide is shown: every field empty. */
+const NOTHING_WRITTEN: Record<
+  Exclude<keyof UpdateStyleGuideDto, "expected">,
+  null
+> = {
+  pov: null,
+  tense: null,
+  voice: null,
+  tone: null,
+  pacing: null,
+  dialogueRules: null,
+  proseStyle: null,
+  vocabulary: null,
+  customRules: null,
+};
 
 @Injectable()
 export class StyleGuideService {
@@ -46,8 +63,10 @@ export class StyleGuideService {
       );
       const existed = await tx.styleGuide.findUnique({
         where: { projectId },
-        select: { projectId: true },
       });
+      await assertAsExpected(dto.expected, () =>
+        Promise.resolve(existed ?? NOTHING_WRITTEN),
+      );
 
       const result = await tx.styleGuide.upsert({
         where: { projectId },

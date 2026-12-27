@@ -129,7 +129,7 @@ const comparison: ComparisonRow[] = [
   },
   {
     feature: "Real-time co-editing",
-    loreum: "planned",
+    loreum: "yes",
     campfire: "yes",
     notion: "yes",
   },

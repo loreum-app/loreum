@@ -2,7 +2,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { parseReferences, type ParsedReference } from "@loreum/references";
-import { markerId } from "@/lib/text-sections";
+import { markerId } from "@loreum/rich-text/section-markers";
 
 /*
  * Markdown with [[...]] references rendered as links. References are swapped

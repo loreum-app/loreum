@@ -71,13 +71,11 @@ describe("Scene form lists", () => {
           id: "mustafar",
           name: "Mustafar",
           slug: "mustafar",
-          type: "LOCATION",
         },
         {
           id: "coruscant",
           name: "Coruscant",
           slug: "coruscant",
-          type: "LOCATION",
         },
       ],
       timelineEvents: [],

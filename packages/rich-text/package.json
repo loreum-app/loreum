@@ -1,0 +1,73 @@
+{
+  "name": "@loreum/rich-text",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The rich text document model and its conversion to and from Markdown, without React",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./section-markers": {
+      "import": {
+        "types": "./dist/esm/section-markers.d.ts",
+        "default": "./dist/esm/section-markers.js"
+      },
+      "require": {
+        "types": "./dist/cjs/section-markers.d.ts",
+        "default": "./dist/cjs/section-markers.js"
+      }
+    },
+    "./shared": {
+      "import": {
+        "types": "./dist/esm/shared.d.ts",
+        "default": "./dist/esm/shared.js"
+      },
+      "require": {
+        "types": "./dist/cjs/shared.d.ts",
+        "default": "./dist/cjs/shared.js"
+      }
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/mark-esm.mjs && tsc -p tsconfig.cjs.json && tsc -p tsconfig.esm.json",
+    "check-types": "tsc --noEmit",
+    "check:commonjs": "node scripts/check-commonjs.mjs",
+    "dev": "node scripts/mark-esm.mjs && tsc -b tsconfig.cjs.json tsconfig.esm.json --watch",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@loreum/references": "workspace:*",
+    "@tiptap/core": "3.34.0",
+    "@tiptap/extension-code": "3.34.0",
+    "@tiptap/extension-table": "3.34.0",
+    "@tiptap/pm": "3.34.0",
+    "@tiptap/starter-kit": "3.34.0",
+    "@tiptap/y-tiptap": "3.3.3",
+    "@types/mdast": "4.0.4",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-stringify": "11.0.0",
+    "unified": "11.0.5",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@loreum/eslint-config": "workspace:*",
+    "@loreum/typescript-config": "workspace:*",
+    "@tiptap/extension-collaboration": "3.34.0",
+    "@types/node": "26.4.1",
+    "eslint": "10.10.0",
+    "jsdom": "30.0.1",
+    "typescript": "6.0.3",
+    "vitest": "5.0.0"
+  }
+}

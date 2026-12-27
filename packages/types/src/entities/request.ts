@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import type { EntityType } from "../entity-types";
 import type { RecordKnowledgeChange } from "../knowledge";
 
@@ -163,7 +164,7 @@ export interface CreateEntityRequest {
   item?: ItemFields;
 }
 
-export interface UpdateEntityRequest {
+export interface UpdateEntityRequest extends ExpectsValues {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   name?: string;

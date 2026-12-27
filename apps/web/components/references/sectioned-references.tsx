@@ -2,7 +2,8 @@
 
 import { Fragment } from "react";
 import { Lock } from "lucide-react";
-import { textParts, type DraftSection } from "@/lib/text-sections";
+import type { DraftSection } from "@loreum/rich-text/section-markers";
+import { textParts } from "@/lib/text-sections";
 import { SecretSectionFrame } from "@/components/rich-text/secret-section";
 import { InlineReferences } from "./inline-references";
 

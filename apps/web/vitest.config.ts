@@ -17,6 +17,13 @@ export default defineConfig({
     // threads, 11 workers finished in about the same wall time as 6 but ran
     // each test two to three times as slowly, which pushed the slowest past 5 s.
     maxWorkers: "50%",
+    server: {
+      deps: {
+        // Yjs and ProseMirror work only as one copy. Node would load a second one for the
+        // packages that vitest leaves to it.
+        inline: [/hocuspocus/, /tiptap/, /prosemirror/, /yjs/, /y-protocols/],
+      },
+    },
     deps: {
       optimizer: {
         client: {
@@ -36,6 +43,18 @@ export default defineConfig({
       "@loreum/references": path.resolve(
         webRoot,
         "../../packages/references/src/index.ts",
+      ),
+      "@loreum/rich-text/section-markers": path.resolve(
+        webRoot,
+        "../../packages/rich-text/src/section-markers.ts",
+      ),
+      "@loreum/rich-text/shared": path.resolve(
+        webRoot,
+        "../../packages/rich-text/src/shared.ts",
+      ),
+      "@loreum/rich-text": path.resolve(
+        webRoot,
+        "../../packages/rich-text/src/index.ts",
       ),
       "@loreum/types": path.resolve(
         webRoot,

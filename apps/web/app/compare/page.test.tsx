@@ -18,14 +18,14 @@ function loreumCell(feature: string): string | null {
 }
 
 describe("Compare page", () => {
-  it("lists inviting players and readers as shipped and real-time co-editing as planned", () => {
+  it("lists inviting players and readers as shipped and real-time co-editing", () => {
     render(<ComparePage />);
     fireEvent.click(screen.getByRole("tab", { name: "vs Campfire" }));
 
     expect({
       invite: loreumCell("Invite players and readers"),
       coEditing: loreumCell("Real-time co-editing"),
-    }).toEqual({ invite: "Free", coEditing: "Planned" });
+    }).toEqual({ invite: "Free", coEditing: "Yes" });
     expect(
       screen.queryByRole("row", { name: /^Collaboration/ }),
     ).not.toBeInTheDocument();

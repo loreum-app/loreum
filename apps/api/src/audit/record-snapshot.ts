@@ -4,6 +4,13 @@ import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
+import {
+  removedBefore,
+  rememberReaders,
+  reportWithoutReaders,
+  type SectionRecord,
+} from "../sections/removed-sections";
+import { SECTION_SOURCE } from "../sections/section-reads";
 import { isSectionModel } from "../sections/section-text";
 import { GRANT_TARGET_COLUMNS } from "../world-access/world-knowledge";
 import { digestsById } from "./section-digests";
@@ -723,6 +730,35 @@ export function recordNoun(model: LedgerModel): string {
   return NOUN[MAIN_TABLE[model]][0];
 }
 
+/** Writes fields of the record's own row. The caller holds its lock. */
+export async function updateRecordRow(
+  tx: Tx,
+  model: LedgerModel,
+  targetId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const table = MAIN_TABLE[model];
+  await db(tx, table).updateMany({
+    where: { [singleKey(table)]: targetId },
+    data,
+  });
+}
+
+/** Which of these records of one kind still exist. */
+export async function existingRecords(
+  tx: Tx,
+  model: LedgerModel,
+  targetIds: string[],
+): Promise<Set<string>> {
+  const table = MAIN_TABLE[model];
+  const key = singleKey(table);
+  const rows = await db(tx, table).findMany({
+    where: { [key]: { in: targetIds } },
+    select: { [key]: true },
+  });
+  return new Set(rows.map((row) => String(row[key])));
+}
+
 function keyWhere(table: Table, row: Row): Row {
   return Object.fromEntries(TABLE_KEY[table].map((k) => [k, row[k]]));
 }
@@ -1308,11 +1344,6 @@ async function captureDependents(
 }
 
 /**
- * Serialises writes and undos on one record for the rest of the transaction.
- * Without it, an undo can pass its "changed since?" check while an edit is in
- * flight and then overwrite that edit once it commits.
- */
-/**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
  * rewrite each other's references queue instead of deadlocking. The wait is
@@ -1339,9 +1370,27 @@ function renameLockKey(projectId: string): string {
   return `rename:${projectId}`;
 }
 
+/**
+ * Serialises writes and undos on one record for the rest of the transaction.
+ * Without it, an undo can pass its "changed since?" check while an edit is in
+ * flight and then overwrite that edit once it commits.
+ *
+ * It takes a shared lock on the record's world first, which other writes that
+ * lock a record share. A change to very many records can then hold the world
+ * alone instead of locking each record: it waits for the writes that lock a
+ * record, and later ones wait for it. A create locks no record, so nothing
+ * makes it wait. Two releases serve writes during a deploy, so this one takes
+ * the shared lock before any release holds a world alone.
+ */
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
-  const key = `${ref.model}:${ref.projectId}:${ref.targetId}`;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  const world = `world:${ref.projectId}`;
+  const record = `${ref.model}:${ref.projectId}:${ref.targetId}`;
+  await tx.$executeRaw`
+    SELECT CASE WHEN at = 1
+      THEN pg_advisory_xact_lock_shared(hashtext(key))
+      ELSE pg_advisory_xact_lock(hashtext(key))
+    END
+    FROM unnest(${[world, record]}::text[]) WITH ORDINALITY AS named (key, at)`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────
@@ -2317,6 +2366,13 @@ async function insertRows(
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
+    if (table === "textSection") {
+      // These come back with the grants of the change that is undone. What was
+      // kept for another way back (see removed-sections.ts) is out of date.
+      await tx.removedSection.deleteMany({
+        where: { id: { in: list.map((row) => String(row.id)) } },
+      });
+    }
     try {
       await db(tx, table).createMany({
         data: list.map((r) =>
@@ -2745,8 +2801,8 @@ interface ReturningGrants {
  *   That undo found no grant to remove, so nothing else shows that it took the
  *   sharing away.
  * - it is about a secret section whose words aren't those the character knew.
- * - an undo since brought back earlier words of what it is about, which it left
- *   shared with nobody.
+ * - an undo or a restore since brought back earlier words of what it is about,
+ *   which it left shared with nobody.
  *
  * It also stays gone when the history can't tell. The notices say so to the
  * person who undoes the delete, who can share the record again.
@@ -2776,6 +2832,7 @@ async function grantsStillGiven(
     const broughtBack = await broughtBackSince(
       tx,
       deletion,
+      ref.targetId,
       grants.map(grantKey),
     );
     for (const grant of grants) {
@@ -2903,6 +2960,10 @@ function tookAway(
  * the first of these changes to its record, and no undo changed them since: a
  * section whose words an undo brings back is shared with nobody, even when
  * they are the words the character knew. False when the history can't tell.
+ *
+ * Automatic saves after the delete start a new entry, so an older one never
+ * holds later words: the delete changed who knows the record, and a sitting
+ * goes on only while the record is as it left it.
  */
 async function sectionWordsKept(
   tx: Tx,
@@ -2971,15 +3032,11 @@ export async function stopSharing(
   });
 }
 
-/**
- * Restore data for an UNDO entry that names, by grantKey, what the undo left
- * shared with nobody. It is the only record of that where nobody knew the
- * thing at the time.
- */
-export function unsharedData(
-  { model, targetId }: RecordRef,
-  unshared: ReadonlySet<string>,
-): StoredRestore {
+/** Restore data that puts nothing back. */
+export function emptyRestore({
+  model,
+  targetId,
+}: Pick<RecordSnapshot, "model" | "targetId">): RecordSnapshot {
   return {
     model,
     targetId,
@@ -2987,19 +3044,34 @@ export function unsharedData(
     cascade: {},
     pointers: [],
     labels: {},
-    unshared: [...unshared].sort(),
   };
 }
 
 /**
- * Which of these things (see grantKey) an undo since the entry left shared
- * with nobody. Undoing the entry must not write back who knew them before: an
- * entry that changed who knows any part of its record holds all of the
- * record's earlier grants.
+ * The restore data of an undo, or of the restore of an older version, that
+ * also names, by grantKey, what it left shared with nobody. It is the only
+ * record of that where nobody knew the thing at the time.
+ */
+export function withUnshared(
+  stored: StoredRestore,
+  unshared: ReadonlySet<string>,
+): StoredRestore {
+  return { ...stored, unshared: [...unshared].sort() };
+}
+
+/**
+ * Which of these things of one record (see grantKey) an undo, or the restore
+ * of an older version, since the entry left shared with nobody. Undoing the
+ * entry must not write back who knew them before: an entry that changed who
+ * knows any part of its record holds all of the record's earlier grants.
+ *
+ * An undo can do so from another record's entry, such as a relationship's. A
+ * restore only does it to sections of its own record.
  */
 export async function broughtBackSince(
   tx: Tx,
   entry: LedgerPlace,
+  recordId: string,
   keys: string[],
 ): Promise<Set<string>> {
   if (!keys.length) return new Set();
@@ -3010,7 +3082,9 @@ export async function broughtBackSince(
         CASE jsonb_typeof(l."restoreData"->'unshared')
           WHEN 'array' THEN l."restoreData"->'unshared'
         END) AS thing
-    WHERE l."projectId" = ${entry.projectId} AND l."operation" = 'UNDO'
+    WHERE l."projectId" = ${entry.projectId}
+      AND (l."operation" = 'UNDO'
+        OR (l."operation" = 'UPDATE' AND l."targetId" = ${recordId}))
       AND l."sequence" > ${entry.sequence}
       AND thing = ANY(${keys}::text[])`;
   return new Set(found.map(({ key }) => key));
@@ -3227,6 +3301,14 @@ export async function restoreUpdated(
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, []);
   await assertNamesAvailable(tx, toWrite);
+  const { model, targetId } = snapshot;
+  const sectionRecord = isSectionModel(model)
+    ? { projectId, model, recordId: targetId }
+    : null;
+  const returning =
+    sectionRecord && toWrite.textSection
+      ? await rememberSections(tx, sectionRecord, toWrite.textSection)
+      : [];
 
   // Cleared before any row is written, so a card the earlier state lacks can
   // be deleted while no path leads to it.
@@ -3290,6 +3372,33 @@ export async function restoreUpdated(
   await insertRows(tx, projectId, {
     knowledgeGrant: await stillAbout(tx, keptGrants),
   });
+  if (sectionRecord) await reportWithoutReaders(tx, sectionRecord, returning);
+}
+
+/**
+ * Remembers that the secret sections an undo is about to delete had readers,
+ * so that authors are told when one comes back without them. Returns the ids
+ * of removed sections that the undo brings back.
+ */
+async function rememberSections(
+  tx: Tx,
+  record: SectionRecord,
+  rows: Row[],
+): Promise<string[]> {
+  const kept = rows.map((row) => String(row.id));
+  await rememberReaders(
+    tx,
+    record,
+    await tx.textSection.findMany({
+      where: {
+        [SECTION_SOURCE[record.model]]: record.recordId,
+        id: { notIn: kept },
+      },
+      select: { id: true, field: true, body: true },
+    }),
+    false,
+  );
+  return removedBefore(tx, record, kept);
 }
 
 /**
@@ -3390,6 +3499,66 @@ async function restoreInPlace(
       ],
     },
   });
+}
+
+/**
+ * The record as it was before an entry that another change is about to
+ * extend: what the entry's undo writes back (`replaced`), and for everything
+ * the entry left alone, the record as the new change found it (`found`).
+ */
+export function stateBefore(
+  replaced: RecordSnapshot,
+  found: RecordSnapshot,
+): RecordSnapshot {
+  const sets = ownedSets(found.model, found.targetId);
+  const rows: TableRows = { ...found.rows };
+  for (const [name, list] of Object.entries(replaced.rows)) {
+    const table = name as Table;
+    const [row] = list ?? [];
+    // Restore data leaves out some columns that a change didn't move (see
+    // compactForStorage).
+    rows[table] =
+      table in sets || !row ? list : [{ ...found.rows[table]?.[0], ...row }];
+  }
+  return {
+    ...replaced,
+    rows,
+    labels: { ...found.labels, ...replaced.labels },
+  };
+}
+
+/** Whether two history views of a record are the same, however stored. */
+export function sameView(a: unknown, b: unknown): boolean {
+  // Postgres orders the keys of stored JSON its own way.
+  const canonical = (value: unknown) =>
+    JSON.stringify(value ?? null, (_key, inner: unknown) =>
+      inner && typeof inner === "object" && !Array.isArray(inner)
+        ? Object.fromEntries(
+            Object.entries(inner).sort(([x], [y]) => (x < y ? -1 : 1)),
+          )
+        : inner,
+    );
+  return canonical(a) === canonical(b);
+}
+
+/**
+ * The secret sections an undo replaced, as restore data for its UNDO entry:
+ * the only place their words are kept, for restoring the version that was
+ * undone. Null when the undo left them alone or the record is gone.
+ */
+export function sectionsReplaced(
+  before: RecordSnapshot | null,
+  after: RecordSnapshot | null,
+): RecordSnapshot | null {
+  const was = before?.rows.textSection;
+  if (!before || !after || !was?.length) return null;
+  if (
+    canonicalRows({ textSection: was }) ===
+    canonicalRows({ textSection: after.rows.textSection ?? [] })
+  ) {
+    return null;
+  }
+  return { ...emptyRestore(before), rows: { textSection: was } };
 }
 
 /** Rows keyed by id, in a form that compares equal for the same content. */
@@ -3519,7 +3688,7 @@ export interface StoredRestore extends RecordSnapshot {
     /** The key and layerId of each pin and route that was on a layer. */
     onLayers: TableRows;
   };
-  /** UNDO entries only; see unsharedData. */
+  /** Only of an undo or a restore; see withUnshared. */
   unshared?: string[];
 }
 

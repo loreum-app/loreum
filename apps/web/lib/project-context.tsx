@@ -35,6 +35,11 @@ export function useProject(): ProjectContextValue {
   return ctx;
 }
 
+/** The open world, or null outside a world's workspace. */
+export function useOpenProject(): Project | null {
+  return useContext(ProjectContext)?.project ?? null;
+}
+
 /** The open world's type, or null outside a world's workspace. */
 export function useWorldKind(): WorldKind | null {
   return useContext(ProjectContext)?.project.kind ?? null;
@@ -68,6 +73,17 @@ export function useOffersSecretSections(): boolean {
   const ctx = useContext(ProjectContext);
   const canAuthor = useCanAuthor();
   return canAuthor && ctx?.project?.secretSectionsEnabled === true;
+}
+
+/**
+ * Whether the texts of the open world's records are written together here,
+ * and save by themselves: the server has it turned on (CO_EDITING_ENABLED),
+ * and the person is an author. Everyone else has the form with Save.
+ */
+export function useWritesTogether(): boolean {
+  const ctx = useContext(ProjectContext);
+  const canAuthor = useCanAuthor();
+  return canAuthor && ctx?.project?.coEditingEnabled === true;
 }
 
 /**

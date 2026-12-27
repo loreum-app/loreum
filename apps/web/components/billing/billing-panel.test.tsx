@@ -7,16 +7,21 @@ import {
   within,
 } from "@testing-library/react";
 import type { BillingSummary } from "@loreum/types";
+import { useState } from "react";
+import { ApiError } from "@/lib/api";
 import { BillingPanel } from "./billing-panel";
 
 const GB = 1024 ** 3;
 const apiCalls: [string, RequestInit | undefined][] = [];
 
-vi.mock("@/lib/api", () => ({
-  ApiError: class ApiError extends Error {},
+/** Answers a request in place of the usual summary; see beforeEach. */
+let answer: (path: string) => BillingSummary;
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
   api: async (path: string, options?: RequestInit) => {
     apiCalls.push([path, options]);
-    return summary({});
+    return answer(path);
   },
 }));
 
@@ -43,12 +48,15 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
     planLimits: proLimits,
     imageStorage: { usedBytes: 0, limitBytes: 10 * GB, source: "plan" },
     subscription: {
+      plan: "PRO",
       status: "ACTIVE",
       billingInterval: "month",
       currentPeriodEnd: "2027-01-15T12:00:00.000Z",
       cancelAtPeriodEnd: false,
       addonBlocks: 0,
     },
+    teamSeats: null,
+    teamAvailable: false,
     canManageBilling: true,
     overLimit: null,
     membersOverLimit: null,
@@ -59,6 +67,7 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
 
 beforeEach(() => {
   apiCalls.length = 0;
+  answer = () => summary({});
 });
 
 describe("BillingPanel", () => {
@@ -101,6 +110,7 @@ describe("BillingPanel", () => {
           planSource: "complimentary",
           complimentary: { plan: "TEAM", seats: 3, endsAt: null },
           effectivePlan: "TEAM",
+          teamSeats: { used: 2, total: 3 },
           subscription: null,
           canManageBilling: false,
         })}
@@ -114,6 +124,80 @@ describe("BillingPanel", () => {
     ).toHaveTextContent(
       "The Loreum team gave you Team for 3 seats at no charge. Loreum is in early access, so every feature is open to you, and your image storage is the plan's allowance.",
     );
+    expect(screen.getByText("2 of 3 used")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /a seat/ })).toBeNull();
+  });
+
+  it("tells an account without Team in early access that co-authors are not included", () => {
+    render(
+      <BillingPanel
+        billing={summary({
+          billingEnabled: false,
+          plan: "FREE",
+          planSource: "free",
+          subscription: null,
+          canManageBilling: false,
+        })}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(/early access/, { selector: "p" }),
+    ).toHaveTextContent(
+      "Loreum is in early access, so every feature is open to you except inviting co-authors and co-GMs, which comes with the Team plan. Image storage is the one limit that applies: every account gets the Free allowance for now.",
+    );
+  });
+
+  it("moves a paid Pro plan to Team once its price is confirmed", async () => {
+    const onChange = vi.fn();
+    render(
+      <BillingPanel
+        billing={summary({ teamAvailable: true })}
+        onChange={onChange}
+        checkoutReturned={false}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^Move to Team/), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Team" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Team with 3 seats is $36 a month, plus tax.",
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Move to Team" }),
+    );
+
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(apiCalls).toEqual([
+      [
+        "/billing/team",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            seats: 3,
+            currentPlan: "PRO",
+            currentInterval: "month",
+          }),
+        },
+      ],
+    ]);
+  });
+
+  it("offers no move to Team while it isn't on sale", () => {
+    render(
+      <BillingPanel
+        billing={summary({})}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(screen.queryByText("Move to Team")).toBeNull();
   });
 
   it("offers Pro to a Free account once billing is on", () => {
@@ -141,6 +225,7 @@ describe("BillingPanel", () => {
       <BillingPanel
         billing={summary({
           subscription: {
+            plan: "PRO",
             status: "PAST_DUE",
             billingInterval: "month",
             currentPeriodEnd: "2027-01-15T12:00:00.000Z",
@@ -166,6 +251,7 @@ describe("BillingPanel", () => {
       <BillingPanel
         billing={summary({
           subscription: {
+            plan: "PRO",
             status: "ACTIVE",
             billingInterval: "year",
             currentPeriodEnd: "2027-01-15T12:00:00.000Z",
@@ -209,6 +295,161 @@ describe("BillingPanel", () => {
         { method: "PUT", body: JSON.stringify({ interval: "year" }) },
       ],
     ]);
+  });
+
+  /** The account page: it shows whatever summary the panel hands back. */
+  function AccountPage({ loaded }: { loaded: BillingSummary }) {
+    const [billing, setBilling] = useState(loaded);
+    return (
+      <BillingPanel
+        billing={billing}
+        onChange={setBilling}
+        checkoutReturned={false}
+      />
+    );
+  }
+
+  /** The API refuses a change, and `now` is the plan the account has. */
+  function refuseFor(now: BillingSummary) {
+    answer = (path) => {
+      if (path === "/billing/me") return now;
+      throw new ApiError(409, { error: "plan_changed" }, "Your plan changed.");
+    };
+  }
+
+  async function confirmMoveToTeam() {
+    render(<AccountPage loaded={summary({ teamAvailable: true })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move to Team" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Team with 2 seats is $24 a month");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Move to Team" }),
+    );
+    return dialog;
+  }
+
+  it("shows Team's yearly price before the move when billing was switched elsewhere", async () => {
+    refuseFor(
+      summary({
+        teamAvailable: true,
+        subscription: { ...summary({}).subscription!, billingInterval: "year" },
+      }),
+    );
+
+    const dialog = await confirmMoveToTeam();
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Your plan changed.",
+    );
+    expect(dialog).toHaveTextContent("Team with 2 seats is $240 a year");
+    expect(apiCalls.map(([path]) => path)).toEqual([
+      "/billing/team",
+      "/billing/me",
+    ]);
+  });
+
+  it("says the move didn't happen when the account is already on Team", async () => {
+    refuseFor(
+      summary({
+        plan: "TEAM",
+        teamAvailable: true,
+        teamSeats: { used: 1, total: 4 },
+        subscription: { ...summary({}).subscription!, plan: "TEAM" },
+      }),
+    );
+
+    await confirmMoveToTeam();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your plan changed.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("1 of 4 used")).toBeInTheDocument();
+  });
+
+  describe("extra storage", () => {
+    it("shows the yearly price before a block is bought when billing was switched elsewhere", async () => {
+      refuseFor(
+        summary({
+          subscription: {
+            ...summary({}).subscription!,
+            billingInterval: "year",
+          },
+        }),
+      );
+      render(<AccountPage loaded={summary({})} />);
+      expect(screen.getByText(/\$2 a month each/)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/^Extra storage/), {
+        target: { value: "1" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Your plan changed.",
+      );
+      expect(screen.getByText(/\$20 a year each/)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Extra storage/)).toHaveValue(0);
+    });
+
+    const withBlocks = (addonBlocks: number) =>
+      summary({
+        subscription: { ...summary({}).subscription!, addonBlocks },
+      });
+
+    it("sends the blocks the page showed with the new number", async () => {
+      answer = () => withBlocks(4);
+      render(<AccountPage loaded={withBlocks(5)} />);
+
+      fireEvent.change(screen.getByLabelText(/^Extra storage/), {
+        target: { value: "4" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
+      );
+      expect(apiCalls).toEqual([
+        [
+          "/billing/storage-addon",
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              blocks: 4,
+              currentBlocks: 5,
+              currentPlan: "PRO",
+              currentInterval: "month",
+            }),
+          },
+        ],
+      ]);
+    });
+
+    it("shows the current blocks when they changed elsewhere, and waits for another choice", async () => {
+      answer = (path) => {
+        if (path === "/billing/me") return withBlocks(3);
+        throw new ApiError(
+          409,
+          { error: "plan_changed" },
+          "Your plan changed.",
+        );
+      };
+      render(<AccountPage loaded={withBlocks(5)} />);
+
+      const field = screen.getByLabelText(/^Extra storage/);
+      fireEvent.change(field, { target: { value: "4" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Your plan changed.",
+      );
+      expect(field).toHaveValue(3);
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(apiCalls.map(([path]) => path)).toEqual([
+        "/billing/storage-addon",
+        "/billing/me",
+      ]);
+    });
   });
 
   it("saves the world the owner keeps editing while over the limit", async () => {

@@ -80,8 +80,17 @@ function worldSlugOf(path: string): string | null {
   return match ? decodeURIComponent(match[1]!) : null;
 }
 
+/**
+ * Tickets for the co-editing socket are for this tab's own connection: they
+ * change nothing in the world, and an author who views it as a player still
+ * connects as the author.
+ */
+function isAboutConnection(path: string): boolean {
+  return /^\/projects\/[^/?#]+\/collab\//.test(path);
+}
+
 function announceWorldWrite(path: string, method = "GET") {
-  if (method === "GET" || method === "HEAD") return;
+  if (method === "GET" || method === "HEAD" || isAboutConnection(path)) return;
   const projectSlug = worldSlugOf(path);
   if (projectSlug === null) return;
   worldWriteListeners.forEach((listener) => listener(projectSlug, path));
@@ -94,7 +103,8 @@ function announceWorldWrite(path: string, method = "GET") {
 function viewAsHeaders(path: string): Record<string, string> {
   const projectSlug = worldSlugOf(path);
   const memberId = projectSlug === null ? null : viewAsMemberId(projectSlug);
-  if (projectSlug === null || memberId === null) return {};
+  if (projectSlug === null || memberId === null || isAboutConnection(path))
+    return {};
   const eventId = viewAsAtEventId(projectSlug);
   return {
     [VIEW_AS_HEADER]: memberId,

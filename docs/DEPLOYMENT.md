@@ -59,7 +59,8 @@ CSRF_SECRET=
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
 # Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
-# settings are all or nothing, and BILLING_ENABLED=true needs them.
+# settings are all or nothing, and BILLING_ENABLED=true needs them. The two
+# STRIPE_PRICE_TEAM_* prices are optional, and put Team on sale.
 BILLING_ENABLED=false
 # World members, invite links, secrets, comments, and notes. Turn on only
 # after the previous deploy color is drained; see the 0.13.0 upgrade note.
@@ -70,12 +71,19 @@ SECRET_SECTIONS_ENABLED=false
 # Making a map's layer secret. Turn on only after the previous deploy color is
 # drained; see the 0.16.0 upgrade note.
 MAP_LAYERS_ENABLED=false
+# Optional. "true" opens the co-editing socket at /v1/collab, where the owner
+# and Authors/GMs write in one text together. Off by default. See "Co-editing
+# sockets" below. Turn on only after the previous deploy color is drained;
+# see the 0.17.0 upgrade note.
+CO_EDITING_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
 STRIPE_PRICE_PRO_YEARLY=
 STRIPE_PRICE_STORAGE_ADDON=
 STRIPE_PRICE_STORAGE_ADDON_YEARLY=
+STRIPE_PRICE_TEAM_MONTHLY=
+STRIPE_PRICE_TEAM_YEARLY=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
@@ -163,7 +171,8 @@ reading committed state while a change is saved (since 0.13.0). That sum
 times the number of API processes, plus room for migrations and scripts,
 must stay below Postgres `max_connections`. The API
 refuses to start if either variable is set to something other than a positive
-integer.
+integer. Co-editing uses up to 6 of the `DATABASE_POOL_SIZE` connections, so
+keep it at 10 or more while `CO_EDITING_ENABLED` is on.
 
 ### Web (`apps/web/.env`)
 
@@ -315,6 +324,7 @@ fresh database, is harmless.
 | Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`            | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
 | Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
+| Codes for spaces (0.17.0)         | `pnpm --filter api db:backfill-space-codes --apply`   | Removes the codes `&#x20;` that earlier releases wrote for spaces at the start and end of lines, from texts and their history. Run it only after 0.16 has stopped serving. Without `--apply` it prints how many it would clean and writes nothing. Exits non-zero and names any record it could not clean; run it again to retry them.                                                                                                                                                                                                                                                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -327,6 +337,123 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.17.0, deploying it:** No maintenance window and one backfill. The
+  entries below describe the backfill and the migrations. The release needs Node 22.19 or later
+  (0.16 needed 22.12); check `node --version` as the user that runs PM2.
+
+  1. Run the deploy with the 0.17.0 copy of the script. The installed one comes
+     from the live release and doesn't build `packages/rich-text`, so the build
+     would fail, with the live slot still serving.
+
+     ```sh
+     git -C /opt/loreum fetch --tags
+     git -C /opt/loreum show v0.17.0:ops/deploy/loreum-deploy > /tmp/loreum-deploy-0.17.0
+     bash /tmp/loreum-deploy-0.17.0 deploy v0.17.0
+     ```
+
+     Leave `CO_EDITING_ENABLED` unset. Later deploys and rollbacks use the
+     installed `loreum-deploy` again.
+
+  2. Once the 0.16 slot has stopped serving, clean stored texts as described
+     in "0.17.0, codes for spaces" below.
+
+  3. Before you turn co-editing on, check that `loreum-deploy status` shows the
+     old slot's workers paused, and that `DATABASE_POOL_SIZE` is unset or at
+     least 10: open texts use up to 6 of those connections. Both slots together
+     open up to twice the pool size plus 6, which must stay below Postgres's
+     `max_connections`.
+
+  4. Set `CO_EDITING_ENABLED=true` in `/opt/loreum-shared/env/api.env`, and
+     apply it with `loreum-deploy deploy v0.17.0`. This deploy replaces the
+     0.16 build in the idle slot, so from then on going back to 0.16 takes a
+     deploy of its tag, and `loreum-deploy rollback` goes to 0.17.0 without
+     co-editing.
+
+  5. Check the socket through the public address, as two authors in two
+     browsers with the same scene open. In the browser's developer tools, the
+     Network tab lists the socket as `/v1/collab`:
+     - The address starts with `wss://`, the status is 101, and each author sees
+       the other's typing.
+     - The same socket is still open after both have left the text alone for
+       three minutes. Cloudflare closes a socket that carries nothing for 100
+       seconds; the API sends a ping every 20 seconds to prevent that.
+     - Remove one author from the world. Their socket closes with code 4403,
+       and their page says that they can't edit the text any more.
+     - Leave the scene open in one tab, type in it, and run the deploy of step 4
+       again. About 45 seconds after the switch the socket closes with code
+       1012, the page connects again by itself, and the text goes on to `Saved`
+       with nothing missing. `/v1/health` on the old slot's own port shows
+       `coEditing` as `closed`. Both slots now have co-editing on.
+
+  To turn co-editing off, set `CO_EDITING_ENABLED=false` and run
+  `loreum-deploy deploy v0.17.0`. The old slot stores the open texts before it
+  closes their sockets, and open pages change to the form with `Save` by
+  themselves. In an emergency, `pm2 restart loreum-api-<slot> --update-env`
+  does the same at once and drops requests for up to a minute.
+
+- **0.17.0, codes for spaces:** Earlier releases wrote a space at the start or
+  end of a line as `&#x20;`, which readers can see wherever a text is shown
+  without formatting. Once the 0.16 slot has stopped serving, and before
+  co-editing is turned on, remove the codes in the live slot's checkout. Count
+  them first:
+
+  ```bash
+  pnpm --filter api db:backfill-space-codes
+  pnpm --filter api db:backfill-space-codes --apply
+  ```
+
+  It cleans each record together with its history, so undo and restore keep
+  working, and adds no history entries. Codes inside code blocks, inline code,
+  and secret sections stay. The next incremental export sends the cleaned
+  records again, except one that has no history left, which a full export has.
+  Cached wiki pages show the result once their cache time passes. A record that
+  it can't clean stays as it was; the command goes on with the others, names it
+  at the end, and exits non-zero. Run it again to retry those. It is safe
+  to re-run, so run it again after any rollback and roll forward.
+
+- **0.17.0, shared documents:** Two expand-only migrations and no maintenance
+  window. `20270217000000_text_documents` adds the `text_documents` table.
+  `20270218000000_removed_sections` adds `removed_sections` and replaces two
+  columns of `text_documents` that no release used. Each gives up after
+  waiting 5 seconds for a lock, and then changes nothing. If one fails with
+  "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <its name>`
+  and then the migrations again.
+
+  While `CO_EDITING_ENABLED` is off, nothing reads or writes the table except the daily
+  cleanup, and texts are saved as before. The Roadmap and Compare pages list
+  live editing as available from the deploy on, so don't leave a long gap.
+
+  0.16 ignores the table, so a rollback needs no step. It saves the texts
+  themselves, and 0.17.0 merges those changes into the shared documents when
+  the texts are next opened. Before a rollback, turn `CO_EDITING_ENABLED` off
+  and deploy the live release again, or let the old slot drain: this stores
+  the open texts. Changes that authors were told are not saved, because a text
+  was too long, stay in `text_documents` and can't be seen in 0.16. The JSON
+  export of 0.17.0 has them as `unsavedTexts`.
+
+- **0.17.0, history sittings:** An expand-only migration and no maintenance
+  window. `20270216000000_ledger_sittings` adds `contributorUserIds`,
+  `lastChangedAt`, and `sittingOpenedAt` to `ledger_entries`, without
+  rewriting the table. It gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock
+  timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270216000000_ledger_sittings`
+  and then the migrations again.
+
+  0.16.0 ignores the new columns, so after a rollback a history entry that
+  several people wrote names only the person who began it, and shows that
+  person the others' changes when they are a player. A player who began such an
+  entry can also undo all of it, including what the others wrote. A text whose secret
+  sections were changed by an undo made in 0.16.0 can't always be restored:
+  0.17.0 refuses when the history lacks a section's words.
+
+  0.16.0 also deletes old history by when an entry began, so it can delete an
+  entry that later saves extended while it keeps older changes. An incremental
+  export whose cursor is from before those saves then leaves the change out
+  without an error. After a rollback, run a full export of each world that is
+  backed up incrementally, and use its cursor from then on.
 
 - **0.16.5:** No migrations, environment variables, or backfills.
 - **0.16.4:** No migrations, environment variables, or backfills.
@@ -629,12 +756,14 @@ note and needs a maintenance window.
   the queue at once, since their text holds the link or code; a job that
   fails every try stays in the failed set for 30 days.
 
-  Members are grandfathered the way worlds are. Everyone who is a member
-  when the API first starts with `BILLING_ENABLED=true`, and everyone who
-  joins while it is off, never counts toward a plan's Author/GM seats or
-  players and never becomes read-only. A grandfathered member whose role
-  the owner changes counts from then on, and members who join after
-  billing has started count.
+  Players are grandfathered the way worlds are. Everyone who is a player
+  when the API first starts with `BILLING_ENABLED=true`, and every player
+  who joins while it is off, never counts toward a plan's players and never
+  becomes read-only. From 0.17.0, a new Author/GM always takes a seat, and
+  the first start with billing on doesn't change that; one already marked
+  as grandfathered by an earlier release stays so and takes none. A
+  grandfathered member whose role the owner changes counts from then on,
+  and members who join after billing has started count.
 
   After a rollback to 0.12.1, types saved with the new field types (dice,
   pool, table, calculated) are readable, but 0.12.1 refuses to save their
@@ -1414,7 +1543,30 @@ cat /opt/loreum-shared/traffic-slot > /opt/loreum-shared/live-slot
 connections, finishes its open requests (including MCP tool calls) and
 running queue jobs, then closes its database and Redis connections. PM2
 kills it after 60 seconds (`kill_timeout` in `ecosystem.config.cjs`); a job
-cut off that way is retried.
+cut off that way is retried. With co-editing on, the API first stores every
+open text and closes the sockets, which takes at most 20 seconds. A text
+whose save isn't finished 5 seconds before that is stored as it is, and saved
+when an author next opens it.
+
+**Co-editing sockets.** With `CO_EDITING_ENABLED=true`, each API accepts
+WebSockets at `/v1/collab` while `live-slot` names its slot. Caddy forwards
+them without extra configuration, and an open socket stays on the slot it
+connected to when `traffic-slot` changes. Therefore the old slot, 45 seconds
+after it stops being live, stores its open texts, closes its sockets with
+code 1012, and refuses new ones; browsers then connect to the new slot. If
+the deploy script gives the traffic back within that time, nobody is
+disconnected. If it does so later, the slot accepts sockets again as soon as
+it reads the file. A missing or unreadable `live-slot` leaves the sockets as
+they are. `/v1/health` on the old slot's own port shows the progress in
+`coEditing`: `draining`, then `closed` with no rooms or sockets.
+
+`CORS_ORIGIN` must equal the web app's origin exactly, because the API
+refuses a socket from any other origin. Redis is required: without it, no
+ticket can be used, so nobody joins a text. The API also uses Redis to tell
+both slots when someone loses access; a message lost in an outage is made up
+for by a check of every socket each 30 seconds. Changes made in a form or
+through MCP reach an open text the same way: at once through Redis, and
+within 30 seconds without it.
 
 **Caches.** Each slot has its own `.next` build and data cache. The API asks
 `WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
@@ -1489,6 +1641,11 @@ slots (including switches under load), and a backup and restore of the
 development database with the signature and tampering checks, in a Linux
 container. It needs Docker and the
 Compose Postgres running.
+
+**Load-testing co-editing.** `ops/test/co-editing-load.sh` builds the API and
+measures it while simulated authors write, in containers of its own that it
+removes at the end. It needs Docker on Linux and 10 free cores. The usage
+notes at the top of the script list its settings.
 
 ### Moving to blue/green
 
@@ -1736,7 +1893,8 @@ which is why it takes only a signed backup named on purpose.
 ## Billing with Stripe
 
 Billing is off until `BILLING_ENABLED=true`. Before that, every account has
-every feature and Free's image storage (or its complimentary plan's), and
+every feature but seats for other Authors/GMs, which only a complimentary
+Team plan has, and Free's image storage (or its complimentary plan's), and
 no billing endpoint works. Set up Stripe in test mode first, then repeat in
 live mode with live keys.
 
@@ -1748,7 +1906,16 @@ live mode with live keys.
    price's tax behavior to **exclusive**. Put the price ids in
    `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`,
    `STRIPE_PRICE_STORAGE_ADDON` (monthly; the name predates the yearly
-   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`. Team is not sold yet.
+   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`.
+
+   To sell Team as well, create a product "Loreum Team" with two recurring
+   prices billed per unit (one unit is one seat), $12 a month and $120 a
+   year, also tax exclusive, and put their ids in
+   `STRIPE_PRICE_TEAM_MONTHLY` and `STRIPE_PRICE_TEAM_YEARLY`. Set both or
+   neither: without them the app starts, sells Pro only, and shows Team as
+   not on sale. Don't remove them while anyone pays for Team, because the
+   API recognizes a Team subscription by its price.
+
 2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
    products' tax code (software as a service), and add a registration for
    each place Loreum must collect tax. Checkout collects a billing address
@@ -1757,14 +1924,16 @@ live mode with live keys.
    updating payment methods and viewing invoices. Allow cancelling
    subscriptions **at the end of the billing period**. Leave **switching
    plans off**, and set the default return URL to
-   `https://loreum.app/account`. Owners switch between monthly and yearly
-   and change storage blocks on the account page: Loreum moves the add-on
+   `https://loreum.app/account`. Leave **changing quantities off** too.
+   Owners switch between monthly and yearly, change storage blocks and Team
+   seats, and move from Pro to Team on the account page: Loreum refuses to
+   remove a seat someone is using, and moves the add-on
    to the new interval's price in the same update, which the portal can't
    do, and the portal can't add an item to a subscription.
 4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
    on Stripe's emails for failed payments, set the retry schedule, and
    choose to cancel the subscription when retries run out. A past-due
-   account keeps Pro during the retries.
+   account keeps its plan during the retries.
 5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
    on API version `2026-11-18.endive` (the version the API's SDK uses; see
    `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
@@ -1779,8 +1948,10 @@ live mode with live keys.
 7. Set `BILLING_ENABLED=true` and restart the live slot's API
    (`pm2 restart loreum-api-<slot> --update-env`). On its first start with
    billing on, the API records the moment in `billing_start` and marks
-   every world that exists then as grandfathered, so those worlds stay
-   editable on every plan. Later starts leave worlds as they are.
+   every world and player that exists then as grandfathered, so those worlds
+   stay editable on every plan and those players never count toward a limit.
+   Authors/GMs who joined on a complimentary Team plan keep counting toward
+   its seats. Later starts leave worlds and members as they are.
 
 To test locally, install the Stripe CLI and forward events to the API; the
 command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
@@ -1817,8 +1988,10 @@ payment, from the **Accounts** section of `/admin`:
 
 A complimentary plan counts as the account's plan everywhere a paid one
 does: the world limit, history retention, and image storage (per seat on
-Team). With billing off, every account already has every feature, so the
-plan raises the account's image storage to the plan's allowance. A storage
+Team). With billing off, the plan raises the account's image storage to the
+plan's allowance, and a Team plan lets the owner invite Authors/GMs up to its
+seats, the owner's own being the first. When it ends while billing is off,
+those who joined keep editing and the owner can't invite more. A storage
 override set with `pnpm --filter api admin:storage` still replaces the
 allowance, since it is set for one account on purpose.
 
@@ -2025,8 +2198,8 @@ Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
 back are listed in one summary at the end of the hour, so a sustained attack
 sends a few messages, not one per window. A Redis outage that ends and starts
 again is a new alert even within the hour. Limits are
-`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
-`ABUSE_EXPORTS_PER_DAY`.
+`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`,
+`ABUSE_EXPORTS_PER_DAY`, and `ABUSE_SOCKET_REFUSALS_PER_5_MIN`.
 
 **Email.** Operator alerts are the first email the API sends. It sends
 over SMTP (Cloudflare Email Service in production), as plain text, and
@@ -2169,5 +2342,7 @@ GET /v1/health
 Liveness: answers while the process runs. Returns `status` (`healthy` or
 `degraded`, by whether the database answered), the database check, and
 `queueWorkers`: `running`, or `pausing` and then `paused` in the idle
-blue/green slot. The answer is 200 in every case, so checks must read
-`status`.
+blue/green slot. While `CO_EDITING_ENABLED` is on it also returns
+`coEditing`, with the socket's `state` (`open`, `draining`, `closed`, or
+`stopped`) and the numbers of open `rooms` and `sockets` in this process. The
+answer is 200 in every case, so checks must read `status`.

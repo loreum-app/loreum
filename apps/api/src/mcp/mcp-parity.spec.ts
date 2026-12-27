@@ -158,6 +158,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Creates a world. An MCP connection belongs to one existing world.",
   "POST templates/:key/worlds":
     "Creates a world from a template. An MCP connection belongs to one existing world; get_world_templates describes the templates.",
+  "POST projects/:projectSlug/history/:id/restore":
+    "Can show readers passages that are secret now; a person reads the preview in the web app and confirms.",
   "POST projects/:projectSlug/quests/import":
     "Moves old quest records and leaves some of what they hold behind; a person reads what in the web app and confirms.",
   "DELETE projects/:slug":
@@ -182,6 +184,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST billing/checkout": "Account-level: buying a plan.",
   "POST billing/portal": "Account-level: managing billing in Stripe.",
   "PUT billing/storage-addon": "Account-level: the plan's storage add-ons.",
+  "PUT billing/seats": "Account-level: the Team plan's seats.",
+  "PUT billing/team": "Account-level: moving from Pro to Team.",
   "PUT billing/interval": "Account-level: the plan's billing interval.",
   "PUT billing/kept-world":
     "Account-level: which world stays editable after a plan ends; the owner chooses in the web app.",
@@ -196,6 +200,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST oauth/consent": "The OAuth protocol itself, not a world write.",
   "POST projects/:projectSlug/notes/:noteId/add-to-world":
     "An author's choice in the web app; over MCP the AI writes the event or article with the timeline and lore tools.",
+  "POST projects/:projectSlug/collab/tickets":
+    "Session-only: a browser's connection to the co-editing socket, not a world write.",
+  "POST projects/:projectSlug/collab/page-tickets":
+    "Session-only: a browser's connection to the co-editing socket, not a world write.",
   "POST projects/:projectSlug/members/invites":
     "Membership, session-only: a connection must not invite people.",
   "DELETE projects/:projectSlug/members/invites/:inviteId":

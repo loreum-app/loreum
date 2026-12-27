@@ -20,6 +20,8 @@ import {
 } from "@/components/workspace/section-edit";
 import { useCanAuthor } from "@/lib/project-context";
 import { entityTypeRoute } from "@/lib/sheet-designer";
+import { useFieldWords } from "@/lib/live/field-words";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 interface CustomFieldsSectionProps {
   projectSlug: string;
@@ -92,9 +94,11 @@ export function CustomFieldsSection({
   // Only authors change a record's kind, even on a character its player may
   // otherwise edit; the API refuses it from anyone else.
   const canChangeKind = useCanAuthor();
+  const fieldWords = useFieldWords(projectSlug, schema ?? []);
   const section = useSectionEdit<FieldValues>({
     draftKey,
     initial: customFields,
+    meanwhile: fieldWords.words,
     onSave: async (edited) => {
       // The sheet's sections save their own fields.
       const changes = changedFieldValues(
@@ -105,6 +109,7 @@ export function CustomFieldsSection({
       if (Object.keys(changes).length > 0) await onSave(changes);
     },
   });
+  fieldWords.showing(section.conflicts);
 
   useEffect(() => {
     let stale = false;
@@ -268,16 +273,18 @@ export function CustomFieldsSection({
         </div>
         {kindRow}
         {kindAlert}
-        {section.editing ? (
-          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-            {list}
-          </SectionForm>
-        ) : (
-          <>
-            {list}
-            {addFieldButton}
-          </>
-        )}
+        <SmoothHeight view={section.editing}>
+          {section.editing ? (
+            <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+              {list}
+            </SectionForm>
+          ) : (
+            <>
+              {list}
+              {addFieldButton}
+            </>
+          )}
+        </SmoothHeight>
       </div>
     ),
   });

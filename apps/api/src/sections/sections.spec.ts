@@ -493,6 +493,71 @@ describe("Secret sections (integration)", () => {
       expect(await prisma.knowledgeGrant.count()).toBe(1);
     });
 
+    it.each(["REST", "MCP"])(
+      "takes away who could read a section that a save through %s moves out of Notes",
+      async (channel) => {
+        await patchKael(owner, {
+          notes: marker("heir"),
+          sections: [{ ...heirListed, field: "notes" }],
+        }).expect(200);
+        // As an earlier release could share it.
+        await grantHeir();
+        const move = {
+          description: text("A sailor.", marker("heir")),
+          sections: [heirListed],
+        };
+
+        if (channel === "REST") {
+          await patchKael(owner, move).expect(200);
+        } else {
+          const saved = await (
+            await mcp(owner)
+          )("entities", { update: [{ entitySlug: "kael", ...move }] });
+          expect(saved.isError, saved.text).toBe(false);
+        }
+
+        expect(await storedSections()).toEqual([heirListed]);
+        expect(await prisma.knowledgeGrant.count()).toBe(0);
+        const read = await as(player, "get", "/entities/kael").expect(200);
+        expect(read.body.description).toBe("A sailor.");
+      },
+    );
+
+    it("refuses to share a section of Notes with anyone, and still stops sharing one", async () => {
+      await patchKael(owner, {
+        notes: marker("heir"),
+        sections: [{ ...heirListed, field: "notes" }],
+      }).expect(200);
+      const refusal =
+        "Only the world's authors read Notes, so a secret section in them can't be shared. Move it to another text first.";
+      const share = (change: object) =>
+        as(owner, "patch", `/knowledge/section/${id("heir")}`).send(change);
+
+      const viaRest = await share({ set: [{ audience: "ALL_PLAYERS" }] });
+      const viaMcp = await (
+        await mcp(owner)
+      )("knowledge", {
+        change: [
+          {
+            kind: "section",
+            target: id("heir"),
+            reveal: [{ allPlayers: true }],
+          },
+        ],
+      });
+
+      expect([viaRest.status, viaRest.body.message]).toEqual([400, refusal]);
+      expect(viaMcp.isError).toBe(true);
+      expect(viaMcp.text).toContain(refusal);
+      expect(await prisma.knowledgeGrant.count()).toBe(0);
+
+      await grantHeir();
+      await share({
+        remove: [{ audience: "MEMBER", member: { id: memberId } }],
+      }).expect(200);
+      expect(await prisma.knowledgeGrant.count()).toBe(0);
+    });
+
     it("refuses the id of another record's section, and leaves that section as it was", async () => {
       await saveHeir();
       await as(owner, "post", "/entities")

@@ -70,6 +70,7 @@ const MIRA: WorldMemberView = {
   avatarUrl: null,
   role: "PLAYER",
   isAdmin: false,
+  usesSeat: false,
   status: "ACTIVE",
   characters: [{ id: "kael", slug: "kael", name: "Kael" }],
   abilities: { comment: true, partyNotes: true, connectAi: false },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { sectionMarker } from "@loreum/rich-text/section-markers";
 import {
   EMPTY_SECTIONED_TEXT,
-  sectionMarker,
   sectionedText,
   sectionsToCreate,
   sectionsToSave,

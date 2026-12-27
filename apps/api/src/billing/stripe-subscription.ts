@@ -17,6 +17,8 @@ export type BillingInterval = "month" | "year";
 /** What a Stripe subscription means for the account it belongs to. */
 export interface SubscriptionState {
   plan: Plan;
+  /** Seats paid for; 1 on any plan but Team. */
+  seats: number;
   status: SubscriptionStatus;
   billingInterval: BillingInterval | null;
   currentPeriodEnd: Date | null;
@@ -49,17 +51,18 @@ export function subscriptionStatus(
 
 /**
  * Reads the plan, period, and add-ons from a subscription's items. A
- * subscription without one of Loreum's Pro prices grants no plan: it was
+ * subscription without one of Loreum's plan prices grants no plan: it was
  * made outside Loreum, or with a price this configuration does not sell.
  */
 export function subscriptionState(
   subscription: Stripe.Subscription,
   prices: SellingPrices,
 ): SubscriptionState {
-  const { proItem, addonItem } = subscriptionItems(subscription, prices);
-  if (!proItem) {
+  const { planItem, addonItem } = subscriptionItems(subscription, prices);
+  if (!planItem) {
     return {
       plan: "FREE",
+      seats: 1,
       status: "CANCELED",
       billingInterval: null,
       currentPeriodEnd: null,
@@ -68,11 +71,11 @@ export function subscriptionState(
     };
   }
   return {
-    plan: "PRO",
+    plan: planItem.plan,
+    seats: planItem.plan === "TEAM" ? Math.max(1, planItem.quantity) : 1,
     status: subscriptionStatus(subscription.status),
-    billingInterval:
-      proItem.price.id === prices.proYearlyPrice ? "year" : "month",
-    currentPeriodEnd: new Date(proItem.current_period_end * 1000),
+    billingInterval: planItem.interval,
+    currentPeriodEnd: new Date(planItem.currentPeriodEnd * 1000),
     // The customer portal schedules a cancellation with either field,
     // depending on the API version that made the change.
     cancelAtPeriodEnd:
@@ -88,23 +91,30 @@ export type SellingPrices = Pick<
   | "proYearlyPrice"
   | "storageAddonMonthlyPrice"
   | "storageAddonYearlyPrice"
+  | "team"
 >;
 
-/** A subscription's Pro item and storage add-on item, either interval. */
+/** The item of a subscription that pays for its plan. */
+export interface PlanItem {
+  id: string;
+  plan: "PRO" | "TEAM";
+  interval: BillingInterval;
+  /** Seats on Team. */
+  quantity: number;
+  currentPeriodEnd: number;
+}
+
+/** A subscription's plan item and storage add-on item, either interval. */
 export function subscriptionItems(
   subscription: Stripe.Subscription,
   prices: SellingPrices,
 ): {
-  proItem: Stripe.SubscriptionItem | undefined;
+  planItem: PlanItem | undefined;
   addonItem: Stripe.SubscriptionItem | undefined;
 } {
   const items = subscription.items.data;
   return {
-    proItem: items.find(
-      (item) =>
-        item.price.id === prices.proMonthlyPrice ||
-        item.price.id === prices.proYearlyPrice,
-    ),
+    planItem: items.flatMap((item) => planItemOf(item, prices) ?? [])[0],
     addonItem: items.find(
       (item) =>
         item.price.id === prices.storageAddonMonthlyPrice ||
@@ -113,11 +123,45 @@ export function subscriptionItems(
   };
 }
 
-/** The Pro and add-on prices billed every `interval`. */
-export function pricesFor(interval: BillingInterval, prices: SellingPrices) {
+function planItemOf(
+  item: Stripe.SubscriptionItem,
+  prices: SellingPrices,
+): PlanItem | null {
+  for (const interval of ["month", "year"] as const) {
+    for (const plan of ["PRO", "TEAM"] as const) {
+      if (item.price.id === pricesFor(interval, prices)[plan]) {
+        return {
+          id: item.id,
+          plan,
+          interval,
+          quantity: item.quantity ?? 1,
+          currentPeriodEnd: item.current_period_end,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The plan and add-on prices billed every `interval`. TEAM is null while
+ * this configuration doesn't sell it.
+ */
+export function pricesFor(
+  interval: BillingInterval,
+  prices: SellingPrices,
+): { PRO: string; TEAM: string | null; addon: string } {
   return interval === "year"
-    ? { pro: prices.proYearlyPrice, addon: prices.storageAddonYearlyPrice }
-    : { pro: prices.proMonthlyPrice, addon: prices.storageAddonMonthlyPrice };
+    ? {
+        PRO: prices.proYearlyPrice,
+        TEAM: prices.team?.yearlyPrice ?? null,
+        addon: prices.storageAddonYearlyPrice,
+      }
+    : {
+        PRO: prices.proMonthlyPrice,
+        TEAM: prices.team?.monthlyPrice ?? null,
+        addon: prices.storageAddonMonthlyPrice,
+      };
 }
 
 /**

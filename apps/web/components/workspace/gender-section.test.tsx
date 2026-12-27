@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
+import { LiveParts } from "@/lib/live/live-page";
 import { GenderSection, type GenderSectionEntity } from "./gender-section";
 
 /**
@@ -331,6 +332,44 @@ describe("GenderSection", () => {
     expect(onSave.mock.calls[1]).toEqual([{ character: { gender: "Female" } }]);
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps pronouns that a co-author saved while the labels were being confirmed", async () => {
+    const onSave = vi.fn<(body: SaveBody) => Promise<void>>(async () => {});
+    const page = (entity: GenderSectionEntity) => (
+      <LiveParts
+        live
+        model="Entity"
+        id="luke"
+        beginEditing={() => () => undefined}
+      >
+        <GenderSection
+          entity={entity}
+          usePronouns
+          draftKey={DRAFT_KEY}
+          onSave={onSave}
+          reload={async () => entity}
+        />
+      </LiveParts>
+    );
+    const { rerender } = render(page(luke));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit gender and pronouns" }),
+    );
+    choose("Gender", "Female");
+    await clickSave();
+    screen.getByRole("dialog", { name: "Change relationship labels?" });
+
+    rerender(
+      page({ ...luke, character: { gender: "Male", pronouns: "they/them" } }),
+    );
+    await clickSave();
+    expect(onSave).not.toHaveBeenCalled();
+    await clickSave();
+
+    expect(onSave.mock.calls.map(([body]) => body.character)).toEqual([
+      { gender: "Female", pronouns: "they/them" },
+    ]);
   });
 
   it("staying in the same gender column saves without asking", async () => {

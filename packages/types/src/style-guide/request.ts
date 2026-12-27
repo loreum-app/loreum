@@ -1,4 +1,6 @@
-export interface UpdateStyleGuideRequest {
+import type { ExpectsValues } from "../api/types";
+
+export interface UpdateStyleGuideRequest extends ExpectsValues {
   pov?: string | null;
   tense?: string | null;
   voice?: string | null;

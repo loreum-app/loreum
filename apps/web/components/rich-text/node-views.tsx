@@ -7,11 +7,14 @@ import {
   type ReactNodeViewProps,
 } from "@tiptap/react";
 import { X } from "lucide-react";
+import {
+  makeOrdinary,
+  type ReferenceAttributes,
+  type SecretSectionAttributes,
+} from "@loreum/rich-text";
 import { useReferenceResolutions } from "@/lib/references";
 import { brokenReason, referenceText } from "../references/reference-markdown";
 import { imageUrlFor } from "../references/image-source";
-import type { ReferenceAttributes } from "./schema";
-import { makeOrdinary, type SecretSectionAttributes } from "./secret-sections";
 import { MISSING_SECTION_TEXT, SectionChip } from "./secret-section";
 
 /** What node views need from the editor that renders them. */

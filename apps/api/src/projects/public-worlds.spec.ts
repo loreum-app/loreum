@@ -160,6 +160,26 @@ describe("Public worlds directory (integration)", () => {
     ]);
   });
 
+  it("counts the last automatic save of a text as a world's latest change", async () => {
+    await createWorld("Long Sitting");
+    await createWorld("Single Change");
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000);
+    await setHistory({
+      "long-sitting": [minutesAgo(10), minutesAgo(18)],
+      "single-change": [minutesAgo(8)],
+    });
+    await prisma.ledgerEntry.updateMany({
+      where: { project: { slug: "long-sitting" }, targetId: "entity-1" },
+      data: { sittingOpenedAt: minutesAgo(18), lastChangedAt: minutesAgo(5) },
+    });
+    await prisma.$executeRaw`UPDATE "projects" SET "updatedAt" = ${minutesAgo(300)}`;
+
+    const res = await request(server()).get("/v1/worlds").expect(200);
+
+    expect(slugsOf(res.body)).toEqual(["long-sitting", "single-change"]);
+  });
+
   it("ranks the most active worlds by changes in the last 7 days only", async () => {
     await createWorld("Busy Long Ago");
     await createWorld("Steady");

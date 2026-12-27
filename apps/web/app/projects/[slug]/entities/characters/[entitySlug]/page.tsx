@@ -11,6 +11,8 @@ import {
   useProject,
 } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
+import { useLiveEntity } from "@/lib/live/use-live-entity";
+import { LiveRecordPage } from "@/components/live/live-record";
 import { clearRecordDrafts } from "@/lib/drafts";
 import type { FieldValues } from "@/lib/field-values";
 import {
@@ -22,6 +24,8 @@ import {
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
+import type { RecordText } from "@/components/co-editing/edited-together";
+import type { TextSectionField } from "@/lib/text-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { useMembership } from "@/lib/membership-context";
@@ -182,15 +186,22 @@ export default function CharacterDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
+  const live = useLiveEntity(params.slug, entity, (updated) => {
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+  });
+
   /**
    * Saves one section's fields. Rejects on failure so the section shows the
    * error and keeps its form open.
    */
   const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    const updated = await api<EntityHub>(
-      `/projects/${params.slug}/entities/${entity.slug}`,
-      { method: "PATCH", body: JSON.stringify(body) },
+    const updated = await live.save(body, (sent) =>
+      api<EntityHub>(`/projects/${params.slug}/entities/${entity.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
     );
     setEntity(updated);
     setHistoryKey((k) => k + 1);
@@ -209,6 +220,20 @@ export default function CharacterDetailPage() {
   };
   const saveCharacter = (fields: Record<string, unknown>) =>
     patch({ character: fields });
+
+  const recordText = (field: TextSectionField): RecordText | undefined =>
+    entity
+      ? {
+          model: "Entity",
+          id: entity.id,
+          field,
+          recordName: entity.name,
+          reload: async () => {
+            await reload();
+            setHistoryKey((k) => k + 1);
+          },
+        }
+      : undefined;
 
   const handleDelete = async () => {
     if (!entity) return;
@@ -236,7 +261,7 @@ export default function CharacterDetailPage() {
         }}
       />
     );
-  if (notFound || !entity)
+  if (notFound || !entity || live.hidden)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Character not found</p>
@@ -247,227 +272,234 @@ export default function CharacterDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <EditableWhen editable={canEdit}>
-      <CustomFieldsSection
-        projectSlug={params.slug}
-        entityType="CHARACTER"
-        customFields={entity.character?.customFields ?? {}}
-        calculated={entity.calculated}
-        kind={entity.kind}
-        onKindChange={(kind) => patch({ kind })}
-        draftKey={draftKey("custom-fields")}
-        onSave={(customFields: FieldValues) => saveCharacter({ customFields })}
-        sheetTitle="Character sheet"
-      >
-        {(customFieldParts) => (
-          <EntityRecord
-            gallery={
-              <GallerySection
-                projectSlug={params.slug}
-                entitySlug={entity.slug}
-                entityName={entity.name}
-                icon={Users}
-                iconColor={iconColor}
-                gallery={entity.gallery}
-                onChange={(gallery) => {
-                  setEntity((current) => current && { ...current, gallery });
-                  setHistoryKey((k) => k + 1);
-                }}
-              />
-            }
-            header={
-              <EntityHeader
-                projectSlug={params.slug}
-                recordId={entity.id}
-                kind="Character"
-                name={entity.name}
-                summary={entity.summary}
-                secret={entity.secret}
-                yours={
-                  readsAsPlayer &&
-                  membership.characters.some((c) => c.id === entity.id)
-                }
-                draftKey={draftKey("header")}
-                onSave={patch}
-                onDelete={handleDelete}
-                names={
-                  <NamesSection
+    <LiveRecordPage live={live} model="Entity" id={entity.id}>
+      <EditableWhen editable={canEdit}>
+        <CustomFieldsSection
+          projectSlug={params.slug}
+          entityType="CHARACTER"
+          customFields={entity.character?.customFields ?? {}}
+          calculated={entity.calculated}
+          kind={entity.kind}
+          onKindChange={(kind) => patch({ kind })}
+          draftKey={draftKey("custom-fields")}
+          onSave={(customFields: FieldValues) =>
+            saveCharacter({ customFields })
+          }
+          sheetTitle="Character sheet"
+        >
+          {(customFieldParts) => (
+            <EntityRecord
+              gallery={
+                <GallerySection
+                  projectSlug={params.slug}
+                  entitySlug={entity.slug}
+                  entityName={entity.name}
+                  icon={Users}
+                  iconColor={iconColor}
+                  gallery={entity.gallery}
+                  onChange={(gallery) => {
+                    setEntity((current) => current && { ...current, gallery });
+                    setHistoryKey((k) => k + 1);
+                  }}
+                />
+              }
+              header={
+                <EntityHeader
+                  projectSlug={params.slug}
+                  recordId={entity.id}
+                  kind="Character"
+                  name={entity.name}
+                  summary={entity.summary}
+                  secret={entity.secret}
+                  yours={
+                    readsAsPlayer &&
+                    membership.characters.some((c) => c.id === entity.id)
+                  }
+                  draftKey={draftKey("header")}
+                  onSave={patch}
+                  onDelete={handleDelete}
+                  names={
+                    <NamesSection
+                      projectSlug={params.slug}
+                      names={entity.names}
+                      formerSlugs={entity.formerSlugs}
+                      draftKey={draftKey("names")}
+                      onSave={(names) => patch({ names })}
+                    />
+                  }
+                  tags={authorsOnly(
+                    <TagsSection
+                      projectSlug={params.slug}
+                      tags={entity.entityTags.map((t) => t.tag)}
+                      draftKey={draftKey("tags")}
+                      onSave={(tags) => patch({ tags })}
+                      className="mt-3"
+                    />,
+                  )}
+                />
+              }
+              rail={authorsOnly(
+                <>
+                  <StatusSection
                     projectSlug={params.slug}
-                    names={entity.names}
-                    formerSlugs={entity.formerSlugs}
-                    draftKey={draftKey("names")}
-                    onSave={(names) => patch({ names })}
+                    statuses={entity.statuses}
+                    oldStatus={optionLabel(
+                      CHARACTER_STATUS_OPTIONS,
+                      entity.character?.status,
+                    )}
+                    draftKey={draftKey("statuses")}
+                    onSave={(statuses) => patch({ statuses })}
                   />
+                  <GenderSection
+                    entity={entity}
+                    usePronouns={project.usePronouns}
+                    draftKey={draftKey("gender")}
+                    onSave={patch}
+                    reload={reload}
+                  />
+                  <FactsPanel
+                    label="Dossier"
+                    fields={CHARACTER_FIELDS}
+                    values={{
+                      species: entity.character?.species,
+                      age: entity.character?.age,
+                      role: entity.character?.role,
+                    }}
+                    draftKey={draftKey("facts")}
+                    onSave={saveCharacter}
+                  >
+                    {/* The custom fields, which the player may edit. */}
+                    <EditableWhen editable={canEdit}>
+                      {customFieldParts.summary}
+                    </EditableWhen>
+                  </FactsPanel>
+                </>,
+              )}
+            >
+              <RichTextSection
+                title="Description"
+                value={entity.description}
+                text={recordText("description")}
+                draftKey={draftKey("description")}
+                secretSections={{
+                  field: "description",
+                  sections: entity.sections,
+                }}
+                onSave={(description, sections) =>
+                  patch({ description, ...sections })
                 }
-                tags={authorsOnly(
-                  <TagsSection
-                    projectSlug={params.slug}
-                    tags={entity.entityTags.map((t) => t.tag)}
-                    draftKey={draftKey("tags")}
-                    onSave={(tags) => patch({ tags })}
-                    className="mt-3"
+                placeholder="Detailed description..."
+              />
+              {customFieldParts.sheet}
+              <RichTextSection
+                title="Backstory"
+                value={entity.backstory}
+                text={recordText("backstory")}
+                draftKey={draftKey("backstory")}
+                secretSections={{
+                  field: "backstory",
+                  sections: entity.sections,
+                }}
+                onSave={(backstory, sections) =>
+                  patch({ backstory, ...sections })
+                }
+                placeholder="Character backstory..."
+              />
+              {/* Voice notes are the authors' writing aid; the API leaves
+                them out for players. */}
+              {!readsAsPlayer &&
+                authorsOnly(
+                  <RichTextSection
+                    title="Voice notes"
+                    value={entity.character?.voiceNotes ?? null}
+                    draftKey={draftKey("voice-notes")}
+                    onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
+                    rows={4}
+                    placeholder="Speech patterns, verbal tics, vocabulary level..."
+                    privateNote="Private. Used by your AI, never shown on the public wiki."
                   />,
                 )}
+
+              {authorsOnly(
+                <>
+                  <RelationshipsSection
+                    entityName={entity.name}
+                    sourceRelationships={entity.sourceRelationships}
+                    targetRelationships={entity.targetRelationships}
+                    projectSlug={params.slug}
+                    onChanged={() => setReloadKey((k) => k + 1)}
+                  />
+                  <TimelineSection
+                    events={entity.timelineEventEntities}
+                    projectSlug={params.slug}
+                  />
+                  <LoreSection
+                    articles={entity.loreArticleEntities}
+                    projectSlug={params.slug}
+                  />
+                </>,
+              )}
+
+              <RichTextSection
+                title="Secrets"
+                value={entity.secrets}
+                draftKey={draftKey("secrets")}
+                onSave={(secrets) => patch({ secrets })}
+                rows={4}
+                placeholder="Hidden information..."
+                privateNote="Private. Never shown on the public wiki."
               />
-            }
-            rail={authorsOnly(
-              <>
-                <StatusSection
-                  projectSlug={params.slug}
-                  statuses={entity.statuses}
-                  oldStatus={optionLabel(
-                    CHARACTER_STATUS_OPTIONS,
-                    entity.character?.status,
-                  )}
-                  draftKey={draftKey("statuses")}
-                  onSave={(statuses) => patch({ statuses })}
-                />
-                <GenderSection
-                  entity={entity}
-                  usePronouns={project.usePronouns}
-                  draftKey={draftKey("gender")}
-                  onSave={patch}
-                  reload={reload}
-                />
-                <FactsPanel
-                  label="Dossier"
-                  fields={CHARACTER_FIELDS}
-                  values={{
-                    species: entity.character?.species,
-                    age: entity.character?.age,
-                    role: entity.character?.role,
-                  }}
-                  draftKey={draftKey("facts")}
-                  onSave={saveCharacter}
-                >
-                  {/* The custom fields, which the player may edit. */}
-                  <EditableWhen editable={canEdit}>
-                    {customFieldParts.summary}
-                  </EditableWhen>
-                </FactsPanel>
-              </>,
-            )}
-          >
-            <RichTextSection
-              title="Description"
-              value={entity.description}
-              draftKey={draftKey("description")}
-              secretSections={{
-                field: "description",
-                sections: entity.sections,
-              }}
-              onSave={(description, sections) =>
-                patch({ description, ...sections })
-              }
-              placeholder="Detailed description..."
-            />
-            {customFieldParts.sheet}
-            <RichTextSection
-              title="Backstory"
-              value={entity.backstory}
-              draftKey={draftKey("backstory")}
-              secretSections={{
-                field: "backstory",
-                sections: entity.sections,
-              }}
-              onSave={(backstory, sections) =>
-                patch({ backstory, ...sections })
-              }
-              placeholder="Character backstory..."
-            />
-            {/* Voice notes are the authors' writing aid; the API leaves
-                them out for players. */}
-            {!readsAsPlayer &&
-              authorsOnly(
-                <RichTextSection
-                  title="Voice notes"
-                  value={entity.character?.voiceNotes ?? null}
-                  draftKey={draftKey("voice-notes")}
-                  onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
-                  rows={4}
-                  placeholder="Speech patterns, verbal tics, vocabulary level..."
-                  privateNote="Private. Used by your AI, never shown on the public wiki."
-                />,
-              )}
-
-            {authorsOnly(
-              <>
-                <RelationshipsSection
-                  entityName={entity.name}
-                  sourceRelationships={entity.sourceRelationships}
-                  targetRelationships={entity.targetRelationships}
-                  projectSlug={params.slug}
-                  onChanged={() => setReloadKey((k) => k + 1)}
-                />
-                <TimelineSection
-                  events={entity.timelineEventEntities}
-                  projectSlug={params.slug}
-                />
-                <LoreSection
-                  articles={entity.loreArticleEntities}
-                  projectSlug={params.slug}
-                />
-              </>,
-            )}
-
-            <RichTextSection
-              title="Secrets"
-              value={entity.secrets}
-              draftKey={draftKey("secrets")}
-              onSave={(secrets) => patch({ secrets })}
-              rows={4}
-              placeholder="Hidden information..."
-              privateNote="Private. Never shown on the public wiki."
-            />
-            {/* Notes are the authors' own; the API leaves them out for
+              {/* Notes are the authors' own; the API leaves them out for
                 players. */}
-            {!readsAsPlayer &&
-              authorsOnly(
-                <RichTextSection
-                  title="Notes"
-                  value={entity.notes}
-                  draftKey={draftKey("notes")}
-                  secretSections={{
-                    field: "notes",
-                    sections: entity.sections,
-                  }}
-                  onSave={(notes, sections) => patch({ notes, ...sections })}
-                  rows={4}
-                  placeholder="Notes for you and your co-authors. Readers and players never see them."
-                  privateNote="Private. Never shown to players or on the public wiki."
-                />,
-              )}
+              {!readsAsPlayer &&
+                authorsOnly(
+                  <RichTextSection
+                    title="Notes"
+                    value={entity.notes}
+                    text={recordText("notes")}
+                    draftKey={draftKey("notes")}
+                    secretSections={{
+                      field: "notes",
+                      sections: entity.sections,
+                    }}
+                    onSave={(notes, sections) => patch({ notes, ...sections })}
+                    rows={4}
+                    placeholder="Notes for you and your co-authors. Readers and players never see them."
+                    privateNote="Private. Never shown to players or on the public wiki."
+                  />,
+                )}
 
-            <CharacterKnows
-              projectSlug={params.slug}
-              characterId={entity.id}
-              characterName={entity.name}
-            />
+              <CharacterKnows
+                projectSlug={params.slug}
+                characterId={entity.id}
+                characterName={entity.name}
+              />
 
-            <LinkedFromSection
-              projectSlug={params.slug}
-              targetModel="Entity"
-              targetId={entity.id}
-              reloadKey={historyKey}
-            />
-            <WorkspaceComments
-              projectSlug={params.slug}
-              targetModel="Entity"
-              targetId={entity.id}
-            />
-
-            {authorsOnly(
-              <HistorySection
+              <LinkedFromSection
                 projectSlug={params.slug}
                 targetModel="Entity"
                 targetId={entity.id}
                 reloadKey={historyKey}
-                onUndone={() => setReloadKey((k) => k + 1)}
-              />,
-            )}
-          </EntityRecord>
-        )}
-      </CustomFieldsSection>
-    </EditableWhen>
+              />
+              <WorkspaceComments
+                projectSlug={params.slug}
+                targetModel="Entity"
+                targetId={entity.id}
+              />
+
+              {authorsOnly(
+                <HistorySection
+                  projectSlug={params.slug}
+                  targetModel="Entity"
+                  targetId={entity.id}
+                  reloadKey={historyKey}
+                  onUndone={() => setReloadKey((k) => k + 1)}
+                />,
+              )}
+            </EntityRecord>
+          )}
+        </CustomFieldsSection>
+      </EditableWhen>
+    </LiveRecordPage>
   );
 }

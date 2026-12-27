@@ -1,0 +1,9 @@
+{
+  "extends": "@loreum/typescript-config/base.json",
+  "compilerOptions": {
+    "outDir": "./dist/cjs",
+    "rootDir": "./src"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts", "src/test-*.ts"]
+}

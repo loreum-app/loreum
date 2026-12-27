@@ -24,6 +24,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { EventPicker } from "./event-picker";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 /** One status change as the form holds it. */
 export interface StatusDraft extends KnowledgeDraft {
@@ -105,6 +106,21 @@ export function sameEventNeighbor(
   return null;
 }
 
+/** A status change as it reads in a choice between two versions of it. */
+function statusText(
+  { status, eventId, keptDate, secret }: StatusDraft,
+  statuses: readonly EntityStatusChange[],
+): string {
+  const event = statuses.find((change) => change.eventId === eventId);
+  return [
+    status,
+    eventId ? `At: ${event?.eventName ?? "Another event"}` : keptDate,
+    secret && "Secret",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 let nextRowId = 0;
 function newDraft(status = ""): StatusDraft {
   nextRowId += 1;
@@ -142,6 +158,11 @@ export function StatusSection({
   const section = useSectionEdit<StatusDraft[]>({
     draftKey,
     initial: statusDrafts(statuses),
+    meanwhile: {
+      label: (_path, row) => (row as StatusDraft).status || "Status",
+      show: (_path, row) =>
+        row ? statusText(row as StatusDraft, statuses) : undefined,
+    },
     validate: validateDrafts,
     onSave: (drafts) => onSave(statusInputs(drafts)),
   });
@@ -164,75 +185,80 @@ export function StatusSection({
       label="Status"
       action={<SectionEditButton section={section} label="status changes" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-          <StatusEditor
-            projectSlug={projectSlug}
-            drafts={section.values}
-            onChange={section.setValues}
-          />
-        </SectionForm>
-      ) : (
-        <div className="space-y-3 p-4">
-          {statuses.length > 0 ? (
-            <ol className="space-y-2 text-sm">
-              {statuses.map((change) => (
-                <li key={change.id}>
-                  <p className="font-medium">
-                    {change.status}
-                    {change.secret && <SecretBadge />}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {change.needsEvent ? (
-                      <span className="inline-flex items-center gap-1 text-warning">
-                        <CircleAlert aria-hidden className="size-3" />
-                        {change.eventDate
-                          ? `${change.eventDate}. Its event was deleted; choose a new one.`
-                          : "Its event was deleted; choose a new one."}
-                      </span>
-                    ) : (
-                      <>
-                        {change.eventName}
-                        {change.eventDate && (
-                          <span className="font-mono"> {change.eventDate}</span>
-                        )}
-                      </>
-                    )}
-                  </p>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              No status changes yet.
-            </p>
-          )}
-          {unconnectedOldStatus && (
-            <div className="rounded-lg border border-dashed p-3 text-sm">
-              <p>
-                Old status:{" "}
-                <span className="font-medium">{unconnectedOldStatus}</span>
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <StatusEditor
+              projectSlug={projectSlug}
+              drafts={section.values}
+              onChange={section.setValues}
+            />
+          </SectionForm>
+        ) : (
+          <div className="space-y-3 p-4">
+            {statuses.length > 0 ? (
+              <ol className="space-y-2 text-sm">
+                {statuses.map((change) => (
+                  <li key={change.id}>
+                    <p className="font-medium">
+                      {change.status}
+                      {change.secret && <SecretBadge />}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {change.needsEvent ? (
+                        <span className="inline-flex items-center gap-1 text-warning">
+                          <CircleAlert aria-hidden className="size-3" />
+                          {change.eventDate
+                            ? `${change.eventDate}. Its event was deleted; choose a new one.`
+                            : "Its event was deleted; choose a new one."}
+                        </span>
+                      ) : (
+                        <>
+                          {change.eventName}
+                          {change.eventDate && (
+                            <span className="font-mono">
+                              {" "}
+                              {change.eventDate}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No status changes yet.
               </p>
-              {!readOnly && (
-                <>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Statuses now take effect at a timeline event. Connect this
-                    one to an event so it shows on the wiki.
-                  </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-2"
-                    onClick={() => connectOldStatus(unconnectedOldStatus)}
-                  >
-                    Connect to an event
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+            )}
+            {unconnectedOldStatus && (
+              <div className="rounded-lg border border-dashed p-3 text-sm">
+                <p>
+                  Old status:{" "}
+                  <span className="font-medium">{unconnectedOldStatus}</span>
+                </p>
+                {!readOnly && (
+                  <>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Statuses now take effect at a timeline event. Connect this
+                      one to an event so it shows on the wiki.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      onClick={() => connectOldStatus(unconnectedOldStatus)}
+                    >
+                      Connect to an event
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </SmoothHeight>
     </SignalPanel>
   );
 }

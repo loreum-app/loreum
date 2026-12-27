@@ -55,6 +55,7 @@ function renderGallery(
       icon={Users}
       gallery={gallery}
       editing={editing}
+      onAnotherOpens={() => {}}
       onChange={onChange}
     />,
   );
@@ -386,6 +387,7 @@ describe("EntityGallery", () => {
           icon={Users}
           gallery={gallery}
           editing
+          onAnotherOpens={() => {}}
           onChange={setGallery}
         />
       );

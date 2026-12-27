@@ -193,15 +193,26 @@ export async function withAuthorSections<T extends { id: string }>(
   model: SectionModel,
   records: readonly T[],
 ): Promise<(T & { sections: AuthorSection[] })[]> {
-  const byRecord = await authorSections(
-    db,
-    model,
-    records.map((record) => record.id),
-  );
+  const ids = records.map((record) => record.id);
+  const byRecord = await authorSections(db, model, ids);
   return records.map((record) => {
     const sections = byRecord.get(record.id) ?? [];
     return { ...record, ...withLostMarkers(model, record, sections), sections };
   });
+}
+
+/** One record's texts and sections as withAuthorSections gives them. */
+export async function authorSectionsOf(
+  db: Db,
+  model: SectionModel,
+  record: { id: string } & Record<string, string | null>,
+): Promise<{
+  texts: Record<string, string | null>;
+  sections: AuthorSection[];
+}> {
+  const [read] = await withAuthorSections(db, model, [record]);
+  const { sections, ...texts } = read!;
+  return { texts: texts as Record<string, string | null>, sections };
 }
 
 /**

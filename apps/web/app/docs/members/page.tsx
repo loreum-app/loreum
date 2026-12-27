@@ -68,7 +68,8 @@ export default function MembersDocsPage() {
           </>,
           <>
             <b>Other GMs</b>, who arrive with the Team plan, edit everything in
-            the world and see everything hidden from players. Any GM can mark
+            the world, <DocLink href="/docs/writing-together">together</DocLink>{" "}
+            with you, and see everything hidden from players. Any GM can mark
             records secret or clear the mark, change the story cutoff and the
             calendar, view the world as one of its players, and add session
             notes to the world.
@@ -358,15 +359,16 @@ export default function MembersDocsPage() {
         the description and backstory of characters, locations, and other
         entities, in lore articles, and in event descriptions. An entity&apos;s
         Notes are for you and your co-authors, so players and wiki readers never
-        read them or a secret section in them. Select the paragraphs in the
-        editor and choose <Ui>Make secret section</Ui> in the toolbar. GMs see
-        the section tinted, and players and wiki readers see the text without it
-        and without a sign that something is missing.
+        read them or a secret section in them. A section that leaves Notes for
+        another text is shared with nobody until you share it. Select the
+        paragraphs in the editor and choose <Ui>Make secret section</Ui> in the
+        toolbar. GMs see the section tinted, and players and wiki readers see
+        the text without it and without a sign that something is missing.
       </P>
       <P>
-        Save the text first, then choose who knows the section with the button
-        on the section itself. Changes there save as you make them. What you
-        copy, cut, or drag out of a section stays secret in a new section, which
+        Once the text is saved, choose who knows the section with the button on
+        the section itself. Changes there save as you make them. What you copy,
+        cut, or drag out of a section stays secret in a new section, which
         nobody knows until you share it. To let everyone read a section, put the
         cursor in it and choose <Ui>Make ordinary text</Ui>.
       </P>
@@ -517,7 +519,7 @@ export default function MembersDocsPage() {
         <DocLink href="/pricing">pricing page</DocLink> has the prices.
       </P>
       <P>
-        Everyone who joins a world before plans go on sale is grandfathered:
+        Every player who joins a world before plans go on sale is grandfathered:
         they never count toward a plan&apos;s limits and never become read-only.
         A grandfathered member whose role the owner changes counts from then on.
       </P>

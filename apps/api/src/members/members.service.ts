@@ -34,6 +34,7 @@ import {
   type OpenedMemberNotice,
   PlanLimitsService,
 } from "../billing/plan-limits.service";
+import { AccessChanges } from "../collab/access-changes";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import { hashSecret } from "../oauth/tokens";
@@ -127,6 +128,7 @@ export class MembersService {
     private limits: RedisThrottlerStorage,
     private codes: InviteCodes,
     private visibilityVersions: VisibilityVersions,
+    private accessChanges: AccessChanges,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -168,6 +170,7 @@ export class MembersService {
       avatarUrl: owner.avatarUrl,
       role: "OWNER",
       isAdmin: true,
+      usesSeat: viewer.isAdmin ? true : null,
       status: "ACTIVE",
       characters: [],
       abilities: { comment: true, partyNotes: true, connectAi: true },
@@ -287,6 +290,7 @@ export class MembersService {
         statusReason: true,
         project: {
           select: {
+            id: true,
             slug: true,
             name: true,
             description: true,
@@ -310,6 +314,7 @@ export class MembersService {
                 this.config.billing.enabled,
               );
         return {
+          id: project.id,
           slug: project.slug,
           name: project.name,
           description: project.description,
@@ -325,10 +330,11 @@ export class MembersService {
   /**
    * Invites one address, for one use, and emails it the link (see
    * deliverInvite). Admins invite players; only the owner invites
-   * Authors/GMs, who take a paid seat. A live invite to the same address is
-   * revoked, and an address already in the world is refused. A player invite holds a place
-   * from when it is made. An Author/GM invite holds no seat; accepting it
-   * needs one unless the person has one already.
+   * Authors/GMs, who take a seat. A live invite to the same address is
+   * revoked, and an address already in the world is refused. A player invite
+   * holds a place from when it is made. An Author/GM invite needs a free
+   * seat, unless its address belongs to someone who has one already, but
+   * doesn't hold it: accepting checks again.
    */
   async createInvite(
     viewer: WorldViewer,
@@ -338,7 +344,7 @@ export class MembersService {
     const kind = project.kind;
     if (dto.role === "AUTHOR" && viewer.role !== "OWNER") {
       throw new ForbiddenException(
-        `Only the world's owner can invite ${plural(roleLabel(kind, "AUTHOR"))}, because each one takes a paid seat.`,
+        `Only the world's owner can invite ${plural(roleLabel(kind, "AUTHOR"))}, because each one takes a seat.`,
       );
     }
     if (dto.role === "AUTHOR" && dto.characterId) {
@@ -373,11 +379,12 @@ export class MembersService {
         project.id,
       );
       if (dto.role === "AUTHOR") {
-        // A seat is a person, and the link can't know who will open it:
-        // someone who is already an Author/GM in another of the owner's
-        // worlds needs no new seat. So an Author/GM link holds no seat, and
-        // accepting it checks for one (see accept).
         assertPlanIncludesAuthors(allowance, kind);
+        if (
+          !(await this.entitlements.holdsSeat(tx, project.ownerId, { email }))
+        ) {
+          assertAuthorSeat(allowance, kind);
+        }
       } else {
         const { used, held, limit } = allowance.players;
         if (limit !== null && used + held + 1 > limit) {
@@ -612,9 +619,12 @@ export class MembersService {
         project.id,
       );
       if (invite.role === "AUTHOR") {
-        // Refuses links made before Authors/GMs waited for the Team plan.
+        // Checked for someone who has a seat too, so a link made on a
+        // complimentary Team plan stops working when the plan ends.
         assertTeamPlanAvailable(allowance, project.kind);
-        if (!(await this.holdsSeat(tx, project.ownerId, userId))) {
+        if (
+          !(await this.entitlements.holdsSeat(tx, project.ownerId, { userId }))
+        ) {
           assertAuthorSeat(allowance, project.kind);
         }
       } else {
@@ -631,9 +641,9 @@ export class MembersService {
         invitedById: invite.createdById,
         inviteId: invite.id,
         removedAt: null,
-        // Like a world made while billing is off, a member who joins then
-        // stays outside the plan's limits.
-        grandfathered: !this.config.billing.enabled,
+        // Like a world made while billing is off, a player who joins then
+        // stays outside the plan's limits. An Author/GM always takes a seat.
+        grandfathered: invite.role === "PLAYER" && !this.config.billing.enabled,
         // A returning member starts without an earlier notice's choice.
         keptOverLimit: false,
       };
@@ -684,6 +694,7 @@ export class MembersService {
         opened,
       };
     });
+    await this.accessChanges.publish({ ownerId });
     await this.notifyIfOpened(ownerId, opened);
     return accepted;
   }
@@ -786,7 +797,11 @@ export class MembersService {
         );
         if (role === "AUTHOR") {
           assertTeamPlanAvailable(allowance, kind);
-          if (!(await this.holdsSeat(tx, project.ownerId, member.userId))) {
+          if (
+            !(await this.entitlements.holdsSeat(tx, project.ownerId, {
+              userId: member.userId,
+            }))
+          ) {
             assertAuthorSeat(allowance, kind);
           }
         } else {
@@ -828,6 +843,7 @@ export class MembersService {
         opened,
       };
     });
+    await this.accessChanges.publish({ ownerId: project.ownerId });
     await this.notifyIfOpened(project.ownerId, opened);
     return view;
   }
@@ -903,6 +919,7 @@ export class MembersService {
       return this.planLimits.settleMembers(tx, project.ownerId);
     });
     await this.visibilityVersions.changed(project.id);
+    await this.accessChanges.publish({ ownerId: project.ownerId });
     await this.notifyIfOpened(project.ownerId, opened);
   }
 
@@ -1143,25 +1160,6 @@ export class MembersService {
     });
   }
 
-  /** Whether the user is already an active Author/GM in one of the owner's worlds. */
-  private async holdsSeat(
-    tx: Tx,
-    ownerId: string,
-    userId: string,
-  ): Promise<boolean> {
-    const count = await tx.worldMember.count({
-      where: {
-        userId,
-        role: "AUTHOR",
-        status: "ACTIVE",
-        // A grandfathered seat doesn't count, so it can't be shared.
-        grandfathered: false,
-        project: { ownerId },
-      },
-    });
-    return count > 0;
-  }
-
   /**
    * The member, locked until the transaction ends, so a removal, a role
    * change, and a change of characters on the same member run one at a time
@@ -1215,8 +1213,8 @@ const GONE_MESSAGES: Record<Exclude<InviteState, "open">, string> = {
 };
 
 /**
- * Refuses any new Author/GM until the Team plan is available, including
- * through links made earlier (see TEAM_PLAN_AVAILABLE).
+ * Refuses any new Author/GM when the owner neither has the Team plan nor can
+ * buy it, as everyone without a complimentary one while billing is off.
  */
 function assertTeamPlanAvailable(
   allowance: MemberAllowance,
@@ -1246,13 +1244,15 @@ function assertAuthorSeat(allowance: MemberAllowance, kind: WorldKind): void {
   assertPlanIncludesAuthors(allowance, kind);
   const label = roleLabel(kind, "AUTHOR");
   const { used, total } = allowance.authorSeats;
-  if (total !== null && used >= total) {
+  if (used >= total) {
     const full =
       total === 0
         ? `The plan has no ${label} seats beyond the owner's.`
         : `${total === 1 ? `The plan's one ${label} seat is` : `All ${total} ${label} seats are`} in use.`;
     throw new ForbiddenException(
-      `${full} The world's owner can add a seat on their account page.`,
+      allowance.planSource === "paid"
+        ? `${full} The world's owner can add a seat on their account page.`
+        : `${full}${total === 0 ? "" : " Remove someone to free a seat."}`,
     );
   }
 }
@@ -1299,7 +1299,7 @@ function plural(label: string): string {
 
 function memberView(
   row: MemberRow,
-  showEmail: boolean,
+  forAdmin: boolean,
   billingEnabled: boolean,
 ): WorldMemberView {
   const status =
@@ -1314,11 +1314,12 @@ function memberView(
     userId: row.user.id,
     name: displayName(row.user),
     username: row.user.username,
-    email: showEmail ? row.user.email : null,
+    email: forAdmin ? row.user.email : null,
     avatarUrl: row.user.avatarUrl,
     role: row.role,
     // A READ_ONLY member keeps the switch but can't use it.
     isAdmin: row.role === "AUTHOR" && row.isAdmin && status === "ACTIVE",
+    usesSeat: forAdmin ? row.role === "AUTHOR" && !row.grandfathered : null,
     status,
     characters: row.characters.map((c): MemberCharacter => c.entity),
     // Abilities are players' switches; Authors/GMs have them all.

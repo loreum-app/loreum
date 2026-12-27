@@ -34,7 +34,9 @@ import {
   textResult,
   referenceSafeName,
   secretArg,
+  expectedTexts,
   sectionsArg,
+  shownTextsArg,
 } from "../tool-utils";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
@@ -731,9 +733,24 @@ export function registerEntityTools(
                   'Send this whenever you change summary, description, backstory, or secrets: for each of them you send, the whole text exactly as you last read it with get_entity, or "" when it had none, such as { "description": "A sailor." }. If the text changed since you read it, nothing is saved; read the character again and redo the change.',
                 ),
             })
-        : updateEntityInput,
+        : updateEntityInput.extend({
+            shownTexts: shownTextsArg("get_entity", [
+              "summary",
+              "description",
+              "backstory",
+              "secrets",
+              "notes",
+            ]),
+          }),
     },
-    async ({ entitySlug, ...given }) => {
+    async ({ entitySlug, shownTexts, ...edits }) => {
+      const given = {
+        ...edits,
+        // A player's save compares them with what the player may read.
+        ...(reg.isPlayer
+          ? shownTexts && { shownTexts }
+          : expectedTexts(shownTexts)),
+      };
       const { before, updated } = await reg.entityWrite(
         entitySlug,
         given,

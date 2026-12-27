@@ -48,6 +48,13 @@ export interface Project {
    * GET and PATCH responses, and only for authors.
    */
   secretSectionsEnabled?: boolean;
+  /** Whether authors write texts together; sent like secretSectionsEnabled. */
+  coEditingEnabled?: boolean;
+  /**
+   * Set when open pages can be told to load again (POST collab/page-tickets).
+   * Only on a single project's GET and PATCH responses, for every member.
+   */
+  liveUpdates?: true;
   /** Whether authors can make a map's layer secret; sent like secretSectionsEnabled. */
   secretMapLayersEnabled?: boolean;
   createdAt: string;

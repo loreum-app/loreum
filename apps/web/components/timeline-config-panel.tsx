@@ -29,6 +29,7 @@ import {
   type TimelineConfig,
   type ZeroSide,
 } from "@/lib/timeline-dates";
+import { mergeEdits } from "@/lib/live/merge-edits";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /** The form's inputs, as typed. */
@@ -148,6 +149,14 @@ export function TimelineConfigPanel({
   const [error, setError] = useState<string | null>(null);
 
   const [fields, setFields] = useState(() => restored ?? fieldsFrom(config));
+  // Settings that someone else saved show in the fields the person left alone.
+  const [shownConfig, setShownConfig] = useState(config);
+  if (!sameValues(shownConfig, config)) {
+    setShownConfig(config);
+    setFields(
+      mergeEdits(fieldsFrom(shownConfig), fields, fieldsFrom(config)).merged,
+    );
+  }
   const {
     mode,
     start,
@@ -203,6 +212,7 @@ export function TimelineConfigPanel({
         },
       );
       clearDraft(storageKey);
+      setFields(fieldsFrom(saved));
       onSaved(saved);
       setExpanded(false);
     } catch (err) {

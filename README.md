@@ -72,7 +72,7 @@ AI plugs into all of it. Connect Claude, Cursor, or any MCP-compatible assistant
 git clone https://github.com/loreum-app/loreum.git
 cd loreum
 
-# Install dependencies (pnpm 12, Node 22.12+)
+# Install dependencies (pnpm 12, Node 22.19+)
 pnpm install
 
 # Copy environment files
@@ -120,6 +120,7 @@ apps/
   web/          Next.js frontend (shadcn/ui, Three.js)
 packages/
   types/        Shared TypeScript interfaces
+  rich-text/    Rich text document model and its Markdown conversion
   ui/           Shared UI components
   typescript-config/
   eslint-config/

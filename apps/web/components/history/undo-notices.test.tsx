@@ -28,6 +28,7 @@ const AFTER =
 const entry: HistoryEntry = {
   id: "entry1",
   createdAt: "2026-12-01T15:04:00.000Z",
+  lastChangedAt: null,
   operation: "UPDATE",
   targetModel: "LoreArticle",
   targetId: "tides",
@@ -40,6 +41,8 @@ const entry: HistoryEntry = {
   actorId: "dana",
   actorLabel: null,
   person: null,
+  contributors: [],
+  restorableTexts: [],
   beforeData: null,
   afterData: null,
   record: { kind: "lore article", name: "Tides" },
