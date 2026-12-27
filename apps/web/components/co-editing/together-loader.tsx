@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@loreum/ui/button";
+import { useClosesForOthers } from "@/lib/live/open-sections";
 import type { TextTogetherProps } from "./text-together";
 
 type TextTogether = React.ComponentType<TextTogetherProps>;
@@ -32,6 +33,11 @@ export function TogetherLoader(props: TextTogetherProps) {
       stale = true;
     };
   }, [attempt]);
+
+  const { onDone, holdsEarlierChanges } = props;
+  useClosesForOthers(!loaded && !!onDone && !holdsEarlierChanges, () =>
+    onDone?.("another-section"),
+  );
 
   if (loaded) return <loaded.component {...props} />;
   return (

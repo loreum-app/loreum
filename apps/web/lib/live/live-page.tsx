@@ -22,6 +22,7 @@ import { useMembership } from "@/lib/membership-context";
 import { useCanAuthor, useOpenProject } from "@/lib/project-context";
 import { keepPlace } from "./keep-place";
 import type { LiveConnection, LiveRooms } from "./live-connection";
+import { OpenSections } from "./open-sections";
 import { PageReloader, type ReloadedPage } from "./page-reloader";
 
 /*
@@ -368,7 +369,10 @@ const LivePartContext = createContext<LivePart>({
   beginEditing: () => NOTHING,
 });
 
-/** Tells the forms and texts inside it about the record they are part of. */
+/**
+ * Tells the forms and texts inside it about the record they are part of, and
+ * keeps them to one open at a time.
+ */
 export function LiveParts({
   live,
   model,
@@ -390,7 +394,9 @@ export function LiveParts({
     [live, projectSlug, model, id, beginEditing],
   );
   return (
-    <LivePartContext.Provider value={part}>{children}</LivePartContext.Provider>
+    <LivePartContext.Provider value={part}>
+      <OpenSections>{children}</OpenSections>
+    </LivePartContext.Provider>
   );
 }
 

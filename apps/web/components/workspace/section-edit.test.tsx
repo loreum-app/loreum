@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { writeDraft } from "@/lib/drafts";
 import { fetchHistory } from "@/lib/history";
 import { LiveParts } from "@/lib/live/live-page";
 import { labelled } from "@/lib/live/use-meanwhile";
@@ -615,5 +616,149 @@ describe("a section whose record someone else changed meanwhile", () => {
     expect(
       screen.getAllByRole("group").map((group) => group.ariaLabel),
     ).toEqual(["Region"]);
+  });
+});
+
+describe("one section open at a time", () => {
+  /** A section on the same page as the others, with its own draft. */
+  function NamedSection({
+    title,
+    onSave = async () => {},
+  }: {
+    title: string;
+    onSave?: () => Promise<void>;
+  }) {
+    const section = useSectionEdit({
+      draftKey: draftKeyOf(title),
+      initial: "As stored",
+      onSave,
+    });
+    return (
+      <EditableSection
+        section={section}
+        title={title}
+        form={
+          <input
+            aria-label={title}
+            value={section.values}
+            onChange={(e) => section.setValues(e.target.value)}
+          />
+        }
+      >
+        <p>As stored</p>
+      </EditableSection>
+    );
+  }
+
+  const draftKeyOf = (title: string) =>
+    `project-1/entity-1/${title.toLowerCase()}`;
+
+  const Page = ({ children }: { children: React.ReactNode }) => (
+    <LiveParts
+      live={false}
+      model="Entity"
+      id="entity-1"
+      beginEditing={() => () => {}}
+    >
+      {children}
+    </LiveParts>
+  );
+
+  const edit = (title: string) =>
+    fireEvent.click(
+      screen.getByRole("button", { name: `Edit ${title.toLowerCase()}` }),
+    );
+  const input = (title: string) => screen.getByRole("textbox", { name: title });
+  const openSections = () =>
+    screen
+      .queryAllByRole("textbox")
+      .map((box) => box.getAttribute("aria-label"));
+
+  it("closes the open section when another opens, and puts the focus in the new one", () => {
+    render(
+      <Page>
+        <NamedSection title="Region" />
+        <NamedSection title="Climate" />
+      </Page>,
+    );
+
+    edit("Region");
+    edit("Climate");
+    expect(openSections()).toEqual(["Climate"]);
+    expect(input("Climate")).toHaveFocus();
+
+    edit("Region");
+    expect(openSections()).toEqual(["Region"]);
+    expect(input("Region")).toHaveFocus();
+  });
+
+  it("keeps a section with unsaved changes open", () => {
+    render(
+      <Page>
+        <NamedSection title="Region" />
+        <NamedSection title="Climate" />
+      </Page>,
+    );
+    edit("Region");
+    fireEvent.change(input("Region"), { target: { value: "Saltmere" } });
+
+    edit("Climate");
+
+    expect(openSections()).toEqual(["Region", "Climate"]);
+    expect(input("Region")).toHaveValue("Saltmere");
+    expect(input("Climate")).toHaveFocus();
+  });
+
+  it("keeps a section open while it saves", async () => {
+    let finishSave!: () => void;
+    render(
+      <Page>
+        <NamedSection
+          title="Region"
+          onSave={() => new Promise((resolve) => (finishSave = resolve))}
+        />
+        <NamedSection title="Climate" />
+      </Page>,
+    );
+    edit("Region");
+    fireEvent.change(input("Region"), { target: { value: "Saltmere" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    edit("Climate");
+
+    expect(openSections()).toEqual(["Region", "Climate"]);
+    await act(async () => finishSave());
+    expect(openSections()).toEqual(["Climate"]);
+  });
+
+  it("keeps a draft restored on load open", () => {
+    writeDraft(draftKeyOf("Region"), "Saltmere");
+    render(
+      <Page>
+        <NamedSection title="Region" />
+        <NamedSection title="Climate" />
+      </Page>,
+    );
+
+    edit("Climate");
+
+    expect(openSections()).toEqual(["Region", "Climate"]);
+    expect(input("Region")).toHaveValue("Saltmere");
+  });
+
+  it("leaves the sections behind a dialog open", () => {
+    render(
+      <Page>
+        <NamedSection title="Region" />
+        <Page>
+          <NamedSection title="Climate" />
+        </Page>
+      </Page>,
+    );
+
+    edit("Region");
+    edit("Climate");
+
+    expect(openSections()).toEqual(["Region", "Climate"]);
   });
 });
