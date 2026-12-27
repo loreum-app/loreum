@@ -998,10 +998,10 @@ export class Visibility {
   /**
    * This reader's visibility after their write in this request, when the
    * write loaded it again (see refreshed), otherwise this one. Every answer
-   * is redacted with it.
+   * is redacted with it. A later write can load the latest one again in turn.
    */
   current(): Visibility {
-    return this.latest ?? this;
+    return this.latest?.current() ?? this;
   }
 
   /** Whether this reader sees less than everything. */

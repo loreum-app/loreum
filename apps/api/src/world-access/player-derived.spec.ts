@@ -1806,6 +1806,30 @@ describe("What players can derive (integration)", () => {
           expect(ends(answer.data.names)).toEqual(bothEnded);
           expect(ends(read.data.names)).toEqual(bothEnded);
         });
+
+        it("takes the end away again in a second change of one MCP call, as on a name without a hidden end", async () => {
+          const namesPatch = await hidAndOpen();
+          const reopened = {
+            update: namesPatch.update.map(({ id }) => ({ id, end: null })),
+          };
+          const client = await mcp(player);
+
+          const saved = await client.call("entities", {
+            update: [
+              { entitySlug: "kael", namesPatch },
+              { entitySlug: "kael", namesPatch: reopened },
+            ],
+          });
+          const read = await client.run<{ names: Named[] }>("get_entity", {
+            entitySlug: "kael",
+          });
+
+          expect(saved.ok, saved.text).toBe(true);
+          expect(ends(read.data.names)).toEqual([
+            ["Hid", undefined],
+            ["Open", undefined],
+          ]);
+        });
       },
     );
 

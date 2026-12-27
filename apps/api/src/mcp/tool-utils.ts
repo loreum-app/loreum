@@ -393,15 +393,18 @@ export class ToolRegistrar {
   }
 
   /**
-   * What the connection's user may see, loaded once per request. Tools pass
-   * it to the services they read through, and every result passes it.
+   * What the connection's user may see, loaded once per request, and again by
+   * a write that changes it (Visibility.current), so each change of a call is
+   * checked against the state the ones before it left. Tools pass it to the
+   * services they read through, and every result passes it.
    */
-  visibility(): Promise<Visibility> {
-    if (!this.isPlayer) return Promise.resolve(Visibility.all());
+  async visibility(): Promise<Visibility> {
+    if (!this.isPlayer) return Visibility.all();
     if (!this.loadPlayerVisibility) {
       throw new Error("A player's MCP server needs a visibility loader");
     }
-    return (this.loadedVisibility ??= this.loadPlayerVisibility());
+    this.loadedVisibility ??= this.loadPlayerVisibility();
+    return (await this.loadedVisibility).current();
   }
 
   /** Whether a tool or operation is offered to this connection's role. */
@@ -413,13 +416,11 @@ export class ToolRegistrar {
   /**
    * A result as this connection's user may see it. JSON tool results are
    * redacted as JSON; plain text results (such as delete confirmations)
-   * carry no record data. The result of a write that changed what the
-   * player sees passes the visibility the write loaded again
-   * (Visibility.current).
+   * carry no record data.
    */
   private async visible(data: unknown): Promise<unknown> {
     if (!this.isPlayer) return data;
-    const visibility = (await this.visibility()).current();
+    const visibility = await this.visibility();
     if (!isToolResult(data)) return visibility.redact(data);
     const content = await Promise.all(
       data.content.map(async (part) => {
