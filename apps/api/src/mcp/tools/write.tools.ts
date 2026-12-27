@@ -699,6 +699,7 @@ function referencedValues(args: Record<string, unknown>, fields: string[]) {
  * and runs it again (see AuditLedgerService.batch).
  */
 async function runPlan(
+  reg: ToolRegistrar,
   tool: string,
   plan: Planned[],
   ledger: AuditLedgerService,
@@ -720,6 +721,7 @@ async function runPlan(
       // The ledger runs this again when the database rolls it back because
       // of concurrent work, so everything it changes starts here.
       async () => {
+        reg.forgetVisibility();
         // A slug or name a record had before an earlier item renamed it,
         // mapped to that record's current one, per kind.
         const renamed = new Map<string, string>();
@@ -1039,7 +1041,7 @@ export function registerWriteTools(
               `${total} changes is more than the ${MAX_ITEMS} one call can make; split them across calls`,
             );
           }
-          return await runPlan(tool.name, plan, ledger, ctx, logger);
+          return await runPlan(reg, tool.name, plan, ledger, ctx, logger);
         } catch (err) {
           if (err instanceof CallRefused) return refusedResult(err);
           throw err;
@@ -1148,6 +1150,7 @@ export function registerWriteTools(
           return { operation, args: args.data as Record<string, unknown> };
         });
         const { historyEntryId, results } = await runPlan(
+          reg,
           "delete",
           [{ list: "items", single: false, items: planned }],
           ledger,
