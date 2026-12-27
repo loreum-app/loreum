@@ -135,8 +135,9 @@ export default function StoryboardDocsPage() {
         Open a scene from its work to write it. The writing view gives the prose
         a wide editor and keeps the scene&apos;s outline, POV, location, and
         characters in a side panel you can hide. On a phone, the panel opens
-        over the text from the button at the top. Type <Code>[[</Code> to link a
-        character, place, or event, as in any other text field.
+        over the text from the button at the top. Choose Edit in the panel to
+        change the outline without leaving the text. Type <Code>[[</Code> to
+        link a character, place, or event, as in any other text field.
       </P>
       <P>
         The text saves by itself while you write, and the line under it says

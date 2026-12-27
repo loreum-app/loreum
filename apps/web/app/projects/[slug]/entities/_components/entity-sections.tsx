@@ -50,6 +50,7 @@ import { SignalPanel } from "@/components/signal-panel";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { Clock, Network, Pencil, ScrollText } from "lucide-react";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 const TYPE_ROUTE: Record<string, string> = {
   CHARACTER: "entities/characters",
@@ -542,25 +543,27 @@ export function FactsPanel({
         <SectionEditButton section={section} label={label.toLowerCase()} />
       }
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <EntityFacts
+              fields={fields}
+              values={section.values}
+              editing
+              onChange={(key, value) =>
+                section.setValues((current) => ({ ...current, [key]: value }))
+              }
+            />
+          </SectionForm>
+        ) : (
           <EntityFacts
             fields={fields}
-            values={section.values}
-            editing
-            onChange={(key, value) =>
-              section.setValues((current) => ({ ...current, [key]: value }))
-            }
+            values={values}
+            editing={false}
+            extraRows={extraRows}
           />
-        </SectionForm>
-      ) : (
-        <EntityFacts
-          fields={fields}
-          values={values}
-          editing={false}
-          extraRows={extraRows}
-        />
-      )}
+        )}
+      </SmoothHeight>
       {children}
     </SignalPanel>
   );

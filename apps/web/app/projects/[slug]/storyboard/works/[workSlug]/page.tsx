@@ -127,6 +127,7 @@ import {
   type OutlineScene,
   type SceneFormValues,
 } from "@/components/storyboard/scene-form";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 interface Chapter {
   id: string;
@@ -1549,83 +1550,91 @@ function WorkDetailsPanel({
       label="Details"
       action={<SectionEditButton section={section} label="details" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} className="space-y-4 p-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="work-format">Format</Label>
-            <Select
-              value={section.values.format}
-              onValueChange={(v) =>
-                v &&
-                section.setValues((current) => ({
-                  ...current,
-                  format: v as WorkFormat,
-                }))
-              }
-            >
-              <SelectTrigger
-                id="work-format"
-                aria-describedby="work-format-note"
-                className="w-full"
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} className="space-y-4 p-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="work-format">Format</Label>
+              <Select
+                value={section.values.format}
+                onValueChange={(v) =>
+                  v &&
+                  section.setValues((current) => ({
+                    ...current,
+                    format: v as WorkFormat,
+                  }))
+                }
               >
-                <SelectValue>
-                  {WORK_FORMAT_RULES[section.values.format].label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {WORK_FORMATS.map((format) => (
-                  <SelectItem key={format} value={format}>
-                    {WORK_FORMAT_RULES[format].label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p id="work-format-note" className="text-xs text-muted-foreground">
-              Changing the format changes what the {partNouns(work.format).many}{" "}
-              are called. Your outline and writing stay as they are.
-            </p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="work-status">Status</Label>
-            <Select
-              value={section.values.status}
-              onValueChange={(v) =>
-                v &&
-                section.setValues((current) => ({
-                  ...current,
-                  status: v as WorkStatus,
-                }))
-              }
-            >
-              <SelectTrigger id="work-status" className="w-full">
-                <SelectValue>{statusLabel(section.values.status)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {STATUSES.map((s) => (
-                  <SelectItem key={s.value} value={s.value}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </SectionForm>
-      ) : (
-        <dl className="divide-y text-sm">
-          {factRow(
-            "Format",
-            <span className="inline-flex items-center gap-1.5">
-              <WorkFormatIcon
-                format={work.format}
-                className="size-3.5 text-muted-foreground"
-              />
-              {WORK_FORMAT_RULES[work.format].label}
-            </span>,
-          )}
-          {factRow("Status", statusLabel(work.status))}
-          {facts.map(([label, value]) => factRow(label, value))}
-        </dl>
-      )}
+                <SelectTrigger
+                  id="work-format"
+                  aria-describedby="work-format-note"
+                  className="w-full"
+                >
+                  <SelectValue>
+                    {WORK_FORMAT_RULES[section.values.format].label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {WORK_FORMATS.map((format) => (
+                    <SelectItem key={format} value={format}>
+                      {WORK_FORMAT_RULES[format].label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p
+                id="work-format-note"
+                className="text-xs text-muted-foreground"
+              >
+                Changing the format changes what the{" "}
+                {partNouns(work.format).many} are called. Your outline and
+                writing stay as they are.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="work-status">Status</Label>
+              <Select
+                value={section.values.status}
+                onValueChange={(v) =>
+                  v &&
+                  section.setValues((current) => ({
+                    ...current,
+                    status: v as WorkStatus,
+                  }))
+                }
+              >
+                <SelectTrigger id="work-status" className="w-full">
+                  <SelectValue>
+                    {statusLabel(section.values.status)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUSES.map((s) => (
+                    <SelectItem key={s.value} value={s.value}>
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </SectionForm>
+        ) : (
+          <dl className="divide-y text-sm">
+            {factRow(
+              "Format",
+              <span className="inline-flex items-center gap-1.5">
+                <WorkFormatIcon
+                  format={work.format}
+                  className="size-3.5 text-muted-foreground"
+                />
+                {WORK_FORMAT_RULES[work.format].label}
+              </span>,
+            )}
+            {factRow("Status", statusLabel(work.status))}
+            {facts.map(([label, value]) => factRow(label, value))}
+          </dl>
+        )}
+      </SmoothHeight>
       <div className="space-y-3 border-t p-4">
         <p className="flex items-center gap-2 text-sm font-medium">
           {work.publishManuscript ? (

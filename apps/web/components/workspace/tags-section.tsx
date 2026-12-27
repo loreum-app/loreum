@@ -6,6 +6,7 @@ import { Combobox } from "@loreum/ui/combobox";
 import { api, ApiError } from "@/lib/api";
 import { wordsOf } from "@/lib/live/use-meanwhile";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 interface Tag {
   id: string;
@@ -53,9 +54,9 @@ export function TagsSection({
     onSave,
   });
 
-  if (section.editing) {
-    return (
-      <div className={className}>
+  return (
+    <SmoothHeight view={section.editing} className={className}>
+      {section.editing ? (
         <SectionForm section={section} className="max-w-md">
           <TagPicker
             projectSlug={projectSlug}
@@ -63,21 +64,17 @@ export function TagsSection({
             onChange={section.setValues}
           />
         </SectionForm>
-      </div>
-    );
-  }
-
-  return (
-    <div className={className}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {tags.length > 0 ? (
-          tags.map((tag) => <TagChip key={tag.id} tag={tag} />)
-        ) : (
-          <span className="text-xs text-muted-foreground">No tags</span>
-        )}
-        <SectionEditButton section={section} label="tags" />
-      </div>
-    </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {tags.length > 0 ? (
+            tags.map((tag) => <TagChip key={tag.id} tag={tag} />)
+          ) : (
+            <span className="text-xs text-muted-foreground">No tags</span>
+          )}
+          <SectionEditButton section={section} label="tags" />
+        </div>
+      )}
+    </SmoothHeight>
   );
 }
 

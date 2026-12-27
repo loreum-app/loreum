@@ -18,6 +18,8 @@ Authors can write in the same text at the same time, and texts save by themselve
 - AI assistants can check that a text hasn't changed before they replace it.
 - Editing one section of a page closes the others, unless they have unsaved changes.
 - On a phone, a scene's outline opens as a drawer over the text.
+- You can edit a scene's outline beside its text, without going to the work's page.
+- Sections slide open and closed when you start and stop editing.
 
 ### Fixes
 

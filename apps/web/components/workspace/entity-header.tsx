@@ -17,6 +17,7 @@ import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
 import { YourCharacterBadge } from "./entity-list";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 export interface HeaderValues extends KnowledgeDraft {
   name: string;
@@ -122,71 +123,75 @@ export function EntityHeader({
           onConfirm={onDelete}
         />
 
-        {section.editing ? (
-          <SectionForm section={section} className="mt-3 max-w-[70ch]">
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <Label htmlFor="record-name">Name</Label>
-                <Input
-                  id="record-name"
-                  value={section.values.name}
-                  onChange={(e) =>
-                    section.setValues((v) => ({ ...v, name: e.target.value }))
-                  }
-                  className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="record-summary">Summary</Label>
-                <RichTextField
+        <SmoothHeight view={section.editing}>
+          {section.editing ? (
+            <SectionForm section={section} className="mt-3 max-w-[70ch]">
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <Label htmlFor="record-name">Name</Label>
+                  <Input
+                    id="record-name"
+                    value={section.values.name}
+                    onChange={(e) =>
+                      section.setValues((v) => ({ ...v, name: e.target.value }))
+                    }
+                    className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="record-summary">Summary</Label>
+                  <RichTextField
+                    projectSlug={projectSlug}
+                    id="record-summary"
+                    label="Summary"
+                    value={section.values.summary}
+                    onChange={(summary) =>
+                      section.setValues((v) => ({ ...v, summary }))
+                    }
+                    rows={3}
+                    placeholder="A brief summary..."
+                  />
+                </div>
+                <WhoKnows
+                  id="record-secret"
                   projectSlug={projectSlug}
-                  id="record-summary"
-                  label="Summary"
-                  value={section.values.summary}
-                  onChange={(summary) =>
-                    section.setValues((v) => ({ ...v, summary }))
+                  kind="entity"
+                  recordId={recordId}
+                  value={section.values}
+                  onChange={({ secret, grants }) =>
+                    section.setValues((v) => ({ ...v, secret, grants }))
                   }
-                  rows={3}
-                  placeholder="A brief summary..."
                 />
               </div>
-              <WhoKnows
-                id="record-secret"
-                projectSlug={projectSlug}
-                kind="entity"
-                recordId={recordId}
-                value={section.values}
-                onChange={({ secret, grants }) =>
-                  section.setValues((v) => ({ ...v, secret, grants }))
-                }
+            </SectionForm>
+          ) : (
+            <div className="mt-2 flex items-start justify-between gap-3">
+              <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+                {name}
+              </h1>
+              <SectionEditButton
+                section={section}
+                label="name and summary"
+                className="mt-1 shrink-0"
               />
             </div>
-          </SectionForm>
-        ) : (
-          <div className="mt-2 flex items-start justify-between gap-3">
-            <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
-              {name}
-            </h1>
-            <SectionEditButton
-              section={section}
-              label="name and summary"
-              className="mt-1 shrink-0"
-            />
-          </div>
-        )}
+          )}
+        </SmoothHeight>
 
         {names && <div className="mt-2">{names}</div>}
 
-        {!section.editing && summary && (
-          <div className="mt-3 max-w-[70ch]">
-            <ProjectReferenceMarkdown
-              projectSlug={projectSlug}
-              className="text-lg leading-relaxed text-muted-foreground"
-            >
-              {summary}
-            </ProjectReferenceMarkdown>
-          </div>
-        )}
+        <SmoothHeight view={section.editing}>
+          {!section.editing && summary && (
+            <div className="mt-3 max-w-[70ch]">
+              <ProjectReferenceMarkdown
+                projectSlug={projectSlug}
+                className="text-lg leading-relaxed text-muted-foreground"
+              >
+                {summary}
+              </ProjectReferenceMarkdown>
+            </div>
+          )}
+        </SmoothHeight>
 
         {tags}
       </div>

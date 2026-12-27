@@ -15,6 +15,7 @@ import {
 } from "@loreum/ui/select";
 import { api } from "@/lib/api";
 import { DRAFT_STATUSES } from "@/lib/storyboard";
+import { cn } from "@/lib/utils";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { ChipPicker } from "@/components/chip-picker";
@@ -178,8 +179,9 @@ export interface ScenePickers {
 /**
  * Options for the scene pickers, and create rows that add a new character,
  * location, plotline, or timeline event and select it. Render `dialog` once.
+ * The options load once `needed`.
  */
-export function useScenePickers(projectSlug: string) {
+export function useScenePickers(projectSlug: string, needed = true) {
   const [entities, setEntities] = useState<EntityOption[]>([]);
   const [plotlines, setPlotlines] = useState<ScenePickers["plotlines"]>([]);
   const [timelineEvents, setTimelineEvents] = useState<
@@ -190,6 +192,7 @@ export function useScenePickers(projectSlug: string) {
   // Picker options are a convenience: if one list fails to load, its picker
   // starts empty and still offers its create row.
   useEffect(() => {
+    if (!needed) return;
     let stale = false;
     api<EntityOption[]>(`/projects/${projectSlug}/entities`)
       .then((data) => !stale && setEntities(data))
@@ -205,7 +208,7 @@ export function useScenePickers(projectSlug: string) {
     return () => {
       stale = true;
     };
-  }, [projectSlug]);
+  }, [projectSlug, needed]);
 
   const pickers: ScenePickers = {
     plotlines,
@@ -259,6 +262,7 @@ export function SceneForm({
   submitLabel,
   submitting,
   conflicts = [],
+  withStatus = true,
 }: {
   projectSlug: string;
   /** Keeps label ids unique when several forms are open. */
@@ -272,6 +276,8 @@ export function SceneForm({
   submitting: boolean;
   /** What someone else changed too since the form opened. */
   conflicts?: OpenConflict[];
+  /** False where the draft status has a control of its own. */
+  withStatus?: boolean;
 }) {
   const set = <K extends keyof SceneFormValues>(
     key: K,
@@ -281,13 +287,19 @@ export function SceneForm({
 
   return (
     <form
-      className="space-y-4"
+      // Its columns follow the width of the form, which can be a side panel.
+      className="@container space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit();
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
+      <div
+        className={cn(
+          "grid gap-4",
+          withStatus && "@md:grid-cols-[minmax(0,1fr)_11rem]",
+        )}
+      >
         <div className="space-y-1.5">
           <Label htmlFor={id("title")}>Title</Label>
           <Input
@@ -298,27 +310,29 @@ export function SceneForm({
             autoFocus
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={id("status")}>Draft status</Label>
-          <Select
-            items={DRAFT_STATUSES}
-            value={values.draftStatus}
-            onValueChange={(v) =>
-              v && set("draftStatus", v as SceneDraftStatus)
-            }
-          >
-            <SelectTrigger id={id("status")} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {DRAFT_STATUSES.map((s) => (
-                <SelectItem key={s.value} value={s.value}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        {withStatus && (
+          <div className="space-y-1.5">
+            <Label htmlFor={id("status")}>Draft status</Label>
+            <Select
+              items={DRAFT_STATUSES}
+              value={values.draftStatus}
+              onValueChange={(v) =>
+                v && set("draftStatus", v as SceneDraftStatus)
+              }
+            >
+              <SelectTrigger id={id("status")} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DRAFT_STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={id("description")}>Description</Label>
@@ -363,7 +377,7 @@ export function SceneForm({
         createLabel="New plotline"
         onCreate={(name, add) => pickers.createPlotline(name, add)}
       />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @md:grid-cols-2">
         <div className="space-y-1.5">
           <Label>Timeline event</Label>
           <Combobox

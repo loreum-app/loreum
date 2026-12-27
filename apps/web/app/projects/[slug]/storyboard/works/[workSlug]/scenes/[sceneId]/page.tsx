@@ -4,10 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
-import { ageText, countWords } from "@loreum/references";
+import { countWords } from "@loreum/references";
 import {
   WORK_FORMAT_RULES,
-  type SceneCastSuggestion,
   type SceneDraftStatus,
   type WorkFormat,
 } from "@loreum/types";
@@ -25,7 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -50,7 +48,6 @@ import {
   useWorldReadOnly,
   useWritesTogether,
 } from "@/lib/project-context";
-import { cn } from "@/lib/utils";
 import {
   useTextPlace,
   WhyInForm,
@@ -61,17 +58,18 @@ import { TogetherLoader } from "@/components/co-editing/together-loader";
 import { WordsPanel } from "@/components/co-editing/words-panel";
 import { HistorySection } from "@/components/history-section";
 import { LoadFailure } from "@/components/load-failure";
-import { InlineReferences } from "@/components/references/inline-references";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalDot } from "@/components/signal-panel";
-import { appHrefForEntity } from "@/lib/references";
-import type { OutlineScene } from "@/components/storyboard/scene-form";
+import { SCENE_NAMES } from "@/components/storyboard/scene-form";
+import {
+  SceneOutline,
+  type SceneOutlineRecord,
+} from "@/components/storyboard/scene-outline";
 
-interface SceneDetail extends OutlineScene {
-  castSuggestions?: SceneCastSuggestion[];
+interface SceneDetail extends SceneOutlineRecord {
   content: string | null;
   contentHash: string;
   updatedAt: string;
@@ -135,9 +133,6 @@ export default function WriteScenePage() {
     scene?.chapter.work.title,
     `${base}/works/${params.workSlug}`,
   );
-  const [castError, setCastError] = useState<string | null>(null);
-  /** Suggestions being added, whose buttons wait for the server. */
-  const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
   // Why the scene in the URL failed to load, if it did. Keyed by id, so
   // moving to another scene never shows the previous one's failure.
   const [failure, setFailure] = useState<{
@@ -222,6 +217,7 @@ export default function WriteScenePage() {
       if (!dirty) showText(loaded);
     },
     saved: scene && { ...scene },
+    names: SCENE_NAMES,
   });
   const { beginEditing } = live;
   useEffect(() => {
@@ -380,6 +376,25 @@ export default function WriteScenePage() {
     }
   };
 
+  /** Shows a saved outline, and leaves the text as it is being written. */
+  const showOutline = (updated: SceneOutlineRecord) => {
+    if (updated.id !== openScene.current) return;
+    setScene(
+      (prev) =>
+        prev && {
+          ...prev,
+          title: updated.title,
+          description: updated.description,
+          styleNotes: updated.styleNotes,
+          characters: updated.characters,
+          castSuggestions: updated.castSuggestions,
+          locations: updated.locations,
+          plotlines: updated.plotlines,
+          timelineEvent: updated.timelineEvent,
+        },
+    );
+  };
+
   const changeStatus = async (draftStatus: SceneDraftStatus) => {
     if (!scene) return;
     const previous = scene.draftStatus;
@@ -431,41 +446,6 @@ export default function WriteScenePage() {
   const title = scene.title ?? "Untitled scene";
   const liveWords =
     together && togetherWords !== null ? togetherWords : countWords(text);
-  const povs = scene.characters.filter((c) => c.isPov);
-  const others = scene.characters.filter((c) => !c.isPov);
-
-  async function addToCast(suggestion: SceneCastSuggestion) {
-    if (!scene) return;
-    setCastError(null);
-    setAdding((prev) => new Set(prev).add(suggestion.id));
-    try {
-      // Add-only: the server merges it into the stored cast, so another add
-      // or an MCP edit made since this page loaded is kept.
-      const updated = await api<SceneDetail>(`${base}/scenes/${scene.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ addCharacterSlugs: [suggestion.slug] }),
-      });
-      setScene((prev) =>
-        prev
-          ? {
-              ...prev,
-              characters: updated.characters,
-              castSuggestions: updated.castSuggestions,
-            }
-          : prev,
-      );
-    } catch (err) {
-      setCastError(
-        err instanceof ApiError ? err.message : "Couldn't add to the cast.",
-      );
-    } finally {
-      setAdding((prev) => {
-        const next = new Set(prev);
-        next.delete(suggestion.id);
-        return next;
-      });
-    }
-  }
 
   const saveLabel =
     saveState.kind === "saving"
@@ -473,143 +453,6 @@ export default function WriteScenePage() {
       : dirty
         ? "Unsaved changes"
         : "All changes saved";
-
-  const outline = (heading: React.ReactNode) => (
-    <>
-      <div>
-        {heading}
-        {scene.description ? (
-          <p className="mt-2 leading-relaxed">
-            <InlineReferences
-              projectSlug={params.slug}
-              text={scene.description}
-            />
-          </p>
-        ) : (
-          <p className="mt-2 text-muted-foreground">No description yet.</p>
-        )}
-      </div>
-      <dl className="divide-y rounded-xl border">
-        <OutlineFact label="POV">
-          {povs.length
-            ? povs.map((c, i) => (
-                <span key={c.entityId}>
-                  {i > 0 && ", "}
-                  <Link
-                    className="hover:underline"
-                    href={appHrefForEntity(params.slug, c.entity)}
-                  >
-                    {c.entity.displayName ?? c.entity.name}
-                  </Link>
-                  {c.entity.age && (
-                    <span className="font-normal text-muted-foreground">
-                      {" "}
-                      ({ageText(c.entity.age)})
-                    </span>
-                  )}
-                </span>
-              ))
-            : null}
-        </OutlineFact>
-        <OutlineFact
-          label={scene.locations.length > 1 ? "Locations" : "Location"}
-        >
-          {scene.locations.length ? (
-            <LinkList
-              items={scene.locations.map((l) => ({
-                key: l.id,
-                name: l.name,
-                href: `/projects/${params.slug}/entities/locations/${l.slug}`,
-              }))}
-            />
-          ) : null}
-        </OutlineFact>
-        <OutlineFact label="Characters">
-          {others.length
-            ? others.map((c, i) => (
-                <span key={c.entityId}>
-                  {i > 0 && ", "}
-                  <Link
-                    className="hover:underline"
-                    href={appHrefForEntity(params.slug, c.entity)}
-                  >
-                    {c.entity.displayName ?? c.entity.name}
-                  </Link>
-                  {c.entity.age && (
-                    <span className="font-normal text-muted-foreground">
-                      {" "}
-                      ({ageText(c.entity.age)})
-                    </span>
-                  )}
-                </span>
-              ))
-            : null}
-        </OutlineFact>
-        {!readOnly && scene.castSuggestions?.length ? (
-          <OutlineFact label="Mentioned in the text">
-            <span className="flex flex-wrap justify-end gap-1">
-              {scene.castSuggestions.map((s) => (
-                <Button
-                  key={s.id}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={adding.has(s.id)}
-                  onClick={() => void addToCast(s)}
-                >
-                  {adding.has(s.id) ? `Adding ${s.name}...` : `Add ${s.name}`}
-                </Button>
-              ))}
-            </span>
-            {castError ? (
-              <span role="alert" className="text-destructive block">
-                {castError}
-              </span>
-            ) : null}
-          </OutlineFact>
-        ) : null}
-        <OutlineFact
-          label={scene.plotlines.length > 1 ? "Plotlines" : "Plotline"}
-        >
-          {scene.plotlines.length ? (
-            <LinkList
-              items={scene.plotlines.map((p) => ({
-                key: p.id,
-                name: p.name,
-                href: `${base}/plotlines/${p.slug}`,
-              }))}
-            />
-          ) : null}
-        </OutlineFact>
-        <OutlineFact label="Timeline event">
-          {scene.timelineEvent?.name ?? null}
-        </OutlineFact>
-        <OutlineFact label="Saved words">
-          {scene.wordCount.toLocaleString("en-US")}
-        </OutlineFact>
-      </dl>
-      {scene.styleNotes && (
-        <div>
-          <p className="eyebrow text-muted-foreground">Style notes</p>
-          <p className="mt-2 leading-relaxed text-muted-foreground">
-            <InlineReferences
-              projectSlug={params.slug}
-              text={scene.styleNotes}
-            />
-          </p>
-        </div>
-      )}
-      {!readOnly && (
-        <p className="text-xs text-muted-foreground">
-          Edit the outline from the{" "}
-          <Link href={workHref} className="underline">
-            work page
-          </Link>
-          .
-        </p>
-      )}
-    </>
-  );
 
   return (
     <LiveRecordPage live={live} model="Scene" id={scene.id}>
@@ -858,30 +701,25 @@ export default function WriteScenePage() {
             </nav>
           </div>
 
-          {outlineBeside && (
-            <aside aria-label="Scene outline" className="text-sm">
-              <div className="space-y-5 lg:sticky lg:top-24">
-                {outline(
-                  <p className="eyebrow text-muted-foreground">Outline</p>,
-                )}
-              </div>
-            </aside>
-          )}
+          <SceneOutline
+            key={scene.id}
+            projectSlug={params.slug}
+            scene={scene}
+            beside={outlineBeside}
+            drawerOpen={drawerOpen}
+            onDrawerOpenChange={setDrawerOpen}
+            drawerButton={outlineButton}
+            save={async (update) => {
+              const updated = await live.save(update, (sent) =>
+                api<SceneOutlineRecord>(`${base}/scenes/${scene.id}`, {
+                  method: "PATCH",
+                  body: JSON.stringify(sent),
+                }),
+              );
+              showOutline(updated);
+            }}
+          />
         </div>
-
-        <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
-          <SheetContent
-            side="right"
-            className="overflow-y-auto p-5"
-            finalFocus={outlineButton}
-          >
-            {outline(
-              <SheetTitle className="eyebrow text-muted-foreground">
-                Outline
-              </SheetTitle>,
-            )}
-          </SheetContent>
-        </Sheet>
 
         <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
           <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-2xl">
@@ -933,42 +771,5 @@ function SceneTextTogether({
       placeholder={MANUSCRIPT_PLACEHOLDER}
       className={MANUSCRIPT_CLASSES}
     />
-  );
-}
-
-function OutlineFact({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 px-3 py-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">
-        {children ?? <span className="text-muted-foreground">None</span>}
-      </dd>
-    </div>
-  );
-}
-
-/** Links separated by commas, for an outline fact with several values. */
-function LinkList({
-  items,
-}: {
-  items: { key: string; name: string; href: string }[];
-}) {
-  return (
-    <>
-      {items.map((item, i) => (
-        <span key={item.key}>
-          {i > 0 && ", "}
-          <Link className="hover:underline" href={item.href}>
-            {item.name}
-          </Link>
-        </span>
-      ))}
-    </>
   );
 }

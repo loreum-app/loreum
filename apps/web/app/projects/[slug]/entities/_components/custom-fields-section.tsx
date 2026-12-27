@@ -21,6 +21,7 @@ import {
 import { useCanAuthor } from "@/lib/project-context";
 import { entityTypeRoute } from "@/lib/sheet-designer";
 import { useFieldWords } from "@/lib/live/field-words";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 interface CustomFieldsSectionProps {
   projectSlug: string;
@@ -272,16 +273,18 @@ export function CustomFieldsSection({
         </div>
         {kindRow}
         {kindAlert}
-        {section.editing ? (
-          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-            {list}
-          </SectionForm>
-        ) : (
-          <>
-            {list}
-            {addFieldButton}
-          </>
-        )}
+        <SmoothHeight view={section.editing}>
+          {section.editing ? (
+            <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+              {list}
+            </SectionForm>
+          ) : (
+            <>
+              {list}
+              {addFieldButton}
+            </>
+          )}
+        </SmoothHeight>
       </div>
     ),
   });

@@ -39,6 +39,7 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { InfoboxEditor, InfoboxRows } from "./article-infobox";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 interface EntityOption {
   id: string;
@@ -196,94 +197,100 @@ export function InfoboxPanel({
       label="Infobox"
       action={<SectionEditButton section={section} label="infobox" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} className="p-4">
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <Label>Category</Label>
-              <CategoryPicker
-                categories={categories}
-                value={values.category}
-                onValueChange={(category) =>
-                  setValues((v) => ({ ...v, category }))
-                }
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Sub-article of</Label>
-              <div className="flex items-center gap-1.5">
-                <Combobox
-                  options={parentOptions}
-                  value={values.parentSlug}
-                  onValueChange={(parentSlug) =>
-                    setValues((v) => ({ ...v, parentSlug }))
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} className="p-4">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label>Category</Label>
+                <CategoryPicker
+                  categories={categories}
+                  value={values.category}
+                  onValueChange={(category) =>
+                    setValues((v) => ({ ...v, category }))
                   }
-                  placeholder="None (top level)"
-                  searchPlaceholder="Search articles..."
                 />
-                {values.parentSlug && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Clear parent article"
-                    onClick={() => setValues((v) => ({ ...v, parentSlug: "" }))}
-                  >
-                    <X />
-                  </Button>
+              </div>
+              <div className="space-y-1">
+                <Label>Sub-article of</Label>
+                <div className="flex items-center gap-1.5">
+                  <Combobox
+                    options={parentOptions}
+                    value={values.parentSlug}
+                    onValueChange={(parentSlug) =>
+                      setValues((v) => ({ ...v, parentSlug }))
+                    }
+                    placeholder="None (top level)"
+                    searchPlaceholder="Search articles..."
+                  />
+                  {values.parentSlug && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Clear parent article"
+                      onClick={() =>
+                        setValues((v) => ({ ...v, parentSlug: "" }))
+                      }
+                    >
+                      <X />
+                    </Button>
+                  )}
+                </div>
+                {articles.error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {articles.error}
+                  </p>
                 )}
               </div>
-              {articles.error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {articles.error}
-                </p>
-              )}
-            </div>
-            <OptionalPicker
-              label="About the event"
-              clearLabel="Clear the event"
-              options={events.options.map((e) => ({
-                value: e.id,
-                label: e.name,
-                sublabel: e.date,
-              }))}
-              value={values.timelineEventId}
-              onValueChange={(timelineEventId) =>
-                setValues((v) => ({ ...v, timelineEventId }))
-              }
-              placeholder="None"
-              searchPlaceholder="Search events..."
-              error={events.error}
-            />
-            <OptionalPicker
-              label="About the era"
-              clearLabel="Clear the era"
-              options={eras.options.map((e) => ({
-                value: e.slug,
-                label: e.name,
-              }))}
-              value={values.eraSlug}
-              onValueChange={(eraSlug) => setValues((v) => ({ ...v, eraSlug }))}
-              placeholder="None"
-              searchPlaceholder="Search eras..."
-              error={eras.error}
-            />
-            <div className="space-y-1">
-              <Label>Facts</Label>
-              <InfoboxEditor
-                fields={values.infobox}
-                onChange={(infobox) => setValues((v) => ({ ...v, infobox }))}
+              <OptionalPicker
+                label="About the event"
+                clearLabel="Clear the event"
+                options={events.options.map((e) => ({
+                  value: e.id,
+                  label: e.name,
+                  sublabel: e.date,
+                }))}
+                value={values.timelineEventId}
+                onValueChange={(timelineEventId) =>
+                  setValues((v) => ({ ...v, timelineEventId }))
+                }
+                placeholder="None"
+                searchPlaceholder="Search events..."
+                error={events.error}
               />
+              <OptionalPicker
+                label="About the era"
+                clearLabel="Clear the era"
+                options={eras.options.map((e) => ({
+                  value: e.slug,
+                  label: e.name,
+                }))}
+                value={values.eraSlug}
+                onValueChange={(eraSlug) =>
+                  setValues((v) => ({ ...v, eraSlug }))
+                }
+                placeholder="None"
+                searchPlaceholder="Search eras..."
+                error={eras.error}
+              />
+              <div className="space-y-1">
+                <Label>Facts</Label>
+                <InfoboxEditor
+                  fields={values.infobox}
+                  onChange={(infobox) => setValues((v) => ({ ...v, infobox }))}
+                />
+              </div>
             </div>
-          </div>
-        </SectionForm>
-      ) : (
-        <InfoboxRows
-          projectSlug={projectSlug}
-          fields={article.infobox}
-          extraRows={extraRows}
-        />
-      )}
+          </SectionForm>
+        ) : (
+          <InfoboxRows
+            projectSlug={projectSlug}
+            fields={article.infobox}
+            extraRows={extraRows}
+          />
+        )}
+      </SmoothHeight>
     </SignalPanel>
   );
 }
@@ -446,30 +453,32 @@ function ArticleTextForm({
     <ArticleTextFrame
       editButton={<SectionEditButton section={section} label="article text" />}
     >
-      {section.editing ? (
-        <SectionForm section={section}>
-          <div className="space-y-2">
-            <Label htmlFor="lore-content">{ARTICLE_TEXT}</Label>
-            {ARTICLE_HINT}
-            <ReferenceTextarea
-              projectSlug={projectSlug}
-              id="lore-content"
-              value={section.values.text}
-              sections={section.values.sections}
-              onValueChange={(text, sections) =>
-                section.setValues((current) => ({
-                  ...current,
-                  text,
-                  sections: current.sections && sections,
-                }))
-              }
-              className="min-h-[480px]"
-            />
-          </div>
-        </SectionForm>
-      ) : (
-        readView
-      )}
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section}>
+            <div className="space-y-2">
+              <Label htmlFor="lore-content">{ARTICLE_TEXT}</Label>
+              {ARTICLE_HINT}
+              <ReferenceTextarea
+                projectSlug={projectSlug}
+                id="lore-content"
+                value={section.values.text}
+                sections={section.values.sections}
+                onValueChange={(text, sections) =>
+                  section.setValues((current) => ({
+                    ...current,
+                    text,
+                    sections: current.sections && sections,
+                  }))
+                }
+                className="min-h-[480px]"
+              />
+            </div>
+          </SectionForm>
+        ) : (
+          readView
+        )}
+      </SmoothHeight>
     </ArticleTextFrame>
   );
 }
@@ -523,48 +532,50 @@ export function RelatedEntitiesSection({
       count={section.editing ? section.values.length : entities.length}
       action={<SectionEditButton section={section} label="related entities" />}
     >
-      {section.editing ? (
-        <SectionForm section={section}>
-          <RelatedEntitiesEditor
-            allEntities={[...entities, ...all.options]}
-            selected={section.values}
-            onChange={section.setValues}
-            onCreate={(name) =>
-              openCreate({
-                kind: "entity",
-                name,
-                onCreated: (entity) => {
-                  all.setOptions((prev) => [...prev, entity]);
-                  section.setValues((prev) => [...prev, entity.slug]);
-                },
-              })
-            }
-          />
-          {all.error && (
-            <p role="alert" className="mt-3 text-sm text-destructive">
-              {all.error}
-            </p>
-          )}
-        </SectionForm>
-      ) : entities.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5">
-          {entities.map((entity) => (
-            <li key={entity.id}>
-              <Link
-                href={appHrefForEntity(projectSlug, entity)}
-                className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm transition-colors hover:bg-muted/50"
-              >
-                {entity.name}
-                <span className="text-xs capitalize text-muted-foreground">
-                  {entity.type.toLowerCase()}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No related entities.</p>
-      )}
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section}>
+            <RelatedEntitiesEditor
+              allEntities={[...entities, ...all.options]}
+              selected={section.values}
+              onChange={section.setValues}
+              onCreate={(name) =>
+                openCreate({
+                  kind: "entity",
+                  name,
+                  onCreated: (entity) => {
+                    all.setOptions((prev) => [...prev, entity]);
+                    section.setValues((prev) => [...prev, entity.slug]);
+                  },
+                })
+              }
+            />
+            {all.error && (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {all.error}
+              </p>
+            )}
+          </SectionForm>
+        ) : entities.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5">
+            {entities.map((entity) => (
+              <li key={entity.id}>
+                <Link
+                  href={appHrefForEntity(projectSlug, entity)}
+                  className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm transition-colors hover:bg-muted/50"
+                >
+                  {entity.name}
+                  <span className="text-xs capitalize text-muted-foreground">
+                    {entity.type.toLowerCase()}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No related entities.</p>
+        )}
+      </SmoothHeight>
       {/* Outside the form, so keys typed in the dialog do not save it. */}
       {dialog}
     </WorkspaceSection>

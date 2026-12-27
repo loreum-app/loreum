@@ -32,6 +32,7 @@ import {
 } from "@/lib/live/live-page";
 import { wordsOf } from "@/lib/live/use-meanwhile";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 /** The API's limit for gender and pronouns. */
 const MAX_LENGTH = 60;
@@ -357,93 +358,95 @@ export function GenderSection({
         <SectionEditButton section={section} label={title.toLowerCase()} />
       }
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-          <div className="space-y-3 p-4">
-            <div className="space-y-1">
-              <Label htmlFor={`${id}-gender`}>Gender</Label>
-              <SuggestedValuePicker
-                id={`${id}-gender`}
-                label="Gender"
-                options={GENDER_OPTIONS}
-                value={section.values.gender}
-                onValueChange={(value) =>
-                  section.setValues((current) => ({
-                    ...current,
-                    gender: value,
-                  }))
-                }
-                maxLength={MAX_LENGTH}
-                typeAhead
-              />
-            </div>
-            {usePronouns && (
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <div className="space-y-3 p-4">
               <div className="space-y-1">
-                <Label htmlFor={`${id}-pronouns`}>Pronouns</Label>
+                <Label htmlFor={`${id}-gender`}>Gender</Label>
                 <SuggestedValuePicker
-                  id={`${id}-pronouns`}
-                  label="Pronouns"
-                  options={PRONOUN_OPTIONS}
-                  value={section.values.pronouns}
+                  id={`${id}-gender`}
+                  label="Gender"
+                  options={GENDER_OPTIONS}
+                  value={section.values.gender}
                   onValueChange={(value) =>
                     section.setValues((current) => ({
                       ...current,
-                      pronouns: value,
+                      gender: value,
                     }))
                   }
-                  placeholder="Choose or type pronouns"
-                  searchPlaceholder="Search or type pronouns..."
                   maxLength={MAX_LENGTH}
                   typeAhead
-                  describedBy={suggestion ? `${id}-suggestion` : undefined}
                 />
-                {suggestion && (
-                  <div className="flex items-center justify-between gap-2">
-                    <p
-                      id={`${id}-suggestion`}
-                      className="text-xs text-muted-foreground"
-                    >
-                      Suggested pronouns: {suggestion}
-                    </p>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Use ${suggestion}`}
-                      onClick={() =>
-                        section.setValues((current) => ({
-                          ...current,
-                          pronouns: suggestion,
-                        }))
-                      }
-                    >
-                      Use
-                    </Button>
-                  </div>
-                )}
+              </div>
+              {usePronouns && (
+                <div className="space-y-1">
+                  <Label htmlFor={`${id}-pronouns`}>Pronouns</Label>
+                  <SuggestedValuePicker
+                    id={`${id}-pronouns`}
+                    label="Pronouns"
+                    options={PRONOUN_OPTIONS}
+                    value={section.values.pronouns}
+                    onValueChange={(value) =>
+                      section.setValues((current) => ({
+                        ...current,
+                        pronouns: value,
+                      }))
+                    }
+                    placeholder="Choose or type pronouns"
+                    searchPlaceholder="Search or type pronouns..."
+                    maxLength={MAX_LENGTH}
+                    typeAhead
+                    describedBy={suggestion ? `${id}-suggestion` : undefined}
+                  />
+                  {suggestion && (
+                    <div className="flex items-center justify-between gap-2">
+                      <p
+                        id={`${id}-suggestion`}
+                        className="text-xs text-muted-foreground"
+                      >
+                        Suggested pronouns: {suggestion}
+                      </p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Use ${suggestion}`}
+                        onClick={() =>
+                          section.setValues((current) => ({
+                            ...current,
+                            pronouns: suggestion,
+                          }))
+                        }
+                      >
+                        Use
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </SectionForm>
+        ) : gender || pronouns ? (
+          <dl className="divide-y text-sm">
+            {gender && (
+              <div className={row}>
+                <dt className="text-muted-foreground">Gender</dt>
+                <dd className="text-right font-medium">{gender}</dd>
               </div>
             )}
-          </div>
-        </SectionForm>
-      ) : gender || pronouns ? (
-        <dl className="divide-y text-sm">
-          {gender && (
-            <div className={row}>
-              <dt className="text-muted-foreground">Gender</dt>
-              <dd className="text-right font-medium">{gender}</dd>
-            </div>
-          )}
-          {pronouns && (
-            <div className={row}>
-              <dt className="text-muted-foreground">Pronouns</dt>
-              <dd className="text-right font-medium">{pronouns}</dd>
-            </div>
-          )}
-        </dl>
-      ) : (
-        <p className="p-4 text-sm text-muted-foreground">
-          {usePronouns ? "No gender or pronouns yet." : "No gender yet."}
-        </p>
-      )}
+            {pronouns && (
+              <div className={row}>
+                <dt className="text-muted-foreground">Pronouns</dt>
+                <dd className="text-right font-medium">{pronouns}</dd>
+              </div>
+            )}
+          </dl>
+        ) : (
+          <p className="p-4 text-sm text-muted-foreground">
+            {usePronouns ? "No gender or pronouns yet." : "No gender yet."}
+          </p>
+        )}
+      </SmoothHeight>
 
       <Dialog
         open={confirmation !== null}

@@ -14,6 +14,7 @@ import {
   SectionForm,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 /**
  * Top of a storyboard record (a work or a plotline): eyebrow, title, and a
@@ -95,30 +96,32 @@ export function RecordHeader({
         onConfirm={onDelete}
       />
 
-      {section.editing ? (
-        <SectionForm section={section} className="mt-3 max-w-[70ch]">
-          <div className="space-y-1">
-            <Label htmlFor="record-title">{titleLabel}</Label>
-            <Input
-              id="record-title"
-              value={section.values}
-              onChange={(e) => section.setValues(e.target.value)}
-              className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} className="mt-3 max-w-[70ch]">
+            <div className="space-y-1">
+              <Label htmlFor="record-title">{titleLabel}</Label>
+              <Input
+                id="record-title"
+                value={section.values}
+                onChange={(e) => section.setValues(e.target.value)}
+                className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+              />
+            </div>
+          </SectionForm>
+        ) : (
+          <div className="mt-2 flex items-start justify-between gap-3">
+            <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+              {title}
+            </h1>
+            <SectionEditButton
+              section={section}
+              label={titleLabel.toLowerCase()}
+              className="mt-1 shrink-0"
             />
           </div>
-        </SectionForm>
-      ) : (
-        <div className="mt-2 flex items-start justify-between gap-3">
-          <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
-            {title}
-          </h1>
-          <SectionEditButton
-            section={section}
-            label={titleLabel.toLowerCase()}
-            className="mt-1 shrink-0"
-          />
-        </div>
-      )}
+        )}
+      </SmoothHeight>
       {meta && <div className="mt-2 text-sm text-muted-foreground">{meta}</div>}
       {error && (
         <p role="alert" className="mt-3 text-sm text-destructive">

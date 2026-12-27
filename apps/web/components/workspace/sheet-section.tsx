@@ -20,6 +20,7 @@ import {
   SectionFormFooter,
   useSectionEdit,
 } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 /**
  * The sheet fields of a record, in the main column of its page. Each of the
@@ -166,36 +167,38 @@ function SheetSectionPart({
         )}
         <SectionEditButton section={section} label={label} />
       </div>
-      {section.editing ? (
-        <div {...section.formProps}>
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <div {...section.formProps}>
+            <FieldList
+              projectSlug={projectSlug}
+              schema={schema}
+              stored={stored}
+              calculated={calculated}
+              editing
+              values={section.values}
+              onValuesChange={section.setValues}
+              idPrefix={idPrefix}
+              placement="sheet"
+              section={name}
+            />
+            <SectionFormFooter section={section} />
+          </div>
+        ) : (
           <FieldList
             projectSlug={projectSlug}
             schema={schema}
             stored={stored}
             calculated={calculated}
-            editing
-            values={section.values}
-            onValuesChange={section.setValues}
+            editing={false}
+            values={stored}
+            onValuesChange={() => {}}
             idPrefix={idPrefix}
             placement="sheet"
             section={name}
           />
-          <SectionFormFooter section={section} />
-        </div>
-      ) : (
-        <FieldList
-          projectSlug={projectSlug}
-          schema={schema}
-          stored={stored}
-          calculated={calculated}
-          editing={false}
-          values={stored}
-          onValuesChange={() => {}}
-          idPrefix={idPrefix}
-          placement="sheet"
-          section={name}
-        />
-      )}
+        )}
+      </SmoothHeight>
     </div>
   );
 }

@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { EditConflicts } from "./edit-conflicts";
 import { WorkspaceSection } from "./section";
+import { SmoothHeight } from "./smooth-height";
 
 /*
  * Per-section editing for record pages. Each section opens its own form and
@@ -530,11 +531,13 @@ export function EditableSection<T>({
         <SectionEditButton section={section} label={title.toLowerCase()} />
       }
     >
-      {section.editing ? (
-        <SectionForm section={section}>{form}</SectionForm>
-      ) : (
-        children
-      )}
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section}>{form}</SectionForm>
+        ) : (
+          children
+        )}
+      </SmoothHeight>
     </WorkspaceSection>
   );
 }

@@ -5,6 +5,7 @@ import { Button } from "@loreum/ui/button";
 import { useCloseOtherSections } from "@/lib/live/open-sections";
 import { EntityGallery } from "./entity-gallery";
 import { SectionEditButton } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 /**
  * The record's image gallery with its own Edit button. The gallery saves
@@ -44,26 +45,28 @@ export function GallerySection(
           label="images"
         />
       </div>
-      <EntityGallery
-        {...props}
-        editing={editing}
-        onAnotherOpens={() => setEditing(false)}
-      />
-      {editing && (
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            Changes are saved as you make them.
-          </p>
-          <Button
-            onClick={() => {
-              closedByDone.current = true;
-              setEditing(false);
-            }}
-          >
-            Done
-          </Button>
-        </div>
-      )}
+      <SmoothHeight view={editing}>
+        <EntityGallery
+          {...props}
+          editing={editing}
+          onAnotherOpens={() => setEditing(false)}
+        />
+        {editing && (
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              Changes are saved as you make them.
+            </p>
+            <Button
+              onClick={() => {
+                closedByDone.current = true;
+                setEditing(false);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        )}
+      </SmoothHeight>
     </section>
   );
 }

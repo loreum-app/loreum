@@ -17,7 +17,6 @@ import { namePeriod } from "@/lib/entity-names";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
 import type { TimelineMode } from "@/lib/timeline-dates";
-import { cn } from "@/lib/utils";
 import {
   BoundField,
   boundDraft,
@@ -29,6 +28,7 @@ import {
   type BoundDraft,
 } from "./period-bound-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+import { SmoothHeight } from "./smooth-height";
 
 export interface NameDraft extends KnowledgeDraft {
   /**
@@ -165,9 +165,9 @@ export function NamesSection({
     onSave: (drafts) => onSave(nameInputs(drafts, mode)),
   });
 
-  if (section.editing) {
-    return (
-      <div className={className}>
+  return (
+    <SmoothHeight view={section.editing} className={className}>
+      {section.editing ? (
         <SectionForm section={section} className="max-w-3xl">
           <NamesEditor
             projectSlug={projectSlug}
@@ -181,41 +181,41 @@ export function NamesSection({
             onModeLoaded={setMode}
           />
         </SectionForm>
-      </div>
-    );
-  }
-
-  return (
-    <div className={cn("flex flex-wrap items-baseline gap-x-2", className)}>
-      {names.length > 0 ? (
-        <p className="min-w-0 text-sm leading-relaxed">
-          <span className="text-muted-foreground">Also known as </span>
-          {names.map((name, index) => {
-            const period = namePeriod(name);
-            return (
-              <span key={name.id}>
-                <span className="font-medium">{name.name}</span>
-                {period && (
-                  <span className="text-muted-foreground"> ({period})</span>
-                )}
-                {name.secret && (
-                  <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-px align-[0.1em] text-[0.7rem] text-muted-foreground">
-                    <Lock aria-hidden className="size-2.5" />
-                    Secret
-                  </span>
-                )}
-                {index < names.length - 1 && (
-                  <span className="text-muted-foreground">, </span>
-                )}
-              </span>
-            );
-          })}
-        </p>
       ) : (
-        <span className="text-xs text-muted-foreground">No other names</span>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          {names.length > 0 ? (
+            <p className="min-w-0 text-sm leading-relaxed">
+              <span className="text-muted-foreground">Also known as </span>
+              {names.map((name, index) => {
+                const period = namePeriod(name);
+                return (
+                  <span key={name.id}>
+                    <span className="font-medium">{name.name}</span>
+                    {period && (
+                      <span className="text-muted-foreground"> ({period})</span>
+                    )}
+                    {name.secret && (
+                      <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-px align-[0.1em] text-[0.7rem] text-muted-foreground">
+                        <Lock aria-hidden className="size-2.5" />
+                        Secret
+                      </span>
+                    )}
+                    {index < names.length - 1 && (
+                      <span className="text-muted-foreground">, </span>
+                    )}
+                  </span>
+                );
+              })}
+            </p>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              No other names
+            </span>
+          )}
+          <SectionEditButton section={section} label="other names" />
+        </div>
       )}
-      <SectionEditButton section={section} label="other names" />
-    </div>
+    </SmoothHeight>
   );
 }
 

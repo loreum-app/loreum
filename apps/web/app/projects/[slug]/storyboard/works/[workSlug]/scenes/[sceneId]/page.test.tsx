@@ -486,6 +486,111 @@ describe("scene outline", () => {
   });
 });
 
+describe("editing the outline from the scene", () => {
+  /** Serves the scene, saves each PATCH over it, and returns what was sent. */
+  function serveSaves() {
+    const sent: Record<string, unknown>[] = [];
+    vi.mocked(api).mockImplementation(((
+      url: string,
+      init?: { method?: string; body?: string },
+    ) => {
+      if (init?.method === "PATCH") {
+        const update = JSON.parse(init.body ?? "{}");
+        sent.push(update);
+        return Promise.resolve({
+          ...scene,
+          title: update.title,
+          description: update.description,
+          content: "What the server has.",
+        });
+      }
+      return Promise.resolve(
+        url === "/projects/reach/storyboard/scenes/scene-1" ? scene : [],
+      );
+    }) as typeof api);
+    return sent;
+  }
+  const editOutline = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit outline" }));
+    });
+  const describeScene = (text: string) =>
+    act(() => {
+      const box = screen.getByLabelText<HTMLElement & { editor: Editor }>(
+        "Description",
+      );
+      box.editor.commands.setContent(text);
+    });
+  const saveOutline = () => {
+    const form = screen.getByLabelText("Description").closest("form")!;
+    return act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    });
+  };
+
+  it("saves the outline and leaves the unsaved text and the draft status alone", async () => {
+    const sent = serveSaves();
+    const editor = await renderManuscript();
+    act(() => {
+      editor.commands.setContent("Unsaved words.");
+    });
+
+    await editOutline();
+    expect(screen.getByLabelText("Title")).toHaveValue("The Bell");
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "The Drowned Bell" },
+    });
+    describeScene("Mira hears it.");
+    await saveOutline();
+
+    expect(sent).toEqual([
+      {
+        title: "The Drowned Bell",
+        description: "Mira hears it.",
+        plotlineSlugs: [],
+        povCharacterSlugs: [],
+        locationSlugs: [],
+        timelineEventId: null,
+        styleNotes: null,
+        characterSlugs: [],
+      },
+    ]);
+    expect(
+      screen.getByRole("heading", { name: "The Drowned Bell" }),
+    ).toBeVisible();
+    expect(screen.getByText("Mira hears it.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit outline" })).toHaveFocus();
+    expect(editor.getText()).toBe("Unsaved words.");
+  });
+
+  it("keeps what was typed in the drawer when it is closed and opened again", async () => {
+    width = 390;
+    serveSaves();
+    await renderManuscript();
+    fireEvent.click(screen.getByRole("button", { name: "Show outline" }));
+    await editOutline();
+    describeScene("Mira hears it.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Show outline" }));
+
+    expect(screen.getByLabelText("Description")).toHaveTextContent(
+      "Mira hears it.",
+    );
+  });
+
+  it("loads the form's choices only once the form is open", async () => {
+    serveSaves();
+    await renderManuscript();
+    expect(api).not.toHaveBeenCalledWith("/projects/reach/entities");
+
+    await editOutline();
+
+    expect(api).toHaveBeenCalledWith("/projects/reach/entities");
+  });
+});
+
 describe("cast suggestions", () => {
   const mira = {
     id: "e1",

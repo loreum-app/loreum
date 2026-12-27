@@ -563,48 +563,13 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.18",
-    name: "AI, search, and game stories",
-    description:
-      "AI built into the app, plus better ways to find, check, and export your work.",
+    name: "Search, exports, and game stories",
+    description: "Better ways to find, check, and export your work.",
     items: [
-      {
-        title: "Optional in-app AI",
-        description:
-          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
-        status: "planned",
-      },
-      {
-        title: "In-app AI chat",
-        description:
-          "Query your world, talk to characters, and roleplay, all grounded in your lore",
-        status: "planned",
-      },
-      {
-        title: "AI writing assistance",
-        description: "In the scene editor, grounded in your world data",
-        status: "planned",
-      },
-      {
-        title: "AI image generation",
-        description:
-          "Character portraits, location art, and scene illustrations from lore context",
-        status: "planned",
-      },
-      {
-        title: "Consistency checking",
-        description: "AI-powered contradiction and timeline conflict detection",
-        status: "planned",
-      },
       {
         title: "PDF world bible",
         description:
           "A campaign sourcebook with entity cards, chapters, and lore, ready to print",
-        status: "planned",
-      },
-      {
-        title: "PDF and image import",
-        description:
-          "Upload existing notes, campaign PDFs, and handwritten scans to start a world",
         status: "planned",
       },
       {
@@ -732,6 +697,40 @@ const phases: RoadmapPhase[] = [
         title: "Relationship map refinements",
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
+        status: "planned",
+      },
+      {
+        title: "Optional in-app AI",
+        description:
+          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
+        status: "planned",
+      },
+      {
+        title: "In-app AI chat",
+        description:
+          "Query your world, talk to characters, and roleplay, all grounded in your lore",
+        status: "planned",
+      },
+      {
+        title: "AI writing assistance",
+        description: "In the scene editor, grounded in your world data",
+        status: "planned",
+      },
+      {
+        title: "AI image generation",
+        description:
+          "Character portraits, location art, and scene illustrations from lore context",
+        status: "planned",
+      },
+      {
+        title: "Consistency checking",
+        description: "AI-powered contradiction and timeline conflict detection",
+        status: "planned",
+      },
+      {
+        title: "PDF and image import",
+        description:
+          "Upload existing notes, campaign PDFs, and handwritten scans to start a world",
         status: "planned",
       },
     ],

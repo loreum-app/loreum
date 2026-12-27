@@ -13,6 +13,7 @@ import { useProject, useWritesTogether } from "@/lib/project-context";
 import { readableText, type SectionedText } from "@/lib/text-sections";
 import { SectionGrantsContext } from "../rich-text/secret-section";
 import { SectionEditButton } from "../workspace/section-edit";
+import { SmoothHeight } from "../workspace/smooth-height";
 import { ENDINGS } from "./messages";
 import { TogetherLoader } from "./together-loader";
 import { WordsPanel } from "./words-panel";
@@ -206,33 +207,35 @@ function Together({
           />
         </div>
       )}
-      {isOpen ? (
-        <SectionGrantsContext.Provider value={grants}>
-          <div className="mb-3">{hint}</div>
-          <TogetherLoader
-            place={place}
-            userId={userId}
-            label={title}
-            rows={rows}
-            placeholder={placeholder}
-            className={editorClassName}
-            autoFocus={editing === "opened"}
-            holdsEarlierChanges={editing === "again"}
-            onDone={(by) =>
-              void reloaded().then(() => {
-                returnsFocus.current = by === "author";
-                setEditing(null);
-              })
-            }
-            // The form opens with the text as it is now.
-            onUseForm={(because) =>
-              void reloaded().then(() => onUseForm(because))
-            }
-          />
-        </SectionGrantsContext.Provider>
-      ) : (
-        readView
-      )}
+      <SmoothHeight view={isOpen}>
+        {isOpen ? (
+          <SectionGrantsContext.Provider value={grants}>
+            <div className="mb-3">{hint}</div>
+            <TogetherLoader
+              place={place}
+              userId={userId}
+              label={title}
+              rows={rows}
+              placeholder={placeholder}
+              className={editorClassName}
+              autoFocus={editing === "opened"}
+              holdsEarlierChanges={editing === "again"}
+              onDone={(by) =>
+                void reloaded().then(() => {
+                  returnsFocus.current = by === "author";
+                  setEditing(null);
+                })
+              }
+              // The form opens with the text as it is now.
+              onUseForm={(because) =>
+                void reloaded().then(() => onUseForm(because))
+              }
+            />
+          </SectionGrantsContext.Provider>
+        ) : (
+          readView
+        )}
+      </SmoothHeight>
     </>,
   );
 }

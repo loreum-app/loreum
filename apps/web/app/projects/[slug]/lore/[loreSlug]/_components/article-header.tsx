@@ -19,6 +19,7 @@ import {
   SectionForm,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 export interface Crumb {
   label: string;
@@ -118,47 +119,49 @@ export function ArticleHeader({
         onConfirm={onDelete}
       />
 
-      {section.editing ? (
-        <SectionForm section={section} className="mt-3 max-w-[70ch]">
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <Label htmlFor="article-title">Title</Label>
-              <Input
-                id="article-title"
-                value={section.values.title}
-                onChange={(e) =>
-                  section.setValues((v) => ({ ...v, title: e.target.value }))
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} className="mt-3 max-w-[70ch]">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label htmlFor="article-title">Title</Label>
+                <Input
+                  id="article-title"
+                  value={section.values.title}
+                  onChange={(e) =>
+                    section.setValues((v) => ({ ...v, title: e.target.value }))
+                  }
+                  className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+                />
+              </div>
+              <WhoKnows
+                id="article-secret"
+                projectSlug={projectSlug}
+                kind="lore"
+                recordId={articleId}
+                value={section.values}
+                onChange={({ secret, grants }) =>
+                  section.setValues((v) => ({ ...v, secret, grants }))
                 }
-                className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
               />
             </div>
-            <WhoKnows
-              id="article-secret"
-              projectSlug={projectSlug}
-              kind="lore"
-              recordId={articleId}
-              value={section.values}
-              onChange={({ secret, grants }) =>
-                section.setValues((v) => ({ ...v, secret, grants }))
-              }
+          </SectionForm>
+        ) : (
+          <div className="mt-3 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+                {title}
+              </h1>
+              {secret && <SecretBadge className="mt-2" />}
+            </div>
+            <SectionEditButton
+              section={section}
+              label="title"
+              className="mt-1 shrink-0"
             />
           </div>
-        </SectionForm>
-      ) : (
-        <div className="mt-3 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
-              {title}
-            </h1>
-            {secret && <SecretBadge className="mt-2" />}
-          </div>
-          <SectionEditButton
-            section={section}
-            label="title"
-            className="mt-1 shrink-0"
-          />
-        </div>
-      )}
+        )}
+      </SmoothHeight>
     </header>
   );
 }

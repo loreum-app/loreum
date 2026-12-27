@@ -28,6 +28,7 @@ import {
   type FieldValues,
 } from "@/lib/field-values";
 import { useFieldWords } from "@/lib/live/field-words";
+import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -153,62 +154,67 @@ export function ItemDetailsPanel({
       label="Details"
       action={<SectionEditButton section={section} label="details" />}
     >
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-          <div className="space-y-1 border-b p-4">
-            <Label htmlFor="item-type">Type</Label>
-            <Select
-              value={editTypeId}
-              onValueChange={(v) =>
-                v &&
-                section.setValues((current) => ({ ...current, itemTypeId: v }))
-              }
-            >
-              <SelectTrigger id="item-type" className="w-full">
-                <SelectValue>{typeName(editTypeId)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
-                {itemTypes.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+      <SmoothHeight view={section.editing}>
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            <div className="space-y-1 border-b p-4">
+              <Label htmlFor="item-type">Type</Label>
+              <Select
+                value={editTypeId}
+                onValueChange={(v) =>
+                  v &&
+                  section.setValues((current) => ({
+                    ...current,
+                    itemTypeId: v,
+                  }))
+                }
+              >
+                <SelectTrigger id="item-type" className="w-full">
+                  <SelectValue>{typeName(editTypeId)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
+                  {itemTypes.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <FieldList
+              projectSlug={projectSlug}
+              schema={schemaOf(editTypeId)}
+              stored={storedFields}
+              calculated={calculated}
+              editing
+              values={section.values.fields}
+              onValuesChange={setFields}
+              idPrefix="item-field"
+            />
+          </SectionForm>
+        ) : (
           <FieldList
             projectSlug={projectSlug}
-            schema={schemaOf(editTypeId)}
+            schema={itemType?.fieldSchema ?? []}
             stored={storedFields}
             calculated={calculated}
-            editing
-            values={section.values.fields}
-            onValuesChange={setFields}
+            editing={false}
+            values={storedFields}
+            onValuesChange={() => {}}
+            // A type whose fields are all on the sheet has nothing to say here.
+            emptyText={
+              onlySheetFields(itemType?.fieldSchema ?? [])
+                ? undefined
+                : "No details yet."
+            }
             idPrefix="item-field"
           />
-        </SectionForm>
-      ) : (
-        <FieldList
-          projectSlug={projectSlug}
-          schema={itemType?.fieldSchema ?? []}
-          stored={storedFields}
-          calculated={calculated}
-          editing={false}
-          values={storedFields}
-          onValuesChange={() => {}}
-          // A type whose fields are all on the sheet has nothing to say here.
-          emptyText={
-            onlySheetFields(itemType?.fieldSchema ?? [])
-              ? undefined
-              : "No details yet."
-          }
-          idPrefix="item-field"
-        />
-      )}
-      {!section.editing && itemType && (
-        <AddFieldButton projectSlug={projectSlug} typeSlug={itemType.slug} />
-      )}
+        )}
+        {!section.editing && itemType && (
+          <AddFieldButton projectSlug={projectSlug} typeSlug={itemType.slug} />
+        )}
+      </SmoothHeight>
     </SignalPanel>
   );
 
