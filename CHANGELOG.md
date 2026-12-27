@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-24
+## [0.17.0] - 2026-12-27
 
 Authors can write in the same text at the same time, and texts save by themselves.
 
