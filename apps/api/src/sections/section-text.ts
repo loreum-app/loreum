@@ -25,6 +25,16 @@ export function sectionFieldsOf(model: SectionModel): readonly string[] {
   return SECTION_FIELDS[model];
 }
 
+/**
+ * Whether only a world's authors read this text, whomever a section in it is
+ * shared with. A section can still have readers there, from an earlier release
+ * or from the text it was in before. It leaves such a text without them:
+ * they could suddenly read it, and no author was shown that it is shared.
+ */
+export function isAuthorsOnlyText(model: string, field: unknown): boolean {
+  return model === "Entity" && field === "notes";
+}
+
 /** In every marker, so a query for it finds the texts that hold sections. */
 export const MARKER_WORD = "loreum:section";
 const MARKER_LINE = /^\s*<!-- loreum:section ([a-z0-9]+) -->\s*$/;

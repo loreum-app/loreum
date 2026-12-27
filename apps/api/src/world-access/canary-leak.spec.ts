@@ -1135,10 +1135,18 @@ describe("Canary leak test (integration)", () => {
     ).expect(200);
     await sectioned(`/timeline/${harvest.id}`, ["description"], "harvest");
     // Known only to someone else, or later than the players' present.
-    for (const { id } of await prisma.textSection.findMany({
+    for (const { id, field } of await prisma.textSection.findMany({
       where: { projectId },
-      select: { id: true },
+      select: { id: true, field: true },
     })) {
+      if (field === "notes") {
+        // Nobody can share one any more, but an earlier release could.
+        await prisma.knowledgeGrant.create({
+          data: { projectId, sectionId: id, audience: "ALL_PLAYERS" },
+        });
+        grantedIds.push(id);
+        continue;
+      }
       await reveal("section", id, [...toSomeoneElse, ...notYet]);
     }
     const revealedSection = "velarevealed".padEnd(24, "0");
@@ -1200,9 +1208,10 @@ describe("Canary leak test (integration)", () => {
         },
       ],
     });
-    await as(owner, "patch", `${world}/knowledge/section/${notesSection}`)
-      .send({ set: [{ audience: "ALL_PLAYERS" }] })
-      .expect(200);
+    // As an earlier release could share it.
+    await prisma.knowledgeGrant.create({
+      data: { projectId, sectionId: notesSection, audience: "ALL_PLAYERS" },
+    });
     await patch(`/entities/${mate.slug}`, {
       notes: `${CANARY} obsidian own notes`,
     });

@@ -3394,7 +3394,7 @@ async function rememberSections(
         [SECTION_SOURCE[record.model]]: record.recordId,
         id: { notIn: kept },
       },
-      select: { id: true, body: true },
+      select: { id: true, field: true, body: true },
     }),
     false,
   );

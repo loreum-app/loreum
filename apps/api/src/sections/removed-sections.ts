@@ -1,6 +1,6 @@
 import type { SecretSectionInput } from "@loreum/types";
 import type { KnowledgeGrant, Prisma } from "../../generated/prisma/client";
-import type { SectionModel } from "./section-text";
+import { isAuthorsOnlyText, type SectionModel } from "./section-text";
 
 /*
  * Who could read the secret sections that were removed. Deleting a section
@@ -24,12 +24,13 @@ export interface SectionRecord {
 
 /**
  * Remembers who can read these sections, which are about to be deleted. With
- * `restorable` false, only that someone could.
+ * `restorable` false, or for a section of a text that only authors read, only
+ * that someone could.
  */
 export async function rememberReaders(
   db: Db,
   { projectId, model, recordId }: SectionRecord,
-  sections: readonly { id: string; body: string }[],
+  sections: readonly { id: string; field: string; body: string }[],
   restorable: boolean,
 ): Promise<void> {
   if (!sections.length) return;
@@ -40,16 +41,17 @@ export async function rememberReaders(
   // What an earlier removal left would give back readers taken away since.
   await db.removedSection.deleteMany({ where: { id: { in: ids } } });
   await db.removedSection.createMany({
-    data: sections.flatMap(({ id, body }) => {
+    data: sections.flatMap(({ id, field, body }) => {
       const own = grants.filter((grant) => grant.sectionId === id);
       if (!own.length) return [];
+      const keeps = restorable && !isAuthorsOnlyText(model, field);
       return {
         id,
         projectId,
         model,
         recordId,
-        body: restorable ? body : "",
-        grants: (restorable ? own : []) as unknown as Prisma.InputJsonArray,
+        body: keeps ? body : "",
+        grants: (keeps ? own : []) as unknown as Prisma.InputJsonArray,
       };
     }),
   });
