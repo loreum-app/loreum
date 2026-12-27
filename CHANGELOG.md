@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-26
+
+Notes are for authors only, and hidden records no longer show through the names around them.
+
 ### Fixes
 
 - A player's saves and world settings no longer hint at what the story cutoff hides, and their timeline draws an era that runs past the cutoff up to it.
