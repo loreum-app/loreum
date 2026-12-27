@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -56,31 +57,43 @@ describe("GallerySection", () => {
     expect(screen.getByRole("button", { name: "Edit images" })).toHaveFocus();
   });
 
-  it("closes when another section opens, unless a picture is being repositioned", () => {
-    // The galleries of two entities stand for two sections of a page.
-    const gallery = (entityName: string) => (
+  /** The gallery of an entity, on a page that shows what it saves. */
+  function Gallery({ entityName }: { entityName: string }) {
+    const [gallery, setGallery] = useState([cap]);
+    return (
       <div data-testid={entityName}>
         <GallerySection
           projectSlug="north"
           entitySlug={entityName.toLowerCase()}
           entityName={entityName}
           icon={Users}
-          gallery={[cap]}
-          onChange={() => {}}
+          gallery={gallery}
+          onChange={setGallery}
         />
       </div>
     );
+  }
+
+  /** Shows the galleries of two entities, for two sections of a page. */
+  const showTwo = () =>
     render(
       <OpenSections>
-        {gallery("Cap")}
-        {gallery("Vela")}
+        <Gallery entityName="Cap" />
+        <Gallery entityName="Vela" />
       </OpenSections>,
     );
-    const inside = (name: string) => within(screen.getByTestId(name));
-    const press = (name: string, button: string) =>
-      fireEvent.click(inside(name).getByRole("button", { name: button }));
-    const isOpen = (name: string) =>
-      inside(name).queryByRole("button", { name: "Done" }) !== null;
+  const inside = (name: string) => within(screen.getByTestId(name));
+  /** Pressing a button moves focus to it first, as in a browser. */
+  const press = (name: string, button: string) => {
+    const target = inside(name).getByRole("button", { name: button });
+    act(() => target.focus());
+    fireEvent.click(target);
+  };
+  const isOpen = (name: string) =>
+    inside(name).queryByRole("button", { name: "Done" }) !== null;
+
+  it("closes when another section opens, unless a picture is being repositioned", () => {
+    showTwo();
 
     press("Cap", "Edit images");
     press("Vela", "Edit images");
@@ -89,6 +102,42 @@ describe("GallerySection", () => {
     press("Vela", "Reposition");
     press("Cap", "Edit images");
     expect([isOpen("Cap"), isOpen("Vela")]).toEqual([true, true]);
+  });
+
+  it("stays open for another section while a caption is being saved, and after that fails", async () => {
+    const answers: ((response: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve))),
+    );
+    showTwo();
+    press("Cap", "Edit images");
+    const caption = inside("Cap").getByRole("textbox", {
+      name: "Image caption",
+    });
+    act(() => caption.focus());
+    fireEvent.change(caption, { target: { value: "At the pier" } });
+
+    press("Vela", "Edit images");
+    expect([isOpen("Cap"), isOpen("Vela")]).toEqual([true, true]);
+
+    await waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]!(Response.json({ message: "Try again later" }, { status: 503 }));
+    await inside("Cap").findByRole("alert");
+    press("Vela", "Done");
+    press("Vela", "Edit images");
+    expect(isOpen("Cap")).toBe(true);
+    expect(caption).toHaveValue("At the pier");
+
+    act(() => caption.focus());
+    act(() => caption.blur());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!(Response.json([{ ...cap, caption: "At the pier" }]));
+    await waitFor(() => expect(inside("Cap").queryByRole("alert")).toBeNull());
+    await act(async () => {});
+    press("Vela", "Done");
+    press("Vela", "Edit images");
+    expect([isOpen("Cap"), isOpen("Vela")]).toEqual([false, true]);
   });
 
   it("saves a caption typed just before pressing Done", async () => {

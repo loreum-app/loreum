@@ -830,7 +830,8 @@ const isOneLine = (block: PMNode, parent: PMNode | null) =>
   parent?.type.spec.tableRole !== undefined ||
   (block.type.name === "heading" && (block.attrs.level as number) > 2);
 
-const isPlainText = (node: PMNode | undefined) =>
+/** Whether it is text outside inline code, which keeps its outer spaces. */
+export const isPlainText = (node: PMNode | undefined) =>
   !!node?.isText && !node.marks.some(({ type }) => type.spec.code);
 
 /**

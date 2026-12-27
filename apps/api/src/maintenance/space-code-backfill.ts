@@ -8,6 +8,7 @@ import {
   type Table,
   type Tx,
 } from "../audit/record-snapshot";
+import { isSourceModel, reindexSource } from "../references/reference-index";
 
 /** Where each kind of record keeps the texts written in the editor. */
 interface TextColumns {
@@ -99,6 +100,9 @@ const TIMEOUT_MS = 60_000;
  * Secret sections stay as they are: the history has only digests of their
  * words, which would no longer match them.
  *
+ * A record that can't be cleaned, such as one whose history takes longer than
+ * the timeout, stays as it was and is listed in the result.
+ *
  * Run it once no release before 0.17 serves, because those write the codes.
  * Safe to run again.
  */
@@ -107,24 +111,38 @@ export async function backfillSpaceCodes(
   options: {
     /** Write the changes. Without it, the run only counts them. */
     apply: boolean;
+    /** Called as soon as a record can't be cleaned. */
+    onFailure?: (failure: SpaceCodeFailure) => void;
   },
 ): Promise<SpaceCodeResult> {
-  const total: SpaceCodeResult = { records: 0, entries: 0 };
+  const total: SpaceCodeResult = { records: 0, entries: 0, failed: [] };
   for (const ref of await recordsWithCodes(prisma)) {
-    const cleaned = await prisma.$transaction(
-      async (tx) => {
-        await lockRecord(tx, ref);
-        return {
-          record: await cleanRecord(tx, ref, options.apply),
-          entries: await cleanHistory(tx, ref, options.apply),
-        };
-      },
-      { timeout: TIMEOUT_MS },
-    );
-    if (cleaned.record) total.records += 1;
-    total.entries += cleaned.entries;
+    try {
+      const cleaned = await prisma.$transaction(
+        async (tx) => {
+          await lockRecord(tx, ref);
+          return {
+            record: await cleanRecord(tx, ref, options.apply),
+            entries: await cleanHistory(tx, ref, options.apply),
+          };
+        },
+        { timeout: TIMEOUT_MS },
+      );
+      if (cleaned.record) total.records += 1;
+      total.entries += cleaned.entries;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const failure = { ...ref, reason: reason.trim() };
+      total.failed.push(failure);
+      options.onFailure?.(failure);
+    }
   }
   return total;
+}
+
+/** A record that was left as it is. */
+export interface SpaceCodeFailure extends RecordRef {
+  reason: string;
 }
 
 export interface SpaceCodeResult {
@@ -132,6 +150,7 @@ export interface SpaceCodeResult {
   records: number;
   /** The same of history entries. */
   entries: number;
+  failed: SpaceCodeFailure[];
 }
 
 const WITH_CODE = `%${SPACE_CODE}%`;
@@ -161,7 +180,7 @@ const HISTORY_WITH_CODE = Prisma.sql`concat_ws(
 /** Returns whether the record's own texts change. */
 async function cleanRecord(
   tx: Tx,
-  { model, targetId }: RecordRef,
+  { projectId, model, targetId }: RecordRef,
   apply: boolean,
 ): Promise<boolean> {
   const texts = TEXTS[model];
@@ -183,6 +202,8 @@ async function cleanRecord(
   );
   await tx.$executeRaw`
     UPDATE ${table} SET ${Prisma.join(set)} WHERE "id" = ${targetId}`;
+  // The index holds the place of each [[link]] in the text.
+  if (isSourceModel(model)) await reindexSource(tx, projectId, model, targetId);
   await tx.$executeRaw`
     UPDATE "ledger_entries" SET "xactId" = pg_current_xact_id()::text::bigint
     WHERE "id" = (

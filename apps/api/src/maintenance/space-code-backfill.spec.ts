@@ -120,10 +120,76 @@ describe("Removing the codes of spaces from stored texts (integration)", () => {
     expect(await backfillSpaceCodes(prisma, { apply: false })).toEqual({
       records: 1,
       entries: 3,
+      failed: [],
     });
     expect(await kael()).toEqual(before);
-    expect(await clean()).toEqual({ records: 1, entries: 3 });
-    expect(await clean()).toEqual({ records: 0, entries: 0 });
+    expect(await clean()).toEqual({ records: 1, entries: 3, failed: [] });
+    expect(await clean()).toEqual({ records: 0, entries: 0, failed: [] });
+  });
+
+  it("lets a place that a cleaned text links to be renamed", async () => {
+    const harbor = (
+      await api("post", "/entities", {
+        type: "LOCATION",
+        name: "Harbor",
+      }).expect(201)
+    ).body;
+    const { id } = (
+      await api("post", "/entities", {
+        type: "CHARACTER",
+        name: "Kael",
+        description: "First.&#x20;\n\nHe works at [[Harbor]].",
+      }).expect(201)
+    ).body;
+
+    await clean();
+    await api("patch", `/entities/${harbor.slug}`, { name: "Old Quay" }).expect(
+      200,
+    );
+
+    expect((await kael()).description).toBe(
+      "First.\n\nHe works at [[Old Quay]].",
+    );
+    expect(
+      await prisma.contentReference.findMany({
+        select: { sourceId: true, position: true, target: true },
+      }),
+    ).toEqual([{ sourceId: id, position: 20, target: "Old Quay" }]);
+  });
+
+  it("cleans the other records when one can't be, and names that one", async () => {
+    const id = await addKael();
+    await api("post", "/entities", {
+      type: "CHARACTER",
+      name: "Mira",
+      summary: "A smith&#x20;",
+    }).expect(201);
+    const before = await kael();
+    // The database refuses to change Kael's row.
+    await prisma.$executeRaw`
+      ALTER TABLE "entities" ADD CONSTRAINT "kael_stays"
+      CHECK ("slug" <> 'kael') NOT VALID`;
+    try {
+      const { records, entries, failed } = await clean();
+
+      expect({ records, entries }).toEqual({ records: 1, entries: 1 });
+      expect(failed).toEqual([
+        {
+          projectId: before.projectId,
+          model: "Entity",
+          targetId: id,
+          reason: expect.stringContaining("kael_stays"),
+        },
+      ]);
+    } finally {
+      await prisma.$executeRaw`
+        ALTER TABLE "entities" DROP CONSTRAINT "kael_stays"`;
+    }
+    expect(await kael()).toEqual(before);
+    expect(
+      await prisma.entity.findFirstOrThrow({ where: { slug: "mira" } }),
+    ).toMatchObject({ summary: "A smith" });
+    expect(await clean()).toEqual({ records: 1, entries: 3, failed: [] });
   });
 
   it("lets the newest and then an older change be undone", async () => {

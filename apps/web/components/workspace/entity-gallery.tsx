@@ -84,7 +84,7 @@ export function EntityGallery({
   editing: boolean;
   /**
    * Closes it: called when another section of the page opens, unless a new
-   * position or an upload isn't saved yet.
+   * position, an upload, a label, or a caption isn't saved yet.
    */
   onAnotherOpens: () => void;
   /** Receives the gallery as saved after each change. */
@@ -94,6 +94,9 @@ export function EntityGallery({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the label or caption field holds text that isn't saved, because
+  // its save is still running or failed.
+  const [unsavedText, setUnsavedText] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   // A dragged order, shown until its save answers so the thumbnail does not
@@ -138,7 +141,7 @@ export function EntityGallery({
       ? repositioning.crop
       : null;
   useClosesForOthers(editing, () => {
-    if (!cropDraft && busy === null) onAnotherOpens();
+    if (!cropDraft && !unsavedText && busy === null) onAnotherOpens();
   });
   // Leaving the page with a moved, unsaved position asks first.
   useUnsavedChangesGuard(
@@ -432,6 +435,7 @@ export function EntityGallery({
             <GalleryEntryEditor
               key={shown.imageId}
               image={shown}
+              onUnsavedChange={setUnsavedText}
               onSave={(change) =>
                 run(null, () =>
                   updateGalleryImage(
@@ -626,9 +630,15 @@ function RepositionPanel({
 /** Label and caption of one image, saved when a field loses focus. */
 function GalleryEntryEditor({
   image,
+  onUnsavedChange,
   onSave,
 }: {
   image: GalleryImage;
+  /**
+   * Receives whether a field differs from what is saved, also while it is
+   * being saved. False once the fields are gone.
+   */
+  onUnsavedChange: (unsaved: boolean) => void;
   /** Saves the change; settles once the save answers. */
   onSave: (change: {
     label?: string | null;
@@ -641,8 +651,15 @@ function GalleryEntryEditor({
   const [sending, setSending] = useState<{ label?: string; caption?: string }>(
     {},
   );
+  const unsaved = (field: "label" | "caption", typed: string) =>
+    typed.trim() !== (image[field] ?? "");
   const unsent = (field: "label" | "caption", typed: string) =>
-    typed.trim() !== (image[field] ?? "") && typed.trim() !== sending[field];
+    unsaved(field, typed) && typed.trim() !== sending[field];
+  const anyUnsaved = unsaved("label", label) || unsaved("caption", caption);
+  useEffect(() => {
+    onUnsavedChange(anyUnsaved);
+    return () => onUnsavedChange(false);
+  }, [anyUnsaved, onUnsavedChange]);
   // Closing the tab or reloading does not move focus, so the fields would
   // not save; leaving asks while either holds text not yet sent.
   useUnsavedChangesGuard(
@@ -655,7 +672,7 @@ function GalleryEntryEditor({
 
   const save = (field: "label" | "caption", typed: string) => {
     const text = typed.trim();
-    if (text === (image[field] ?? "")) return;
+    if (!unsaved(field, typed)) return;
     setSending((current) => ({ ...current, [field]: text }));
     void onSave({ [field]: text || null }).finally(() =>
       setSending((current) => ({ ...current, [field]: undefined })),
