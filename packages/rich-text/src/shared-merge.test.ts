@@ -236,6 +236,44 @@ describe("an outside write while an author is typing", () => {
   );
 
   it.each([
+    ["changes an earlier word", "Teh old", "The old", "The old bell"],
+    ["changes the last word", "The odl", "The old", "The old bell"],
+    [
+      "changes a word before a reference",
+      "Ta [[Harbor]]",
+      "At [[Harbor]]",
+      "At [[Harbor]] bell",
+    ],
+  ])(
+    "keeps the space that an author just typed at the end of a line, when it %s there",
+    (_, line, changed, saved) => {
+      const { snapshot, state } = store(line);
+      const { editor, shared } = join(state);
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      editor.commands.insertContent(" ");
+      const update = outsideWrite(Y.encodeStateAsUpdate(shared), changed);
+      Y.applyUpdate(shared, update);
+      expect(save(shared, snapshot).text).toBe(changed);
+      editor.commands.insertContent("bell");
+      expect(save(shared, snapshot).text).toBe(saved);
+    },
+  );
+
+  it("removes the space at the end of a line of code, which its text can hold", () => {
+    const { snapshot, state } = store("```\none \n```");
+    const { shared } = join(state);
+    Y.applyUpdate(shared, outsideWrite(state, "```\ntwo\n```"));
+    expect(save(shared, snapshot).text).toBe("```\ntwo\n```");
+  });
+
+  it("adds no second space when the text that is written has one", () => {
+    const { state } = store("one&#x20;");
+    const { editor, shared } = join(state);
+    Y.applyUpdate(shared, outsideWrite(state, "two&#x20;"));
+    expect(editor.state.doc.textContent).toBe("two ");
+  });
+
+  it.each([
     ["a table cell", "| one two |\n| - |\n\nEnd", "| one two |\n| - |\n\nEnd!"],
     ["a small heading", "### one two\n\nEnd", "### one two\n\nEnd!"],
   ])(

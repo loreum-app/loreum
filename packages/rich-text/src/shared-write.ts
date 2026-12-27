@@ -1,4 +1,4 @@
-import { Fragment, type Node as PMNode, type Schema } from "@tiptap/pm/model";
+import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import {
   prosemirrorToYXmlFragment,
   updateYFragment,
@@ -13,7 +13,7 @@ import {
 } from "yjs";
 import { matchBlocks } from "./block-matching.js";
 import { MARK_ATTRIBUTES } from "./inline-marks.js";
-import { asReadBack } from "./markdown.js";
+import { asReadBack, isPlainText } from "./markdown.js";
 import { gapsBetween, matchSame, type Pair } from "./sequence-matching.js";
 import { readElement, runsOf, type TextRun } from "./shared-content.js";
 import { unsavedAround, type Unsaved } from "./shared-unsaved.js";
@@ -117,15 +117,36 @@ interface Block {
   saved: PMNode;
 }
 
-/** `line` with the line breaks at the end of `before`. */
-function withLastBreaks(line: PMNode, before: PMNode): PMNode {
-  const breaks: PMNode[] = [];
-  for (let i = before.childCount - 1; i >= 0; i--) {
-    const child = before.child(i);
-    if (child.type.name !== "hardBreak") break;
-    breaks.push(child);
+/** Where the spaces and line breaks at the end of a line start. */
+function startOfEnd(line: PMNode): number {
+  let start = line.content.size;
+  if (line.type.spec.code) return start;
+  for (let i = line.childCount - 1; i >= 0; i--) {
+    const child = line.child(i);
+    if (child.type.name !== "hardBreak" && !isPlainText(child)) break;
+    const words = child.text?.replace(/[ \t]+$/, "").length ?? 0;
+    start -= child.nodeSize - words;
+    if (words) break;
   }
-  return line.copy(line.content.append(Fragment.from(breaks)));
+  return start;
+}
+
+/**
+ * `line` with the spaces and line breaks at the end of `before`, which its
+ * author may be about to type after. Markdown has no form for them, so a line
+ * read from it lacks them whether or not they were deleted.
+ */
+function withEndOf(line: PMNode, before: PMNode): PMNode {
+  if (startOfEnd(line) < line.content.size) return line;
+  const start = startOfEnd(before);
+  const end = before.content.cut(start);
+  // Spaces after a reference that takes the place of words would put it after
+  // what the author types next.
+  const last = line.lastChild;
+  const isNewNode =
+    last && !last.isText && !before.content.cut(0, start).lastChild?.eq(last);
+  if (isNewNode && end.firstChild?.isText && end.childCount === 1) return line;
+  return line.copy(line.content.append(end));
 }
 
 function writeBlocks(writer: Writer, parent: XmlFragment, node: PMNode) {
@@ -183,7 +204,7 @@ function updateElement(
   }
   if (before.content.eq(after.content)) return;
   if (after.isTextblock) {
-    const line = writer.fromMarkdown ? withLastBreaks(after, before) : after;
+    const line = writer.fromMarkdown ? withEndOf(after, before) : after;
     writeInline(writer, element, line);
   } else writeBlocks(writer, element, after);
 }
