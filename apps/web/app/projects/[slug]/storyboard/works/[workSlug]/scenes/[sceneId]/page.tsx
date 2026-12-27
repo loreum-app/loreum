@@ -491,6 +491,7 @@ export default function WriteScenePage() {
               ) : (
                 <>
                   <Select
+                    items={DRAFT_STATUSES}
                     value={scene.draftStatus}
                     onValueChange={(v) =>
                       v && changeStatus(v as SceneDraftStatus)

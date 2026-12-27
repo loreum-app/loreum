@@ -289,7 +289,7 @@ describe("writing", () => {
     await screen.findByRole("list", { name: "Here now" });
     expect(
       screen.getAllByRole("listitem").map((item) => item.getAttribute("title")),
-    ).toEqual(["Ravi", "Mira, reading"]);
+    ).toEqual(["Ravi", "Mira, reading", "Dana (you)"]);
   });
 
   it("says that nobody can read a copied or returned secret section, until the author has seen it", async () => {

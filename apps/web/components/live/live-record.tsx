@@ -7,7 +7,7 @@ import {
   type CollabModel,
   type CollabPerson,
 } from "@loreum/types";
-import { othersHere, PeopleHere } from "@/components/co-editing/people-here";
+import { PeopleHere } from "@/components/co-editing/people-here";
 import { useAuth } from "@/lib/auth-context";
 import {
   LiveParts,
@@ -138,5 +138,5 @@ function Others({
 }) {
   const userId = useAuth().user?.id;
   if (!userId) return null;
-  return <PeopleHere people={othersHere(people, userId)} compact={compact} />;
+  return <PeopleHere people={people} ownUserId={userId} compact={compact} />;
 }

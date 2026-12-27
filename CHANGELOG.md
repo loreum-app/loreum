@@ -15,6 +15,7 @@
 
 ### Fixes
 
+- Dropdowns such as a scene's draft status show the chosen option's name.
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.

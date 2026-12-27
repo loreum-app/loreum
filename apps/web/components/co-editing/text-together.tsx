@@ -14,7 +14,7 @@ import {
   statusOf,
   unsharedMessage,
 } from "./messages";
-import { PeopleHere, othersHere } from "./people-here";
+import { PeopleHere } from "./people-here";
 import { SharedEditor } from "./shared-editor";
 import { useAnnouncement } from "./use-announcement";
 import { useFocusWhenLost } from "./use-focus-when-lost";
@@ -162,7 +162,7 @@ export function TextTogether({
         />
       ) : open ? (
         <>
-          <PeopleHere people={othersHere(state.people, userId)} />
+          <PeopleHere people={state.people} ownUserId={userId} />
           <SharedEditor
             key={open.document.guid}
             text={text}

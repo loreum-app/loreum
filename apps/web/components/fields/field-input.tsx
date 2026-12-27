@@ -237,6 +237,13 @@ export function FieldInput({
         <div className="space-y-1">
           {label}
           <Select
+            items={[
+              { value: NO_OPTION, label: "None" },
+              ...(field.options ?? []).map((option) => ({
+                value: option,
+                label: option,
+              })),
+            ]}
             value={known ? text : NO_OPTION}
             onValueChange={(v) => onChange(!v || v === NO_OPTION ? null : v)}
           >
