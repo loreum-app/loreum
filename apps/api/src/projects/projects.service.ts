@@ -1,3 +1,4 @@
+import { shownTagWhere } from "../tags/tags.service";
 import { statusCalendarOf } from "../entities/entity-statuses";
 import { momentView } from "../knowledge/moment-view";
 import { storedPlayersNow } from "../world-access/world-knowledge";
@@ -56,6 +57,36 @@ export const TIMELINE_CONFIG_SELECT = {
   mapRangeStart: true,
   mapRangeEnd: true,
 } as const;
+
+/**
+ * The project columns a player receives from the project route: the fields
+ * of the API's Project type that aren't for authors only, and the calendar
+ * the timeline-config endpoint also gives them. A column added to the table
+ * is not sent to players until it is listed here.
+ */
+export const PLAYER_PROJECT_FIELDS = [
+  "id",
+  "name",
+  "slug",
+  "description",
+  "visibility",
+  "theme",
+  "ownerId",
+  "usePronouns",
+  "kind",
+  "playersSeePartySheets",
+  "playersSeeNpcSheets",
+  "creditKind",
+  "creditName",
+  "creditUrl",
+  "grandfathered",
+  "readOnlySince",
+  "createdAt",
+  "updatedAt",
+  ...(Object.keys(TIMELINE_CONFIG_SELECT) as Array<
+    keyof typeof TIMELINE_CONFIG_SELECT
+  >),
+] as const satisfies ReadonlyArray<keyof WorldViewer["project"]>;
 
 /** How to reach the side of year 0 that the value 0 is not on. */
 function yearZeroSides(labels: CalendarLabels): string {
@@ -214,7 +245,9 @@ export class ProjectsService {
         ? this.prisma.plotline.count({ where: { projectId } })
         : 0,
       storyboardShown ? this.prisma.work.count({ where: { projectId } }) : 0,
-      this.prisma.tag.count({ where: { projectId } }),
+      this.prisma.tag.count({
+        where: { projectId, ...shownTagWhere(reader) },
+      }),
       this.prisma.quest.count({
         where: { projectId, ...reader.where.quest() },
       }),
@@ -296,23 +329,28 @@ export class ProjectsService {
 
   /**
    * The project as this viewer reads it. Everyone sees whether open pages are
-   * told of changes; authors also see whether they can
+   * told of changes. A player otherwise gets the fields in
+   * PLAYER_PROJECT_FIELDS. Authors get every column, and whether they can
    * create secret sections and secret map layers, so the editors offer them
    * only then.
    */
   view(viewer: WorldViewer, project: WorldViewer["project"]) {
-    const forEveryone = {
-      ...project,
-      ...(this.config.coEditing.enabled && { liveUpdates: true as const }),
+    const liveUpdates = this.config.coEditing.enabled && {
+      liveUpdates: true as const,
     };
-    return viewer.role === "PLAYER"
-      ? forEveryone
-      : {
-          ...forEveryone,
-          secretSectionsEnabled: this.config.secretSections.enabled,
-          coEditingEnabled: this.config.coEditing.enabled,
-          secretMapLayersEnabled: this.config.mapLayers.enabled,
-        };
+    if (viewer.role === "PLAYER") {
+      const fields = Object.fromEntries(
+        PLAYER_PROJECT_FIELDS.map((field) => [field, project[field]]),
+      ) as Pick<WorldViewer["project"], (typeof PLAYER_PROJECT_FIELDS)[number]>;
+      return { ...fields, ...liveUpdates };
+    }
+    return {
+      ...project,
+      ...liveUpdates,
+      secretSectionsEnabled: this.config.secretSections.enabled,
+      coEditingEnabled: this.config.coEditing.enabled,
+      secretMapLayersEnabled: this.config.mapLayers.enabled,
+    };
   }
 
   async update(

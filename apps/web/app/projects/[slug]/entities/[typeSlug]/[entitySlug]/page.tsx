@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
+import { useMembership } from "@/lib/membership-context";
 import { api, ApiError } from "@/lib/api";
 import { useLiveEntity } from "@/lib/live/use-live-entity";
 import { LiveRecordPage } from "@/components/live/live-record";
@@ -124,6 +125,7 @@ export default function ItemDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const { types } = useCustomTypes();
   const itemTypes = types ?? [];
+  const readsAsPlayer = useMembership()?.role === "PLAYER";
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -372,19 +374,24 @@ export default function ItemDetailPage() {
               placeholder="Hidden information..."
               privateNote="Private. Never shown on the public wiki."
             />
-            <RichTextSection
-              title="Notes"
-              value={entity.notes}
-              text={recordText("notes")}
-              draftKey={draftKey("notes")}
-              secretSections={{
-                field: "notes",
-                sections: entity.sections,
-              }}
-              onSave={(notes, sections) => patch({ notes, ...sections })}
-              rows={4}
-              placeholder="Personal notes..."
-            />
+            {/* Notes are the authors' own; the API leaves them out for
+                players. */}
+            {!readsAsPlayer && (
+              <RichTextSection
+                title="Notes"
+                value={entity.notes}
+                text={recordText("notes")}
+                draftKey={draftKey("notes")}
+                secretSections={{
+                  field: "notes",
+                  sections: entity.sections,
+                }}
+                onSave={(notes, sections) => patch({ notes, ...sections })}
+                rows={4}
+                placeholder="Notes for you and your co-authors. Readers and players never see them."
+                privateNote="Private. Never shown to players or on the public wiki."
+              />
+            )}
 
             <LinkedFromSection
               projectSlug={params.slug}

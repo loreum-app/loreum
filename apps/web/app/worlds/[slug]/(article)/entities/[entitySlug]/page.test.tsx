@@ -164,7 +164,6 @@ function article(
     statuses: [],
     description: null,
     backstory: null,
-    notes: null,
     createdAt: "2026-12-01T00:00:00.000Z",
     fieldSchema: [],
     fieldEntities: [],

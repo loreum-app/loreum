@@ -36,9 +36,10 @@ export class TagsService {
   }
 
   /**
-   * The world's tags the reader may see: for a restricted reader, a tag
-   * that only hidden records use is left out, since its name could describe
-   * them. An unused tag says nothing about any record.
+   * The world's tags the reader may see: a restricted reader gets only the
+   * tags a record they see uses. The name of a tag only hidden records use
+   * could describe them, and an unused tag would give the change away when
+   * a hidden record came to use it.
    */
   async findAllByProject(projectId: string, reader: Visibility) {
     return this.prisma.tag.findMany({
@@ -128,11 +129,10 @@ export class TagsService {
 }
 
 /** Tags a reader may see; see TagsService.findAllByProject. */
-function shownTagWhere(reader: Visibility): Prisma.TagWhereInput {
+export function shownTagWhere(reader: Visibility): Prisma.TagWhereInput {
   if (!reader.restricted) return {};
   return {
     OR: [
-      { entityTags: { none: {} }, loreArticleTags: { none: {} } },
       { entityTags: { some: { entity: reader.where.entity() } } },
       { loreArticleTags: { some: { loreArticle: reader.where.lore() } } },
     ],

@@ -5,8 +5,8 @@ import type { SourceModel } from "./reference-index";
  * The text fields the public wiki serves, per record type. Anything not listed
  * is private: references written there never appear in public backlinks, and
  * records of a type with no listed fields (chapters, scenes) never appear as
- * public sources at all. Entity secrets, character voice notes, scene prose
- * and style notes, and chapter notes are deliberately absent; scene
+ * public sources at all. Entity secrets and notes, character voice notes,
+ * scene prose and style notes, and chapter notes are deliberately absent; scene
  * descriptions are public because work pages show them. A work can publish
  * its manuscript on its wiki page, but references in that prose stay out of
  * public backlinks: publishing is per work, and this list is per field.
@@ -15,7 +15,7 @@ import type { SourceModel } from "./reference-index";
  * so the two can't drift apart.
  */
 export const PUBLIC_REFERENCE_FIELDS = {
-  Entity: ["summary", "description", "backstory", "notes"],
+  Entity: ["summary", "description", "backstory"],
   LoreArticle: ["content", "infobox"],
   TimelineEvent: ["description"],
   Plotline: ["description", "thematicStatement"],

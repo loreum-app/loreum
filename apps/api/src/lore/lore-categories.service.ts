@@ -30,7 +30,9 @@ export class LoreCategoriesService {
 
   /**
    * The project's categories in display order, with counts of the articles
-   * the reader may see.
+   * the reader may see. A restricted reader gets only the categories that
+   * hold an article they may see: the name of another could describe the
+   * articles hidden in it.
    */
   async list(projectId: string, reader: Visibility) {
     const categories = await this.prisma.loreCategory.findMany({
@@ -41,10 +43,12 @@ export class LoreCategoriesService {
         _count: { select: { articles: { where: reader.where.lore() } } },
       },
     });
-    return categories.map(({ _count, ...category }) => ({
-      ...category,
-      articleCount: _count.articles,
-    }));
+    return categories
+      .map(({ _count, ...category }) => ({
+        ...category,
+        articleCount: _count.articles,
+      }))
+      .filter((category) => !reader.restricted || category.articleCount > 0);
   }
 
   async create(projectId: string, name: string, audit?: AuditContext) {

@@ -10,6 +10,14 @@ import type { Tx } from "../audit/record-snapshot";
 import { targetsByKeys } from "../references/reference-index";
 import { SECTION_FIELDS } from "../sections/section-text";
 import { pickTexts, readerTexts } from "../sections/section-writes";
+import type { EntityNameRow } from "../entities/entity-names";
+import {
+  msToEraYear,
+  parseIsoDate,
+  timelineMode,
+  type TimelineMode,
+} from "../timeline/era-calendar";
+import { boundEventSelect, InvalidPeriod } from "../timeline/period-bounds";
 import type { Visibility } from "./visibility";
 import { readerUserId, type WorldViewer } from "./world-viewer";
 
@@ -130,13 +138,54 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   const visibility = await viewer.visibility();
   const stored = await db.entityName.findMany({
     where: { entityId },
-    select: { id: true, secret: true },
+    select: { id: true, secret: true, endEventId: true },
   });
   // The player reads these names as still running, since the story cutoff
   // hides when they end. Sent back like that, they keep the stored end.
   const readsAsOpen = visibility.hidden?.openNames;
   const endOf = (id: string, end: unknown) =>
-    end === null && readsAsOpen?.has(id) ? undefined : end;
+    end !== undefined && isOpenBound(end) && readsAsOpen?.has(id)
+      ? undefined
+      : end;
+  const mode = timelineMode(viewer.project.timelineMode);
+  const assertPeriodShown = (name: { start?: unknown; end?: unknown }) => {
+    assertBoundShown(name.start, visibility, mode);
+    assertBoundShown(name.end, visibility, mode);
+  };
+  const sent = dto.namesPatch as NamesPatchInput | undefined;
+  const endAsSeen = await endsAsSeen(
+    db,
+    viewer.project.id,
+    visibility,
+    mode,
+    [
+      ...((dto.names as NameInput[] | undefined) ?? []),
+      ...(sent?.add ?? []),
+      ...(sent?.update ?? []),
+    ].map((name) => name.end),
+  );
+  // A name sent back with the event it already ends at keeps the link,
+  // unless the cutoff hides that end: the player doesn't read it, and an
+  // answer that depended on it would tell them where the name ends.
+  const linkedEnd = new Map(
+    stored
+      .filter((row) => !readsAsOpen?.has(row.id))
+      .map((row) => [row.id, row.endEventId]),
+  );
+  const withEndAsSeen = <N extends { id?: string; end?: unknown }>(
+    name: N,
+  ): N => {
+    const { end } = name;
+    if (end === undefined || end === null || typeof end !== "object") {
+      return name;
+    }
+    const eventId = (end as BoundInput).eventId;
+    const unchanged =
+      typeof eventId === "string" &&
+      name.id !== undefined &&
+      linkedEnd.get(name.id) === eventId;
+    return unchanged ? name : { ...name, end: endAsSeen(end) };
+  };
   const seen = new Set(
     stored.filter((row) => visibility.shows(row)).map((row) => row.id),
   );
@@ -152,11 +201,20 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   };
 
   if (dto.namesPatch !== undefined) {
-    const patch = dto.namesPatch as NamesPatchInput;
-    for (const name of patch.add ?? []) assertNoAuthorFields(name);
+    const given = dto.namesPatch as NamesPatchInput;
+    const patch: NamesPatchInput = {
+      ...given,
+      add: given.add?.map(withEndAsSeen),
+      update: given.update?.map(withEndAsSeen),
+    };
+    for (const name of patch.add ?? []) {
+      assertNoAuthorFields(name);
+      assertPeriodShown(name);
+    }
     for (const change of patch.update ?? []) {
       assertSeen(change.id);
       assertNoAuthorFields(change);
+      assertPeriodShown(change);
     }
     for (const id of patch.remove ?? []) assertSeen(id);
     const update = patch.update?.map((change) => ({
@@ -167,10 +225,11 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   }
   if (dto.names === undefined) return dto;
 
-  const names = dto.names as NameInput[];
+  const names = (dto.names as NameInput[]).map(withEndAsSeen);
   for (const name of names) {
     assertNoAuthorFields(name);
     if (name.id !== undefined) assertSeen(name.id);
+    assertPeriodShown(name);
   }
   const kept = new Set(names.flatMap((name) => (name.id ? [name.id] : [])));
   const patch: NamesPatchInput = {
@@ -193,6 +252,192 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   };
   const { names: _replaced, ...rest } = dto;
   return { ...rest, namesPatch: patch } as unknown as T;
+}
+
+/** One end of a period as a player sends it (EntityNameBoundInput's shape). */
+interface BoundInput {
+  eventId?: unknown;
+  date?: unknown;
+  dateValue?: unknown;
+}
+
+/** Whether a bound a request sent leaves that end of the period open. */
+function isOpenBound(bound: unknown): boolean {
+  if (bound === null || typeof bound !== "object") return bound === null;
+  const { eventId, date, dateValue } = bound as BoundInput;
+  return (
+    eventId == null &&
+    dateValue == null &&
+    (typeof date !== "string" || date.trim() === "")
+  );
+}
+
+/**
+ * Throws unless a player may set this end of a name's period: at an event
+ * they see, or on a date up to the story cutoff. A name they see starts by
+ * the cutoff, and an end the cutoff hides from them is after it, so no date
+ * they may set is checked against a hidden end, and whether a save is
+ * accepted never depends on one. An event they don't see is refused as the
+ * write refuses one that doesn't exist (see playerNameRefusal). A date the
+ * calendar can't place is left for the write to refuse.
+ */
+function assertBoundShown(
+  bound: unknown,
+  visibility: Visibility,
+  mode: TimelineMode,
+): void {
+  const cutoff = visibility.hidden;
+  if (!cutoff || bound === null || typeof bound !== "object") return;
+  const { eventId, date, dateValue } = bound as BoundInput;
+  if (typeof eventId === "string") {
+    if (visibility.hides(eventId)) throw new PlayerPeriodRefused();
+    return;
+  }
+  const ms = typeof date === "string" ? parseIsoDate(date) : null;
+  const position =
+    mode === "custom"
+      ? typeof dateValue === "number"
+        ? dateValue
+        : null
+      : ms === null
+        ? null
+        : msToEraYear(ms);
+  if (position !== null && position > cutoff.at) {
+    throw new BadRequestException(
+      "A name's period can't start or end after the date this world's story is shown up to. Choose an earlier date.",
+    );
+  }
+}
+
+/**
+ * How a player's end for a name is saved when it names an event, in a world
+ * with a story cutoff: as the player reads the event. An event that runs
+ * past the cutoff reads to them like one without an end, so an end at either
+ * is saved as the date the event starts. Linked to the event, the name would
+ * end where the event does, and whether its period is in order, and whether
+ * it then reads as still running, would tell the two apart. An end at an
+ * event whose end they see stays linked to it. Other ends, and an event the
+ * calendar can't place, are returned as they are for the write to check.
+ */
+async function endsAsSeen(
+  db: Tx,
+  projectId: string,
+  visibility: Visibility,
+  mode: TimelineMode,
+  ends: readonly unknown[],
+): Promise<(end: unknown) => unknown> {
+  const cutoff = visibility.hidden;
+  const eventIdOf = (end: unknown) => {
+    const eventId =
+      end !== null && typeof end === "object"
+        ? (end as BoundInput).eventId
+        : undefined;
+    return typeof eventId === "string" && !visibility.hides(eventId)
+      ? eventId
+      : undefined;
+  };
+  const ids = [...new Set(ends.flatMap((end) => eventIdOf(end) ?? []))];
+  if (!cutoff || !Number.isFinite(cutoff.at) || !ids.length) {
+    return (end) => end;
+  }
+  const events = await db.timelineEvent.findMany({
+    where: { projectId, id: { in: ids } },
+    select: boundEventSelect,
+  });
+  const startOf = new Map<string, BoundInput>();
+  for (const event of events) {
+    if (mode === "custom") {
+      const endless =
+        event.endDateValue === null || cutoff.openEvents.has(event.id);
+      if (endless && event.dateValue !== null) {
+        startOf.set(event.id, { dateValue: event.dateValue });
+      }
+    } else {
+      const endless = !event.endDate || cutoff.openEvents.has(event.id);
+      if (endless && parseIsoDate(event.date) !== null) {
+        startOf.set(event.id, { date: event.date });
+      }
+    }
+  }
+  return (end) => startOf.get(eventIdOf(end) ?? "") ?? end;
+}
+
+/**
+ * Writes the world's Authors/GMs a note when a player's save took away ends
+ * of names that the story cutoff hides from the player: an end they set on a
+ * name that reads to them as still running, or such a name removed or sent
+ * again as a new one. The save is accepted like any other, so its answer
+ * tells the player nothing, and the note keeps each lost end for the authors
+ * to put back. Called in the save's transaction, after the names are
+ * written, so the note is saved with the change or not at all.
+ */
+export async function noteHiddenEndsLost(
+  tx: Tx,
+  writer: Visibility,
+  change: {
+    projectId: string;
+    character: { id: string; name: string };
+    /** The character's names before the save. */
+    before: readonly EntityNameRow[];
+    playerUserId: string | null;
+  },
+): Promise<void> {
+  if (writer.audience !== "player") return;
+  const open = writer.hidden?.openNames;
+  const held = change.before.filter((row) => open?.has(row.id));
+  if (!held.length) return;
+  const after = new Map(
+    (
+      await tx.entityName.findMany({
+        where: { entityId: change.character.id },
+        select: {
+          id: true,
+          endEventId: true,
+          endDate: true,
+          endDateValue: true,
+        },
+      })
+    ).map((row) => [row.id, row]),
+  );
+  const lost = held.flatMap((row) => {
+    const now = after.get(row.id);
+    const kept =
+      now &&
+      now.endEventId === row.endEventId &&
+      now.endDate === row.endDate &&
+      now.endDateValue === row.endDateValue;
+    if (kept) return [];
+    const ended = row.endEvent
+      ? `at the event “${row.endEvent.name}”`
+      : (row.endDate ?? row.endDateValue);
+    const how = !now
+      ? "name removed"
+      : now.endEventId === null &&
+          now.endDate === null &&
+          now.endDateValue === null
+        ? "end removed"
+        : "end replaced";
+    return [`“${row.name}” ended ${ended} (${how})`];
+  });
+  if (!lost.length) return;
+  const player = change.playerUserId
+    ? await tx.user.findUnique({
+        where: { id: change.playerUserId },
+        select: { name: true, username: true },
+      })
+    : null;
+  const who = player?.name || player?.username || "A player";
+  await tx.memberNote.create({
+    data: {
+      projectId: change.projectId,
+      authorUserId: null,
+      audience: "GM",
+      title: "Name end lost",
+      body:
+        `${who} saved the other names of ${change.character.name}, and the save took away these ends after the story cutoff, which players can't see: ${lost.join("; ")}. ` +
+        "Set each again if it should stand.",
+    },
+  });
 }
 
 /** The texts of a character that `shownTexts` may name. */
@@ -381,7 +626,9 @@ async function assertOwnImageMentions(
     expected: undefined,
     ...texts,
   });
-  const stored = JSON.stringify(entity);
+  // Without the notes, which the player doesn't read: a picture only they
+  // mention is not one the player was shown.
+  const stored = JSON.stringify({ ...entity, notes: null });
   // Pictures in the world that someone else uploaded, named in the change
   // and not already in the character's text.
   const added = await db.$queryRaw<{ id: string }[]>`
@@ -395,6 +642,21 @@ async function assertOwnImageMentions(
     throw new ForbiddenException(
       "Players can show only pictures they uploaded; upload the picture first",
     );
+  }
+}
+
+/**
+ * The answer a player's start or end for a name gets when it can't be used:
+ * the same for an event they may not see, one that was deleted, one that
+ * never existed, and a period out of order.
+ */
+export const PLAYER_PERIOD_REFUSED =
+  "That start or end can't be used for the name's period. Choose another date or event.";
+
+/** A player's period for a name that was refused. */
+export class PlayerPeriodRefused extends BadRequestException {
+  constructor() {
+    super(PLAYER_PERIOD_REFUSED);
   }
 }
 
@@ -466,6 +728,9 @@ async function assertNamesFree(
 export function playerNameRefusal(changes: Record<string, unknown>) {
   const names = namesTheCharacter(changes);
   return (error: unknown): never => {
+    if (names && error instanceof InvalidPeriod) {
+      throw new PlayerPeriodRefused();
+    }
     if (
       names &&
       !(error instanceof TextChangedSinceShown) &&

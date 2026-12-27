@@ -6,6 +6,7 @@ import { resolveEntitySlug } from "../entities/entity-slugs";
 import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
 import {
   calendarUpTo,
+  reachUpTo,
   loadStoryCutoff,
   namesAsOf,
   type CalendarReach,
@@ -33,12 +34,15 @@ import {
 /*
  * What a reader who isn't an author may see of a world. Players and the
  * public wiki follow the same rules: records marked secret, secret other
- * names and status changes, the `secrets` field, and what the story cutoff
- * hides are left out. A relationship is hidden while either end is, and
- * every reference to a hidden record reads as nothing. A player also sees
- * the characters assigned to them, `secrets` field included, and nothing of
- * the storyboard, which is the GM's preparation. A player sees a quest once
- * it is shown to them, and the public sees none. Authors see everything.
+ * names and status changes, the `secrets` and `notes` fields, and what the
+ * story cutoff hides are left out. A relationship is hidden while either end
+ * is, and every reference to a hidden record reads as nothing. A player also
+ * sees the characters assigned to them, `secrets` field included, and
+ * nothing of the storyboard, which is the GM's preparation. Notes are the
+ * authors' own, so no reader gets them, on their own character either, and a
+ * secret section in them is shown to nobody (see readableSections). A player
+ * sees a quest once it is shown to them, and the public sees none. Authors
+ * see everything.
  * A secret section of a text is read only by those it was granted to, and
  * its marker by authors alone.
  *
@@ -87,6 +91,22 @@ const AUTHOR_ONLY_KEYS = new Set([
 /** Text that is null when empty, so one with only hidden sections is too. */
 const OPTIONAL_TEXT_KEYS = new Set(["description", "backstory", "notes"]);
 
+/**
+ * Keys whose value is a map of a record's custom field values by field key.
+ * A world names those keys, so `notes` there is a field of a sheet or a
+ * table column, and is read like any other value.
+ */
+const CUSTOM_VALUE_KEYS = new Set(["customFields", "fields", "cells"]);
+
+/** Whether a value is text the authors keep for themselves under `notes`. */
+function isAuthorNotes(key: string, value: Json, under: string | undefined) {
+  return (
+    key === "notes" &&
+    (value === null || typeof value === "string") &&
+    !(under !== undefined && CUSTOM_VALUE_KEYS.has(under))
+  );
+}
+
 /** Keys whose value names the entity a row belongs to or links. */
 const ENTITY_LINK_ID_KEYS = [
   "entityId",
@@ -101,7 +121,10 @@ const ENTITY_LINK_KEYS = [
   "character",
 ] as const;
 
-/** Stored end fields left open on a record that runs past the story cutoff. */
+/**
+ * Stored end fields left open on a record that runs past the story cutoff.
+ * An era's numeric `endDate` is the exception (see walk).
+ */
 const END_KEYS = [
   "endDate",
   "endDateValue",
@@ -490,6 +513,7 @@ function hiddenFor(
   );
   const hidden: StoryCutoff = {
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
+    mode: cutoff?.mode ?? "standard",
     label: cutoff?.label ?? "",
     events,
     eras: union(cutoff?.eras ?? [], secret.eras),
@@ -622,19 +646,27 @@ function forgetFailed(projectId: string, world: CachedWorld): void {
   if (cachedWorlds.get(projectId) === world) cachedWorlds.delete(projectId);
 }
 
-/** What a reader may not see, from the world's shared copy. */
+/**
+ * What a reader may not see, from the world's shared copy, or with
+ * `uncached` as `db` sees the world now.
+ */
 async function readerHiding(
   db: Tx,
   projectId: string,
   options: LoadReaderOptions,
+  uncached = false,
 ): Promise<ReaderHiding> {
-  const world = await cachedWorld(db, projectId);
+  const world: CachedWorld = uncached
+    ? { hiding: loadWorldHiding(db, projectId), knowledge: null }
+    : await cachedWorld(db, projectId);
   if (options.audience !== "player") {
     return hiddenFor(await world.hiding, options, NOTHING_LIFTED);
   }
   if (!world.knowledge) {
     world.knowledge = loadWorldKnowledge(db, projectId);
-    world.knowledge.catch(() => forgetFailed(projectId, world));
+    if (!uncached) {
+      world.knowledge.catch(() => forgetFailed(projectId, world));
+    }
   }
   const [hiding, knowledge] = await Promise.all([
     world.hiding,
@@ -841,6 +873,8 @@ function textsWithMarkers(value: Json, found: string[] = []): string[] {
 export class Visibility {
   /** Every hidden record id, of any kind; ids are unique across tables. */
   private readonly hiddenIds: ReadonlySet<string>;
+  /** See refreshed. */
+  private latest: Visibility | null = null;
 
   private constructor(
     readonly audience: ReaderAudience,
@@ -856,6 +890,8 @@ export class Visibility {
     readonly granted: ReadonlySet<string> = NOTHING_LIFTED,
     /** Reads sections for a loaded player; null for everyone else. */
     private readonly readSections: ReadSections | null = null,
+    /** Loads this reader's visibility again; null unless it was loaded. */
+    private readonly reload: ((db: Tx) => Promise<Visibility>) | null = null,
   ) {
     const all = new Set<string>();
     if (hidden) {
@@ -895,11 +931,27 @@ export class Visibility {
     projectId: string,
     options: LoadReaderOptions,
   ): Promise<Visibility> {
+    return Visibility.loadFrom(db, db, projectId, options, false);
+  }
+
+  /**
+   * load, with what is hidden read through `hidingDb`, past the shared cache
+   * when `uncached`, and sections read through `db` unless a call names
+   * another.
+   */
+  private static async loadFrom(
+    hidingDb: Tx,
+    db: Tx,
+    projectId: string,
+    options: LoadReaderOptions,
+    uncached: boolean,
+  ): Promise<Visibility> {
     const own = options.ownCharacterIds ?? [];
     const { hidden, revealed, granted } = await readerHiding(
-      db,
+      hidingDb,
       projectId,
       options,
+      uncached,
     );
     const records = Visibility.of(options.audience, hidden, own);
     const reader = {
@@ -920,7 +972,36 @@ export class Visibility {
         ? (ids, mentioning, tx = db) =>
             readableSections(tx, reader, ids, mentioning)
         : null,
+      (now) => Visibility.loadFrom(now, db, projectId, options, true),
     );
+  }
+
+  /**
+   * Loads this reader's visibility again as `tx`, the transaction of their
+   * own write, sees the world, past the shared cache, and makes it the one
+   * `current` returns. The answer to the write is built and redacted with
+   * it: the visibility loaded before the write still holds what the write
+   * changed, such as a name whose hidden end the reader replaced. A write
+   * calls this only when it can change what the reader sees, since it loads
+   * the whole world's hiding. A load that fails rejects, which rolls the
+   * write back, so no saved write is answered with an error. The result
+   * reads sections through the connection this visibility was loaded with
+   * unless a call names another, so it stays usable after `tx` ends.
+   * Authors, who see everything, get the same visibility back.
+   */
+  async refreshed(tx: Tx): Promise<Visibility> {
+    if (!this.reload) return this;
+    this.latest = await this.reload(tx);
+    return this.latest;
+  }
+
+  /**
+   * This reader's visibility after their write in this request, when the
+   * write loaded it again (see refreshed), otherwise this one. Every answer
+   * is redacted with it.
+   */
+  current(): Visibility {
+    return this.latest ?? this;
   }
 
   /** Whether this reader sees less than everything. */
@@ -1169,9 +1250,9 @@ export class Visibility {
    * that names one. Rows that only join records (no id of their own) are
    * dropped when they join a hidden one, and anything that belongs to or
    * links a hidden entity is dropped. `secrets` is removed except on the
-   * reader's own characters, `secret` flags and author-only text are
-   * removed, ends past the story cutoff read as open, a world's calendar
-   * settings stop at the cutoff, and entities carry
+   * reader's own characters, `notes` text, `secret` flags and author-only
+   * text are removed, ends past the story cutoff read as open, a world's
+   * calendar settings stop at the cutoff, and entities carry
    * the name they go by at the cutoff. Each secret section's marker becomes
    * its words when the reader may see it, and nothing when not, and the
    * authors' `sections` lists are removed. Throws NotFoundException when the
@@ -1242,11 +1323,12 @@ export class Visibility {
     );
   }
 
-  private walk(node: Json, shown: SectionsShown): Json {
+  /** `under` is the key the node is the value of, through any lists. */
+  private walk(node: Json, shown: SectionsShown, under?: string): Json {
     if (Array.isArray(node)) {
       return node
         .filter((item) => !this.isHiddenRecord(item) && !this.isHiddenRef(item))
-        .map((item) => this.walk(item, shown));
+        .map((item) => this.walk(item, shown, under));
     }
     if (typeof node === "string") return withoutMarkers(node);
     if (!isPlainObject(node)) return node;
@@ -1271,6 +1353,7 @@ export class Visibility {
       }
       if (key === "secret" || AUTHOR_ONLY_KEYS.has(key)) continue;
       if (key === "secrets" && !(id && this.ownCharacters.has(id))) continue;
+      if (isAuthorNotes(key, child, under)) continue;
       if (key === "sections" && id) continue;
       if (typeof child === "string" && mentionsSection(child)) {
         out[key] = this.readText(id, key, child, shown);
@@ -1286,7 +1369,7 @@ export class Visibility {
         out[key] = null;
         continue;
       }
-      out[key] = this.walk(child, shown);
+      out[key] = this.walk(child, shown, key);
     }
     if (isCalendarReach(out)) Object.assign(out, calendarUpTo(out, hidden));
     if (id) {
@@ -1297,6 +1380,13 @@ export class Visibility {
         hidden.openNames.has(id)
       ) {
         for (const key of END_KEYS) if (key in out) out[key] = null;
+      }
+      // An era's end is a position the workspace draws its band to, so one
+      // that runs past the cutoff ends where the reader's timeline does.
+      // `ongoing` tells a client that the era hasn't ended there.
+      if (hidden.openEras.has(id) && typeof node.endDate === "number") {
+        out.endDate = reachUpTo(hidden);
+        out.ongoing = true;
       }
       // The API's shape of a name or relationship. The events and eras of
       // maps have an `end` too, which already stops at the cutoff.

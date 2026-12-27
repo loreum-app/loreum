@@ -413,11 +413,13 @@ export class ToolRegistrar {
   /**
    * A result as this connection's user may see it. JSON tool results are
    * redacted as JSON; plain text results (such as delete confirmations)
-   * carry no record data.
+   * carry no record data. The result of a write that changed what the
+   * player sees passes the visibility the write loaded again
+   * (Visibility.current).
    */
   private async visible(data: unknown): Promise<unknown> {
     if (!this.isPlayer) return data;
-    const visibility = await this.visibility();
+    const visibility = (await this.visibility()).current();
     if (!isToolResult(data)) return visibility.redact(data);
     const content = await Promise.all(
       data.content.map(async (part) => {

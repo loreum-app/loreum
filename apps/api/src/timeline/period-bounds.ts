@@ -51,8 +51,11 @@ export interface CheckedBound {
   position: number;
 }
 
+/** A period's start or end that a write refused. */
+export class InvalidPeriod extends BadRequestException {}
+
 function invalid(message: string): never {
-  throw new BadRequestException(message);
+  throw new InvalidPeriod(message);
 }
 
 /**

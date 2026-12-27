@@ -50,10 +50,12 @@ export class EntityFieldSchemasController {
     @Param("entityType") entityTypeParam: string,
   ) {
     const { project } = viewer;
-    return this.entityFieldSchemasService.getKinds(
+    const { kinds } = await this.entityFieldSchemasService.shownTo(
       project.id,
       validateEntityType(entityTypeParam),
+      await viewer.visibility(),
     );
+    return kinds;
   }
 
   @WorldAccess("author")
@@ -121,7 +123,12 @@ export class EntityFieldSchemasController {
   ) {
     const { project } = viewer;
     const entityType = validateEntityType(entityTypeParam);
-    return this.entityFieldSchemasService.getSchema(project.id, entityType);
+    const { fieldSchema } = await this.entityFieldSchemasService.shownTo(
+      project.id,
+      entityType,
+      await viewer.visibility(),
+    );
+    return fieldSchema;
   }
 
   @WorldAccess("author")

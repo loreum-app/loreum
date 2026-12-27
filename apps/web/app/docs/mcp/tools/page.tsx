@@ -61,7 +61,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions read from its side with their periods and its age at each start, timeline events, linked lore, tags, its field values with units, sections, linked entities, pools, table rows with their ids, and calculated values, and its gallery with each image's id, label, caption, profile flag, and crop.",
+          "One entity in full, including secrets and the authors' notes, which players never get, relationships in both directions read from its side with their periods and its age at each start, timeline events, linked lore, tags, its field values with units, sections, linked entities, pools, table rows with their ids, and calculated values, and its gallery with each image's id, label, caption, profile flag, and crop.",
       },
       {
         name: "get_entity_field_schema",

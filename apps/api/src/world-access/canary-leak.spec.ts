@@ -172,6 +172,10 @@ describe("Canary leak test (integration)", () => {
   let harvestId: string;
   /** A picture only the words of secret sections show. */
   let sectionImageId: string;
+  /** A picture only an entity's notes show. */
+  let notesImageId: string;
+  /** A visible entity that another's notes link to. */
+  let velaId: string;
   /** Every id and slug in the world, to fill route and tool parameters. */
   let addresses: string[];
   /** The ids and slugs of everything a grant is about. */
@@ -296,11 +300,14 @@ describe("Canary leak test (integration)", () => {
     await post("/lore", {
       title: "Harbor Tales",
       content: "Sailors whisper of [[Hidden Ally]].",
+      category: "Legends",
     });
+    // In a category that holds no other article.
     const secretLore = await post("/lore", {
       title: "Zqxcanary Lore",
       content: `${CANARY} obsidian lore content`,
       secret: true,
+      category: "Zqxcanary Dossiers",
     });
     const secretBond = await post("/relationships", {
       sourceEntitySlug: kael.slug,
@@ -583,7 +590,15 @@ describe("Canary leak test (integration)", () => {
     });
     await as(owner, "put", `${world}/entity-schemas/CHARACTER`)
       .send({
+        // A kind only a secret record has, with a field of its own.
+        kinds: ["Zqxcanary Traitor", "Sailor"],
         fieldSchema: [
+          {
+            key: "motive",
+            label: "Motive",
+            type: "text",
+            kind: "Zqxcanary Traitor",
+          },
           {
             key: "weapon",
             label: "Weapon",
@@ -712,8 +727,19 @@ describe("Canary leak test (integration)", () => {
       summary: `${CANARY} obsidian hideout`,
       secret: true,
     });
+    // On a layer of its own, which is not secret itself.
+    const hideoutLayer = await prisma.mapLayer.create({
+      data: { projectId, mapId: map.id, name: "Zqxcanary Layer", sortOrder: 9 },
+    });
     await prisma.mapPlacement.create({
-      data: { projectId, mapId: map.id, entityId: hideout.id, x: 1, y: 1 },
+      data: {
+        projectId,
+        mapId: map.id,
+        entityId: hideout.id,
+        layerId: hideoutLayer.id,
+        x: 1,
+        y: 1,
+      },
     });
     // And a pin on a place everyone sees, so counts differ by reader.
     const dock = await entity({ type: "LOCATION", name: "Saltmere Dock" });
@@ -729,7 +755,9 @@ describe("Canary leak test (integration)", () => {
       name: "Zqxcanary Smugglers",
       secret: true,
     });
-    const layerId = (layers.body as { id: string }[])[0]!.id;
+    const layerId = (layers.body as { id: string; name: string }[]).find(
+      (layer) => layer.name === "Zqxcanary Smugglers",
+    )!.id;
     const pin = (place: string, body: object) =>
       as(owner, "put", `${world}${onMap}/pins/${place}`)
         .send({ x: 0.3, y: 0.3, ...body })
@@ -749,6 +777,48 @@ describe("Canary leak test (integration)", () => {
       waypoints: [],
       layerId,
     });
+    // Two layers that each hold only the route of a journey nobody but the
+    // authors sees: one of a secret journey, one of a journey after the
+    // cutoff. Both ends of each route are pinned for everyone.
+    const pier = await prisma.entity.findUniqueOrThrow({
+      where: { projectId_slug: { projectId, slug: "pier" } },
+      select: { id: true },
+    });
+    for (const [index, journey] of [
+      { layer: "Zqxcanary Secret Crossing", date: "1200-01-01", secret: true },
+      { layer: "Zqxcanary Later Crossing", date: "1600-01-01", secret: false },
+    ].entries()) {
+      const crossing = await prisma.timelineEvent.create({
+        data: {
+          projectId,
+          name: `Crossing ${index}`,
+          date: journey.date,
+          endDate: journey.date.replace("-01-01", "-02-01"),
+          secret: journey.secret,
+          sortOrder: 900 + index,
+          travelledFromId: dock.id,
+          locationId: pier.id,
+        },
+      });
+      const crossingLayer = await prisma.mapLayer.create({
+        data: {
+          projectId,
+          mapId: map.id,
+          name: journey.layer,
+          sortOrder: 20 + index,
+        },
+      });
+      await prisma.mapRoute.create({
+        data: {
+          mapId: map.id,
+          fromEntityId: dock.id,
+          toEntityId: pier.id,
+          waypoints: [],
+          eventId: crossing.id,
+          layerId: crossingLayer.id,
+        },
+      });
+    }
     const triangle = [
       { x: 0.1, y: 0.1 },
       { x: 0.2, y: 0.1 },
@@ -789,13 +859,25 @@ describe("Canary leak test (integration)", () => {
         ],
       })
       .expect(200);
+    // A custom type only a secret record has, which no sheet links to.
+    const relics = await post("/entity-types", { name: "Zqxcanary Relics" });
+    await post("/entities", {
+      type: "ITEM",
+      name: "Zqxcanary Crown",
+      secret: true,
+      item: { itemTypeId: relics.body.id },
+    });
     // A tag only a secret record uses.
     await entity({
       name: "Zqxcanary Tagged",
       summary: `${CANARY} obsidian tagged`,
       secret: true,
       tags: ["zqxcanary-tag"],
+      kind: "Zqxcanary Traitor",
     });
+    await as(owner, "patch", `${world}/entities/kael`)
+      .send({ kind: "Sailor" })
+      .expect(200);
     // A quest players see, whose giver, place, notes, and flowchart they
     // don't; a hidden quest; and a conversation. A Story world refuses to
     // write them, so the world is a tabletop game meanwhile.
@@ -1090,6 +1172,43 @@ describe("Canary leak test (integration)", () => {
       "content" = "content" || ${strayMarkers} WHERE "projectId" = ${projectId}`;
     await prisma.$executeRaw`UPDATE "timeline_events" SET
       "description" = "description" || ${strayMarkers} WHERE "id" = ${harvest.id}`;
+    // Notes are the authors' own. Those of a visible record link to Vela,
+    // show a picture nothing else shows, and hold a section every player was
+    // told. A character of the player's and a secret record have notes too.
+    const clerk = await entity({ name: "Clerk", summary: "Keeps the rolls." });
+    const mate = await entity({ name: "Mate", summary: "The player's own." });
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: mate.id, memberId },
+    });
+    const notesImage = await as(owner, "post", `${world}/images`)
+      .attach("file", PNG, { filename: "n.png", contentType: "image/png" })
+      .expect(201);
+    notesImageId = notesImage.body.id as string;
+    velaId = vela.id;
+    const notesSection = "clerknotes".padEnd(24, "0");
+    await patch(`/entities/${clerk.slug}`, {
+      notes: [
+        `${CANARY} obsidian notes about [[Vela]]`,
+        `![](image:${notesImageId})`,
+        marker(notesSection),
+      ].join("\n\n"),
+      sections: [
+        {
+          id: notesSection,
+          field: "notes",
+          body: `${CANARY} obsidian notes section`,
+        },
+      ],
+    });
+    await as(owner, "patch", `${world}/knowledge/section/${notesSection}`)
+      .send({ set: [{ audience: "ALL_PLAYERS" }] })
+      .expect(200);
+    await patch(`/entities/${mate.slug}`, {
+      notes: `${CANARY} obsidian own notes`,
+    });
+    await patch(`/entities/${secretOne.slug}`, {
+      notes: `${CANARY} obsidian secret notes`,
+    });
     // The player renames their character, which rewrites the link to it in
     // Vela's secrets and in every section.
     await as(player, "patch", `${world}/entities/kael`)
@@ -1610,7 +1729,9 @@ describe("Canary leak test (integration)", () => {
       },
     });
     const isHidden = (image: (typeof images)[number]) =>
-      image.id === sectionImageId || onlySecretGalleries(image);
+      image.id === sectionImageId ||
+      image.id === notesImageId ||
+      onlySecretGalleries(image);
     const statuses = [];
     for (const image of images) {
       const hidden = isHidden(image);
@@ -1635,6 +1756,89 @@ describe("Canary leak test (integration)", () => {
     );
   });
 
+  it("gives an entity's notes, and the links in them, to authors alone", async () => {
+    const world = `/v1/projects/${slug}`;
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, {
+        name: "mira-notes",
+        permissions: "READ_WRITE",
+      });
+    const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    await client.initialize();
+    const withKey = (path: string) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set("Authorization", `Bearer ${key}`);
+    const readers: Record<string, (path: string) => request.Test> = {
+      owner: (path) => as(owner, "get", `${world}${path}`),
+      player: (path) => as(player, "get", `${world}${path}`),
+      apiKey: (path) => withKey(`${world}${path}`),
+      viewAs: (path) =>
+        as(owner, "get", `${world}${path}`).set("Loreum-View-As", memberId),
+      public: (path) => as(null, "get", `/v1/worlds/${slug}${path}`),
+    };
+    const backlinks = `/references/backlinks?targetModel=Entity&targetId=${velaId}`;
+
+    const read: Record<string, unknown> = {};
+    for (const [who, get] of Object.entries(readers)) {
+      const own = await get("/entities/mate").expect(200);
+      const other = await get("/entities/clerk").expect(200);
+      const linked = await get(backlinks).expect(200);
+      read[who] = {
+        own: own.body.notes,
+        other: other.body.notes,
+        // Vela as the Clerk's text links to her; sections link to her too.
+        linkedFromClerk: (
+          linked.body as {
+            source: { title: string };
+            mentions: { field: string }[];
+          }[]
+        )
+          .filter(({ source }) => source.title === "Clerk")
+          .flatMap(({ mentions }) => mentions.map(({ field }) => field)),
+      };
+    }
+    const tool = await client.rpc("tools/call", {
+      name: "get_entity",
+      arguments: { entitySlug: "mate" },
+    });
+    const refusals = [];
+    for (const notes of ["Mine now.", null]) {
+      const refused = await as(player, "patch", `${world}/entities/mate`).send({
+        notes,
+      });
+      refusals.push([refused.status, refused.body.message]);
+    }
+    const stored = await prisma.entity.findFirstOrThrow({
+      where: { projectId, slug: "mate" },
+      select: { notes: true },
+    });
+
+    const nothing = { own: undefined, other: undefined, linkedFromClerk: [] };
+    expect(read).toEqual({
+      owner: {
+        own: `${CANARY} obsidian own notes`,
+        other: [
+          `${CANARY} obsidian notes about [[Vela]]`,
+          `![](image:${notesImageId})`,
+          `<!-- ${MARKER} ${"clerknotes".padEnd(24, "0")} -->`,
+        ].join("\n\n"),
+        linkedFromClerk: ["notes"],
+      },
+      player: nothing,
+      apiKey: nothing,
+      viewAs: nothing,
+      public: nothing,
+    });
+    expect(tool.text).not.toContain('"notes"');
+    expect(refusals).toEqual([
+      [403, "Players can't change notes; ask a GM in a comment"],
+      [403, "Players can't change notes; ask a GM in a comment"],
+    ]);
+    expect(stored.notes).toBe(`${CANARY} obsidian own notes`);
+  });
+
   it("counts on every map list only the pins the reader may see", async () => {
     const pinCounts = async (session: Session | null, path: string) => {
       const res = await as(session, "get", path).expect(200);
@@ -1652,6 +1856,79 @@ describe("Canary leak test (integration)", () => {
       player: [["harbor-map", 2]],
       public: [["harbor-map", 2]],
     });
+  });
+
+  it("lists for the player and the public only the categories, custom types, and kinds a record they see uses", async () => {
+    const names = async (session: Session | null, path: string) => {
+      const res = await as(session, "get", path).expect(200);
+      return (res.body as { name: string }[]).map(({ name }) => name);
+    };
+    const overview = await as(null, "get", `/v1/worlds/${slug}`).expect(200);
+    const summary = await as(
+      player,
+      "get",
+      `/v1/projects/${slug}/summary`,
+    ).expect(200);
+
+    expect({
+      ownerCategories: await names(
+        owner,
+        `/v1/projects/${slug}/lore-categories`,
+      ),
+      playerCategories: await names(
+        player,
+        `/v1/projects/${slug}/lore-categories`,
+      ),
+      publicCategories: await names(null, `/v1/worlds/${slug}/lore-categories`),
+      ownerTypes: await names(owner, `/v1/projects/${slug}/entity-types`),
+      // Weapons has only a secret item, and the character sheet's Weapon
+      // field links to it.
+      playerTypes: await names(player, `/v1/projects/${slug}/entity-types`),
+      publicTypes: (
+        overview.body.types as { label: string; itemTypeSlug: string | null }[]
+      )
+        .filter((type) => type.itemTypeSlug !== null)
+        .map((type) => type.label),
+      playerTagCount: summary.body.counts.tags,
+      ownerKinds: (
+        await as(
+          owner,
+          "get",
+          `/v1/projects/${slug}/entity-schemas/CHARACTER/kinds`,
+        ).expect(200)
+      ).body,
+      playerKinds: (
+        await as(
+          player,
+          "get",
+          `/v1/projects/${slug}/entity-schemas/CHARACTER/kinds`,
+        ).expect(200)
+      ).body,
+    }).toEqual({
+      ownerKinds: ["Zqxcanary Traitor", "Sailor"],
+      playerKinds: ["Sailor"],
+      ownerCategories: ["Legends", "Zqxcanary Dossiers"],
+      playerCategories: ["Legends"],
+      publicCategories: ["Legends"],
+      ownerTypes: ["Creatures", "Weapons", "Zqxcanary Relics"],
+      playerTypes: ["Creatures", "Weapons"],
+      publicTypes: ["Creatures"],
+      playerTagCount: 0,
+    });
+  });
+
+  it("answers the player for a custom type they don't see as for one that doesn't exist", async () => {
+    const read = async (typeSlug: string) => {
+      const res = await as(
+        player,
+        "get",
+        `/v1/projects/${slug}/entity-types/${typeSlug}`,
+      );
+      return [res.status, res.body.message];
+    };
+
+    expect(await read("zqxcanary-relics")).toEqual(await read("no-such-type"));
+    expect(await read("zqxcanary-relics")).toEqual([404, "Not found"]);
   });
 
   it("shows the player the open part of a shown quest without its secret giver", async () => {
