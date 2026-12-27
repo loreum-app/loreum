@@ -269,8 +269,9 @@ export function SceneOutline({
       {beside && (
         <aside aria-label="Scene outline" className="text-sm">
           {/* Scrolls by itself, so the form's buttons are in reach however
-              long the text is. The padding leaves room for focus rings. */}
-          <div className="-m-1 space-y-3 p-1 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
+              long the text is. Its height leaves out the bars above it. The
+              padding leaves room for focus rings. */}
+          <div className="-m-1 space-y-3 p-1 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto">
             {outline(<p className="eyebrow text-muted-foreground">Outline</p>)}
           </div>
         </aside>
