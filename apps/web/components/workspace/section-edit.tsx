@@ -9,6 +9,10 @@ import {
   useIsLive,
   useTellEditing,
 } from "@/lib/live/live-page";
+import {
+  useCloseOtherSections,
+  useClosesForOthers,
+} from "@/lib/live/open-sections";
 import { SAVE_RETRIES } from "@/lib/live/use-record-form";
 import {
   labelled,
@@ -36,7 +40,9 @@ import { WorkspaceSection } from "./section";
 
 /*
  * Per-section editing for record pages. Each section opens its own form and
- * saves only its own fields, so several sections can be open at once.
+ * saves only its own fields. Opening one closes the page's other sections
+ * (see lib/live/open-sections), except those with unsaved changes, so several
+ * can still be open at once.
  *
  * - Ctrl+S, Cmd+S, and Ctrl+Enter save the section that has focus; Escape
  *   cancels it when nothing has changed.
@@ -254,9 +260,11 @@ export function useSectionEdit<T>({
     }
   }, [editing]);
 
+  const closeOthers = useCloseOtherSections();
   const open = useCallback(
     (part?: string) => {
       if (readOnly) return;
+      if (!editing) closeOthers();
       setBaseline(initial);
       setValues(initial);
       setRestoredDraft(false);
@@ -264,17 +272,25 @@ export function useSectionEdit<T>({
       focusOnRender.current = { part };
       setEditing(true);
     },
-    [initial, readOnly],
+    [initial, readOnly, editing, closeOthers],
   );
 
-  const close = useCallback(() => {
+  const closeForm = useCallback(() => {
     if (keepsDrafts) clearDraft(draftKey);
     setRestoredDraft(false);
     setError(null);
     resetConflicts();
-    focusOnRender.current = "button";
     setEditing(false);
   }, [keepsDrafts, draftKey, resetConflicts]);
+
+  const close = useCallback(() => {
+    focusOnRender.current = "button";
+    closeForm();
+  }, [closeForm]);
+
+  useClosesForOthers(editing, () => {
+    if (!dirty && !saving && conflicts.length === 0) closeForm();
+  });
 
   // Leaving the page asks first; Discard closes the form and drops its draft.
   useUnsavedChangesGuard(dirty, close);

@@ -25,8 +25,8 @@ export default function ChangeHistoryDocsPage() {
         Creating, updating, and deleting entities, relationships, lore, timeline
         events, eras, storyboard items, custom types, the style guide, and world
         settings each add an entry. Automatic saves of the same text are grouped
-        into one entry, until you pause for 30 minutes or have been writing for
-        4 hours.
+        into one entry. A new entry starts after 5 minutes without changes,
+        after 15 minutes of writing, and when most of a text is removed at once.
       </P>
       <DefinitionTable
         mono

@@ -22,6 +22,11 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 
+const PERMISSION_LABELS = {
+  READ_WRITE: "Read & Write",
+  READ_ONLY: "Read Only",
+};
+
 interface CreateApiKeyDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -119,6 +124,7 @@ export function CreateApiKeyDialog({
             <div className="space-y-2">
               <Label htmlFor="key-permissions">Permissions</Label>
               <Select
+                items={PERMISSION_LABELS}
                 value={permissions}
                 onValueChange={(v) =>
                   setPermissions(v as "READ_ONLY" | "READ_WRITE")
@@ -128,8 +134,12 @@ export function CreateApiKeyDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="READ_WRITE">Read & Write</SelectItem>
-                  <SelectItem value="READ_ONLY">Read Only</SelectItem>
+                  <SelectItem value="READ_WRITE">
+                    {PERMISSION_LABELS.READ_WRITE}
+                  </SelectItem>
+                  <SelectItem value="READ_ONLY">
+                    {PERMISSION_LABELS.READ_ONLY}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>

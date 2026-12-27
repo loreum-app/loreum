@@ -491,7 +491,7 @@ describe("a line break", () => {
     [
       "after a space at the end of italic text",
       paragraph(text("foo ", "italic"), br("italic"), text("bar")),
-      "*foo* \\\nbar",
+      "*foo*\\\nbar",
     ],
     [
       "inside bold text",
@@ -1156,5 +1156,44 @@ describe("a text that is nested very deeply", () => {
     for (let i = 0; i < 20_000; i++) block = blockquote!.create(null, block);
     const doc = top!.create(null, block);
     expect(() => serializeMarkdown(doc)).toThrow(tooComplex);
+  });
+});
+
+describe("Spaces at the edges of a line", () => {
+  const breakLine: JSONContent = { type: "hardBreak" };
+
+  it.each([
+    ["at the end", [text("The boat. ")], "The boat."],
+    ["at the start", [text("  The boat.")], "The boat."],
+    ["after bold words", [text("The "), text("boat ", "bold")], "The **boat**"],
+    [
+      "around a line break",
+      [text("One "), breakLine, text(" two")],
+      "One\\\ntwo",
+    ],
+    ["before a last line break", [text("One "), breakLine, text(" ")], "One"],
+    ["in inline code", [text("a "), text("b ", "code")], "a `b `"],
+  ])("are written without a code: %s", (_, line, markdown) => {
+    expect(write([paragraph(...line)])).toBe(markdown);
+  });
+
+  it("leave nothing of a paragraph that has only spaces", () => {
+    expect(
+      write([
+        paragraph(text("One")),
+        paragraph(text("  ")),
+        paragraph(text("Two")),
+      ]),
+    ).toBe("One\n\nTwo");
+  });
+
+  it("are left out of list items and table cells too", () => {
+    const { editor, save } = open(
+      "- One\n- Two\n\n| A | B |\n| - | - |\n| c | d |",
+    );
+    editor.commands.insertContentAt(positionAfter(editor, "Two"), " ");
+    editor.commands.insertContentAt(positionAfter(editor, "c"), " ");
+
+    expect(save()).toBe("- One\n- Two\n\n| A | B |\n| - | - |\n| c | d |");
   });
 });

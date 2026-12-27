@@ -8,6 +8,7 @@ import { leftCopies, type TextPlace } from "@/lib/co-editing/kept-copies";
 import type { Ending } from "@/lib/co-editing/shared-text";
 import { clearDraft, readDraft } from "@/lib/drafts";
 import { useTellEditing } from "@/lib/live/live-page";
+import { useCloseOtherSections } from "@/lib/live/open-sections";
 import { useProject, useWritesTogether } from "@/lib/project-context";
 import { readableText, type SectionedText } from "@/lib/text-sections";
 import { SectionGrantsContext } from "../rich-text/secret-section";
@@ -180,13 +181,17 @@ function Together({
     [sections],
   );
 
+  const closeOthers = useCloseOtherSections();
   const isOpen = editing !== null && userId !== undefined;
   useTellEditing(isOpen);
   return children(
     <SectionEditButton
       section={{
         editing: isOpen,
-        open: () => setEditing("opened"),
+        open: () => {
+          closeOthers();
+          setEditing("opened");
+        },
         attachEditButton,
       }}
       label={editLabel}
@@ -212,9 +217,10 @@ function Together({
             placeholder={placeholder}
             className={editorClassName}
             autoFocus={editing === "opened"}
-            onDone={() =>
+            holdsEarlierChanges={editing === "again"}
+            onDone={(by) =>
               void reloaded().then(() => {
-                returnsFocus.current = true;
+                returnsFocus.current = by === "author";
                 setEditing(null);
               })
             }

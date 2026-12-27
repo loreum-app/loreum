@@ -12,37 +12,50 @@ import { Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { personColor } from "./person-color";
 
+/** Everyone once, however many windows they have open. */
+function onePerPerson(people: CollabPerson[]): CollabPerson[] {
+  const known = new Map<string, CollabPerson>();
+  for (const person of people) {
+    const before = known.get(person.userId);
+    if (!before) known.set(person.userId, person);
+    else if (person.mode === "edit" || person.editing)
+      known.set(person.userId, {
+        ...person,
+        editing: before.editing || person.editing,
+      });
+  }
+  return [...known.values()];
+}
+
 /** The others in a text, once each however many windows they have open. */
 export function othersHere(
   people: CollabPerson[],
   ownUserId: string,
 ): CollabPerson[] {
-  const others = new Map<string, CollabPerson>();
-  for (const person of people) {
-    if (person.userId === ownUserId) continue;
-    const known = others.get(person.userId);
-    if (!known) others.set(person.userId, person);
-    else if (person.mode === "edit" || person.editing)
-      others.set(person.userId, {
-        ...person,
-        editing: known.editing || person.editing,
-      });
-  }
-  return [...others.values()];
+  return onePerPerson(people).filter((person) => person.userId !== ownUserId);
 }
 
-/** Who else has the text or record open. Nothing when nobody does. */
+/**
+ * Who has the text or record open, the person looking last. Nothing when they
+ * are alone. The words say what the others do.
+ */
 export function PeopleHere({
   people,
+  ownUserId,
   compact = false,
 }: {
   people: CollabPerson[];
+  ownUserId: string;
   /** On a narrow screen shows only the pictures. */
   compact?: boolean;
 }) {
   const id = useId();
-  if (people.length === 0) return null;
-  const editing = people.filter((person) => person.editing);
+  const others = othersHere(people, ownUserId);
+  if (others.length === 0) return null;
+  const own = onePerPerson(people).filter(
+    (person) => person.userId === ownUserId,
+  );
+  const editing = others.filter((person) => person.editing);
   const words = cn(compact && "max-sm:sr-only");
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -54,12 +67,14 @@ export function PeopleHere({
             : `${editing.length} people are editing`}
       </span>
       <AvatarGroup role="list" aria-labelledby={id}>
-        {people.map(({ userId, name, avatarUrl, mode, editing: edits }) => {
+        {[...others, ...own].map((person) => {
+          const { userId, name, avatarUrl, mode, editing: edits } = person;
+          const who = userId === ownUserId ? `${name} (you)` : name;
           const label = edits
-            ? `${name}, editing`
+            ? `${who}, editing`
             : mode === "read"
-              ? `${name}, reading`
-              : name;
+              ? `${who}, reading`
+              : who;
           return (
             <Avatar
               key={userId}

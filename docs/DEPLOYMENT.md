@@ -324,6 +324,7 @@ fresh database, is harmless.
 | Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`            | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
 | Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
+| Codes for spaces (0.17.0)         | `pnpm --filter api db:backfill-space-codes --apply`   | Removes the codes `&#x20;` that earlier releases wrote for spaces at the start and end of lines, from texts and their history. Run it only after 0.16 has stopped serving. Without `--apply` it prints how many it would clean and writes nothing.                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -337,8 +338,8 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.17.0, deploying it:** No maintenance window and no backfills. The
-  entries below describe the migrations. The release needs Node 22.19 or later
+- **0.17.0, deploying it:** No maintenance window and one backfill. The
+  entries below describe the backfill and the migrations. The release needs Node 22.19 or later
   (0.16 needed 22.12); check `node --version` as the user that runs PM2.
 
   1. Run the deploy with the 0.17.0 copy of the script. The installed one comes
@@ -354,19 +355,22 @@ note and needs a maintenance window.
      Leave `CO_EDITING_ENABLED` unset. Later deploys and rollbacks use the
      installed `loreum-deploy` again.
 
-  2. Before you turn co-editing on, check that `loreum-deploy status` shows the
+  2. Once the 0.16 slot has stopped serving, clean stored texts as described
+     in "0.17.0, codes for spaces" below.
+
+  3. Before you turn co-editing on, check that `loreum-deploy status` shows the
      old slot's workers paused, and that `DATABASE_POOL_SIZE` is unset or at
      least 10: open texts use up to 6 of those connections. Both slots together
      open up to twice the pool size plus 6, which must stay below Postgres's
      `max_connections`.
 
-  3. Set `CO_EDITING_ENABLED=true` in `/opt/loreum-shared/env/api.env`, and
+  4. Set `CO_EDITING_ENABLED=true` in `/opt/loreum-shared/env/api.env`, and
      apply it with `loreum-deploy deploy v0.17.0`. This deploy replaces the
      0.16 build in the idle slot, so from then on going back to 0.16 takes a
      deploy of its tag, and `loreum-deploy rollback` goes to 0.17.0 without
      co-editing.
 
-  4. Check the socket through the public address, as two authors in two
+  5. Check the socket through the public address, as two authors in two
      browsers with the same scene open. In the browser's developer tools, the
      Network tab lists the socket as `/v1/collab`:
      - The address starts with `wss://`, the status is 101, and each author sees
@@ -376,7 +380,7 @@ note and needs a maintenance window.
        seconds; the API sends a ping every 20 seconds to prevent that.
      - Remove one author from the world. Their socket closes with code 4403,
        and their page says that they can't edit the text any more.
-     - Leave the scene open in one tab, type in it, and run the deploy of step 3
+     - Leave the scene open in one tab, type in it, and run the deploy of step 4
        again. About 45 seconds after the switch the socket closes with code
        1012, the page connects again by itself, and the text goes on to `Saved`
        with nothing missing. `/v1/health` on the old slot's own port shows
@@ -387,6 +391,24 @@ note and needs a maintenance window.
   closes their sockets, and open pages change to the form with `Save` by
   themselves. In an emergency, `pm2 restart loreum-api-<slot> --update-env`
   does the same at once and drops requests for up to a minute.
+
+- **0.17.0, codes for spaces:** Earlier releases wrote a space at the start or
+  end of a line as `&#x20;`, which readers can see wherever a text is shown
+  without formatting. Once the 0.16 slot has stopped serving, and before
+  co-editing is turned on, remove the codes in the live slot's checkout. Count
+  them first:
+
+  ```bash
+  pnpm --filter api db:backfill-space-codes
+  pnpm --filter api db:backfill-space-codes --apply
+  ```
+
+  It cleans each record together with its history, so undo and restore keep
+  working, and adds no history entries. Codes inside code blocks, inline code,
+  and secret sections stay. The next incremental export sends the cleaned
+  records again, except one that has no history left, which a full export has.
+  Cached wiki pages show the result once their cache time passes. It is safe
+  to re-run, so run it again after any rollback and roll forward.
 
 - **0.17.0, shared documents:** Two expand-only migrations and no maintenance
   window. `20270217000000_text_documents` adds the `text_documents` table.

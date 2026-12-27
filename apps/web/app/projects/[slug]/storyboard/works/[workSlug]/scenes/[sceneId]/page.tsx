@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -64,6 +65,7 @@ import { InlineReferences } from "@/components/references/inline-references";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
+import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalDot } from "@/components/signal-panel";
 import { appHrefForEntity } from "@/lib/references";
 import type { OutlineScene } from "@/components/storyboard/scene-form";
@@ -165,9 +167,22 @@ export default function WriteScenePage() {
     }
   });
 
+  // Where the outline has no room beside the text, it opens over it as a
+  // drawer, which starts closed whatever is remembered for wide screens.
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  if (wide && drawerOpen) setDrawerOpen(false);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const outlineBeside = wide && !outlineHidden;
+  const outlineShown = outlineBeside || drawerOpen;
+
   const dirty = text !== savedText;
 
   const toggleOutline = () => {
+    if (!wide) {
+      setDrawerOpen(true);
+      return;
+    }
     setOutlineHidden((hidden) => {
       try {
         window.localStorage.setItem(OUTLINE_PANEL_KEY, String(!hidden));
@@ -459,6 +474,143 @@ export default function WriteScenePage() {
         ? "Unsaved changes"
         : "All changes saved";
 
+  const outline = (heading: React.ReactNode) => (
+    <>
+      <div>
+        {heading}
+        {scene.description ? (
+          <p className="mt-2 leading-relaxed">
+            <InlineReferences
+              projectSlug={params.slug}
+              text={scene.description}
+            />
+          </p>
+        ) : (
+          <p className="mt-2 text-muted-foreground">No description yet.</p>
+        )}
+      </div>
+      <dl className="divide-y rounded-xl border">
+        <OutlineFact label="POV">
+          {povs.length
+            ? povs.map((c, i) => (
+                <span key={c.entityId}>
+                  {i > 0 && ", "}
+                  <Link
+                    className="hover:underline"
+                    href={appHrefForEntity(params.slug, c.entity)}
+                  >
+                    {c.entity.displayName ?? c.entity.name}
+                  </Link>
+                  {c.entity.age && (
+                    <span className="font-normal text-muted-foreground">
+                      {" "}
+                      ({ageText(c.entity.age)})
+                    </span>
+                  )}
+                </span>
+              ))
+            : null}
+        </OutlineFact>
+        <OutlineFact
+          label={scene.locations.length > 1 ? "Locations" : "Location"}
+        >
+          {scene.locations.length ? (
+            <LinkList
+              items={scene.locations.map((l) => ({
+                key: l.id,
+                name: l.name,
+                href: `/projects/${params.slug}/entities/locations/${l.slug}`,
+              }))}
+            />
+          ) : null}
+        </OutlineFact>
+        <OutlineFact label="Characters">
+          {others.length
+            ? others.map((c, i) => (
+                <span key={c.entityId}>
+                  {i > 0 && ", "}
+                  <Link
+                    className="hover:underline"
+                    href={appHrefForEntity(params.slug, c.entity)}
+                  >
+                    {c.entity.displayName ?? c.entity.name}
+                  </Link>
+                  {c.entity.age && (
+                    <span className="font-normal text-muted-foreground">
+                      {" "}
+                      ({ageText(c.entity.age)})
+                    </span>
+                  )}
+                </span>
+              ))
+            : null}
+        </OutlineFact>
+        {!readOnly && scene.castSuggestions?.length ? (
+          <OutlineFact label="Mentioned in the text">
+            <span className="flex flex-wrap justify-end gap-1">
+              {scene.castSuggestions.map((s) => (
+                <Button
+                  key={s.id}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={adding.has(s.id)}
+                  onClick={() => void addToCast(s)}
+                >
+                  {adding.has(s.id) ? `Adding ${s.name}...` : `Add ${s.name}`}
+                </Button>
+              ))}
+            </span>
+            {castError ? (
+              <span role="alert" className="text-destructive block">
+                {castError}
+              </span>
+            ) : null}
+          </OutlineFact>
+        ) : null}
+        <OutlineFact
+          label={scene.plotlines.length > 1 ? "Plotlines" : "Plotline"}
+        >
+          {scene.plotlines.length ? (
+            <LinkList
+              items={scene.plotlines.map((p) => ({
+                key: p.id,
+                name: p.name,
+                href: `${base}/plotlines/${p.slug}`,
+              }))}
+            />
+          ) : null}
+        </OutlineFact>
+        <OutlineFact label="Timeline event">
+          {scene.timelineEvent?.name ?? null}
+        </OutlineFact>
+        <OutlineFact label="Saved words">
+          {scene.wordCount.toLocaleString("en-US")}
+        </OutlineFact>
+      </dl>
+      {scene.styleNotes && (
+        <div>
+          <p className="eyebrow text-muted-foreground">Style notes</p>
+          <p className="mt-2 leading-relaxed text-muted-foreground">
+            <InlineReferences
+              projectSlug={params.slug}
+              text={scene.styleNotes}
+            />
+          </p>
+        </div>
+      )}
+      {!readOnly && (
+        <p className="text-xs text-muted-foreground">
+          Edit the outline from the{" "}
+          <Link href={workHref} className="underline">
+            work page
+          </Link>
+          .
+        </p>
+      )}
+    </>
+  );
+
   return (
     <LiveRecordPage live={live} model="Scene" id={scene.id}>
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
@@ -491,6 +643,7 @@ export default function WriteScenePage() {
               ) : (
                 <>
                   <Select
+                    items={DRAFT_STATUSES}
                     value={scene.draftStatus}
                     onValueChange={(v) =>
                       v && changeStatus(v as SceneDraftStatus)
@@ -534,13 +687,16 @@ export default function WriteScenePage() {
                 </>
               )}
               <Button
+                ref={outlineButton}
                 variant="ghost"
                 size="icon"
                 onClick={toggleOutline}
-                aria-label={outlineHidden ? "Show outline" : "Hide outline"}
-                aria-pressed={!outlineHidden}
+                aria-label={outlineShown ? "Hide outline" : "Show outline"}
+                {...(wide
+                  ? { "aria-pressed": outlineShown }
+                  : { "aria-haspopup": "dialog", "aria-expanded": drawerOpen })}
               >
-                {outlineHidden ? <PanelRightOpen /> : <PanelRightClose />}
+                {outlineShown ? <PanelRightClose /> : <PanelRightOpen />}
               </Button>
             </div>
           </div>
@@ -616,9 +772,9 @@ export default function WriteScenePage() {
 
         <div
           className={
-            outlineHidden
-              ? "mt-8"
-              : "mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_18rem]"
+            outlineBeside
+              ? "mt-8 grid grid-cols-[minmax(0,1fr)_18rem] gap-10"
+              : "mt-8"
           }
         >
           <div className="mx-auto w-full max-w-[72ch]">
@@ -702,153 +858,30 @@ export default function WriteScenePage() {
             </nav>
           </div>
 
-          {!outlineHidden && (
+          {outlineBeside && (
             <aside aria-label="Scene outline" className="text-sm">
               <div className="space-y-5 lg:sticky lg:top-24">
-                <div>
-                  <p className="eyebrow text-muted-foreground">Outline</p>
-                  {scene.description ? (
-                    <p className="mt-2 leading-relaxed">
-                      <InlineReferences
-                        projectSlug={params.slug}
-                        text={scene.description}
-                      />
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-muted-foreground">
-                      No description yet.
-                    </p>
-                  )}
-                </div>
-                <dl className="divide-y rounded-xl border">
-                  <OutlineFact label="POV">
-                    {povs.length
-                      ? povs.map((c, i) => (
-                          <span key={c.entityId}>
-                            {i > 0 && ", "}
-                            <Link
-                              className="hover:underline"
-                              href={appHrefForEntity(params.slug, c.entity)}
-                            >
-                              {c.entity.displayName ?? c.entity.name}
-                            </Link>
-                            {c.entity.age && (
-                              <span className="font-normal text-muted-foreground">
-                                {" "}
-                                ({ageText(c.entity.age)})
-                              </span>
-                            )}
-                          </span>
-                        ))
-                      : null}
-                  </OutlineFact>
-                  <OutlineFact
-                    label={
-                      scene.locations.length > 1 ? "Locations" : "Location"
-                    }
-                  >
-                    {scene.locations.length ? (
-                      <LinkList
-                        items={scene.locations.map((l) => ({
-                          key: l.id,
-                          name: l.name,
-                          href: `/projects/${params.slug}/entities/locations/${l.slug}`,
-                        }))}
-                      />
-                    ) : null}
-                  </OutlineFact>
-                  <OutlineFact label="Characters">
-                    {others.length
-                      ? others.map((c, i) => (
-                          <span key={c.entityId}>
-                            {i > 0 && ", "}
-                            <Link
-                              className="hover:underline"
-                              href={appHrefForEntity(params.slug, c.entity)}
-                            >
-                              {c.entity.displayName ?? c.entity.name}
-                            </Link>
-                            {c.entity.age && (
-                              <span className="font-normal text-muted-foreground">
-                                {" "}
-                                ({ageText(c.entity.age)})
-                              </span>
-                            )}
-                          </span>
-                        ))
-                      : null}
-                  </OutlineFact>
-                  {!readOnly && scene.castSuggestions?.length ? (
-                    <OutlineFact label="Mentioned in the text">
-                      <span className="flex flex-wrap justify-end gap-1">
-                        {scene.castSuggestions.map((s) => (
-                          <Button
-                            key={s.id}
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={adding.has(s.id)}
-                            onClick={() => void addToCast(s)}
-                          >
-                            {adding.has(s.id)
-                              ? `Adding ${s.name}...`
-                              : `Add ${s.name}`}
-                          </Button>
-                        ))}
-                      </span>
-                      {castError ? (
-                        <span role="alert" className="text-destructive block">
-                          {castError}
-                        </span>
-                      ) : null}
-                    </OutlineFact>
-                  ) : null}
-                  <OutlineFact
-                    label={
-                      scene.plotlines.length > 1 ? "Plotlines" : "Plotline"
-                    }
-                  >
-                    {scene.plotlines.length ? (
-                      <LinkList
-                        items={scene.plotlines.map((p) => ({
-                          key: p.id,
-                          name: p.name,
-                          href: `${base}/plotlines/${p.slug}`,
-                        }))}
-                      />
-                    ) : null}
-                  </OutlineFact>
-                  <OutlineFact label="Timeline event">
-                    {scene.timelineEvent?.name ?? null}
-                  </OutlineFact>
-                  <OutlineFact label="Saved words">
-                    {scene.wordCount.toLocaleString("en-US")}
-                  </OutlineFact>
-                </dl>
-                {scene.styleNotes && (
-                  <div>
-                    <p className="eyebrow text-muted-foreground">Style notes</p>
-                    <p className="mt-2 leading-relaxed text-muted-foreground">
-                      <InlineReferences
-                        projectSlug={params.slug}
-                        text={scene.styleNotes}
-                      />
-                    </p>
-                  </div>
-                )}
-                {!readOnly && (
-                  <p className="text-xs text-muted-foreground">
-                    Edit the outline from the{" "}
-                    <Link href={workHref} className="underline">
-                      work page
-                    </Link>
-                    .
-                  </p>
+                {outline(
+                  <p className="eyebrow text-muted-foreground">Outline</p>,
                 )}
               </div>
             </aside>
           )}
         </div>
+
+        <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <SheetContent
+            side="right"
+            className="overflow-y-auto p-5"
+            finalFocus={outlineButton}
+          >
+            {outline(
+              <SheetTitle className="eyebrow text-muted-foreground">
+                Outline
+              </SheetTitle>,
+            )}
+          </SheetContent>
+        </Sheet>
 
         <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
           <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-2xl">

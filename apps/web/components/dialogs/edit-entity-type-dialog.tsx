@@ -448,6 +448,10 @@ function DeleteEntityTypeConfirm({
                 </p>
               ) : (
                 <Select
+                  items={otherTypes.map((t) => ({
+                    value: t.slug,
+                    label: t.name,
+                  }))}
                   value={destination}
                   onValueChange={(v) => {
                     if (v) {

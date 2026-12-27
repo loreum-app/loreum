@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import type { TextPlace } from "@/lib/co-editing/kept-copies";
 import type { Ending } from "@/lib/co-editing/shared-text";
+import { useClosesForOthers } from "@/lib/live/open-sections";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import {
@@ -14,7 +15,7 @@ import {
   statusOf,
   unsharedMessage,
 } from "./messages";
-import { PeopleHere, othersHere } from "./people-here";
+import { PeopleHere } from "./people-here";
 import { SharedEditor } from "./shared-editor";
 import { useAnnouncement } from "./use-announcement";
 import { useFocusWhenLost } from "./use-focus-when-lost";
@@ -37,9 +38,15 @@ export interface TextTogetherProps {
   onSaved?: () => void;
   /**
    * Shows a Done button: called once everything is saved, or when the author
-   * closes the text without waiting for that.
+   * closes the text without waiting for that. Also called, once everything is
+   * saved, when the author opened another section of the page.
    */
-  onDone?: () => void;
+  onDone?: (by: "author" | "another-section") => void;
+  /**
+   * It was opened for changes that an earlier visit couldn't save, so another
+   * section doesn't close it before it has read them.
+   */
+  holdsEarlierChanges?: boolean;
   /**
    * Goes on in the record's own form; `because` is why the text can't be
    * edited together, when that is the reason.
@@ -67,6 +74,7 @@ export function TextTogether({
   onWordCount,
   onSaved,
   onDone,
+  holdsEarlierChanges = false,
   onUseForm,
 }: TextTogetherProps) {
   const { text, state, setAside, dismiss, reopen } = useSharedText(
@@ -102,20 +110,34 @@ export function TextTogether({
     if (formTakesOver) useForm.current(ending);
   }, [formTakesOver, ending]);
 
+  /** Whether readers have everything, after waiting a while for that. */
+  const everythingSaved = useCallback(async () => {
+    const { open: nowOpen, mode: nowMode } = text.getState();
+    if (!nowOpen || nowMode !== "edit") return true;
+    const stored = await text.saveNow(DONE_WAIT_MS);
+    const { status: now } = text.getState();
+    return stored && !(now.kind === "unsaved" && !now.earlier);
+  }, [text]);
+
   const finish = useCallback(async () => {
     if (!onDone) return;
-    const { open: nowOpen, mode: nowMode } = text.getState();
-    if (nowOpen && nowMode === "edit") {
-      setClosing("waiting");
-      const stored = await text.saveNow(DONE_WAIT_MS);
-      const { status: now } = text.getState();
-      if (!stored || (now.kind === "unsaved" && !now.earlier)) {
-        setClosing("failed");
-        return;
-      }
-    }
-    leave(onDone);
-  }, [onDone, text, leave]);
+    setClosing("waiting");
+    const saved = await everythingSaved();
+    setClosing(saved ? null : "failed");
+    if (saved) leave(() => onDone("author"));
+  }, [onDone, everythingSaved, leave]);
+
+  const top = useRef<HTMLDivElement>(null);
+  const closeForAnother = async () => {
+    if (!open && !ending && holdsEarlierChanges) return;
+    if (!(await everythingSaved())) return;
+    // The author can have come back to it, or lost words, during the wait.
+    if (!top.current || top.current.contains(document.activeElement)) return;
+    if (text.getState().setAside.length === 0) onDone?.("another-section");
+  };
+  useClosesForOthers(onDone !== undefined && setAside.length === 0, () => {
+    void closeForAnother();
+  });
 
   const onKeyDownCapture = (event: React.KeyboardEvent) => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -131,7 +153,6 @@ export function TextTogether({
   };
 
   const status = statusOf(state);
-  const top = useRef<HTMLDivElement>(null);
   const showWords = () => {
     const words = top.current?.querySelector("textarea[readonly]");
     if (!(words instanceof HTMLTextAreaElement)) return;
@@ -162,7 +183,7 @@ export function TextTogether({
         />
       ) : open ? (
         <>
-          <PeopleHere people={othersHere(state.people, userId)} />
+          <PeopleHere people={state.people} ownUserId={userId} />
           <SharedEditor
             key={open.document.guid}
             text={text}
@@ -255,7 +276,7 @@ export function TextTogether({
                 variant="ghost"
                 onClick={() => {
                   // Markdown that can't be written has to be changed first.
-                  if (text.writeWords() === null) leave(onDone);
+                  if (text.writeWords() === null) leave(() => onDone("author"));
                 }}
               >
                 Close anyway

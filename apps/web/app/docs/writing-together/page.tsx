@@ -31,7 +31,8 @@ export default function WritingTogetherDocsPage() {
         another long text of a record, or open a scene. The line under the text
         says <Ui>Saving...</Ui> and then <Ui>Saved</Ui>. You can choose{" "}
         <Ui>Done</Ui> to close a text, or press Ctrl+S (Cmd+S on a Mac) to save
-        at once.
+        at once. Choosing <Ui>Edit</Ui> on another part of the page closes the
+        text too, once it is saved.
       </P>
       <P>
         While others have the same text open, you see their names above it and
@@ -53,8 +54,9 @@ export default function WritingTogetherDocsPage() {
       <P>
         Everything that you edit in a form, such as a name, a status, or an
         event, keeps its <Ui>Save</Ui> button. A player&apos;s own characters do
-        too. The top of a record&apos;s page shows who else has it open and who
-        is editing.
+        too. A form closes when you choose <Ui>Edit</Ui> elsewhere on the page,
+        unless it has changes that you haven&apos;t saved. The top of a
+        record&apos;s page shows who else has it open and who is editing.
       </P>
       <P>
         When someone else saves the record while your form is open, Loreum keeps
@@ -69,8 +71,9 @@ export default function WritingTogetherDocsPage() {
           <>
             The <Ui>Change history</Ui> card on a record&apos;s page, or{" "}
             <Ui>History</Ui> at the top of a scene, lists the changes and who
-            made them. Saves of the same text are grouped, so a writing session
-            is usually one entry.
+            made them. Saves of the same text are grouped into one entry, and a
+            new entry starts after 5 minutes without changes, after 15 minutes
+            of writing, and when most of a text is removed at once.
           </>,
           <>
             <Ui>Restore</Ui> on an entry shows the text as it was then, and

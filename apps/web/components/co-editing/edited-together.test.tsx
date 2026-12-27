@@ -34,7 +34,9 @@ import {
   TIDES,
   typeParagraph,
 } from "@/lib/testing/co-editing-server";
+import { LiveParts } from "@/lib/live/live-page";
 import { UnsavedChangesDialog } from "../unsaved-changes-dialog";
+import { EditableSection, useSectionEdit } from "../workspace/section-edit";
 import { EditedTogether } from "./edited-together";
 // Loaded before the first test, whose time the download would count against.
 import "./text-together";
@@ -80,9 +82,12 @@ const reload = vi.fn(() => Promise.resolve());
 function show({
   coEditingEnabled = true,
   membership = null,
+  otherSection = null,
 }: {
   coEditingEnabled?: boolean;
   membership?: Partial<MyWorldMembership> | null;
+  /** Another section of the same page. */
+  otherSection?: React.ReactNode;
 } = {}) {
   const project = {
     id: TIDES.projectId,
@@ -94,31 +99,39 @@ function show({
   return render(
     <MembershipProvider value={membership as MyWorldMembership | null}>
       <ProjectProvider value={{ project, setProject: () => {} }}>
-        <EditedTogether
-          text={{
-            model: "LoreArticle",
-            id: TIDES.id,
-            field: "content",
-            recordName: "Tides",
-            reload,
-          }}
-          title="Article text"
-          editLabel="article text"
-          draftKey={DRAFT_KEY}
-          value="The tide turns."
-          sections={[]}
-          readView={<p>Read view</p>}
-          form={(startsOpen) => (
-            <p>{startsOpen ? "The open form" : "The closed form"}</p>
-          )}
+        <LiveParts
+          live={false}
+          model="LoreArticle"
+          id={TIDES.id}
+          beginEditing={() => () => {}}
         >
-          {(editButton, body) => (
-            <section>
-              {editButton}
-              {body}
-            </section>
-          )}
-        </EditedTogether>
+          <EditedTogether
+            text={{
+              model: "LoreArticle",
+              id: TIDES.id,
+              field: "content",
+              recordName: "Tides",
+              reload,
+            }}
+            title="Article text"
+            editLabel="article text"
+            draftKey={DRAFT_KEY}
+            value="The tide turns."
+            sections={[]}
+            readView={<p>Read view</p>}
+            form={(startsOpen) => (
+              <p>{startsOpen ? "The open form" : "The closed form"}</p>
+            )}
+          >
+            {(editButton, body) => (
+              <section>
+                {editButton}
+                {body}
+              </section>
+            )}
+          </EditedTogether>
+          {otherSection}
+        </LiveParts>
         <UnsavedChangesDialog />
       </ProjectProvider>
     </MembershipProvider>,
@@ -289,7 +302,7 @@ describe("writing", () => {
     await screen.findByRole("list", { name: "Here now" });
     expect(
       screen.getAllByRole("listitem").map((item) => item.getAttribute("title")),
-    ).toEqual(["Ravi", "Mira, reading"]);
+    ).toEqual(["Ravi", "Mira, reading", "Dana (you)"]);
   });
 
   it("says that nobody can read a copied or returned secret section, until the author has seen it", async () => {
@@ -566,3 +579,123 @@ async function earlierState(words: string): Promise<Uint8Array> {
   typeParagraph(document, words);
   return encodeStateAsUpdate(document);
 }
+
+describe("one section open at a time", () => {
+  function SummarySection() {
+    const section = useSectionEdit({
+      draftKey: "project-1/article-1/summary",
+      initial: "About tides",
+      onSave: async () => {},
+    });
+    return (
+      <EditableSection
+        section={section}
+        title="Summary"
+        form={
+          <input
+            aria-label="Summary"
+            value={section.values}
+            onChange={(e) => section.setValues(e.target.value)}
+          />
+        }
+      >
+        <p>About tides</p>
+      </EditableSection>
+    );
+  }
+  const summary = () => screen.getByRole("textbox", { name: "Summary" });
+
+  /** Opens the text, and waits for the caret, which comes a frame later. */
+  async function openWithCaret(): Promise<Editor> {
+    const editor = await openEditor();
+    await waitFor(() => expect(editor.view.dom).toHaveFocus());
+    return editor;
+  }
+
+  it("saves and closes the text when another section opens, and leaves the focus there", async () => {
+    show({ otherSection: <SummarySection /> });
+    const editor = await openWithCaret();
+    type(editor, "Gulls cry.");
+
+    press("Edit summary");
+
+    await screen.findByText("Read view");
+    expect(server.text).toBe("The tide turns.\n\nGulls cry.");
+    expect(summary()).toHaveFocus();
+  });
+
+  it("closes another section when the text opens", async () => {
+    show({ otherSection: <SummarySection /> });
+    press("Edit summary");
+
+    await openEditor();
+
+    expect(screen.queryByRole("textbox", { name: "Summary" })).toBeNull();
+  });
+
+  it("closes a text that is still opening", async () => {
+    server.offline = true;
+    show({ otherSection: <SummarySection /> });
+    press("Edit article text");
+    await screen.findByText("Can't reach Loreum. Trying again...");
+
+    press("Edit summary");
+
+    await screen.findByText("Read view");
+    expect(summary()).toHaveFocus();
+  });
+
+  it("keeps the text open, without a warning, while readers don't have its words", async () => {
+    show({ otherSection: <SummarySection /> });
+    const editor = await openWithCaret();
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    type(editor, "Too much.");
+    await waitFor(() => expect(server.text).toContain("Too much."));
+
+    press("Edit summary");
+    await screen.findByText("Not saved yet. This text is too long.");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(
+      screen.getByRole("textbox", { name: "Article text" }).textContent,
+    ).toContain("Too much.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(summary()).toHaveFocus();
+  });
+
+  it("keeps the text open when its author goes back to it before it is saved", async () => {
+    show({ otherSection: <SummarySection /> });
+    const editor = await openWithCaret();
+    type(editor, "Gulls cry.");
+    press("Edit summary");
+
+    act(() => editor.view.dom.focus());
+    await waitFor(() => expect(server.text).toContain("Gulls cry."));
+    act(() => server.save());
+    await screen.findByText("Saved");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(screen.queryByText("Read view")).toBeNull();
+  });
+
+  it("keeps the text open while it shows words that were not saved", async () => {
+    show({ otherSection: <SummarySection /> });
+    const editor = await openWithCaret();
+    type(editor, "Gulls cry.");
+    await waitFor(() => expect(server.text).toContain("Gulls cry."));
+    act(() =>
+      server.typeElsewhere((document) => {
+        const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
+        fragment.delete(fragment.length - 1, 1);
+      }),
+    );
+    await wordsToCopy();
+    act(() => server.save());
+
+    press("Edit summary");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(screen.queryByText("Read view")).toBeNull();
+    expect((await wordsToCopy()).value).toContain("Gulls cry.");
+  });
+});

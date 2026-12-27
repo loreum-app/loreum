@@ -127,7 +127,7 @@ import {
   viewOf,
 } from "./record-snapshot";
 import { RecordChanges } from "./record-changes";
-import { canHaveSittings, isOpenSitting } from "./sittings";
+import { canHaveSittings, isOpenSitting, removesMostOfAText } from "./sittings";
 import { textsOfVersion } from "./version-texts";
 import {
   NOTHING_UNSHARED,
@@ -2152,7 +2152,8 @@ async function extendSitting(
   if (
     !newest ||
     !isOpenSitting(newest, save.now) ||
-    !sameView(newest.afterData, save.beforeView)
+    !sameView(newest.afterData, save.beforeView) ||
+    removesMostOfAText(save.beforeView, save.afterView)
   ) {
     return null;
   }

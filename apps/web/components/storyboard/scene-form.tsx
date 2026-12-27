@@ -301,6 +301,7 @@ export function SceneForm({
         <div className="space-y-1.5">
           <Label htmlFor={id("status")}>Draft status</Label>
           <Select
+            items={DRAFT_STATUSES}
             value={values.draftStatus}
             onValueChange={(v) =>
               v && set("draftStatus", v as SceneDraftStatus)
