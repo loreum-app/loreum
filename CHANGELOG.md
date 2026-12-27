@@ -22,6 +22,8 @@
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.
+- Two changes in one request no longer show a player's AI assistant the hidden end of a name.
+- Secret passages in Notes no longer offer to be shared, since only authors read Notes.
 
 ## [0.16.5] - 2026-12-26
 
