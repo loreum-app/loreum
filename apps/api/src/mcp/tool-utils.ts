@@ -286,8 +286,6 @@ export interface PlayerWriteChecks {
     updates: Record<string, unknown>,
     run: () => Promise<R>,
   ): Promise<R>;
-  /** The player's visibility of the world as a write left it. */
-  visibilityAfterWrite(before: Visibility): Promise<Visibility>;
 }
 
 /**
@@ -379,16 +377,13 @@ export class ToolRegistrar {
   /**
    * A result as this connection's user may see it. JSON tool results are
    * redacted as JSON; plain text results (such as delete confirmations)
-   * carry no record data. A write's result passes the visibility of the
-   * world as the write left it; the one loaded before would redact the
-   * result by what the write replaced.
+   * carry no record data. The result of a write that changed what the
+   * player sees passes the visibility the write loaded again
+   * (Visibility.current).
    */
-  private async visible(data: unknown, wrote: boolean): Promise<unknown> {
+  private async visible(data: unknown): Promise<unknown> {
     if (!this.isPlayer) return data;
-    const loaded = await this.visibility();
-    const visibility = wrote
-      ? await this.requirePlayerWrites().visibilityAfterWrite(loaded)
-      : loaded;
+    const visibility = (await this.visibility()).current();
     if (!isToolResult(data)) return visibility.redact(data);
     const content = await Promise.all(
       data.content.map(async (part) => {
@@ -449,7 +444,6 @@ export class ToolRegistrar {
         try {
           const data = await this.visible(
             await this.reportOrNote(opts, await run(args), name),
-            opts.access === "write",
           );
           this.logger.log(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} ok ${Date.now() - started}ms`,

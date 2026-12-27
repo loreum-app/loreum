@@ -854,6 +854,8 @@ function textsWithMarkers(value: Json, found: string[] = []): string[] {
 export class Visibility {
   /** Every hidden record id, of any kind; ids are unique across tables. */
   private readonly hiddenIds: ReadonlySet<string>;
+  /** See refreshed. */
+  private latest: Visibility | null = null;
 
   private constructor(
     readonly audience: ReaderAudience,
@@ -909,11 +911,25 @@ export class Visibility {
     db: Tx,
     projectId: string,
     options: LoadReaderOptions,
-    { uncached = false }: { uncached?: boolean } = {},
+  ): Promise<Visibility> {
+    return Visibility.loadFrom(db, db, projectId, options, false);
+  }
+
+  /**
+   * load, with what is hidden read through `hidingDb`, past the shared cache
+   * when `uncached`, and sections read through `db` unless a call names
+   * another.
+   */
+  private static async loadFrom(
+    hidingDb: Tx,
+    db: Tx,
+    projectId: string,
+    options: LoadReaderOptions,
+    uncached: boolean,
   ): Promise<Visibility> {
     const own = options.ownCharacterIds ?? [];
     const { hidden, revealed, granted } = await readerHiding(
-      db,
+      hidingDb,
       projectId,
       options,
       uncached,
@@ -937,21 +953,36 @@ export class Visibility {
         ? (ids, mentioning, tx = db) =>
             readableSections(tx, reader, ids, mentioning)
         : null,
-      (now) => Visibility.load(now, projectId, options, { uncached: true }),
+      (now) => Visibility.loadFrom(now, db, projectId, options, true),
     );
   }
 
   /**
-   * This reader's visibility as `db` sees the world now, read past the
-   * shared cache. The answer to a reader's own write is built and redacted
-   * with it: the visibility loaded before the write still holds what the
-   * write changed, such as a name whose hidden end the reader replaced.
-   * Loaded inside a transaction, it reads sections through that transaction
-   * unless given another, so it is used within it. Authors, who see
-   * everything, get the same visibility back.
+   * Loads this reader's visibility again as `tx`, the transaction of their
+   * own write, sees the world, past the shared cache, and makes it the one
+   * `current` returns. The answer to the write is built and redacted with
+   * it: the visibility loaded before the write still holds what the write
+   * changed, such as a name whose hidden end the reader replaced. A write
+   * calls this only when it can change what the reader sees, since it loads
+   * the whole world's hiding. A load that fails rejects, which rolls the
+   * write back, so no saved write is answered with an error. The result
+   * reads sections through the connection this visibility was loaded with
+   * unless a call names another, so it stays usable after `tx` ends.
+   * Authors, who see everything, get the same visibility back.
    */
-  refreshed(db: Tx): Promise<Visibility> {
-    return this.reload ? this.reload(db) : Promise.resolve(this);
+  async refreshed(tx: Tx): Promise<Visibility> {
+    if (!this.reload) return this;
+    this.latest = await this.reload(tx);
+    return this.latest;
+  }
+
+  /**
+   * This reader's visibility after their write in this request, when the
+   * write loaded it again (see refreshed), otherwise this one. Every answer
+   * is redacted with it.
+   */
+  current(): Visibility {
+    return this.latest ?? this;
   }
 
   /** Whether this reader sees less than everything. */

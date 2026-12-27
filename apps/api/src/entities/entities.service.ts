@@ -17,6 +17,7 @@ import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   assertTextsAsShown,
+  namesTheCharacter,
   noteHiddenEndsLost,
 } from "../world-access/player-edits";
 import { secretFlag } from "../world-access/record-secrets";
@@ -1240,8 +1241,10 @@ export class EntitiesService {
           where: { id },
           include: hubInclude,
         }),
-        // As the writer reads the saved rows.
-        await writer.refreshed(tx),
+        // As the writer reads the saved rows. Of what a player may change,
+        // only the names move what they see: the end of a name, and the
+        // name the character goes by.
+        namesTheCharacter(dto) ? await writer.refreshed(tx) : writer,
       );
     });
   }

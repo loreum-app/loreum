@@ -808,11 +808,11 @@ export function registerEntityTools(
         }),
       },
       async ({ entityType }) => ({
-        kinds: await entityFieldSchemas.getKinds(ctx.projectId, entityType),
-        fieldSchema: await entityFieldSchemas.getSchema(
+        ...(await entityFieldSchemas.shownTo(
           ctx.projectId,
           entityType,
-        ),
+          await reg.visibility(),
+        )),
         showSheetOnWiki: await entityFieldSchemas.getShowSheetOnWiki(
           ctx.projectId,
           entityType,

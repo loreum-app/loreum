@@ -173,7 +173,17 @@ export function pinsShownTo(reader: Visibility): Prisma.MapPlacementWhereInput {
   };
 }
 
-export interface ShownContents extends MapContents {
+export interface ShownContents extends Omit<MapContents, "layers"> {
+  /**
+   * The layers a reader gets, given the routes they get. The caller passes
+   * the routes because a journey's route is shown only with its journey,
+   * which is decided after these contents (see MapViewService.build).
+   * Authors get every layer. Anyone else gets a layer only when a pin, one
+   * of those routes, or a region they get is on it: the name of a layer
+   * whose contents are all hidden could describe them, and one that is
+   * empty would give the change away when something hidden was put on it.
+   */
+  layersHolding(routes: readonly { layerId: string | null }[]): MapLayer[];
   /**
    * Whether the map leaves out a journey between these two places: one of
    * them is pinned on a secret layer, or the journey's own route is on one.
@@ -197,7 +207,13 @@ export function contentsShownTo(
   reader: Visibility,
   stored: MapContents,
 ): ShownContents {
-  if (!reader.restricted) return { ...stored, hidesJourney: () => false };
+  if (!reader.restricted) {
+    return {
+      ...stored,
+      layersHolding: () => stored.layers,
+      hidesJourney: () => false,
+    };
+  }
   const asOf = reader.hidden!.asOf;
   const secretLayers = new Set(
     stored.layers.filter((layer) => layer.secret).map((layer) => layer.id),
@@ -250,22 +266,17 @@ export function contentsShownTo(
       };
     })
     .sort(byName);
-  // A layer with nothing on it says nothing; one whose every pin, route and
-  // region is hidden is left out, since its name could describe them.
   const layerOf = (item: { layerId: string | null }) => item.layerId;
-  const used = new Set(
-    [...stored.pins, ...stored.routes, ...stored.regions].map(layerOf),
-  );
-  const shownOn = new Set([...pins, ...routes, ...regions].map(layerOf));
 
   return {
-    layers: stored.layers
-      .filter(
-        (layer) =>
-          !secretLayers.has(layer.id) &&
-          (!used.has(layer.id) || shownOn.has(layer.id)),
-      )
-      .map(({ id, name, shownAtFirst }) => ({ id, name, shownAtFirst })),
+    layersHolding: (shownRoutes) => {
+      const holding = new Set(
+        [...pins, ...shownRoutes, ...regions].map(layerOf),
+      );
+      return stored.layers
+        .filter((layer) => !secretLayers.has(layer.id) && holding.has(layer.id))
+        .map(({ id, name, shownAtFirst }) => ({ id, name, shownAtFirst }));
+    },
     pins,
     routes,
     regions,

@@ -199,10 +199,8 @@ export class MapViewService {
         { isolationLevel: "RepeatableRead" },
       );
 
-    const { layers, pins, routes, regions, hidesJourney } = contentsShownTo(
-      reader,
-      stored,
-    );
+    const { layersHolding, pins, routes, regions, hidesJourney } =
+      contentsShownTo(reader, stored);
     const shownEntity = (id: string | null | undefined): id is string =>
       typeof id === "string" && !hides(cutoff, "entities", id);
     /** The shown entities linked to an event or scene, by shown name. */
@@ -301,6 +299,9 @@ export class MapViewService {
 
     const shownJourneys = new Set(
       events.filter((event) => event.fromLocationId).map((event) => event.id),
+    );
+    const shownRoutes = routes.filter(
+      (route) => route.eventId === null || shownJourneys.has(route.eventId),
     );
     const travelerIds = [...new Set(visits.map((visit) => visit.entityId))];
     const locationIds = new Set<string>([
@@ -424,7 +425,7 @@ export class MapViewService {
             }
           : range,
       eras,
-      layers,
+      layers: layersHolding(shownRoutes),
       // A pin's other maps show the pinned place, so they are shown with it.
       // A pin names its place by entityId, which showAsOf doesn't treat as
       // the place's own id, so contentsShownTo sets the name it goes by at the
@@ -432,11 +433,7 @@ export class MapViewService {
       pins: pinsInShownOrder,
       // A route is shown only when both places it joins are, and a
       // journey's route only with its journey.
-      routes: routesInShownOrder(
-        routes.filter(
-          (route) => route.eventId === null || shownJourneys.has(route.eventId),
-        ),
-      ),
+      routes: routesInShownOrder(shownRoutes),
       regions,
       events,
       scenes,

@@ -17,6 +17,7 @@ import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
+import { Visibility } from "./visibility";
 import { VisibilityVersions } from "./visibility-versions";
 import { SharedRedis } from "../redis/shared-redis";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
@@ -1807,6 +1808,33 @@ describe("What players can derive (integration)", () => {
         });
       },
     );
+
+    it("don't save a player's name change when what they see can't be loaded again for the answer", async () => {
+      const { id } = await captain();
+      const namesPatch = { update: [{ id, end: { date: "1450-06-01" } }] };
+      const client = await mcp(player);
+      const failing = vi
+        .spyOn(Visibility.prototype, "refreshed")
+        .mockRejectedValue(new Error("database unavailable"));
+
+      try {
+        await as(player, "patch", world("/entities/kael"))
+          .send({ namesPatch })
+          .expect(500);
+        const viaMcp = await client.call("entities", {
+          update: [{ entitySlug: "kael", namesPatch }],
+        });
+        expect(viaMcp.ok).toBe(false);
+      } finally {
+        failing.mockRestore();
+      }
+
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(stored.endDate).toBe("1650-01-01");
+      expect(await notesForAuthors()).toEqual([]);
+    });
 
     it("show a player whole years where the cutoff falls inside a year", async () => {
       await prisma.project.update({

@@ -584,7 +584,15 @@ describe("Canary leak test (integration)", () => {
     });
     await as(owner, "put", `${world}/entity-schemas/CHARACTER`)
       .send({
+        // A kind only a secret record has, with a field of its own.
+        kinds: ["Zqxcanary Traitor", "Sailor"],
         fieldSchema: [
+          {
+            key: "motive",
+            label: "Motive",
+            type: "text",
+            kind: "Zqxcanary Traitor",
+          },
           {
             key: "weapon",
             label: "Weapon",
@@ -763,6 +771,48 @@ describe("Canary leak test (integration)", () => {
       waypoints: [],
       layerId,
     });
+    // Two layers that each hold only the route of a journey nobody but the
+    // authors sees: one of a secret journey, one of a journey after the
+    // cutoff. Both ends of each route are pinned for everyone.
+    const pier = await prisma.entity.findUniqueOrThrow({
+      where: { projectId_slug: { projectId, slug: "pier" } },
+      select: { id: true },
+    });
+    for (const [index, journey] of [
+      { layer: "Zqxcanary Secret Crossing", date: "1200-01-01", secret: true },
+      { layer: "Zqxcanary Later Crossing", date: "1600-01-01", secret: false },
+    ].entries()) {
+      const crossing = await prisma.timelineEvent.create({
+        data: {
+          projectId,
+          name: `Crossing ${index}`,
+          date: journey.date,
+          endDate: journey.date.replace("-01-01", "-02-01"),
+          secret: journey.secret,
+          sortOrder: 900 + index,
+          travelledFromId: dock.id,
+          locationId: pier.id,
+        },
+      });
+      const crossingLayer = await prisma.mapLayer.create({
+        data: {
+          projectId,
+          mapId: map.id,
+          name: journey.layer,
+          sortOrder: 20 + index,
+        },
+      });
+      await prisma.mapRoute.create({
+        data: {
+          mapId: map.id,
+          fromEntityId: dock.id,
+          toEntityId: pier.id,
+          waypoints: [],
+          eventId: crossing.id,
+          layerId: crossingLayer.id,
+        },
+      });
+    }
     const triangle = [
       { x: 0.1, y: 0.1 },
       { x: 0.2, y: 0.1 },
@@ -817,7 +867,11 @@ describe("Canary leak test (integration)", () => {
       summary: `${CANARY} obsidian tagged`,
       secret: true,
       tags: ["zqxcanary-tag"],
+      kind: "Zqxcanary Traitor",
     });
+    await as(owner, "patch", `${world}/entities/kael`)
+      .send({ kind: "Sailor" })
+      .expect(200);
     // A quest players see, whose giver, place, notes, and flowchart they
     // don't; a hidden quest; and a conversation. A Story world refuses to
     // write them, so the world is a tabletop game meanwhile.
@@ -1612,7 +1666,7 @@ describe("Canary leak test (integration)", () => {
     });
   });
 
-  it("lists for the player and the public only the categories and custom types a record they see uses", async () => {
+  it("lists for the player and the public only the categories, custom types, and kinds a record they see uses", async () => {
     const names = async (session: Session | null, path: string) => {
       const res = await as(session, "get", path).expect(200);
       return (res.body as { name: string }[]).map(({ name }) => name);
@@ -1644,7 +1698,23 @@ describe("Canary leak test (integration)", () => {
         .filter((type) => type.itemTypeSlug !== null)
         .map((type) => type.label),
       playerTagCount: summary.body.counts.tags,
+      ownerKinds: (
+        await as(
+          owner,
+          "get",
+          `/v1/projects/${slug}/entity-schemas/CHARACTER/kinds`,
+        ).expect(200)
+      ).body,
+      playerKinds: (
+        await as(
+          player,
+          "get",
+          `/v1/projects/${slug}/entity-schemas/CHARACTER/kinds`,
+        ).expect(200)
+      ).body,
     }).toEqual({
+      ownerKinds: ["Zqxcanary Traitor", "Sailor"],
+      playerKinds: ["Sailor"],
       ownerCategories: ["Legends", "Zqxcanary Dossiers"],
       playerCategories: ["Legends"],
       publicCategories: ["Legends"],

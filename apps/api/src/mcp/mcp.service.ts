@@ -225,7 +225,6 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
             updates,
             run,
           ),
-        visibilityAfterWrite: (before) => before.refreshed(this.prisma),
         galleryEdit: async (entitySlug) => {
           await assertOwnCharacter(
             this.prisma,
