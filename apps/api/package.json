@@ -22,6 +22,7 @@
     "db:backfill-event-locations": "tsx prisma/backfill-event-locations.ts",
     "db:backfill-actor-users": "tsx prisma/backfill-actor-users.ts",
     "db:backfill-sheet-options": "tsx prisma/backfill-sheet-options.ts",
+    "db:backfill-space-codes": "tsx prisma/backfill-space-codes.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",

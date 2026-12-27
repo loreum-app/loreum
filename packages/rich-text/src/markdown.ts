@@ -683,6 +683,20 @@ function parseTree(tokens: Tokenized, tables: boolean): Mdast.Root {
 }
 
 /**
+ * The syntax tree of a text, and where in the text an offset in the tree is:
+ * the tree has a placeholder for each [[reference]]. Throws RichTextError when
+ * the text is too complex.
+ */
+export function textTree(source: string): {
+  tree: Mdast.Root;
+  toSource: (offset: number) => number;
+} {
+  const tokens = tokenize(source);
+  const tree = parseTree(tokens, readsTables(source, null, undefined));
+  return { tree, toSource: tokens.toSource };
+}
+
+/**
  * Throws the RichTextError that parseMarkdown would throw for the same text,
  * sections and options. A document can hold more than its Markdown may, such
  * as a table that grew while it was open, so check what is written before
