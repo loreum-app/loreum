@@ -64,7 +64,7 @@ export function SceneOutline({
 
   // The form's choices load while it is open, and name what it chose.
   const [editing, setEditing] = useState(false);
-  const { pickers, dialog } = useScenePickers(projectSlug, editing);
+  const { pickers, dialog } = useScenePickers(projectSlug, editing, scene);
   const section = useSectionEdit({
     draftKey: sectionDraftKey(project.id, scene.id, "outline"),
     initial: sceneFormValues(scene),
@@ -268,24 +268,30 @@ export function SceneOutline({
     <>
       {beside && (
         <aside aria-label="Scene outline" className="text-sm">
-          <div className="space-y-3 lg:sticky lg:top-24">
+          {/* Scrolls by itself, so the form's buttons are in reach however
+              long the text is. The padding leaves room for focus rings. */}
+          <div className="-m-1 space-y-3 p-1 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
             {outline(<p className="eyebrow text-muted-foreground">Outline</p>)}
           </div>
         </aside>
       )}
-      <Sheet open={drawerOpen} onOpenChange={onDrawerOpenChange}>
-        <SheetContent
-          side="right"
-          className="overflow-y-auto p-5"
-          finalFocus={drawerButton}
-        >
-          {outline(
-            <SheetTitle className="eyebrow text-muted-foreground">
-              Outline
-            </SheetTitle>,
-          )}
-        </SheetContent>
-      </Sheet>
+      {/* Goes at once when the outline moves beside the text. A drawer that
+          is still closing would show the form a second time. */}
+      {!beside && (
+        <Sheet open={drawerOpen} onOpenChange={onDrawerOpenChange}>
+          <SheetContent
+            side="right"
+            className="overflow-y-auto p-5"
+            finalFocus={drawerButton}
+          >
+            {outline(
+              <SheetTitle className="eyebrow text-muted-foreground">
+                Outline
+              </SheetTitle>,
+            )}
+          </SheetContent>
+        </Sheet>
+      )}
       {dialog}
     </>
   );

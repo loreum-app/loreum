@@ -580,6 +580,41 @@ describe("editing the outline from the scene", () => {
     );
   });
 
+  it("moves an open form beside the text, with its changes, when the screen is turned", async () => {
+    width = 800;
+    serveSaves();
+    await renderManuscript();
+    fireEvent.click(screen.getByRole("button", { name: "Show outline" }));
+    await editOutline();
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "The Drowned Bell" },
+    });
+
+    setWidth(1280);
+
+    expect(screen.getAllByLabelText("Title")).toHaveLength(1);
+    expect(screen.getByLabelText("Title")).toHaveValue("The Drowned Bell");
+  });
+
+  it("names what the scene has chosen when the lists of choices can't load", async () => {
+    vi.mocked(api).mockImplementation(((url: string) =>
+      url === "/projects/reach/storyboard/scenes/scene-1"
+        ? Promise.resolve({
+            ...scene,
+            locations: [
+              { id: "location-1", name: "The Reach", slug: "reach-island" },
+            ],
+          })
+        : Promise.reject(new Error("offline"))) as typeof api);
+    await renderManuscript();
+
+    await editOutline();
+
+    const form = screen.getByLabelText("Title").closest("form")!;
+    expect(form).toHaveTextContent("The Reach");
+    expect(form).not.toHaveTextContent("reach-island");
+  });
+
   it("loads the form's choices only once the form is open", async () => {
     serveSaves();
     await renderManuscript();

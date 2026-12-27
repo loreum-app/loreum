@@ -153,19 +153,22 @@ export function sceneCreateBody(values: SceneFormValues) {
 
 const nonEmpty = (slugs: string[]) => (slugs.length ? slugs : undefined);
 
-interface EntityOption {
+interface PickerOption {
   id: string;
   name: string;
   slug: string;
+}
+
+interface EntityOption extends PickerOption {
   type: string;
 }
 
 export interface ScenePickers {
-  plotlines: { id: string; name: string; slug: string }[];
-  characters: EntityOption[];
+  plotlines: PickerOption[];
+  characters: PickerOption[];
   /** Who can be in the cast besides the POV: characters and items (droids). */
-  castMembers: EntityOption[];
-  locations: EntityOption[];
+  castMembers: PickerOption[];
+  locations: PickerOption[];
   timelineEvents: { id: string; name: string; date: string }[];
   createEntity: (
     name: string,
@@ -179,9 +182,14 @@ export interface ScenePickers {
 /**
  * Options for the scene pickers, and create rows that add a new character,
  * location, plotline, or timeline event and select it. Render `dialog` once.
- * The options load once `needed`.
+ * The options load once `needed`. What `scene` has chosen is among them from
+ * the start, so the form shows its names while they load.
  */
-export function useScenePickers(projectSlug: string, needed = true) {
+export function useScenePickers(
+  projectSlug: string,
+  needed = true,
+  scene?: OutlineScene,
+) {
   const [entities, setEntities] = useState<EntityOption[]>([]);
   const [plotlines, setPlotlines] = useState<ScenePickers["plotlines"]>([]);
   const [timelineEvents, setTimelineEvents] = useState<
@@ -210,14 +218,23 @@ export function useScenePickers(projectSlug: string, needed = true) {
     };
   }, [projectSlug, needed]);
 
+  const cast = scene?.characters.map((c) => c.entity) ?? [];
+  const event = scene?.timelineEvent;
   const pickers: ScenePickers = {
-    plotlines,
-    characters: entities.filter((e) => e.type === "CHARACTER"),
-    castMembers: entities.filter(
-      (e) => e.type === "CHARACTER" || e.type === "ITEM",
+    plotlines: withChosen(plotlines, scene?.plotlines),
+    characters: withChosen(
+      entities.filter((e) => e.type === "CHARACTER"),
+      cast.filter((e) => e.type === "CHARACTER"),
     ),
-    locations: entities.filter((e) => e.type === "LOCATION"),
-    timelineEvents,
+    castMembers: withChosen(
+      entities.filter((e) => e.type === "CHARACTER" || e.type === "ITEM"),
+      cast,
+    ),
+    locations: withChosen(
+      entities.filter((e) => e.type === "LOCATION"),
+      scene?.locations,
+    ),
+    timelineEvents: withChosen(timelineEvents, event ? [event] : []),
     createEntity: (name, entityType, select) =>
       openCreate({
         kind: "entity",
@@ -248,6 +265,15 @@ export function useScenePickers(projectSlug: string, needed = true) {
       }),
   };
   return { pickers, dialog };
+}
+
+/** The options, with the chosen ones that aren't among them. */
+function withChosen<T extends { id: string }>(
+  options: T[],
+  chosen: T[] = [],
+): T[] {
+  const missing = chosen.filter((c) => !options.some((o) => o.id === c.id));
+  return missing.length ? [...options, ...missing] : options;
 }
 
 /** Fields of a scene's outline, for adding a scene or editing one. */

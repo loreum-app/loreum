@@ -32,6 +32,18 @@ export function SmoothHeight({
   const height = useRef<number | null>(null);
   const settling = useRef<number | null>(null);
 
+  /** Slides the box to a height, and hides what it has no room for yet. */
+  const slideTo = (box: HTMLElement, px: number) => {
+    const target = `${px}px`;
+    if (box.style.height === target) return;
+    box.style.height = target;
+    // Without a slide there is nothing to hide, and no end to show it again.
+    if (window.getComputedStyle(box).transitionProperty === "none") return;
+    // Unlike hidden, clip can't be scrolled by the focus of a field in it,
+    // and leaves sticky parts of the content sticky.
+    box.style.overflowY = "clip";
+  };
+
   useLayoutEffect(() => {
     if (shown.current === view) return;
     shown.current = view;
@@ -41,12 +53,9 @@ export function SmoothHeight({
     // A switch back can come while the box is still moving.
     const from = settling.current === null ? height.current : box.offsetHeight;
     box.style.height = `${from}px`;
-    // Unlike hidden, clip can't be scrolled by the focus of a field in it,
-    // and leaves sticky parts of the content sticky.
-    box.style.overflowY = "clip";
     // Reading it lays out the start, for the browser to animate from.
     void box.offsetHeight;
-    box.style.height = `${content.offsetHeight}px`;
+    slideTo(box, content.offsetHeight);
     if (settling.current !== null) window.clearTimeout(settling.current);
     settling.current = window.setTimeout(() => {
       settling.current = null;
@@ -61,8 +70,7 @@ export function SmoothHeight({
     if (!box || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       height.current = content.offsetHeight;
-      if (settling.current !== null)
-        box.style.height = `${content.offsetHeight}px`;
+      if (settling.current !== null) slideTo(box, content.offsetHeight);
     });
     observer.observe(content);
     return () => {
@@ -79,6 +87,12 @@ export function SmoothHeight({
     <div
       ref={outer}
       data-slot="smooth-height"
+      onTransitionEnd={(event) => {
+        // Shows focus rings and menus that reach past the box again. A form
+        // in it has transitions of its own.
+        if (event.target === outer.current && event.propertyName === "height")
+          outer.current.style.overflowY = "";
+      }}
       className={cn(
         "transition-[height] duration-250 ease-out motion-reduce:transition-none",
         className,

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmoothHeight } from "./smooth-height";
 
@@ -55,6 +55,20 @@ it("goes to the height of the new view, follows an editor that loads into it, an
   expect((box() as HTMLElement).style.height).toBe("");
   grow(320);
   expect((box() as HTMLElement).style.height).toBe("");
+});
+
+it("hides what doesn't fit only while it slides", () => {
+  const { rerender } = render(
+    <SmoothHeight view={false}>content</SmoothHeight>,
+  );
+  grow(40);
+  contentHeight = 120;
+  rerender(<SmoothHeight view={true}>content</SmoothHeight>);
+  expect((box() as HTMLElement).style.overflowY).toBe("clip");
+
+  fireEvent.transitionEnd(box(), { propertyName: "height" });
+
+  expect((box() as HTMLElement).style.overflowY).toBe("");
 });
 
 it("doesn't animate a change of the content while the view stays the same", () => {
