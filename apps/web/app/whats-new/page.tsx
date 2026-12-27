@@ -20,6 +20,16 @@ const releases = [
     ],
   },
   {
+    version: "0.16.5",
+    date: "December 2026",
+    title: "Notes are for authors only",
+    highlights: [
+      "Notes on characters, places, organizations, and items no longer show to players or on the public wiki",
+      "Categories, custom types, tags, and map layers that hold only hidden records are left out for players and wiki readers",
+      "A player's saves and world settings no longer hint at what the story cutoff hides",
+    ],
+  },
+  {
     version: "0.16.4",
     date: "December 2026",
     title: "Secrets stay hidden after an undo",

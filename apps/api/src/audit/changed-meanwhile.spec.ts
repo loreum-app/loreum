@@ -462,6 +462,27 @@ describe("Saving a record someone else changed (integration)", () => {
       });
     });
 
+    it("can't ask about the notes, which only authors read, and isn't refused when they change", async () => {
+      const opened = await read("/entities/kael", player);
+      await as(owner, "patch", "/entities/kael")
+        .send({ notes: "Will lie." })
+        .expect(200);
+
+      const save = (expected: object) =>
+        as(player, "patch", "/entities/kael").send({
+          summary: "A captain.",
+          expected,
+        });
+      const right = await save({ notes: "Will lie." });
+      const wrong = await save({ notes: "Will sing." });
+      const saved = await save({ summary: opened.summary });
+
+      expect([right.status, right.body]).toEqual([wrong.status, wrong.body]);
+      expect(right.status).toBe(400);
+      expect(saved.status).toBe(200);
+      expect(saved.body).not.toHaveProperty("notes");
+    });
+
     it("can't ask about the voice notes, which only authors read", async () => {
       await as(owner, "patch", "/entities/kael")
         .send({ character: { voiceNotes: "Will lie." } })

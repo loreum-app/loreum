@@ -26,6 +26,19 @@ Authors can write in the same text at the same time, and texts save by themselve
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.
+- Two changes in one request no longer show a player's AI assistant the hidden end of a name.
+- Secret passages in Notes no longer offer to be shared, since only authors read Notes.
+
+## [0.16.5] - 2026-12-26
+
+Notes are for authors only, and hidden records no longer show through the names around them.
+
+### Fixes
+
+- A player's saves and world settings no longer hint at what the story cutoff hides, and their timeline draws an era that runs past the cutoff up to it.
+- Lore categories, custom types, kinds, tags, and map layers with nothing a player or wiki reader may see are left out for them.
+- The answer to a player's save shows their character as the next read does.
+- Notes on characters, places, organizations, and items are for authors only, and no longer show on the public wiki.
 
 ## [0.16.4] - 2026-12-24
 

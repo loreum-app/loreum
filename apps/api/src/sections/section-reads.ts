@@ -73,7 +73,7 @@ const boundEventJson = (alias: "started" | "now") => {
 /**
  * Those of the sections with these ids that the player may see now: granted
  * to them, of records they can see. A grant shows nothing of a hidden
- * record. With `mentioning`, only sections whose words hold one of its
+ * record, and nothing of an entity's notes, which only authors read. With `mentioning`, only sections whose words hold one of its
  * strings. This is the one rule for who reads a section; everything a reader
  * gets with a section's words in it comes from here.
  *
@@ -108,6 +108,7 @@ export async function readableSections(
     LEFT JOIN "timeline_events" started ON started."id" = g."fromEventId"
     LEFT JOIN "timeline_events" now ON now."id" = p."playersNowEventId"
     WHERE s."projectId" = ${reader.projectId}
+      AND NOT (s."entityId" IS NOT NULL AND s."field" = 'notes')
       AND s."id" IN (${Prisma.join([...ids])}) ${mentions}`;
   const [first] = rows;
   if (!first) return [];

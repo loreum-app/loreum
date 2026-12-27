@@ -21,6 +21,7 @@ import {
   sideRows,
   type SideRow,
 } from "@/components/relationships/relationship-text";
+import { OnlyAuthorsReadContext } from "@/components/rich-text/secret-section";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { cn } from "@/lib/utils";
 import {
@@ -345,7 +346,7 @@ export function RichTextSection({
       No {title.toLowerCase()} yet.
     </p>
   );
-  return (
+  const section = (
     <EditedTogether
       text={text}
       title={title}
@@ -370,6 +371,11 @@ export function RichTextSection({
         </WorkspaceSection>
       )}
     </EditedTogether>
+  );
+  return (
+    <OnlyAuthorsReadContext value={secretSections?.field === "notes"}>
+      {section}
+    </OnlyAuthorsReadContext>
   );
 }
 

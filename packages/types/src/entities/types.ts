@@ -105,7 +105,8 @@ export interface Entity {
   description: string | null;
   backstory: string | null;
   secrets: string | null;
-  notes: string | null;
+  /** The authors' own notes. Only authors get them. */
+  notes?: string | null;
   /** The text's secret sections. Only authors get them. */
   sections?: import("../sections").SecretSection[];
   /** One of the kinds the world defines for the type, such as "Droid". */

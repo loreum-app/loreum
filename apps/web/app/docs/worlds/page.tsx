@@ -127,7 +127,8 @@ export default function WorldsDocsPage() {
       <List
         items={[
           "A name, a short summary, and a longer description",
-          "A backstory and free-form notes",
+          "A backstory",
+          "Notes for you and your co-authors, which players and wiki readers never see",
           "Tags, shared across the whole world",
           <>
             A <Ui>secrets</Ui> field for plot twists and GM notes. It is never

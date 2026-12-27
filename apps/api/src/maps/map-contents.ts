@@ -173,7 +173,17 @@ export function pinsShownTo(reader: Visibility): Prisma.MapPlacementWhereInput {
   };
 }
 
-export interface ShownContents extends MapContents {
+export interface ShownContents extends Omit<MapContents, "layers"> {
+  /**
+   * The layers a reader gets, given the routes they get. The caller passes
+   * the routes because a journey's route is shown only with its journey,
+   * which is decided after these contents (see MapViewService.build).
+   * Authors get every layer. Anyone else gets a layer only when a pin, one
+   * of those routes, or a region they get is on it: the name of a layer
+   * whose contents are all hidden could describe them, and one that is
+   * empty would give the change away when something hidden was put on it.
+   */
+  layersHolding(routes: readonly { layerId: string | null }[]): MapLayer[];
   /**
    * Whether the map leaves out a journey between these two places: one of
    * them is pinned on a secret layer, or the journey's own route is on one.
@@ -197,7 +207,13 @@ export function contentsShownTo(
   reader: Visibility,
   stored: MapContents,
 ): ShownContents {
-  if (!reader.restricted) return { ...stored, hidesJourney: () => false };
+  if (!reader.restricted) {
+    return {
+      ...stored,
+      layersHolding: () => stored.layers,
+      hidesJourney: () => false,
+    };
+  }
   const asOf = reader.hidden!.asOf;
   const secretLayers = new Set(
     stored.layers.filter((layer) => layer.secret).map((layer) => layer.id),
@@ -216,45 +232,54 @@ export function contentsShownTo(
     .map((pin) => ({ ...pin, ...asOf.get(pin.entityId) }));
   const pinned = new Set(pins.map((pin) => pin.entityId));
 
+  // Both ends of a route are pins of its map.
+  const routes = stored.routes.filter(
+    (route) =>
+      !onSecretLayer(route) &&
+      pinned.has(route.fromEntityId) &&
+      pinned.has(route.toEntityId),
+  );
+  const regions = stored.regions
+    .filter(
+      (region) => !onSecretLayer(region) && !reader.hides(region.entity?.id),
+    )
+    // Without shapesVersion, which would show that a hidden shape changed.
+    .map(({ id, name, color, layerId, entity, shapes }) => ({
+      id,
+      name,
+      color,
+      layerId,
+      entity,
+      shapes: shapesShownTo(reader, shapes),
+    }))
+    // One that is on the map only in shapes the reader doesn't get.
+    .filter((region) => region.shapes.some((shape) => shape.points.length))
+    .map((region) => {
+      const known = region.entity && asOf.get(region.entity.id);
+      if (!known) return region;
+      // The author wrote the region's name, which may hold the record's
+      // later one, so the record's name at the cutoff stands in for it.
+      return {
+        ...region,
+        name: known.name,
+        entity: { ...region.entity!, ...known },
+      };
+    })
+    .sort(byName);
+  const layerOf = (item: { layerId: string | null }) => item.layerId;
+
   return {
-    layers: stored.layers
-      .filter((layer) => !secretLayers.has(layer.id))
-      .map(({ id, name, shownAtFirst }) => ({ id, name, shownAtFirst })),
+    layersHolding: (shownRoutes) => {
+      const holding = new Set(
+        [...pins, ...shownRoutes, ...regions].map(layerOf),
+      );
+      return stored.layers
+        .filter((layer) => !secretLayers.has(layer.id) && holding.has(layer.id))
+        .map(({ id, name, shownAtFirst }) => ({ id, name, shownAtFirst }));
+    },
     pins,
-    // Both ends of a route are pins of its map.
-    routes: stored.routes.filter(
-      (route) =>
-        !onSecretLayer(route) &&
-        pinned.has(route.fromEntityId) &&
-        pinned.has(route.toEntityId),
-    ),
-    regions: stored.regions
-      .filter(
-        (region) => !onSecretLayer(region) && !reader.hides(region.entity?.id),
-      )
-      // Without shapesVersion, which would show that a hidden shape changed.
-      .map(({ id, name, color, layerId, entity, shapes }) => ({
-        id,
-        name,
-        color,
-        layerId,
-        entity,
-        shapes: shapesShownTo(reader, shapes),
-      }))
-      // One that is on the map only in shapes the reader doesn't get.
-      .filter((region) => region.shapes.some((shape) => shape.points.length))
-      .map((region) => {
-        const known = region.entity && asOf.get(region.entity.id);
-        if (!known) return region;
-        // The author wrote the region's name, which may hold the record's
-        // later one, so the record's name at the cutoff stands in for it.
-        return {
-          ...region,
-          name: known.name,
-          entity: { ...region.entity!, ...known },
-        };
-      })
-      .sort(byName),
+    routes,
+    regions,
     hidesJourney: ({ id, locationId, travelledFromId }) =>
       secretPins.has(locationId) ||
       secretPins.has(travelledFromId) ||

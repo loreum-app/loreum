@@ -177,6 +177,14 @@ describe("Telling open pages to load again", () => {
           }).then(),
       ],
       [
+        "the notes, which only authors read, change",
+        () =>
+          change(`entities/${kael.slug}`, {
+            notes: `He lies.\n\n${sectionMarker(SECTION)}`,
+            sections: [{ id: SECTION, field: "notes", body: "Hidden." }],
+          }).then(),
+      ],
+      [
         "a secret section is added to the text",
         () =>
           change(`entities/${kael.slug}`, {

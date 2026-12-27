@@ -449,21 +449,25 @@ export default function CharacterDetailPage() {
                 placeholder="Hidden information..."
                 privateNote="Private. Never shown on the public wiki."
               />
-              {authorsOnly(
-                <RichTextSection
-                  title="Notes"
-                  value={entity.notes}
-                  text={recordText("notes")}
-                  draftKey={draftKey("notes")}
-                  secretSections={{
-                    field: "notes",
-                    sections: entity.sections,
-                  }}
-                  onSave={(notes, sections) => patch({ notes, ...sections })}
-                  rows={4}
-                  placeholder="Personal notes..."
-                />,
-              )}
+              {/* Notes are the authors' own; the API leaves them out for
+                players. */}
+              {!readsAsPlayer &&
+                authorsOnly(
+                  <RichTextSection
+                    title="Notes"
+                    value={entity.notes}
+                    text={recordText("notes")}
+                    draftKey={draftKey("notes")}
+                    secretSections={{
+                      field: "notes",
+                      sections: entity.sections,
+                    }}
+                    onSave={(notes, sections) => patch({ notes, ...sections })}
+                    rows={4}
+                    placeholder="Notes for you and your co-authors. Readers and players never see them."
+                    privateNote="Private. Never shown to players or on the public wiki."
+                  />,
+                )}
 
               <CharacterKnows
                 projectSlug={params.slug}

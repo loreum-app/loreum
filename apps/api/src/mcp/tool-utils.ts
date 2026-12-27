@@ -393,15 +393,18 @@ export class ToolRegistrar {
   }
 
   /**
-   * What the connection's user may see, loaded once per request. Tools pass
-   * it to the services they read through, and every result passes it.
+   * What the connection's user may see, loaded once per request, and again by
+   * a write that changes it (Visibility.current), so each change of a call is
+   * checked against the state the ones before it left. Tools pass it to the
+   * services they read through, and every result passes it.
    */
-  visibility(): Promise<Visibility> {
-    if (!this.isPlayer) return Promise.resolve(Visibility.all());
+  async visibility(): Promise<Visibility> {
+    if (!this.isPlayer) return Visibility.all();
     if (!this.loadPlayerVisibility) {
       throw new Error("A player's MCP server needs a visibility loader");
     }
-    return (this.loadedVisibility ??= this.loadPlayerVisibility());
+    this.loadedVisibility ??= this.loadPlayerVisibility();
+    return (await this.loadedVisibility).current();
   }
 
   /** Whether a tool or operation is offered to this connection's role. */

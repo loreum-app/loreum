@@ -9,6 +9,7 @@ import {
   namesGiven,
   namesTheCharacter,
   PlayerNameRefused,
+  PlayerPeriodRefused,
 } from "./player-edits";
 import type { WorldViewer } from "./world-viewer";
 
@@ -82,8 +83,13 @@ export class PlayerRenames {
     try {
       return await run();
     } catch (error) {
-      if (error instanceof PlayerNameRefused) {
+      // A refusal that tested no name, such as an unknown name id, has
+      // nothing to tell.
+      if (error instanceof PlayerNameRefused && namesGiven(changes).length) {
         await this.tellAuthors(viewer, characterSlug, changes);
+      }
+      if (error instanceof PlayerPeriodRefused) {
+        await this.tellAuthorsOfPeriod(viewer, characterSlug);
       }
       throw error;
     }
@@ -135,6 +141,47 @@ export class PlayerRenames {
     characterSlug: string,
     changes: Record<string, unknown>,
   ) {
+    const { who, character } = await this.subjects(viewer, characterSlug);
+    const tried = namesGiven(changes)
+      .map((name) => `“${name}”`)
+      .join(", ");
+    await this.prisma.memberNote.create({
+      data: {
+        projectId: viewer.project.id,
+        authorUserId: null,
+        audience: "GM",
+        title: "Refused character name",
+        body:
+          `${who} tried to name ${character} ${tried}. ` +
+          "Another record can be linked by that name, so Loreum refused it.",
+      },
+    });
+  }
+
+  /**
+   * A note like tellAuthors', for a refused start or end of a name's period.
+   * It says no more of the reason than the player was told.
+   */
+  private async tellAuthorsOfPeriod(
+    viewer: WorldViewer,
+    characterSlug: string,
+  ) {
+    const { who, character } = await this.subjects(viewer, characterSlug);
+    await this.prisma.memberNote.create({
+      data: {
+        projectId: viewer.project.id,
+        authorUserId: null,
+        audience: "GM",
+        title: "Refused name period",
+        body:
+          `${who} tried to change when an other name of ${character} starts or ends. ` +
+          "The date or event can't be used for that period, so Loreum refused it.",
+      },
+    });
+  }
+
+  /** The player and the character, as a note names them. */
+  private async subjects(viewer: WorldViewer, characterSlug: string) {
     const [player, character] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: viewer.principal.userId },
@@ -147,20 +194,9 @@ export class PlayerRenames {
         select: { name: true },
       }),
     ]);
-    const who = player?.name || player?.username || "A player";
-    const tried = namesGiven(changes)
-      .map((name) => `“${name}”`)
-      .join(", ");
-    await this.prisma.memberNote.create({
-      data: {
-        projectId: viewer.project.id,
-        authorUserId: null,
-        audience: "GM",
-        title: "Refused character name",
-        body:
-          `${who} tried to name ${character?.name ?? characterSlug} ${tried}. ` +
-          "Another record can be linked by that name, so Loreum refused it.",
-      },
-    });
+    return {
+      who: player?.name || player?.username || "A player",
+      character: character?.name ?? characterSlug,
+    };
   }
 }

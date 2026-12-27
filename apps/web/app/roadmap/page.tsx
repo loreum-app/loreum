@@ -652,8 +652,7 @@ const phases: RoadmapPhase[] = [
   {
     version: "v0.19",
     name: "Platform",
-    description:
-      "Dialogue production, imports, webhooks, and new ways to see a story.",
+    description: "Dialogue production, imports, and new ways to see a story.",
     items: [
       {
         title: "Voice scripts and translation sheets",
@@ -683,12 +682,6 @@ const phases: RoadmapPhase[] = [
         title: "Quick play controls",
         description:
           "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
-        status: "planned",
-      },
-      {
-        title: "Webhook events",
-        description:
-          "Entity created, updated, and deleted events pushed to your endpoints",
         status: "planned",
       },
       {

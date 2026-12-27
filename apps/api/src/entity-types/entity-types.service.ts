@@ -78,13 +78,32 @@ export class EntityTypesService {
     });
   }
 
-  /** The world's custom types, counting the items the reader may see. */
-  async findAllByProject(projectId: string, reader: Visibility) {
-    return this.prisma.itemType.findMany({
+  /**
+   * The world's custom types, counting the items the reader may see. A
+   * restricted reader gets only the types that have an item they may see or
+   * that a field they fill in links to (see typesShownTo): the name of
+   * another could describe the items hidden in it.
+   */
+  async findAllByProject(
+    projectId: string,
+    reader: Visibility,
+    db: Tx = this.prisma,
+  ) {
+    const types = await db.itemType.findMany({
       where: { projectId },
       orderBy: { name: "asc" },
       include: itemCount(reader),
     });
+    if (!reader.restricted) return types;
+    const sheets = await db.entityFieldSchema.findMany({
+      where: { projectId },
+      select: { fieldSchema: true },
+    });
+    const shown = typesShownTo(
+      types,
+      sheets.map((sheet) => sheet.fieldSchema),
+    );
+    return types.filter((type) => shown.has(type.id));
   }
 
   async findBySlug(
@@ -93,10 +112,14 @@ export class EntityTypesService {
     reader: Visibility,
     db: Tx = this.prisma,
   ) {
-    const itemType = await db.itemType.findUnique({
-      where: { projectId_slug: { projectId, slug } },
-      include: itemCount(reader),
-    });
+    const itemType = reader.restricted
+      ? (await this.findAllByProject(projectId, reader, db)).find(
+          (type) => type.slug === slug,
+        )
+      : await db.itemType.findUnique({
+          where: { projectId_slug: { projectId, slug } },
+          include: itemCount(reader),
+        });
 
     if (!itemType) {
       throw new NotFoundException("Item type not found");
@@ -375,6 +398,50 @@ export class EntityTypesService {
       slug = `${base}-${counter}`;
     }
   }
+}
+
+/**
+ * The ids of the custom types a restricted reader may see, given each type
+ * with its count of the items they may see: a type with such an item, and a
+ * type that a link field links to, on the sheet of a built-in type or of a
+ * type already shown. The reader fills in that field, which names the type
+ * and offers its items.
+ */
+export function typesShownTo(
+  types: readonly {
+    id: string;
+    fieldSchema: unknown;
+    _count: { items: number };
+  }[],
+  builtInSheets: readonly unknown[],
+): Set<string> {
+  const known = new Map(types.map((type) => [type.id, type]));
+  const shown = new Set<string>();
+  const pending = [
+    ...types.filter((type) => type._count.items > 0).map((type) => type.id),
+    ...builtInSheets.flatMap(linkedTypeIds),
+  ];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    const type = known.get(id);
+    if (!type || shown.has(id)) continue;
+    shown.add(id);
+    pending.push(...linkedTypeIds(type.fieldSchema));
+  }
+  return shown;
+}
+
+/** The types the link fields and link columns of a stored field schema name. */
+function linkedTypeIds(schema: unknown): string[] {
+  if (Array.isArray(schema)) return schema.flatMap(linkedTypeIds);
+  if (schema === null || typeof schema !== "object") return [];
+  const { entityTypeId, columns } = schema as {
+    entityTypeId?: unknown;
+    columns?: unknown;
+  };
+  return [
+    ...(typeof entityTypeId === "string" ? [entityTypeId] : []),
+    ...linkedTypeIds(columns),
+  ];
 }
 
 /** A type's item count, of the items the reader may see. */

@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
+import { OnlyAuthorsReadContext } from "@/components/rich-text/secret-section";
 import {
   COLLAB_FRAGMENT,
   type CollabPerson,
@@ -83,11 +84,13 @@ function show({
   coEditingEnabled = true,
   membership = null,
   otherSection = null,
+  onlyAuthorsRead = false,
 }: {
   coEditingEnabled?: boolean;
   membership?: Partial<MyWorldMembership> | null;
   /** Another section of the same page. */
   otherSection?: React.ReactNode;
+  onlyAuthorsRead?: boolean;
 } = {}) {
   const project = {
     id: TIDES.projectId,
@@ -105,31 +108,33 @@ function show({
           id={TIDES.id}
           beginEditing={() => () => {}}
         >
-          <EditedTogether
-            text={{
-              model: "LoreArticle",
-              id: TIDES.id,
-              field: "content",
-              recordName: "Tides",
-              reload,
-            }}
-            title="Article text"
-            editLabel="article text"
-            draftKey={DRAFT_KEY}
-            value="The tide turns."
-            sections={[]}
-            readView={<p>Read view</p>}
-            form={(startsOpen) => (
-              <p>{startsOpen ? "The open form" : "The closed form"}</p>
-            )}
-          >
-            {(editButton, body) => (
-              <section>
-                {editButton}
-                {body}
-              </section>
-            )}
-          </EditedTogether>
+          <OnlyAuthorsReadContext value={onlyAuthorsRead}>
+            <EditedTogether
+              text={{
+                model: "LoreArticle",
+                id: TIDES.id,
+                field: "content",
+                recordName: "Tides",
+                reload,
+              }}
+              title="Article text"
+              editLabel="article text"
+              draftKey={DRAFT_KEY}
+              value="The tide turns."
+              sections={[]}
+              readView={<p>Read view</p>}
+              form={(startsOpen) => (
+                <p>{startsOpen ? "The open form" : "The closed form"}</p>
+              )}
+            >
+              {(editButton, body) => (
+                <section>
+                  {editButton}
+                  {body}
+                </section>
+              )}
+            </EditedTogether>
+          </OnlyAuthorsReadContext>
           {otherSection}
         </LiveParts>
         <UnsavedChangesDialog />
@@ -320,6 +325,18 @@ describe("writing", () => {
 
     expect(screen.queryByText(/Nobody but the authors/)).toBeNull();
     await waitFor(() => expect(server.seen).toEqual([id]));
+  });
+
+  it("doesn't suggest sharing a copied secret section of a text that only authors read", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    show({ onlyAuthorsRead: true });
+    await openEditor();
+    act(() => server.typeElsewhere((document) => addSection(document, id)));
+    act(() => server.tell({ type: "sections-separated", ids: [id] }));
+
+    await screen.findByRole("group", { name: "Secret section" });
+    expect(screen.queryByText(/until an author shares/)).toBeNull();
+    expect(screen.queryByText(/You can share it/)).toBeNull();
   });
 
   it("closes a text at once that already held unsaved changes, when nothing was typed", async () => {

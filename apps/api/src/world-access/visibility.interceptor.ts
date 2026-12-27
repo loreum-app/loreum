@@ -15,6 +15,10 @@ import { VIEWER_KEY, type RequestWithViewer } from "./world-access.decorator";
  * (public, MCP, account routes) are left alone; the public wiki has its own
  * interceptor with the public rules, and MCP tools redact their results.
  * Registered globally; it runs after the guards, so the viewer is known.
+ *
+ * The answer to a player's write that changed what they see passes the
+ * visibility the write loaded again (Visibility.current). The one loaded
+ * before the write would redact the answer by what the write replaced.
  */
 @Injectable()
 export class VisibilityInterceptor implements NestInterceptor {
@@ -27,7 +31,9 @@ export class VisibilityInterceptor implements NestInterceptor {
     const restricted = viewer.role === "PLAYER";
     return next.handle().pipe(
       mergeMap((body: unknown) =>
-        from(viewer.visibility().then((visibility) => visibility.redact(body))),
+        from(
+          viewer.visibility().then((loaded) => loaded.current().redact(body)),
+        ),
       ),
       catchError((error: unknown) =>
         throwError(() => (restricted ? readerNotFound(error) : error)),
