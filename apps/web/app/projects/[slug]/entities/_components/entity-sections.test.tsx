@@ -20,6 +20,7 @@ import type {
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import type { FieldConfig } from "@/components/entity-facts";
+import { SectionKnowledgeProvider } from "@/components/rich-text/secret-section";
 import { writeDraft } from "@/lib/drafts";
 import { MembershipProvider } from "@/lib/membership-context";
 import { EditableWhen, ProjectProvider } from "@/lib/project-context";
@@ -207,6 +208,38 @@ describe("RichTextSection", () => {
       expect(group).toHaveTextContent("Secret, sharedThe duke did it.");
       expect(document.body).not.toHaveTextContent("loreum:section");
     });
+
+    it.each([
+      ["description", ["Who knows this?"], "The duke did it."],
+      ["notes", [], "SecretThe duke did it."],
+    ] as const)(
+      "offers to share a section of the %s only when others can read that text",
+      (field, controls, shown) => {
+        render(
+          <MembershipProvider value={membership("OWNER")}>
+            <SectionKnowledgeProvider
+              value={() => <button>Who knows this?</button>}
+            >
+              <RichTextSection
+                title="Text"
+                value={TEXT}
+                draftKey={`reach/entity-1/${field}`}
+                secretSections={{ field, sections: [{ ...FEAST, field }] }}
+                onSave={vi.fn()}
+              />
+            </SectionKnowledgeProvider>
+          </MembershipProvider>,
+        );
+
+        const section = screen.getByRole("group", { name: "Secret section" });
+        expect(
+          within(section)
+            .queryAllByRole("button")
+            .map((button) => button.textContent),
+        ).toEqual(controls);
+        expect(section).toHaveTextContent(shown);
+      },
+    );
 
     it("sends the sections with an edit to the text around them", async () => {
       const { onSave } = renderSection([FEAST]);

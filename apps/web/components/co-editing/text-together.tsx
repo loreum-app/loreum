@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, buttonVariants } from "@loreum/ui/button";
+import { OnlyAuthorsReadContext } from "@/components/rich-text/secret-section";
 import type { TextPlace } from "@/lib/co-editing/kept-copies";
 import type { Ending } from "@/lib/co-editing/shared-text";
 import { useClosesForOthers } from "@/lib/live/open-sections";
@@ -82,6 +83,7 @@ export function TextTogether({
     userId,
   );
   const announcement = useAnnouncement(text);
+  const onlyAuthorsRead = useContext(OnlyAuthorsReadContext);
   const [closing, setClosing] = useState<"waiting" | "failed" | null>(null);
   // An editor that replaces another leaves the caret where the author has it.
   const [firstDocument, setFirstDocument] = useState<string | null>(null);
@@ -196,7 +198,7 @@ export function TextTogether({
             autoFocus={autoFocus && open.document.guid === firstDocument}
             onWordCount={onWordCount}
           />
-          {state.unshared.length > 0 && (
+          {state.unshared.length > 0 && !onlyAuthorsRead && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
