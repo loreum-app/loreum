@@ -293,7 +293,7 @@ describe("Emails about worlds", () => {
     it("counts one that began before the person last opened the world and went on after", async () => {
       await setLevel(mira.userId, "ALL");
       await prisma.ledgerEntry.create({
-        data: sitting(-200, 2, ["ravi", mira.userId]),
+        data: sitting(-10, 2, ["ravi", mira.userId]),
       });
       ahead = 10;
 
@@ -306,7 +306,7 @@ describe("Emails about worlds", () => {
     it("tells nobody of one that ended before they opened the world, or that they wrote alone", async () => {
       await setLevel(mira.userId, "ALL");
       await prisma.ledgerEntry.createMany({
-        data: [sitting(-200, -20, ["ravi"]), sitting(1, 2, [owner.userId])],
+        data: [sitting(-30, -20, ["ravi"]), sitting(1, 2, [owner.userId])],
       });
       await setLevel(owner.userId, "ALL");
       ahead = 10;
@@ -326,7 +326,7 @@ describe("Emails about worlds", () => {
       await emailEveryone();
       expect(sent).toEqual([]);
 
-      ahead = 20;
+      ahead = 13;
       await emailEveryone();
       ahead = 100;
       await emailEveryone();
@@ -334,7 +334,7 @@ describe("Emails about worlds", () => {
 
       await prisma.ledgerEntry.update({
         where: { id },
-        data: { lastChangedAt: new Date(Date.now() + 90 * MINUTE) },
+        data: { lastChangedAt: new Date(Date.now() + 15 * MINUTE) },
       });
       await emailEveryone();
       expect(sent.map(linesOf)).toEqual([

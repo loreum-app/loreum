@@ -166,12 +166,12 @@ describe("Public worlds directory (integration)", () => {
     const minutesAgo = (minutes: number) =>
       new Date(Date.now() - minutes * 60_000);
     await setHistory({
-      "long-sitting": [minutesAgo(180), minutesAgo(200)],
-      "single-change": [minutesAgo(90)],
+      "long-sitting": [minutesAgo(10), minutesAgo(18)],
+      "single-change": [minutesAgo(8)],
     });
     await prisma.ledgerEntry.updateMany({
       where: { project: { slug: "long-sitting" }, targetId: "entity-1" },
-      data: { sittingOpenedAt: minutesAgo(200), lastChangedAt: minutesAgo(5) },
+      data: { sittingOpenedAt: minutesAgo(18), lastChangedAt: minutesAgo(5) },
     });
     await prisma.$executeRaw`UPDATE "projects" SET "updatedAt" = ${minutesAgo(300)}`;
 
