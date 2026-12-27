@@ -16,6 +16,7 @@
  * everything typed into the demo is gone once it stops. Ctrl+C stops it too.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import console from "node:console";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -28,6 +29,7 @@ import {
 import { connect } from "node:net";
 import { constants, homedir, setPriority, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
@@ -176,7 +178,7 @@ async function waitFor(what, seconds, ready) {
 }
 
 const responds = (url) => () =>
-  fetch(url).then(
+  globalThis.fetch(url).then(
     (response) => response.ok,
     () => false,
   );
