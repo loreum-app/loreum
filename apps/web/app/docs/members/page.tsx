@@ -355,11 +355,13 @@ export default function MembersDocsPage() {
       <H2 id="secret-sections">Secret sections</H2>
       <P>
         Part of a text can be secret while the rest stays open. This works in
-        the description, backstory, and notes of characters, locations, and
-        other entities, in lore articles, and in event descriptions. Select the
-        paragraphs in the editor and choose <Ui>Make secret section</Ui> in the
-        toolbar. GMs see the section tinted, and players and wiki readers see
-        the text without it and without a sign that something is missing.
+        the description and backstory of characters, locations, and other
+        entities, in lore articles, and in event descriptions. An entity&apos;s
+        Notes are for you and your co-authors, so players and wiki readers never
+        read them or a secret section in them. Select the paragraphs in the
+        editor and choose <Ui>Make secret section</Ui> in the toolbar. GMs see
+        the section tinted, and players and wiki readers see the text without it
+        and without a sign that something is missing.
       </P>
       <P>
         Save the text first, then choose who knows the section with the button

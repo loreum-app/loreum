@@ -453,8 +453,9 @@ describe("Map layers and regions (integration)", () => {
           name: "Sea caves",
           secret: true,
         }).expect(200);
+        // Trade has nothing on it, so a player doesn't get it either.
         expect(drawn(await view(player))).toEqual({
-          layers: ["Trade"],
+          layers: [],
           pins: { Harbor: null, Inland: null },
           routes: {},
           regions: {},
@@ -1023,15 +1024,18 @@ describe("Map layers and regions (integration)", () => {
   });
 
   describe("what a player and the public wiki receive", () => {
-    /** Cove's pin, a road, and a region on the secret layer "Caves". */
+    /**
+     * Cove's pin, a road, and a region on the secret layer "Caves", and the
+     * region Marches on the open layer "Trade".
+     */
     async function drawSecretLayer() {
       const caves = await addLayer("Caves", { secret: true });
-      await addLayer("Trade", { shownAtFirst: false });
+      const trade = await addLayer("Trade", { shownAtFirst: false });
       await pin("cove", { layerId: caves });
       await addRoad("harbor", "cove");
       await addRoad("harbor", "inland", { layerId: caves });
       await addRegion("Reef", { layerId: caves });
-      await addRegion("Marches");
+      await addRegion("Marches", { layerId: trade });
       return caves;
     }
 
@@ -1039,7 +1043,7 @@ describe("Map layers and regions (integration)", () => {
       layers: ["Trade"],
       pins: { Harbor: null, Inland: null },
       routes: {},
-      regions: { Marches: null },
+      regions: { Marches: "Trade" },
     };
 
     it("holds nothing of a secret layer: its name, its pins, roads on it or to its pins, and its regions", async () => {
@@ -1062,6 +1066,19 @@ describe("Map layers and regions (integration)", () => {
         expect(text).not.toContain("Caves");
         expect(text).not.toContain("Reef");
         expect(text).not.toContain("secret");
+      }
+    });
+
+    it("holds no layer with nothing on it for them, which authors still get", async () => {
+      await addLayer("Empty");
+      const hidden = await addLayer("Smugglers");
+      await call("patch", "/entities/cove", { secret: true }).expect(200);
+      await pin("cove", { layerId: hidden });
+      const player = await joinPlayer();
+
+      expect(drawn(await view()).layers).toEqual(["Empty", "Smugglers"]);
+      for (const received of [await view(player), await publicView()]) {
+        expect(received.layers).toEqual([]);
       }
     });
 
@@ -1322,7 +1339,7 @@ describe("Map layers and regions (integration)", () => {
         layers: ["Caves", "Trade"],
         pins: { Cove: "Caves", Harbor: null, Inland: null },
         routes: { "harbor to cove": null, "harbor to inland": "Caves" },
-        regions: { Marches: null, Reef: "Caves" },
+        regions: { Marches: "Trade", Reef: "Caves" },
       });
 
       await call("patch", `/maps/coast/layers/${caves}`, {

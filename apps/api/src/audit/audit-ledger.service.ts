@@ -1576,7 +1576,7 @@ export class AuditLedgerService {
   /**
    * The pictures records used as committed: their gallery pictures, the
    * pictures of maps of them (a place), and the pictures their text
-   * mentions.
+   * mentions, as visiblePictureIds counts uses.
    */
   private async picturesUsedBy(
     projectId: string,
@@ -1585,7 +1585,7 @@ export class AuditLedgerService {
     if (recordIds.length === 0) return [];
     const rows = await this.committed.$queryRaw<{ id: string }[]>`
       WITH used_text AS (
-        SELECT concat_ws(' ', summary, description, backstory, notes,
+        SELECT concat_ws(' ', summary, description, backstory,
                          "imageUrl") AS text
         FROM entities WHERE id = ANY(${recordIds}::text[])
         UNION ALL
@@ -1648,10 +1648,11 @@ export class AuditLedgerService {
           })
         ).entities.size;
         if (hidden !== project.hiddenRecordCount) {
-          await tx.project.update({
-            where: { id: projectId },
-            data: { hiddenRecordCount: hidden },
-          });
+          // In SQL, since a Prisma update would also set updatedAt. Saving
+          // a record doesn't change the project's updatedAt, and a change
+          // only when the record is hidden would tell a player, who reads
+          // updatedAt, that a save hid or revealed something.
+          await tx.$executeRaw`UPDATE projects SET "hiddenRecordCount" = ${hidden} WHERE id = ${projectId}`;
         }
       });
     } catch (err) {

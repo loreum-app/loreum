@@ -42,6 +42,8 @@ import {
 export interface StoryCutoff {
   /** The cutoff's timeline position; things after it are hidden. */
   at: number;
+  /** The calendar `at` is a position in. */
+  mode: TimelineMode;
   /** The cutoff as the world writes dates, for display. */
   label: string;
   events: Set<string>;
@@ -207,17 +209,30 @@ export interface CalendarReach {
   mapRangeEnd: number | null;
 }
 
+/**
+ * Where a range that runs past the cutoff ends for readers. In a standard
+ * calendar, ranges are written in whole years and the cutoff is a day, so the
+ * range ends at the first whole year at or after it; that year comes from the
+ * cutoff alone. In a custom calendar it is the cutoff's own value.
+ */
+export function reachUpTo({ at, mode }: Pick<StoryCutoff, "at" | "mode">) {
+  return mode === "standard" ? Math.ceil(at) : at;
+}
+
 /** The calendar settings as readers with this cutoff see them. */
 export function calendarUpTo(
   { timelineEnd, mapRangeStart, mapRangeEnd }: CalendarReach,
-  { at }: Pick<StoryCutoff, "at">,
+  cutoff: Pick<StoryCutoff, "at" | "mode">,
 ): CalendarReach {
   const mapRange =
     mapRangeStart !== null && mapRangeEnd !== null
-      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, at)
+      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, cutoff.at)
       : null;
   return {
-    timelineEnd: timelineEnd === null ? null : Math.min(timelineEnd, at),
+    timelineEnd:
+      timelineEnd === null || timelineEnd <= cutoff.at
+        ? timelineEnd
+        : reachUpTo(cutoff),
     mapRangeStart: mapRange?.start ?? null,
     mapRangeEnd: mapRange?.end ?? null,
   };
@@ -288,6 +303,7 @@ export async function loadStoryCutoff(
   const publicPeriods = new Map<string, Period[]>();
   const cutoff: WorldCutoff = {
     at,
+    mode,
     label: cutoffLabel(project) ?? "",
     events: new Set(
       events

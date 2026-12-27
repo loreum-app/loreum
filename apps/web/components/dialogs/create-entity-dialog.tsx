@@ -390,7 +390,7 @@ export function CreateEntityDialog({
                     onValueChange={(text, sections) =>
                       setNotes((current) => ({ ...current, text, sections }))
                     }
-                    placeholder="Personal notes..."
+                    placeholder="Notes for you and your co-authors. Readers and players never see them."
                     rows={2}
                   />
                 </div>

@@ -129,7 +129,7 @@ A role below the route's level gets 403. A caller with no role in the world gets
 
 #### What players see
 
-A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
+A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, an entity's `notes`, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. An entity's `notes` are for the owner and Authors/GMs: no player's or public response has the field, on the player's own character either, and links and pictures that only notes mention don't count for them. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
 
 A player changes only their assigned characters, and on them only `name`, `summary`, `description`, `backstory`, `secrets`, other names (`names` or `namesPatch`), custom field and sheet values (`character.customFields`), and the gallery. Any other field is refused with 403 naming it. A full `names` list from a player changes only the names they can see. Each player may test at most 30 new names an hour in a world, counting names refused because another record has them; past that, a rename is refused with the same message as a taken name.
 
@@ -139,7 +139,7 @@ Entities, relationships, timeline events, eras, and lore articles take a `secret
 
 #### Secret sections
 
-Part of a text can be a secret section, which only Authors/GMs read, and the players it is granted to. These fields can hold sections:
+Part of a text can be a secret section, which only Authors/GMs read, and the players it is granted to. A section in an entity's `notes` is read by Authors/GMs only, whatever its grants. These fields can hold sections:
 
 | Record         | Fields                              |
 | -------------- | ----------------------------------- |
@@ -446,7 +446,7 @@ Create an entity.
 | `description`  | string   | no       | Full description                                                                                                                      |
 | `backstory`    | string   | no       | History/origin                                                                                                                        |
 | `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
-| `notes`        | string   | no       | Notes shown with the entity, on the public wiki too                                                                                   |
+| `notes`        | string   | no       | For the owner and Authors/GMs only; left out for players and on the public wiki                                                       |
 | `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
 | `tags`         | string[] | no       | Tag names; a tag that doesn't exist is created, with its own history entry                                                            |
 | `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
@@ -1768,7 +1768,7 @@ No authentication; the signed token in an email's link names the person and the 
 
 **Prefix:** `/worlds`
 
-No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. [Secret records](#secret-records), the `secrets` field, secret other names, secret status changes, and the deprecated `status` field are never exposed: a secret record's page answers 404, and lists, links, backlinks, search, maps, and the relationship map leave it out. A type whose `showSheetOnWiki` is false shows only its summary fields (see [The sheet on the public wiki](#the-sheet-on-the-public-wiki)). Entity articles carry `calculated` as the workspace does, worked out from what the wiki shows, and empty while the type's sheet is hidden.
+No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. [Secret records](#secret-records), the `secrets` and `notes` fields, secret other names, secret status changes, and the deprecated `status` field are never exposed: a secret record's page answers 404, and lists, links, backlinks, search, maps, and the relationship map leave it out. A type whose `showSheetOnWiki` is false shows only its summary fields (see [The sheet on the public wiki](#the-sheet-on-the-public-wiki)). Entity articles carry `calculated` as the workspace does, worked out from what the wiki shows, and empty while the type's sheet is hidden.
 
 #### Story cutoff
 

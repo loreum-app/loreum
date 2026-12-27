@@ -121,6 +121,12 @@ describe("Reference safety (integration)", () => {
         },
       ],
       [
+        "an entity's notes",
+        async () => {
+          await entity("CHARACTER", "Ilsa", { notes: "Watch [[Kael]]." });
+        },
+      ],
+      [
         "a character's voice notes",
         async () => {
           const ilsa = await entity("CHARACTER", "Ilsa");
@@ -237,7 +243,6 @@ describe("Reference safety (integration)", () => {
       expect(shown).toEqual([
         "Entity.backstory",
         "Entity.description",
-        "Entity.notes",
         "Entity.summary",
         "LoreArticle.content",
         "PlotPoint.description",

@@ -151,7 +151,6 @@ export interface WikiEntityArticle extends Omit<
   statuses: WikiEntityStatusChange[];
   description: string | null;
   backstory: string | null;
-  notes: string | null;
   createdAt: string;
   fieldSchema: FieldDefinition[];
   /** The entities that entity_ref field values point at, by id. */

@@ -62,6 +62,11 @@ export interface Era {
   color: string | null;
   startDate: number;
   endDate: number;
+  /**
+   * Set for a player when the era runs past the date the world's story is
+   * shown up to. `endDate` is then that date, and the era hasn't ended there.
+   */
+  ongoing?: true;
   sortOrder: number;
   /** Lore articles about the era, by title. */
   loreArticles?: import("../lore").TimelineLoreArticle[];

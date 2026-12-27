@@ -38,6 +38,7 @@ import type {
 } from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { useMembership } from "@/lib/membership-context";
 import { Button } from "@loreum/ui/button";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -123,6 +124,7 @@ export default function LocationDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [waypointError, setWaypointError] = useState<string | null>(null);
   const readOnly = useWorldReadOnly();
+  const readsAsPlayer = useMembership()?.role === "PLAYER";
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -375,18 +377,23 @@ export default function LocationDetailPage() {
             placeholder="Hidden information..."
             privateNote="Private. Never shown on the public wiki."
           />
-          <RichTextSection
-            title="Notes"
-            value={entity.notes}
-            draftKey={draftKey("notes")}
-            secretSections={{
-              field: "notes",
-              sections: entity.sections,
-            }}
-            onSave={(notes, sections) => patch({ notes, ...sections })}
-            rows={4}
-            placeholder="Personal notes..."
-          />
+          {/* Notes are the authors' own; the API leaves them out for
+              players. */}
+          {!readsAsPlayer && (
+            <RichTextSection
+              title="Notes"
+              value={entity.notes}
+              draftKey={draftKey("notes")}
+              secretSections={{
+                field: "notes",
+                sections: entity.sections,
+              }}
+              onSave={(notes, sections) => patch({ notes, ...sections })}
+              rows={4}
+              placeholder="Notes for you and your co-authors. Readers and players never see them."
+              privateNote="Private. Never shown to players or on the public wiki."
+            />
+          )}
 
           <LinkedFromSection
             projectSlug={params.slug}
