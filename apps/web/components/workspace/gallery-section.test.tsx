@@ -5,10 +5,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Users } from "lucide-react";
 import type { GalleryImage } from "@loreum/types";
 import { API_URL } from "@/lib/api";
+import { OpenSections } from "@/lib/live/open-sections";
 import { GallerySection } from "./gallery-section";
 
 const cap: GalleryImage = {
@@ -52,6 +54,41 @@ describe("GallerySection", () => {
     fireEvent.click(done);
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.getByRole("button", { name: "Edit images" })).toHaveFocus();
+  });
+
+  it("closes when another section opens, unless a picture is being repositioned", () => {
+    // The galleries of two entities stand for two sections of a page.
+    const gallery = (entityName: string) => (
+      <div data-testid={entityName}>
+        <GallerySection
+          projectSlug="north"
+          entitySlug={entityName.toLowerCase()}
+          entityName={entityName}
+          icon={Users}
+          gallery={[cap]}
+          onChange={() => {}}
+        />
+      </div>
+    );
+    render(
+      <OpenSections>
+        {gallery("Cap")}
+        {gallery("Vela")}
+      </OpenSections>,
+    );
+    const inside = (name: string) => within(screen.getByTestId(name));
+    const press = (name: string, button: string) =>
+      fireEvent.click(inside(name).getByRole("button", { name: button }));
+    const isOpen = (name: string) =>
+      inside(name).queryByRole("button", { name: "Done" }) !== null;
+
+    press("Cap", "Edit images");
+    press("Vela", "Edit images");
+    expect([isOpen("Cap"), isOpen("Vela")]).toEqual([false, true]);
+
+    press("Vela", "Reposition");
+    press("Cap", "Edit images");
+    expect([isOpen("Cap"), isOpen("Vela")]).toEqual([true, true]);
   });
 
   it("saves a caption typed just before pressing Done", async () => {
