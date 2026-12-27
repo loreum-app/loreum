@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
@@ -95,7 +96,22 @@ const project: Project = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+/** Gives the screen a width, and tells the page when it changes. */
+function setWidth(px: number) {
+  width = px;
+  act(() => widthListeners.forEach((tell) => tell()));
+}
+let width = 1280;
+const widthListeners = new Set<() => void>();
+
 beforeEach(() => {
+  width = 1280;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width >= Number(/min-width: (\d+)px/.exec(query)?.[1]),
+    addEventListener: (_: string, tell: () => void) => widthListeners.add(tell),
+    removeEventListener: (_: string, tell: () => void) =>
+      widthListeners.delete(tell),
+  }));
   window.localStorage.clear();
   router.push.mockClear();
   vi.mocked(api).mockReset();
@@ -106,6 +122,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -394,6 +411,77 @@ describe("scene outline", () => {
     expect(screen.getByRole("link", { name: "Tide Key" })).toHaveAttribute(
       "href",
       "/projects/reach/entities/relics/tide-key",
+    );
+  });
+
+  const outlineButton = (name: "Show outline" | "Hide outline") =>
+    screen.getByRole("button", { name });
+
+  it("opens over the text as a drawer on a small screen, and gives the focus back", async () => {
+    width = 390;
+    const editor = await renderManuscript();
+    expect(screen.queryByText("Outline")).toBeNull();
+
+    fireEvent.click(outlineButton("Show outline"));
+
+    const drawer = screen.getByRole("dialog", { name: "Outline" });
+    expect(drawer).toHaveTextContent("No description yet.");
+    expect(editor.view.dom.isConnected).toBe(true);
+    expect(editor.isDestroyed).toBe(false);
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(outlineButton("Show outline")).toHaveFocus();
+  });
+
+  it("stays closed on a small screen though it is remembered as shown on wide ones, and the drawer changes nothing there", async () => {
+    window.localStorage.setItem("loreum:writing-outline-hidden", "true");
+    width = 390;
+    await renderManuscript();
+
+    fireEvent.click(outlineButton("Show outline"));
+    expect(screen.getByRole("dialog", { name: "Outline" })).toBeVisible();
+
+    expect(window.localStorage.getItem("loreum:writing-outline-hidden")).toBe(
+      "true",
+    );
+  });
+
+  it("moves beside the text, once, when the screen is turned, and keeps the editor", async () => {
+    width = 800;
+    const editor = await renderManuscript();
+    fireEvent.click(outlineButton("Show outline"));
+
+    setWidth(1280);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getAllByText("No description yet.")).toHaveLength(1);
+    expect(
+      screen.getByRole("complementary", { name: "Scene outline" }),
+    ).toBeVisible();
+    expect(outlineButton("Hide outline")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    setWidth(800);
+
+    expect(screen.queryByText("Outline")).toBeNull();
+    expect(editor.isDestroyed).toBe(false);
+  });
+
+  it("is remembered as hidden on a wide screen", async () => {
+    await renderManuscript();
+
+    fireEvent.click(outlineButton("Hide outline"));
+
+    expect(screen.queryByText("Outline")).toBeNull();
+    expect(outlineButton("Show outline")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(window.localStorage.getItem("loreum:writing-outline-hidden")).toBe(
+      "true",
     );
   });
 });

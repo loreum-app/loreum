@@ -12,6 +12,8 @@
 - You can see who else has a record open, and who is editing it.
 - When two authors change the same record, both changes are kept, and Loreum asks which to keep where they differ.
 - AI assistants can check that a text hasn't changed before they replace it.
+- Editing one section of a page closes the others, unless they have unsaved changes.
+- On a phone, a scene's outline opens as a drawer over the text.
 
 ### Fixes
 
