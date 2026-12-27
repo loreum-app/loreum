@@ -816,13 +816,51 @@ const isOneLine = (block: PMNode, parent: PMNode | null) =>
   parent?.type.spec.tableRole !== undefined ||
   (block.type.name === "heading" && (block.attrs.level as number) > 2);
 
-/** A line of text with the line breaks Markdown can hold there. */
+const isPlainText = (node: PMNode | undefined) =>
+  !!node?.isText && !node.marks.some(({ type }) => type.spec.code);
+
+/**
+ * The nodes of a line without the spaces at the start and end of each of its
+ * rows. Markdown can hold those only as a code, "&#x20;", which people would
+ * see in the change history and in exports, and they show nowhere.
+ */
+function withoutOuterSpaces(nodes: readonly PMNode[]): PMNode[] {
+  const out: PMNode[] = [];
+  const trimEnd = () => {
+    while (isPlainText(out[out.length - 1])) {
+      const last = out.pop()!;
+      const words = last.text!.replace(/[ \t]+$/, "");
+      if (!words) continue;
+      out.push(words === last.text ? last : last.cut(0, words.length));
+      return;
+    }
+  };
+  for (const node of nodes) {
+    if (isBreak(node)) trimEnd();
+    const startsRow = !out.length || isBreak(out[out.length - 1]!);
+    if (!startsRow || !isPlainText(node)) {
+      out.push(node);
+      continue;
+    }
+    const spaces = /^[ \t]*/.exec(node.text!)![0].length;
+    if (spaces < node.text!.length) out.push(spaces ? node.cut(spaces) : node);
+  }
+  trimEnd();
+  return out;
+}
+
+/** A line of text with the spaces and line breaks Markdown can hold there. */
 function withWritableBreaks(line: PMNode, oneLine: boolean): PMNode {
-  const nodes: PMNode[] = [];
-  line.forEach((child) => nodes.push(child));
-  if (!nodes.some(isBreak)) return line;
-  while (nodes.length && isBreak(nodes[nodes.length - 1]!)) nodes.pop();
-  if (!oneLine) return line.copy(Fragment.from(nodes));
+  const all: PMNode[] = [];
+  line.forEach((child) => all.push(child));
+  let nodes = withoutOuterSpaces(all);
+  while (nodes.length && isBreak(nodes[nodes.length - 1]!))
+    nodes = withoutOuterSpaces(nodes.slice(0, -1));
+  if (!oneLine || !nodes.some(isBreak)) {
+    const same =
+      nodes.length === all.length && nodes.every((node, i) => node === all[i]);
+    return same ? line : line.copy(Fragment.from(nodes));
+  }
   const out: PMNode[] = [];
   nodes.forEach((node, i) => {
     if (!isBreak(node)) out.push(node);
@@ -948,7 +986,8 @@ function withPlainBreaks(node: PMNode): PMNode {
 
 /**
  * What saving and reading makes of `block`, a child of `parent`, apart from the
- * body of a secret section. It has no line break at the end of a line.
+ * body of a secret section. It has no line break at the end of a line, and no
+ * spaces around one.
  */
 export const asReadBack = (block: PMNode, parent: PMNode): PMNode =>
   withPlainBreaks(writableWithin(block, parent));

@@ -144,7 +144,7 @@ describe("Sittings (integration)", () => {
 
   it("extends one entry with every save of a sitting and credits everyone who wrote", async () => {
     const first = await autosave(dana, "One.");
-    later(10);
+    later(4);
     const second = await autosave(ravi, "One. Two.");
     const third = await autosave(dana, "One. Two. Three.");
 
@@ -167,7 +167,7 @@ describe("Sittings (integration)", () => {
     expect(entry!.afterData!.content).toBe("One. Two. Three.");
     expect(
       Date.parse(entry!.lastChangedAt!) - Date.parse(entry!.createdAt),
-    ).toBeGreaterThanOrEqual(10 * MINUTE);
+    ).toBeGreaterThanOrEqual(4 * MINUTE);
   });
 
   it("credits everyone whose edits one save holds", async () => {
@@ -191,11 +191,11 @@ describe("Sittings (integration)", () => {
   });
 
   describe("starts a new entry", () => {
-    it("more than 30 minutes after the last save", async () => {
+    it("more than 5 minutes after the last save", async () => {
       await autosave(dana, "One.");
-      later(29);
+      later(4);
       await autosave(dana, "Two.");
-      later(31);
+      later(6);
       await autosave(dana, "Three.");
 
       expect(await updates()).toEqual([
@@ -204,17 +204,29 @@ describe("Sittings (integration)", () => {
       ]);
     });
 
-    it("more than 4 hours after the sitting began", async () => {
+    it("more than 15 minutes after the sitting began", async () => {
       await autosave(dana, "0");
-      for (let save = 1; save <= 9; save += 1) {
-        later(29);
+      for (let save = 1; save <= 4; save += 1) {
+        later(4);
         await autosave(dana, String(save));
       }
 
-      // The ninth save is 261 minutes in.
+      // The fourth save after the first is 16 minutes in.
       expect(await updates()).toEqual([
-        ["8", "9"],
-        ["The tide comes in.", "8"],
+        ["3", "4"],
+        ["The tide comes in.", "3"],
+      ]);
+    });
+
+    it("when a save removes most of a text, so that the text can be restored", async () => {
+      const long = "The tide comes in twice a day. ".repeat(20).trim();
+      await autosave(dana, long);
+      await autosave(dana, "Oops.");
+      await autosave(dana, "Oops. Where is it?");
+
+      expect(await updates()).toEqual([
+        [long, "Oops. Where is it?"],
+        ["The tide comes in.", long],
       ]);
     });
 

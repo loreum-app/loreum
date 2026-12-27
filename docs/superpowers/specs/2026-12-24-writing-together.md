@@ -140,7 +140,7 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 
 **Decision: update one entry per sitting in place.** Rejected: many entries grouped for display, which stores full snapshots every few seconds.
 
-- `ledger.record` gains a `sitting` option. It extends the record's newest entry when that entry is an open sitting, isn't undone, changed within 30 minutes, and began within 4 hours. Any other change to the record starts a new entry.
+- `ledger.record` gains a `sitting` option. It extends the record's newest entry when that entry is an open sitting, isn't undone, changed within 5 minutes, and began within 15 minutes. A save that removes more than half of a text starts a new entry. Any other change to the record starts a new entry.
 - Extending refreshes `afterData`, `restoreData`, contributors, `lastChangedAt`, and **`xactId`**. Incremental exports select by `xactId` (`project-export.service.ts:976`), and post-commit work finds entries by it (`audit-ledger.service.ts:296`).
 - New columns: `sittingOpenedAt`, `lastChangedAt`, `contributorUserIds text[] default '{}'`.
 - Digests (`world-digests.ts:520`) must count `lastChangedAt` and contributors, or they miss late co-authors.

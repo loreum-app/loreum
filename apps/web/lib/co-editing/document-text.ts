@@ -65,11 +65,7 @@ export function wordsOf(document: Doc, model: CollabModel): string {
     const doc = readSharedDocument(fragment, schema);
     const text = serializeMarkdown(doc);
     const empty = parseMarkdown(schema, "", []);
-    // Markdown writes a space at the end as a code.
-    return readableText(text, serializeSections(doc, text, empty)).replace(
-      /(?:&#x20;)+$/,
-      "",
-    );
+    return readableText(text, serializeSections(doc, text, empty));
   } catch {
     return bareWords(fragment).trim();
   }
