@@ -187,6 +187,26 @@ describe("character page for a player", () => {
     ).toBeNull();
   });
 
+  it("has no Notes section for a player, which an author has", async () => {
+    const headings = () =>
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent)
+        .filter((title) => title === "Secrets" || title === "Notes");
+
+    const asPlayer = renderPage(player([MARA]));
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+    const forPlayer = headings();
+    asPlayer.unmount();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+
+    expect({ forPlayer, forAuthor: headings() }).toEqual({
+      forPlayer: ["Secrets"],
+      forAuthor: ["Secrets", "Notes"],
+    });
+  });
+
   it("shows no edit controls on another player's character", async () => {
     renderPage(player([{ id: "entity-2", slug: "orrin", name: "Orrin" }]));
     await screen.findByRole("heading", { level: 1, name: "Mara Vell" });

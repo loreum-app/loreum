@@ -18,12 +18,12 @@ export async function imageVisibleTo(
   );
 }
 
+// Without `notes`, which only authors read.
 const ENTITY_TEXT = [
   "imageUrl",
   "summary",
   "description",
   "backstory",
-  "notes",
 ] as const;
 
 /**
@@ -93,7 +93,6 @@ export async function visiblePictureIds(
         summary: true,
         description: true,
         backstory: true,
-        notes: true,
       },
     }),
     db.loreArticle.findMany({

@@ -25,7 +25,7 @@ interface PictureUse {
  */
 export const PICTURE_USES = {
   Entity: {
-    mentions: ["imageUrl", "summary", "description", "backstory", "notes"],
+    mentions: ["imageUrl", "summary", "description", "backstory"],
     conditions: [],
     relations: [],
     children: ["EntityImage"],

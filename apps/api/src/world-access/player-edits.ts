@@ -619,7 +619,9 @@ async function assertOwnImageMentions(
   );
   // What they were shown isn't written.
   const written = JSON.stringify({ ...dto, shownTexts: undefined, ...texts });
-  const stored = JSON.stringify(entity);
+  // Without the notes, which the player doesn't read: a picture only they
+  // mention is not one the player was shown.
+  const stored = JSON.stringify({ ...entity, notes: null });
   // Pictures in the world that someone else uploaded, named in the change
   // and not already in the character's text.
   const added = await db.$queryRaw<{ id: string }[]>`

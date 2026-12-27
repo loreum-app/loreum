@@ -170,6 +170,10 @@ describe("Canary leak test (integration)", () => {
   let harvestId: string;
   /** A picture only the words of secret sections show. */
   let sectionImageId: string;
+  /** A picture only an entity's notes show. */
+  let notesImageId: string;
+  /** A visible entity that another's notes link to. */
+  let velaId: string;
   /** Every id and slug in the world, to fill route and tool parameters. */
   let addresses: string[];
   /** The ids and slugs of everything a grant is about. */
@@ -1119,6 +1123,43 @@ describe("Canary leak test (integration)", () => {
       "content" = "content" || ${strayMarkers} WHERE "projectId" = ${projectId}`;
     await prisma.$executeRaw`UPDATE "timeline_events" SET
       "description" = "description" || ${strayMarkers} WHERE "id" = ${harvest.id}`;
+    // Notes are the authors' own. Those of a visible record link to Vela,
+    // show a picture nothing else shows, and hold a section every player was
+    // told. A character of the player's and a secret record have notes too.
+    const clerk = await entity({ name: "Clerk", summary: "Keeps the rolls." });
+    const mate = await entity({ name: "Mate", summary: "The player's own." });
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: mate.id, memberId },
+    });
+    const notesImage = await as(owner, "post", `${world}/images`)
+      .attach("file", PNG, { filename: "n.png", contentType: "image/png" })
+      .expect(201);
+    notesImageId = notesImage.body.id as string;
+    velaId = vela.id;
+    const notesSection = "clerknotes".padEnd(24, "0");
+    await patch(`/entities/${clerk.slug}`, {
+      notes: [
+        `${CANARY} obsidian notes about [[Vela]]`,
+        `![](image:${notesImageId})`,
+        marker(notesSection),
+      ].join("\n\n"),
+      sections: [
+        {
+          id: notesSection,
+          field: "notes",
+          body: `${CANARY} obsidian notes section`,
+        },
+      ],
+    });
+    await as(owner, "patch", `${world}/knowledge/section/${notesSection}`)
+      .send({ set: [{ audience: "ALL_PLAYERS" }] })
+      .expect(200);
+    await patch(`/entities/${mate.slug}`, {
+      notes: `${CANARY} obsidian own notes`,
+    });
+    await patch(`/entities/${secretOne.slug}`, {
+      notes: `${CANARY} obsidian secret notes`,
+    });
     // The player renames their character, which rewrites the link to it in
     // Vela's secrets and in every section.
     await as(player, "patch", `${world}/entities/kael`)
@@ -1622,7 +1663,9 @@ describe("Canary leak test (integration)", () => {
       },
     });
     const isHidden = (image: (typeof images)[number]) =>
-      image.id === sectionImageId || onlySecretGalleries(image);
+      image.id === sectionImageId ||
+      image.id === notesImageId ||
+      onlySecretGalleries(image);
     const statuses = [];
     for (const image of images) {
       const hidden = isHidden(image);
@@ -1645,6 +1688,89 @@ describe("Canary leak test (integration)", () => {
         ];
       }),
     );
+  });
+
+  it("gives an entity's notes, and the links in them, to authors alone", async () => {
+    const world = `/v1/projects/${slug}`;
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, {
+        name: "mira-notes",
+        permissions: "READ_WRITE",
+      });
+    const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    await client.initialize();
+    const withKey = (path: string) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set("Authorization", `Bearer ${key}`);
+    const readers: Record<string, (path: string) => request.Test> = {
+      owner: (path) => as(owner, "get", `${world}${path}`),
+      player: (path) => as(player, "get", `${world}${path}`),
+      apiKey: (path) => withKey(`${world}${path}`),
+      viewAs: (path) =>
+        as(owner, "get", `${world}${path}`).set("Loreum-View-As", memberId),
+      public: (path) => as(null, "get", `/v1/worlds/${slug}${path}`),
+    };
+    const backlinks = `/references/backlinks?targetModel=Entity&targetId=${velaId}`;
+
+    const read: Record<string, unknown> = {};
+    for (const [who, get] of Object.entries(readers)) {
+      const own = await get("/entities/mate").expect(200);
+      const other = await get("/entities/clerk").expect(200);
+      const linked = await get(backlinks).expect(200);
+      read[who] = {
+        own: own.body.notes,
+        other: other.body.notes,
+        // Vela as the Clerk's text links to her; sections link to her too.
+        linkedFromClerk: (
+          linked.body as {
+            source: { title: string };
+            mentions: { field: string }[];
+          }[]
+        )
+          .filter(({ source }) => source.title === "Clerk")
+          .flatMap(({ mentions }) => mentions.map(({ field }) => field)),
+      };
+    }
+    const tool = await client.rpc("tools/call", {
+      name: "get_entity",
+      arguments: { entitySlug: "mate" },
+    });
+    const refusals = [];
+    for (const notes of ["Mine now.", null]) {
+      const refused = await as(player, "patch", `${world}/entities/mate`).send({
+        notes,
+      });
+      refusals.push([refused.status, refused.body.message]);
+    }
+    const stored = await prisma.entity.findFirstOrThrow({
+      where: { projectId, slug: "mate" },
+      select: { notes: true },
+    });
+
+    const nothing = { own: undefined, other: undefined, linkedFromClerk: [] };
+    expect(read).toEqual({
+      owner: {
+        own: `${CANARY} obsidian own notes`,
+        other: [
+          `${CANARY} obsidian notes about [[Vela]]`,
+          `![](image:${notesImageId})`,
+          `<!-- ${MARKER} ${"clerknotes".padEnd(24, "0")} -->`,
+        ].join("\n\n"),
+        linkedFromClerk: ["notes"],
+      },
+      player: nothing,
+      apiKey: nothing,
+      viewAs: nothing,
+      public: nothing,
+    });
+    expect(tool.text).not.toContain('"notes"');
+    expect(refusals).toEqual([
+      [403, "Players can't change notes; ask a GM in a comment"],
+      [403, "Players can't change notes; ask a GM in a comment"],
+    ]);
+    expect(stored.notes).toBe(`${CANARY} obsidian own notes`);
   });
 
   it("counts on every map list only the pins the reader may see", async () => {

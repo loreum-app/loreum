@@ -122,7 +122,6 @@ const entityArticleSelect = {
   statuses: publicEntityStatusesInclude,
   description: true,
   backstory: true,
-  notes: true,
   createdAt: true,
   gallery: {
     orderBy: galleryInclude.orderBy,

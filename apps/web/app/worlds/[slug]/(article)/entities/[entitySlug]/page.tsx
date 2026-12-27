@@ -423,13 +423,6 @@ export default async function EntityArticlePage({ params }: Props) {
             </RichText>
           </WikiSection>
         )}
-        {entity.notes && (
-          <WikiSection id="notes" title="Notes">
-            <RichText worldSlug={slug} idPrefix="notes">
-              {entity.notes}
-            </RichText>
-          </WikiSection>
-        )}
 
         {(general.length > 0 || charted.length > 0) && (
           <WikiSection id="relationships" title="Relationships">
@@ -644,7 +637,6 @@ export default async function EntityArticlePage({ params }: Props) {
         {!entity.description &&
           sheetFields.length === 0 &&
           !entity.backstory &&
-          !entity.notes &&
           relationships.length === 0 &&
           appearances.length === 0 &&
           events.length === 0 && (

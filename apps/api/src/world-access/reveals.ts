@@ -194,14 +194,20 @@ async function loadRecords(
   ]);
 }
 
-/** The record each of these secret sections is in; other ids have none. */
+/**
+ * The record each of these secret sections is in; other ids have none, and
+ * so does a section in an entity's notes, which no player reads.
+ */
 async function loadSectionRecords(
   db: Tx,
   ids: readonly string[],
 ): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
   const sections = await db.textSection.findMany({
-    where: { id: { in: [...new Set(ids)] } },
+    where: {
+      id: { in: [...new Set(ids)] },
+      NOT: { entityId: { not: null }, field: "notes" },
+    },
     select: {
       id: true,
       entityId: true,

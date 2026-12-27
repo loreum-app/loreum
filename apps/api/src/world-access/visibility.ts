@@ -34,12 +34,15 @@ import {
 /*
  * What a reader who isn't an author may see of a world. Players and the
  * public wiki follow the same rules: records marked secret, secret other
- * names and status changes, the `secrets` field, and what the story cutoff
- * hides are left out. A relationship is hidden while either end is, and
- * every reference to a hidden record reads as nothing. A player also sees
- * the characters assigned to them, `secrets` field included, and nothing of
- * the storyboard, which is the GM's preparation. A player sees a quest once
- * it is shown to them, and the public sees none. Authors see everything.
+ * names and status changes, the `secrets` and `notes` fields, and what the
+ * story cutoff hides are left out. A relationship is hidden while either end
+ * is, and every reference to a hidden record reads as nothing. A player also
+ * sees the characters assigned to them, `secrets` field included, and
+ * nothing of the storyboard, which is the GM's preparation. Notes are the
+ * authors' own, so no reader gets them, on their own character either, and a
+ * secret section in them is shown to nobody (see readableSections). A player
+ * sees a quest once it is shown to them, and the public sees none. Authors
+ * see everything.
  * A secret section of a text is read only by those it was granted to, and
  * its marker by authors alone.
  *
@@ -87,6 +90,22 @@ const AUTHOR_ONLY_KEYS = new Set([
 
 /** Text that is null when empty, so one with only hidden sections is too. */
 const OPTIONAL_TEXT_KEYS = new Set(["description", "backstory", "notes"]);
+
+/**
+ * Keys whose value is a map of a record's custom field values by field key.
+ * A world names those keys, so `notes` there is a field of a sheet or a
+ * table column, and is read like any other value.
+ */
+const CUSTOM_VALUE_KEYS = new Set(["customFields", "fields", "cells"]);
+
+/** Whether a value is text the authors keep for themselves under `notes`. */
+function isAuthorNotes(key: string, value: Json, under: string | undefined) {
+  return (
+    key === "notes" &&
+    (value === null || typeof value === "string") &&
+    !(under !== undefined && CUSTOM_VALUE_KEYS.has(under))
+  );
+}
 
 /** Keys whose value names the entity a row belongs to or links. */
 const ENTITY_LINK_ID_KEYS = [
@@ -1231,9 +1250,9 @@ export class Visibility {
    * that names one. Rows that only join records (no id of their own) are
    * dropped when they join a hidden one, and anything that belongs to or
    * links a hidden entity is dropped. `secrets` is removed except on the
-   * reader's own characters, `secret` flags and author-only text are
-   * removed, ends past the story cutoff read as open, a world's calendar
-   * settings stop at the cutoff, and entities carry
+   * reader's own characters, `notes` text, `secret` flags and author-only
+   * text are removed, ends past the story cutoff read as open, a world's
+   * calendar settings stop at the cutoff, and entities carry
    * the name they go by at the cutoff. Each secret section's marker becomes
    * its words when the reader may see it, and nothing when not, and the
    * authors' `sections` lists are removed. Throws NotFoundException when the
@@ -1304,11 +1323,12 @@ export class Visibility {
     );
   }
 
-  private walk(node: Json, shown: SectionsShown): Json {
+  /** `under` is the key the node is the value of, through any lists. */
+  private walk(node: Json, shown: SectionsShown, under?: string): Json {
     if (Array.isArray(node)) {
       return node
         .filter((item) => !this.isHiddenRecord(item) && !this.isHiddenRef(item))
-        .map((item) => this.walk(item, shown));
+        .map((item) => this.walk(item, shown, under));
     }
     if (typeof node === "string") return withoutMarkers(node);
     if (!isPlainObject(node)) return node;
@@ -1333,6 +1353,7 @@ export class Visibility {
       }
       if (key === "secret" || AUTHOR_ONLY_KEYS.has(key)) continue;
       if (key === "secrets" && !(id && this.ownCharacters.has(id))) continue;
+      if (isAuthorNotes(key, child, under)) continue;
       if (key === "sections" && id) continue;
       if (typeof child === "string" && mentionsSection(child)) {
         out[key] = this.readText(id, key, child, shown);
@@ -1348,7 +1369,7 @@ export class Visibility {
         out[key] = null;
         continue;
       }
-      out[key] = this.walk(child, shown);
+      out[key] = this.walk(child, shown, key);
     }
     if (isCalendarReach(out)) Object.assign(out, calendarUpTo(out, hidden));
     if (id) {
