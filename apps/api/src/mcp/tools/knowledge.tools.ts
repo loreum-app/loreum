@@ -125,7 +125,7 @@ export function registerKnowledgeTools(
   reg.operation(
     "change_knowledge",
     {
-      description: `Change who knows one record, other name, status change, or section. reveal adds recipients or changes what is stored for them, and hide removes them; everyone else stays as they are. Before you write text into a record that someone it is revealed to must not read, hide it from them first. secret marks it secret or not (for a quest, true means not shown to players); revealing something doesn't make it secret, and players see anything that isn't secret. A relationship stays hidden from a reader who can't see both of its ends. ${RECIPIENT_NOTE}`,
+      description: `Change who knows one record, other name, status change, or section. reveal adds recipients or changes what is stored for them, and hide removes them; everyone else stays as they are. Before you write text into a record that someone it is revealed to must not read, hide it from them first. secret marks it secret or not (for a quest, true means not shown to players); revealing something doesn't make it secret, and players see anything that isn't secret. A relationship stays hidden from a reader who can't see both of its ends. A section in an entity's notes can't be revealed, because only authors read notes, and a section moved out of them is known to nobody. ${RECIPIENT_NOTE}`,
       input: z.object({
         kind: kindArg(kinds),
         target: targetArg,

@@ -1152,6 +1152,45 @@ describe("Storing texts that are written together", () => {
       ]);
     });
 
+    describe("of Notes, shared by an earlier release", () => {
+      let description: Awaited<ReturnType<typeof open>>;
+      let kaelId: string;
+
+      beforeEach(async () => {
+        const kael = await api(dana, "post", "/entities", {
+          type: "CHARACTER",
+          name: "Kael",
+          description: "Tall.",
+          notes: text("Ask Ravi.", marker("heir")),
+          sections: [{ ...heir, field: "notes" }],
+        }).expect(201);
+        kaelId = kael.body.id;
+        await share(heir.id);
+        description = await open(sharedText("Entity", kaelId, "description"));
+      });
+
+      it("shares one that comes back in the open description with nobody, and says so", async () => {
+        const notes = await open(sharedText("Entity", kaelId, "notes"));
+        deleteBlock(notes.document, 1);
+        await eventually(async () =>
+          expect(await storedSections()).toEqual([]),
+        );
+
+        addBlock(description.document, section(heir.id, heir.body));
+
+        await comesBackUnshared(description);
+      });
+
+      it("shares one that a form moves to the open description with nobody, and says so", async () => {
+        await api(dana, "patch", "/entities/kael", {
+          description: text("Tall.", marker("heir")),
+          sections: [{ ...heir, field: "description" }],
+        }).expect(200);
+
+        await comesBackUnshared(description);
+      });
+    });
+
     it("tells of a copied section on every visit until an author has seen it", async () => {
       const tides = await addTides(withHeir, [heir]);
       const { documents, room, live } = await openDirectly(tides);

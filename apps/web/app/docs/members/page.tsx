@@ -359,10 +359,11 @@ export default function MembersDocsPage() {
         the description and backstory of characters, locations, and other
         entities, in lore articles, and in event descriptions. An entity&apos;s
         Notes are for you and your co-authors, so players and wiki readers never
-        read them or a secret section in them. Select the paragraphs in the
-        editor and choose <Ui>Make secret section</Ui> in the toolbar. GMs see
-        the section tinted, and players and wiki readers see the text without it
-        and without a sign that something is missing.
+        read them or a secret section in them. A section that leaves Notes for
+        another text is shared with nobody until you share it. Select the
+        paragraphs in the editor and choose <Ui>Make secret section</Ui> in the
+        toolbar. GMs see the section tinted, and players and wiki readers see
+        the text without it and without a sign that something is missing.
       </P>
       <P>
         Once the text is saved, choose who knows the section with the button on

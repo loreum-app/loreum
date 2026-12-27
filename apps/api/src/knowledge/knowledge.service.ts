@@ -39,6 +39,7 @@ import {
   writeKnowledge,
 } from "./knowledge-writes";
 import { momentView } from "./moment-view";
+import { isAuthorsOnlyText } from "../sections/section-text";
 import { secretFlag } from "../world-access/record-secrets";
 import {
   fromOf,
@@ -55,6 +56,8 @@ interface Target {
   owner: { model: LedgerModel; id: string };
   column: TargetColumn;
   secret: boolean;
+  /** A section of a text that only authors read, which can't be shared. */
+  authorsOnly?: boolean;
 }
 
 const recordSelect = {
@@ -157,6 +160,11 @@ export class KnowledgeService {
       // Read again under the lock.
       const target = await this.locate(tx, projectId, kind, id);
       const change = edit(await this.read(tx, projectId, target, id));
+      if (target.authorsOnly && change.set?.length) {
+        throw new BadRequestException(
+          "Only the world's authors read Notes, so a secret section in them can't be shared. Move it to another text first.",
+        );
+      }
 
       const secret = change.secret ?? target.secret;
       const secretChanged = secret !== target.secret;
@@ -431,10 +439,16 @@ export class KnowledgeService {
             entityId: true,
             loreArticleId: true,
             timelineEventId: true,
+            field: true,
           },
         });
         const owner = section && ownerOfSection(section);
-        target = owner && { owner, column, secret: true };
+        target = owner && {
+          owner,
+          column,
+          secret: true,
+          authorsOnly: isAuthorsOnlyText(owner.model, section.field),
+        };
         break;
       }
     }

@@ -20,6 +20,7 @@ import {
 import {
   changesSections,
   pickTexts,
+  leavingAuthorsText,
   planAuthorSections,
   type SectionChanges,
   writeSectionChanges,
@@ -104,8 +105,8 @@ export class TextRestoreService {
    * For authors only: the texts can hold sections no player may know of.
    * Returns the new history entry.
    *
-   * As after an undo (see planUnsharing), a section that gets other words, or
-   * that was deleted since, is shared with nobody until an author shares it
+   * As after an undo (see planUnsharing), a section that gets other words, that
+   * was deleted since, or that comes out of an entity's notes, is shared with nobody until an author shares it
    * again. The entry names those sections, so that undoing an older change of
    * who knew them doesn't share them. The returned `notices` tell the author.
    */
@@ -131,7 +132,11 @@ export class TextRestoreService {
         await tx.knowledgeGrant.deleteMany({
           where: { sectionId: { in: reworded(changes) } },
         });
-        for (const sectionId of [...reworded(changes), ...returning(changes)]) {
+        for (const sectionId of [
+          ...reworded(changes),
+          ...returning(changes),
+          ...leavingAuthorsText(model, changes).map(({ id }) => id),
+        ]) {
           unshared.add(grantKey({ sectionId }));
         }
       }
@@ -243,6 +248,10 @@ export class TextRestoreService {
     const shared = new Set(
       (snapshot.rows.knowledgeGrant ?? []).map((grant) => grant.sectionId),
     );
+    const changed = reworded(changes);
+    const leaving = leavingAuthorsText(model, changes)
+      .map(({ id }) => id)
+      .filter((id) => shared.has(id) && !changed.includes(id));
     return {
       model,
       notices: (tense) =>
@@ -250,8 +259,8 @@ export class TextRestoreService {
           { model, targetId: version.targetId },
           recordRowOf(snapshot),
           {
-            reworded: reworded(changes).filter((id) => shared.has(id)),
-            returning: returning(changes),
+            reworded: changed.filter((id) => shared.has(id)),
+            returning: [...returning(changes), ...leaving],
           },
           tense,
         ),

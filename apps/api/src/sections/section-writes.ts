@@ -11,10 +11,12 @@ import type { SectionsShown, Visibility } from "../world-access/visibility";
 import {
   recallReaders,
   rememberReaders,
+  reportUnshared,
   type SectionRecord,
 } from "./removed-sections";
 import { SECTION_SOURCE } from "./section-reads";
 import {
+  isAuthorsOnlyText,
   keepMarkers,
   keepSections,
   markerIds,
@@ -320,17 +322,33 @@ export async function planAuthorSections(
   return { texts, created, deleted, updated };
 }
 
+/** The sections that leave a text that only authors read for another one. */
+export function leavingAuthorsText(
+  model: SectionModel,
+  { updated }: SectionChanges,
+): SectionRow[] {
+  return updated
+    .filter(
+      ({ from, to }) =>
+        isAuthorsOnlyText(model, from.field) &&
+        !isAuthorsOnlyText(model, to.field),
+    )
+    .map(({ to }) => to);
+}
+
 /**
  * Writes the section rows of a plan; the caller stores its texts. With
  * `keepsReaders`, a section that comes back unchanged gets back who could read
- * it when it was removed the same way.
+ * it when it was removed the same way. A section that leaves a text that only
+ * authors read is left shared with nobody (see isAuthorsOnlyText).
  */
 export async function writeSectionChanges(
   db: Db,
   record: SectionRecord,
-  { created, deleted, updated }: SectionChanges,
+  changes: SectionChanges,
   keepsReaders = false,
 ): Promise<void> {
+  const { created, deleted, updated } = changes;
   const { projectId, model, recordId } = record;
   if (deleted.length) {
     await rememberReaders(db, record, deleted, keepsReaders);
@@ -343,6 +361,21 @@ export async function writeSectionChanges(
       where: { id: to.id },
       data: { field: to.field, body: to.body },
     });
+  }
+  const leaving = leavingAuthorsText(model, changes);
+  if (leaving.length) {
+    const about = { sectionId: { in: leaving.map((row) => row.id) } };
+    const grants = await db.knowledgeGrant.findMany({
+      where: about,
+      select: { sectionId: true },
+    });
+    await db.knowledgeGrant.deleteMany({ where: about });
+    const shared = new Set(grants.map((grant) => grant.sectionId));
+    await reportUnshared(
+      db,
+      record,
+      leaving.filter((row) => shared.has(row.id)),
+    );
   }
   if (created.length) {
     await db.textSection.createMany({

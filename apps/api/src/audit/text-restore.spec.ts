@@ -557,6 +557,47 @@ describe("Restoring an older version of a text (integration)", () => {
         expect(await prisma.knowledgeGrant.count()).toBe(1);
       });
 
+      it.each([
+        ["with the words it has", "Branded."],
+        ["with earlier words", "Scarred."],
+      ])(
+        "takes a section out of Notes %s without its readers, and says so before and after",
+        async (_which, body) => {
+          await save({
+            description: text("Tall.", marker("mark")),
+            sections: [mark("description")],
+          });
+          const version = await latest(kaelId);
+          await save({
+            description: "Tall.",
+            notes: marker("mark"),
+            sections: [{ ...mark("notes"), body }],
+          });
+          await prisma.knowledgeGrant.create({
+            data: { projectId, sectionId: id("mark"), audience: "ALL_PLAYERS" },
+          });
+          const what =
+            body === "Branded."
+              ? ["comes back", "came back"]
+              : ["gets its earlier words back", "got its earlier words back"];
+
+          const before = await preview(version);
+          const restored = await restore(version).expect(200);
+
+          expect(before.notices).toEqual([
+            `This section ${what[0]} and will be shared with nobody until you share it again.`,
+          ]);
+          expect(restored.body.notices).toEqual([
+            `A secret section of the entity "Kael" ${what[1]} and is shared with nobody until you share it again.`,
+          ]);
+          expect(await storedSections()).toEqual([
+            heir("Kael is the heir."),
+            mark("description"),
+          ]);
+          expect(await prisma.knowledgeGrant.count()).toBe(0);
+        },
+      );
+
       it("says which other text a section is taken back from", async () => {
         await save({
           description: text("Tall.", marker("mark")),

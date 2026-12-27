@@ -407,6 +407,14 @@ export class ToolRegistrar {
     return (await this.loadedVisibility).current();
   }
 
+  /**
+   * Loads the visibility again at its next use. Call it when a write starts
+   * over after a rollback, which left the one loaded inside it wrong.
+   */
+  forgetVisibility(): void {
+    this.loadedVisibility = undefined;
+  }
+
   /** Whether a tool or operation is offered to this connection's role. */
   private offered(roles: ToolOptions<z.ZodObject>["roles"], write: boolean) {
     if (!this.isPlayer) return true;

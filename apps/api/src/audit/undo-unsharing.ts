@@ -6,6 +6,7 @@ import {
 } from "../references/reference-index";
 import { referenceKey, splitTarget } from "@loreum/references";
 import {
+  isAuthorsOnlyText,
   isSectionModel,
   markerIds,
   sectionFieldsOf,
@@ -33,7 +34,8 @@ import { LINK } from "./view-text";
  * an undo brings back. Every secret thing a grant can be about (a record, one
  * of its other names, status changes, or secret sections) is therefore left
  * shared with nobody when it gets earlier words back or comes back after it
- * was deleted.
+ * was deleted. So is a section that comes out of a text that only authors read
+ * (see isAuthorsOnlyText).
  */
 
 type Row = Record<string, unknown>;
@@ -139,6 +141,7 @@ export async function planUnsharing(
       ]),
     );
     const markers = returningMarkers(record.model, now, rows);
+    const leaving = leavingAuthorsText(record.model, now, rows);
     if (record.model === "Entity") {
       revealed.push(
         ...(await membershipsBroughtBack(
@@ -164,8 +167,9 @@ export async function planUnsharing(
       }
       if (!thing.secret) continue;
       const stored = before.get(thing.key);
-      if (!stored || markers.has(thing.key)) returned.set(thing.key, thing);
-      else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
+      if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
+        returned.set(thing.key, thing);
+      } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
         reworded.set(thing.key, thing);
       }
     }
@@ -607,6 +611,26 @@ function returningMarkers(
     marked(then)
       .filter((id) => !markedNow.has(id))
       .map((id) => `sectionId:${id}`),
+  );
+}
+
+/** The sections that go from a text that only authors read to another one. */
+function leavingAuthorsText(
+  model: LedgerModel,
+  now: TableRows,
+  then: TableRows,
+): Set<string> {
+  const inside = new Set(
+    (now.textSection ?? [])
+      .filter((row) => isAuthorsOnlyText(model, row.field))
+      .map((row) => row.id),
+  );
+  return new Set(
+    (then.textSection ?? [])
+      .filter(
+        (row) => inside.has(row.id) && !isAuthorsOnlyText(model, row.field),
+      )
+      .map((row) => `sectionId:${String(row.id)}`),
   );
 }
 

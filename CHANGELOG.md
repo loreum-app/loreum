@@ -28,6 +28,7 @@ Authors can write in the same text at the same time, and texts save by themselve
 - A line above a nested list with an empty first item no longer turns into a heading.
 - Two changes in one request no longer show a player's AI assistant the hidden end of a name.
 - Secret passages in Notes no longer offer to be shared, since only authors read Notes.
+- A secret passage that leaves Notes is shared with nobody until you share it again.
 
 ## [0.16.5] - 2026-12-26
 
