@@ -132,8 +132,8 @@ export function HistoryEntryItem({
 
   return (
     <div className={cn("min-w-0", isUndone && "opacity-60")}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.restore?.opens
               ? `Restored the world to ${formatHistoryDate(entry.restore.at)}`
@@ -149,7 +149,7 @@ export function HistoryEntryItem({
             {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+        <div className="flex flex-wrap gap-1">
           {onRestore && !readOnly && entry.restorableTexts.length > 0 && (
             <Button size="sm" variant="ghost" onClick={onRestore}>
               <RotateCcw className="mr-1 size-3.5" />

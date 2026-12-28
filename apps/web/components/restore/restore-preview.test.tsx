@@ -103,6 +103,18 @@ it("confirms the preview that the author saw", async () => {
   ).toBeVisible();
 });
 
+it("says that nothing would change, and has nothing to confirm", async () => {
+  await open({ preview: summary({ counts: [] }) });
+
+  expect(
+    screen.getByText("Nothing would change, so there is nothing to restore."),
+  ).toBeVisible();
+  expect(button()).toBeDisabled();
+  expect(
+    screen.queryByRole("heading", { name: "Every record" }),
+  ).not.toBeInTheDocument();
+});
+
 it("waits for a decision about words that are secret now", async () => {
   const exposure = {
     key: "LoreArticle:tides",

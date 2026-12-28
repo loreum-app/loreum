@@ -49,6 +49,7 @@ export function RestorePreview({
   const undecided = preview.exposures.filter(({ choice }) => !choice).length;
   const blocked = preview.unexplained.length + preview.taken.length > 0;
   const total = preview.counts.reduce((sum, { count }) => sum + count, 0);
+  const isUnchanged = total === 0 && !blocked;
 
   return (
     <>
@@ -74,10 +75,16 @@ export function RestorePreview({
       )}
 
       <Section title="What changes">
-        <CountTable preview={preview} />
+        {isUnchanged ? (
+          <p className="text-sm">
+            Nothing would change, so there is nothing to restore.
+          </p>
+        ) : (
+          <CountTable preview={preview} />
+        )}
       </Section>
 
-      <Warnings preview={preview} onShow={setFlag} />
+      {!isUnchanged && <Warnings preview={preview} onShow={setFlag} />}
 
       {preview.exposures.length > 0 && (
         <Section title="Words that are secret now">
@@ -152,20 +159,22 @@ export function RestorePreview({
         </Section>
       )}
 
-      <Section title="Every record">
-        <RestoreRecords
-          // The list of a preview that was worked out again is another one.
-          key={JSON.stringify([preview.counts, preview.sittings])}
-          projectSlug={projectSlug}
-          restoreId={restore.id}
-          flag={flag}
-          onFlagCleared={() => setFlag(null)}
-        />
-      </Section>
+      {!isUnchanged && (
+        <Section title="Every record">
+          <RestoreRecords
+            // The list of a preview that was worked out again is another one.
+            key={JSON.stringify([preview.counts, preview.sittings])}
+            projectSlug={projectSlug}
+            restoreId={restore.id}
+            flag={flag}
+            onFlagCleared={() => setFlag(null)}
+          />
+        </Section>
+      )}
 
       <div className="mt-8 flex flex-wrap items-center gap-3 border-t pt-4">
         <Button
-          disabled={sending || blocked || undecided > 0}
+          disabled={sending || blocked || undecided > 0 || isUnchanged}
           onClick={() => setConfirming(true)}
         >
           Restore this world

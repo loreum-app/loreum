@@ -53,8 +53,8 @@ export function ImportEntryItem({
 
   return (
     <div className={cn("min-w-0", data.undone && !data.isUndo && "opacity-60")}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.summary}
             {data.undone && !data.isUndo && (
@@ -67,7 +67,7 @@ export function ImportEntryItem({
             {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        <div className="flex shrink-0 flex-col items-end">
+        <div className="flex flex-wrap gap-1">
           {data.canUndo && <UndoImport importId={data.id} />}
           <RestoreWorldButton entry={entry} onClick={onRestoreWorld} />
         </div>
@@ -222,7 +222,7 @@ function UndoImport({ importId }: { importId: string }) {
   };
 
   return (
-    <div className="shrink-0 text-right">
+    <div>
       <Button
         size="sm"
         variant="ghost"
