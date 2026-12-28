@@ -4580,8 +4580,15 @@ export async function deleteCreated(
     );
   }
   if (blockers.length) {
+    // One undo can cover many records, so the refusal says which one it is.
+    const { name, title } = mainRowOf(current);
+    const called = name ?? title;
+    const record =
+      typeof called === "string" && called
+        ? `${nouns[main][0]} "${called}"`
+        : nouns[main][0];
     throw new ConflictException(
-      `This change can't be undone: the ${nouns[main][0]} is now used by ${listPhrase(blockers)}. Remove those first.`,
+      `This change can't be undone: the ${record} is now used by ${listPhrase(blockers)}. Remove those first.`,
     );
   }
 

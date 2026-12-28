@@ -175,11 +175,11 @@ export function RecordReview({
               key={record.key}
               className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2"
             >
-              <div className="min-w-48 flex-1">
+              <div className="relative min-w-48 flex-1">
                 <button
                   type="button"
                   onClick={() => setOpenKey(record.key)}
-                  className="text-left text-sm font-medium break-words underline-offset-4 hover:underline"
+                  className="text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
                 >
                   {record.name}
                 </button>

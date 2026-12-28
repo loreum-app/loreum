@@ -18,6 +18,9 @@
 
 - Two names that differ only by an underscore or a percent sign no longer count as the same name.
 - Links that look like outlined buttons show their border in the light theme.
+- Opening a list to choose from no longer moves the page below it.
+- Checkboxes without a label are easier to press.
+- When something still in use stops an undo, Loreum says which record it is.
 
 ## [0.18.0] - 2026-12-27
 

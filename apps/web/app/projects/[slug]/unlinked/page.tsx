@@ -29,6 +29,7 @@ import {
   UnlinkedPlaceList,
 } from "@/components/references/unlinked/place-list";
 import { api, ApiError } from "@/lib/api";
+import { useMembership } from "@/lib/membership-context";
 import { useRouteParams } from "@/lib/use-route-params";
 
 export default function UnlinkedNamesPage() {
@@ -43,6 +44,14 @@ function UnlinkedNames() {
   const { slug } = useRouteParams<{ slug: string }>();
   // "?in=Scene:<id>" shows the names in one record's texts.
   const [model, id] = (useSearchParams().get("in") ?? "").split(":");
+  const membership = useMembership();
+  if (membership?.role === "PLAYER") {
+    return (
+      <p className="py-24 text-center text-muted-foreground">
+        Only authors can look for unlinked names.
+      </p>
+    );
+  }
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
       <h1>Unlinked names</h1>

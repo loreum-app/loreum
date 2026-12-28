@@ -1,14 +1,18 @@
 "use client";
 
 import { memo } from "react";
-import {
-  BaseEdge,
-  getBezierPath,
-  type Edge,
-  type EdgeProps,
-} from "@xyflow/react";
+import { BaseEdge, type Edge, type EdgeProps } from "@xyflow/react";
+import { linePath } from "./line-path";
 
-export type PathEdgeType = Edge<{ open: boolean; dashed?: boolean }, "path">;
+export type PathEdgeType = Edge<
+  {
+    open: boolean;
+    dashed?: boolean;
+    /** Leads a line that goes back round the cards (see linePath). */
+    lane?: number;
+  },
+  "path"
+>;
 
 const ARROW = 7;
 
@@ -18,21 +22,16 @@ export const PathEdge = memo(function PathEdge({
   selected,
   sourceX,
   sourceY,
-  sourcePosition,
   targetX,
   targetY,
-  targetPosition,
 }: EdgeProps<PathEdgeType>) {
   const highlighted = selected || data?.open;
   const color = highlighted ? "var(--signal)" : "var(--muted-foreground)";
-  const [path] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX: targetX - ARROW + 1,
-    targetY,
-    targetPosition,
-  });
+  const path = linePath(
+    { x: sourceX, y: sourceY },
+    { x: targetX - ARROW + 1, y: targetY },
+    data?.lane,
+  );
   return (
     <>
       <BaseEdge

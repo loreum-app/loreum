@@ -218,7 +218,7 @@ export function StoryGridTable({
       aria-activedescendant={cellId(activeRow, activeColumn)}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className="relative h-[min(70dvh,52rem)] min-h-80 overflow-auto overscroll-contain rounded-xl border bg-card text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:h-[56dvh]"
+      className="group/grid relative h-[min(70dvh,52rem)] min-h-80 overflow-auto overscroll-contain rounded-xl border bg-card text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:h-[56dvh]"
     >
       <div
         role="presentation"
@@ -241,7 +241,10 @@ export function StoryGridTable({
             onClick={() => click(null, null)}
             className={cn(
               "sticky left-0 z-10 flex h-full items-end border-r bg-card px-3 pb-2 font-medium",
-              ring(-1, -1),
+              // It stands for no selection, so only the keyboard's place is shown.
+              activeRow === -1 &&
+                activeColumn === -1 &&
+                "-outline-offset-2 outline-ring group-focus-visible/grid:outline-2",
             )}
             style={{ width: side }}
           >

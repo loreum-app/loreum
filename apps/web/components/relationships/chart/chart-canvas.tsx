@@ -45,6 +45,7 @@ import {
   ENTITY_TYPE_ICONS,
   type CustomTypeLook,
 } from "@/components/wiki/entity-image";
+import { CARD_GAP } from "@/lib/quests/flow";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { entityTypeLabel } from "@/lib/entity-label";
 import { entityPath } from "@/lib/references";
@@ -63,6 +64,9 @@ import { cn } from "@/lib/utils";
  * screen readers reach only them. The list has every card and line.
  */
 const ALL_DRAWN_UP_TO = 500;
+
+/** From a card's middle to the middle of the gap between two rows. */
+const BACK_LANE = (CHART_CARD.height + CARD_GAP) / 2;
 
 type RecordNodeType = Node<
   {
@@ -191,7 +195,11 @@ function Canvas({
           type: "path",
           source: from,
           target: to,
-          data: { open: false, dashed: rel.meaning === "strong_against" },
+          data: {
+            open: false,
+            dashed: rel.meaning === "strong_against",
+            lane: BACK_LANE,
+          },
           ariaLabel: meaningText(
             rel.meaning!,
             rel.sourceEntity.name,

@@ -685,7 +685,7 @@ function Counts({
           ? "Nothing matches these filters."
           : !isMarked
             ? `None marked as ${mark} yet.`
-            : `${since || "Nothing changed"} since they were last marked as ${mark}.`}
+            : `${since || "Nothing changed"} since they were last ${translating ? "sent or translated" : "marked as recorded"}.`}
         {translating &&
           texts > 0 &&
           ` ${translated} translated${outOfDate ? `, ${outOfDate} out of date` : ""}.`}

@@ -163,6 +163,20 @@
   }
 }
 
+/*
+ * While a popup is open, Base UI keeps hidden spans after its trigger. A
+ * trigger that ends a space-y-* or space-x-* group would then stop being the
+ * last child, get the group's margin, and move the page below it.
+ */
+@layer utilities {
+  [data-base-ui-click-trigger]:has(+ [data-base-ui-focus-guard]):not(
+      :has(~ :not([data-base-ui-focus-guard], [aria-owns]))
+    ) {
+    margin-block-end: 0;
+    margin-inline-end: 0;
+  }
+}
+
 /* Small uppercase monospace label for section indices and metadata. */
 @utility eyebrow {
   font-family: var(--font-mono);
