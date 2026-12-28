@@ -150,7 +150,7 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 - [ ] Wiki-style linking (`[[entity]]`): moved to 0.3 (PR #37)
 - [ ] Search filters (type, tag, date range)
 - [ ] Export as JSON/markdown: moved to 0.4
-- [ ] OpenSearch integration for full-text search
+- [x] Full-text search: built on Postgres in 0.18
 
 ### Phase 2 - Pro + Billing
 

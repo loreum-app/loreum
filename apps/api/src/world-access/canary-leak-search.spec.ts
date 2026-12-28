@@ -70,8 +70,8 @@ describe("Canary leak test: search (integration)", () => {
     const url = (query: string, types: SearchKind[] = []) =>
       `/v1/projects/${slug}/search?q=${encodeURIComponent(query)}&limit=100&types=${types.join()}`;
     const answer = async (req: request.Test) => {
-      const { query: _query, ...found } = (await req.expect(200)).body;
-      return found as Found;
+      const { results, total, counts } = (await req.expect(200)).body as Found;
+      return { results, total, counts };
     };
     const publicReader = await Visibility.load(
       prisma,

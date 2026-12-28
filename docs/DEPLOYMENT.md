@@ -395,8 +395,9 @@ note and needs a maintenance window.
      - `20270310000200_search_entries_words_index`,
        `20270310000300_search_entries_name_index`, and
        `20270310000400_search_entries_names_by_project_index` build indexes
-       with `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index
-       before running the migrations again.
+       with `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index,
+       mark that migration rolled back with `prisma migrate resolve` as above,
+       and then run the migrations again.
      - `20270310000500_search_write_speed` replaces the function that writes
        index rows with a faster one.
   3. Nothing else is needed. The API adds existing records to the index in
@@ -409,7 +410,9 @@ note and needs a maintenance window.
      ```
 
   The previous release keeps working while both run and after a rollback: it
-  doesn't read the new tables, and the triggers index what it writes.
+  doesn't read the new tables, and the triggers index what it writes. After a
+  rollback, it logs an "Unknown search index job" warning every five minutes,
+  which is harmless.
 
   To build the index again at any time, run
   `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
@@ -430,7 +433,7 @@ note and needs a maintenance window.
     `story_fact_uses` tables, and triggers on `quest_nodes`, `quest_paths`, and
     `conversation_lines`. It gives up after waiting 5 seconds for a lock, and
     then changes nothing. If it fails with "canceling statement due to lock
-    timeout", run
+    timeout" or "deadlock detected", run
     `pnpm --filter api exec prisma migrate resolve --rolled-back 20270302000000_story_facts`
     and then the migrations again.
   - `20270302000100_story_facts_backfill` makes a fact of each condition and
@@ -475,6 +478,14 @@ note and needs a maintenance window.
   previous release adds, get their names at the next save of their type or the
   first game data export in the new release. The previous release doesn't read or
   write the table, so what it saves can't change a name.
+
+- **0.18.0, quest cards:** Expand only, and no maintenance window.
+  `20270312000000_quest_nodes_project` links each card to its world, and the next
+  migration checks the existing cards. The first gives up
+  after waiting 5 seconds for a lock, and then changes nothing. If it fails with
+  "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270312000000_quest_nodes_project`
+  and then the migrations again.
 
 - **0.18.0, Consistency page:** Expand only, and no maintenance window.
   `20270311000000_dismissed_problems` adds a table, which the previous release

@@ -77,6 +77,11 @@ CREATE INDEX "story_fact_uses_lineId_idx" ON "story_fact_uses"("lineId");
 ALTER TABLE "story_facts" ADD CONSTRAINT "story_facts_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
+-- Deletes a world's uses in the same step as its facts. Through the quests they
+-- would go a step later, and the next key would refuse to delete the facts.
+ALTER TABLE "story_fact_uses" ADD CONSTRAINT "story_fact_uses_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "story_fact_uses" ADD CONSTRAINT "story_fact_uses_projectId_factId_fkey" FOREIGN KEY ("projectId", "factId") REFERENCES "story_facts"("projectId", "id") ON DELETE NO ACTION ON UPDATE CASCADE;
 
 -- AddForeignKey
