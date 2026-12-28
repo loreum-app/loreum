@@ -72,6 +72,19 @@ export function WorldDateInput({
     setCommitted(false);
   }
 
+  // A renamed month shows by its new name, unless the author is typing or left
+  // text that wasn't a date.
+  const [editing, setEditing] = useState(false);
+  const [shownIn, setShownIn] = useState(calendar);
+  if (shownIn.months !== calendar.months || shownIn.mode !== calendar.mode) {
+    setShownIn(calendar);
+    const wasRead =
+      value !== null &&
+      (text === dateText(value, shownIn) ||
+        sameDate(readDateText(text, shownIn), value));
+    if (!editing && wasRead) setText(textFor(value));
+  }
+
   /** The date the text gives; the text of the value gives the value itself. */
   const read = (typed: string) =>
     typed.trim() === textFor(value).trim()
@@ -135,7 +148,11 @@ export function WorldDateInput({
           aria-invalid={invalid}
           aria-describedby={hint ? hintId : undefined}
           onChange={(event) => type(event.target.value)}
-          onBlur={commit}
+          onFocus={() => setEditing(true)}
+          onBlur={() => {
+            setEditing(false);
+            commit();
+          }}
           onKeyDown={(event) => {
             // Enter commits the date; it does not also submit the form.
             if (event.key === "Enter") {

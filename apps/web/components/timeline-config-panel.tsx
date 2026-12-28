@@ -145,6 +145,7 @@ export function TimelineConfigPanel({
 }: TimelineConfigPanelProps) {
   const isConfigured =
     timelineMode(config) === "standard" ||
+    Boolean(config.timelineCalendar) ||
     (config.timelineStart != null && config.timelineEnd != null);
 
   // A read-only world shows only the summary line, without Settings, and
@@ -596,7 +597,7 @@ export function TimelineConfigPanel({
           disabled={
             saving ||
             cutoffUnreadable ||
-            (mode === "custom" && (!start || !end)) ||
+            (mode === "custom" && !hasMonths && (!start || !end)) ||
             mapRangeOf({ mapFrom, mapTo }) === undefined
           }
         >

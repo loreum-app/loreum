@@ -79,6 +79,8 @@ export interface MonthGridProps {
   last?: CalendarDay | null;
   /** Small cells, for a popup. */
   compact?: boolean;
+  /** Marks the days of full and new moons; without `compact` they always are. */
+  showMoons?: boolean;
 }
 
 /**
@@ -98,6 +100,7 @@ export function MonthGrid({
   renderDay,
   last,
   compact = false,
+  showMoons = !compact,
 }: MonthGridProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<CalendarDay | null>(null);
@@ -189,7 +192,7 @@ export function MonthGrid({
     const number = (
       <>
         {wide ? dayLabel(day, calendar) : day.day}
-        {!compact &&
+        {showMoons &&
           moons.map(({ moon, on }) => (
             <span
               key={moon.id}

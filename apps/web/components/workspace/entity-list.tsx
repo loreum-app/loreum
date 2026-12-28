@@ -50,7 +50,7 @@ export function ListHeader({
   eyebrow: string;
   title: string;
   description: string;
-  count: number;
+  count?: number;
   actions?: React.ReactNode;
   /** Shown before the title, e.g. a custom type's icon. */
   icon?: React.ReactNode;
@@ -65,9 +65,11 @@ export function ListHeader({
         <h1 className="mt-3 flex items-baseline gap-3 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em]">
           {icon && <span className="self-center">{icon}</span>}
           {title}
-          <span className="font-mono text-base font-normal tracking-normal text-muted-foreground">
-            {count}
-          </span>
+          {count !== undefined && (
+            <span className="font-mono text-base font-normal tracking-normal text-muted-foreground">
+              {count}
+            </span>
+          )}
         </h1>
         <p className="mt-1.5 text-muted-foreground">{description}</p>
       </div>
