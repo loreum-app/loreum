@@ -1,0 +1,9 @@
+/* Unlayered, so these rules win over the xyflow layer. */
+.family-flow {
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+}
+
+.family-flow .react-flow__attribution a {
+  color: var(--muted-foreground);
+}

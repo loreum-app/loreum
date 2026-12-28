@@ -436,6 +436,7 @@ A labeled, directed connection between two entities, with a label for each side 
 | `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
 | `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
 | `meaning`              | RelationshipMeaning?  | `needs` or `strong_against`, source to target; null when only the labels say it     |
+| `family`               | RelationshipFamily?   | What the source is to the target in a family; null leaves it to the built-in labels |
 | `description`          | String? (Text)        |                                                                                     |
 | `metadata`             | Json?                 | Arbitrary extra data                                                                |
 | `startEventId`         | String?               | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |

@@ -17,6 +17,7 @@ import {
   wikiGet,
   workPath,
 } from "@/lib/wiki-api";
+import { familyTreePath, isFamilyTie } from "@/lib/family-tree/graph";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiComments } from "@/components/comments/wiki-comments";
 import { EntityThumb } from "@/components/wiki/entity-image";
@@ -269,6 +270,21 @@ export default async function EntityArticlePage({ params }: Props) {
   // under Other connections.
   const relationships = sideRows(entity);
   const general = relationships.filter((row) => row.kind === "general");
+  const hasFamily =
+    entity.sourceRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: entity.type,
+        targetType: rel.targetEntity.type,
+      }),
+    ) ||
+    entity.targetRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: rel.sourceEntity.type,
+        targetType: entity.type,
+      }),
+    );
   const ownGeneral = general.filter((row) => !row.oneWay);
   const otherConnections = general.filter((row) => row.oneWay);
   const timedRelationships = ownGeneral.filter(hasPeriod).sort(compareByStart);
@@ -403,7 +419,20 @@ export default async function EntityArticlePage({ params }: Props) {
         )}
 
         {(general.length > 0 || charted.length > 0) && (
-          <WikiSection id="relationships" title="Relationships">
+          <WikiSection
+            id="relationships"
+            title="Relationships"
+            meta={
+              hasFamily && (
+                <Link
+                  href={familyTreePath(`/worlds/${slug}`, entity.slug)}
+                  className="underline decoration-border underline-offset-4 hover:decoration-signal"
+                >
+                  Family tree
+                </Link>
+              )
+            }
+          >
             {timedRelationships.length > 0 && (
               <ul className="divide-y">
                 {timedRelationships.map((row) => (

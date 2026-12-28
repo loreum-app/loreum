@@ -126,6 +126,22 @@ describe("Canary leak test: pages and AI connections (integration)", () => {
     });
   });
 
+  it("draws the family of a player and of the public from what they may see", async () => {
+    const tree = async (session: Session | null, path: string) => {
+      const { body } = await as(session, "get", path).expect(200);
+      return {
+        people: body.people.map((person: { name: string }) => person.name),
+        ties: body.ties.map((tie: { label: string }) => tie.label),
+      };
+    };
+    const seen = { people: ["Early Name", "Kael Storm"], ties: ["Brother of"] };
+
+    expect(await tree(player, `/v1/projects/${slug}/family-tree`)).toEqual(
+      seen,
+    );
+    expect(await tree(null, `/v1/worlds/${slug}/family-tree`)).toEqual(seen);
+  });
+
   it("shows a section revealed to a character to its player alone, however they connect", async () => {
     const page = `/v1/projects/${slug}/entities/vela`;
     const search = `/v1/projects/${slug}/search?q=${SECTION_WORD}`;
@@ -381,6 +397,7 @@ describe("Canary leak test: pages and AI connections (integration)", () => {
 
     expect(laterLinks.body).toEqual([]);
     expect(earlyLinks.body.map((r: { label: string }) => r.label)).toEqual([
+      "Brother of",
       "Trusts",
     ]);
     expect(byElderName.status).toBe(404);

@@ -428,6 +428,28 @@ export async function createCanaryWorld() {
     meaning: "strong_against",
     description: `${CANARY} obsidian link to a secret entity`,
   });
+  // A family with a visible sibling known by an earlier name, a secret
+  // parent, and a secret parenthood between two visible characters.
+  const family = (source: string, target: string, body: object) =>
+    post("/relationships", {
+      sourceEntitySlug: source,
+      targetEntitySlug: target,
+      ...body,
+    });
+  await family(kael.slug, later.slug, {
+    label: "Brother of",
+    targetLabel: "Brother of",
+  });
+  await family(ally.slug, kael.slug, {
+    label: "Mother of",
+    targetLabel: "Son of",
+  });
+  await family(vela.slug, kael.slug, {
+    label: `${CANARY} raised`,
+    targetLabel: `${CANARY} raised by`,
+    family: "adoptive_parent",
+    secret: true,
+  });
 
   // Timeline: a secret era and event, and an event after the cutoff.
   const era = await prisma.era.create({

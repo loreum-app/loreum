@@ -8,6 +8,7 @@ import {
   type HistoryChange,
   type HistoryOperation,
   type HistoryRecord,
+  type RelationshipFamily,
   type WorkFormat,
 } from "@loreum/types";
 
@@ -210,6 +211,21 @@ const RELATIONSHIP_KIND: Options = {
   general: "General",
   membership: "Membership",
 };
+export const RELATIONSHIP_FAMILY: Record<RelationshipFamily, string> = {
+  parent: "Parent",
+  adoptive_parent: "Adoptive parent",
+  step_parent: "Stepparent",
+  foster_parent: "Foster parent",
+  other_parent: "Other parent",
+  child: "Child",
+  adoptive_child: "Adopted child",
+  step_child: "Stepchild",
+  foster_child: "Foster child",
+  other_child: "Other child",
+  partner: "Partner",
+  sibling: "Sibling",
+  none: "Not family",
+};
 const QUEST_STATUS: Options = {
   PLANNED: "Planned",
   ACTIVE: "Active",
@@ -343,6 +359,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     kind: short("Kind", RELATIONSHIP_KIND),
     meaning: short("In the chart", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
+    family: short("Family tree", RELATIONSHIP_FAMILY),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },

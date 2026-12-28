@@ -99,6 +99,7 @@ function relation(
     targetEntityId,
     label,
     targetLabel: null,
+    family: null,
     start: open,
     end: open,
     ...more,
@@ -463,6 +464,39 @@ describe("Ages", () => {
       // The two labels also disagree with each other.
       "likely relationships: kael, vela",
     ]);
+  });
+
+  it("reads a parent from the meaning an author chose for their own label", () => {
+    const later = event("later", dates(1220));
+    const entities = [
+      person("vela", [{ status: "Born", at: birth }]),
+      person("kael", [{ status: "Born", at: later }]),
+    ];
+    const bore = (family: CheckedRelationship["family"]) =>
+      found({
+        entities,
+        relationships: [relation("r", "kael", "Bore", "vela", { family })],
+      });
+
+    expect(bore("parent")).toEqual(["likely age: kael, vela"]);
+    expect(bore("child")).toEqual([]);
+    expect(bore(null)).toEqual([]);
+  });
+
+  it("accepts a younger father whom the author marked as no family", () => {
+    const later = event("later", dates(1220));
+
+    expect(
+      found({
+        entities: [
+          person("vela", [{ status: "Born", at: birth }]),
+          person("kael", [{ status: "Born", at: later }]),
+        ],
+        relationships: [
+          relation("r", "kael", "Father of", "vela", { family: "none" }),
+        ],
+      }),
+    ).toEqual([]);
   });
 
   it("accepts a parent and child whose births share a year without a day", () => {

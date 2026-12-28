@@ -148,6 +148,7 @@ describe("wiki data after a world changes", () => {
     ["a work page", "/worlds/star-wars/works/a-new-hope"],
     ["the relationship map", "/worlds/star-wars/galaxy"],
     ["the relationship list", "/worlds/star-wars/relationships"],
+    ["the family tree", "/worlds/star-wars/family-tree"],
     ["the search index", "/worlds/star-wars/search-index"],
     [
       "reference lookups",

@@ -31,7 +31,9 @@ export function usePageSections(containerSelector: string) {
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {
-    let signature = "";
+    // Null until the first scan, so a page without headings clears the
+    // sections of the one before it.
+    let signature: string | null = null;
     let frame = 0;
     const intersection = new IntersectionObserver(
       (entries) => {

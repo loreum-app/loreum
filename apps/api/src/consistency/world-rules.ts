@@ -5,11 +5,16 @@ import {
   lifeLabelKind,
   periodsOverlap,
   referenceKey,
+  reverseFamily,
   sameLabel,
   type LabelPair,
   type Period,
 } from "@loreum/references";
-import type { ReferenceSourceModel, WorldProblemKind } from "@loreum/types";
+import type {
+  ReferenceSourceModel,
+  RelationshipFamily,
+  WorldProblemKind,
+} from "@loreum/types";
 import {
   dateLabel,
   inTimelineOrder,
@@ -74,6 +79,8 @@ export interface CheckedRelationship {
   targetEntityId: string;
   label: string;
   targetLabel: string | null;
+  /** What an author chose for the family tree, whatever the labels say. */
+  family: RelationshipFamily | null;
   start: CheckedBound;
   end: CheckedBound;
 }
@@ -736,7 +743,7 @@ class WorldRules {
     { id, label, start, end, ...ends }: CheckedRelationship,
     { pair }: Role,
   ): void {
-    if (FAMILY.has(pair)) return;
+    if (FAMILY.has(pair) || pair === HALF_SIBLING) return;
     const from = this.periodOf(start, end)?.start ?? null;
     if (from === null) return;
     const { sourceEntityId: source, targetEntityId: target } = ends;
@@ -838,7 +845,7 @@ function plainName(name: string): string {
   return referenceKey(name).replace(/^the /, "");
 }
 
-// ── What a relationship's label says ─────────────────────────────────────
+// ── What a relationship says ─────────────────────────────────────────────
 
 interface Role {
   pair: LabelPair;
@@ -857,6 +864,8 @@ const pairOf = (label: string): LabelPair =>
 const PARENT = pairOf("Parent of");
 const UNCLE = pairOf("Aunt or uncle of");
 const SIBLING = pairOf("Sibling of");
+/** For life too, but a half-brother is also called a brother. */
+const HALF_SIBLING = pairOf("Half-sibling of");
 /** Two people have one of these to each other, for life. */
 const FAMILY: ReadonlySet<LabelPair> = new Set([
   PARENT,
@@ -869,8 +878,35 @@ const RANKS: ReadonlySet<LabelPair> = new Set(
   ["Master of", "Mentor of", "Leader of", "Ruler of"].map(pairOf),
 );
 
+/**
+ * What a relationship says: the family meaning its author chose, or else its
+ * labels. Null when neither is in the shared table.
+ */
+function roleIn(relation: CheckedRelationship): Role | null {
+  const { family, sourceEntityId: source, targetEntityId: target } = relation;
+  const fromLabels = roleInLabels(relation);
+  if (family === null) return fromLabels;
+  // The choice replaces a family word, such as "Father of" for a priest. A
+  // word like "Mentor of" can hold beside it.
+  const beside = fromLabels?.pair.family === undefined ? fromLabels : null;
+  if (family === "none") return beside;
+  const roles = LABEL_PAIRS.flatMap((pair): Role[] => {
+    if (pair.family === undefined) return [];
+    if (pair.family === family) {
+      return [{ pair, senior: source, junior: target }];
+    }
+    return reverseFamily(pair.family) === family
+      ? [{ pair, senior: target, junior: source }]
+      : [];
+  });
+  // The label's own word is more exact: "Half-brother of" is a sibling too.
+  return (
+    roles.find(({ pair }) => pair === fromLabels?.pair) ?? roles[0] ?? beside
+  );
+}
+
 /** What the labels say, or null for words outside the shared table. */
-function roleIn({
+function roleInLabels({
   sourceEntityId: source,
   targetEntityId: target,
   label,

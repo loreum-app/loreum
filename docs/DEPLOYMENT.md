@@ -343,6 +343,20 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+A release can't undo a change that a newer release recorded in a table the
+newer one added a column to. While the older release is live after a rollback,
+such an undo fails and changes nothing. It works again once the newer release
+is live.
+
+- **Unreleased, family tree:** Expand only, and no maintenance window.
+  `20270415000000_relationship_family` adds `family` to `relationships`, empty
+  in every row. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270415000000_relationship_family`
+  and then the migrations again. The previous release ignores the column. A
+  relationship that it deletes and brings back itself loses its place in the
+  family tree when only an author's choice put it there.
+
 - **Unreleased, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
   `imports` table, and `20270411000100_import_history` the nullable `importId`

@@ -13,6 +13,7 @@ import {
   type TableColumn,
 } from "@loreum/types";
 import type { Prisma } from "../../../generated/prisma/client";
+import { RELATIONSHIP_FAMILY } from "../../audit/describe-entry";
 import { dateLabel, statusCalendarOf } from "../../entities/entity-statuses";
 import {
   fieldsForKind,
@@ -416,6 +417,8 @@ export async function writeMarkdown(
               to && `until ${to}`,
               row.meaning &&
                 `in the chart: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
+              row.family &&
+                `in the family tree: ${RELATIONSHIP_FAMILY[row.family].toLowerCase()}`,
               row.secret && "secret",
             ].filter(Boolean);
             const description = oneLine(shown(row.description));

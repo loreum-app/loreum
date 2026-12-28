@@ -4,6 +4,8 @@
 
 ### Features
 
+- A family tree draws a character's parents, children, and partners from the world's relationships.
+- A relationship can say what it means in the family tree, for labels of your own.
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
 - A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
 - Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.

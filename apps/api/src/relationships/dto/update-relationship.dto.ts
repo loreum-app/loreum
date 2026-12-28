@@ -11,11 +11,13 @@ import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { ExpectedValues } from "../../audit/expected-values";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
-import { RELATIONSHIP_MEANINGS } from "@loreum/types";
-import type {
-  RelationshipKind,
-  RelationshipMeaning,
-  UpdateRelationshipRequest,
+import {
+  RELATIONSHIP_FAMILIES,
+  RELATIONSHIP_MEANINGS,
+  type RelationshipFamily,
+  type RelationshipKind,
+  type RelationshipMeaning,
+  type UpdateRelationshipRequest,
 } from "@loreum/types";
 import { EntityNameBoundDto } from "../../entities/dto/entity-name.dto";
 import {
@@ -50,6 +52,16 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   kind?: RelationshipKind;
 
   @ApiPropertyOptional({
+    enum: RELATIONSHIP_FAMILIES,
+    nullable: true,
+    description:
+      "What the source is to the target in the family tree, between two characters. Null leaves it to the built-in labels; none keeps the relationship out of the tree.",
+  })
+  @IsOptional()
+  @IsIn(RELATIONSHIP_FAMILIES)
+  family?: RelationshipFamily | null;
+
+  @ApiPropertyOptional({
     enum: RELATIONSHIP_MEANINGS,
     nullable: true,
     description:
@@ -61,7 +73,7 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
 
   @ApiPropertyOptional({
     description:
-      'True makes the source the target and the target the source. The labels, the meaning, and everything else stay as they are, so "Blaze needs Ember" becomes "Ember needs Blaze".',
+      'True makes the source the target and the target the source. The labels, the meanings, and everything else stay as they are, so "Blaze needs Ember" becomes "Ember needs Blaze".',
   })
   @IsOptional()
   @IsBoolean()

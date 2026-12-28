@@ -82,6 +82,7 @@ export const HIDDEN_SET_READS = {
     "endDetachedEventId",
     "endEvent",
     "endEventId",
+    "family",
     "id",
     "kind",
     "label",

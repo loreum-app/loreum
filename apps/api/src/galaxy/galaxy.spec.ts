@@ -266,6 +266,7 @@ describe("Galaxy payload (integration)", () => {
           meaning: null,
           targetLabel: null,
           bidirectional: false,
+          family: null,
           secret: false,
           description: null,
           start: {
@@ -301,6 +302,7 @@ describe("Galaxy payload (integration)", () => {
           meaning: null,
           targetLabel: "Son of",
           bidirectional: false,
+          family: null,
           secret: false,
           description: null,
           start: {
@@ -754,6 +756,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           meaning: null,
           targetLabel: null,
           bidirectional: false,
+          family: null,
           description: null,
           start: {
             eventId: thrawn.id,
@@ -788,6 +791,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           meaning: null,
           targetLabel: "Son of",
           bidirectional: false,
+          family: null,
           description: null,
           start: {
             eventId: lukeBirth.id,

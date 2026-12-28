@@ -3,6 +3,7 @@ import { meaningText, periodsOverlap, type Period } from "@loreum/references";
 import type {
   EntityNameBoundInput,
   RelabelInput,
+  RelationshipFamily,
   RelationshipKind,
   RelationshipMeaning,
 } from "@loreum/types";
@@ -375,6 +376,25 @@ export function assertMeaningFits(
       meaning === "needs"
         ? "An entity can't need itself."
         : "An entity can't be strong against itself.",
+    );
+  }
+}
+
+/** Refuses a family meaning on a relationship that isn't between characters. */
+export function assertFamilyFits(
+  family: RelationshipFamily | null | undefined,
+  kind: RelationshipKind,
+  source: { type: EntityType },
+  target: { type: EntityType },
+): void {
+  if (!family) return;
+  if (
+    kind !== "general" ||
+    source.type !== "CHARACTER" ||
+    target.type !== "CHARACTER"
+  ) {
+    throw new BadRequestException(
+      "Only a relationship between two characters can be in the family tree.",
     );
   }
 }

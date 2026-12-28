@@ -303,6 +303,48 @@ export default function RelationshipsDocsPage() {
         link, switch, or slider has the keyboard focus.
       </P>
 
+      <H2 id="family-tree">Family tree</H2>
+      <P>
+        The family tree draws parents, children, and partners around one
+        character, with one row for each generation. You open it with{" "}
+        <Ui>Family tree</Ui> on the <Ui>Relationships</Ui> page or beside the
+        relationships of a character who has family. You can switch between{" "}
+        <Ui>Tree</Ui> and <Ui>List</Ui>, which has the same people by
+        generation, in words. On a phone, the page opens on the list.
+      </P>
+      <P>
+        Loreum knows what the suggested labels mean when both sides agree, such
+        as <Ui>Mother of</Ui> with <Ui>Daughter of</Ui>. For a label of your
+        own, choose what it means under <Ui>In the family tree</Ui> when you
+        create or edit the relationship. <Ui>Your own labels</Ui> on the family
+        tree page lists the labels Loreum doesn&apos;t know, so you can give one
+        a meaning everywhere it is used. The number on that button counts the
+        labels left out until you do. <Ui>Leave it to the labels</Ui> takes your
+        choice back. A relationship without a meaning is left out of the tree.
+        Everyone who can see a relationship can see its meaning.
+      </P>
+      <List
+        items={[
+          "Birth is a solid line. Adoption, step and foster families, and other kinds of parent have dashed lines, and the card names the kind.",
+          "A partnership is a double line, which is dashed once the relationship has ended.",
+          "Everyone has one card. When a line can't reach it, such as for relatives who marry, a small dashed card says that the person is also shown elsewhere and leads to their card.",
+          "Each card has buttons that open and close its parents above it and its partners and children below it.",
+        ]}
+      />
+      <P>
+        Select a person to see their family and to add a parent, child, partner,
+        or sibling. Loreum opens the relationship dialog with that person and
+        the labels filled in, and you can undo the change after you save it.
+        With the keyboard, the arrow keys move between cards, <Ui>Enter</Ui>{" "}
+        selects one, <Ui>+</Ui> and <Ui>-</Ui> open and close its branches, and{" "}
+        <Ui>Home</Ui> goes back to the person the tree starts from.
+      </P>
+      <P>
+        Players and readers of the public wiki have the same page, with only the
+        people, relationships, names, and dates they may see. Nothing in the
+        tree says that something is hidden.
+      </P>
+
       <H2 id="entity-pages">On entity pages and the wiki</H2>
       <P>
         Every entity page lists its relationships in both directions, each read

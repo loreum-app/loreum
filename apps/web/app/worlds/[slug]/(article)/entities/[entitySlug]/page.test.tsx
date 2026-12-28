@@ -153,6 +153,7 @@ function relationship(
     meaning: null,
     targetLabel: null,
     bidirectional: false,
+    family: null,
     description: null,
     start: null,
     end: null,

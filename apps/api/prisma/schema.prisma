@@ -863,6 +863,24 @@ enum RelationshipMeaning {
   strong_against
 }
 
+/// What a relationship's source is to its target in the family tree. `none`
+/// keeps it out of the tree whatever its labels say.
+enum RelationshipFamily {
+  parent
+  adoptive_parent
+  step_parent
+  foster_parent
+  other_parent
+  child
+  adoptive_child
+  step_child
+  foster_child
+  other_child
+  partner
+  sibling
+  none
+}
+
 model Relationship {
   id                   String               @id @default(cuid())
   /// Hidden from players and the public wiki; authors see it.
@@ -876,6 +894,9 @@ model Relationship {
   kind                 RelationshipKind     @default(general)
   /// Null for a relationship that only its labels describe.
   meaning              RelationshipMeaning?
+  /// Set by an author, between two characters only; null leaves the meaning
+  /// to the labels (see familyMeaning in @loreum/references).
+  family               RelationshipFamily?
   /// The target side's label; null for a one-way relationship.
   targetLabel          String?
   /// A period, with the same rules as EntityName: each end is a timeline

@@ -947,6 +947,7 @@ Every route returns relationships in this shape:
   "label": "Father of",
   "targetLabel": "Son of",
   "bidirectional": false,
+  "family": null,
   "description": null,
   "start": {
     "eventId": "cm...",
@@ -994,6 +995,7 @@ Every route returns relationships in this shape:
 - `period` gives each end as a position on the world's timeline: era years in a standard calendar, the world's own values in a custom one. An open end, or one that can't be placed in the calendar, is null.
 - `sourceAge` and `targetAge` are each entity's age at the start of the period, or null. An age needs the entity's life start (a status change such as Born or Founded; see [Status changes](#status-changes)) and a start at or after it, and only characters and organizations have one. `kind` is `character` or `organization`, `years` counts whole years, and `ended` is true when the start is after the entity's life end (Died, Dissolved, and similar), in which case `years` stops at that end and `endDate` is its date as the world writes dates. The public wiki counts only non-secret status changes.
 - `bidirectional` is deprecated and derived: it is true when both labels match, ignoring case.
+- `family` is what the source is to the target in the [family tree](#get-projectsprojectslugfamily-tree---built): `parent`, `adoptive_parent`, `step_parent`, `foster_parent`, `other_parent`, the same five for `child`, `partner`, `sibling`, or `none`, which keeps the relationship out of the tree. Null leaves it to the labels: a built-in pair such as "Father of" and "Son of" has a meaning, and any other pair has none. It only has an effect on a `general` relationship between two characters.
 
 #### `POST /projects/:projectSlug/relationships` - Built
 
@@ -1007,6 +1009,7 @@ Create a relationship between two entities.
 | `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways |
 | `kind`             | enum           | no       | `general` (default) or `membership`                                                    |
 | `meaning`          | enum or null   | no       | `needs` or `strong_against`; null (default) for none                                   |
+| `family`           | enum or null   | no       | The meaning in the family tree, as above; null or omitted leaves it to the labels      |
 | `description`      | string or null | no       |                                                                                        |
 | `metadata`         | object         | no       | Arbitrary JSON                                                                         |
 | `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open          |
@@ -1015,7 +1018,7 @@ Create a relationship between two entities.
 | `secret`           | boolean        | no       | See [Secret records](#secret-records)                                                  |
 | `knowledge`        | object         | no       | See [Who knows what](#who-knows-what)                                                  |
 
-**Response:** 201, the relationship.
+**Response:** 201, the relationship. The `Loreum-History-Entry` header names the history entry, which `POST /projects/:slug/history/:id/undo` reverts.
 
 #### `GET /projects/:projectSlug/relationships` - Built
 
@@ -1031,6 +1034,12 @@ Create a relationship between two entities.
 Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side. `swapEnds: true` makes the source the target and the target the source, and keeps the labels, the meaning, and everything else.
 
 **Response:** the relationship.
+
+#### `PATCH /projects/:projectSlug/relationships/family` - Built
+
+Set what several relationships mean in the family tree, all or nothing, as one history entry. The body is `{ changes: [{ id, family }] }` with 1 to 100 changes, and `family` takes the values above or null.
+
+**Response:** the relationships, with the `Loreum-History-Entry` header.
 
 #### `DELETE /projects/:projectSlug/relationships/:id` - Built
 
@@ -1050,6 +1059,15 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 - A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label, which counts as sending it. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
 
 Every write is recorded in the world's history, and undo restores the labels, kind, meaning, and period. The response of a create names its history entry in the `Loreum-History-Entry` header.
+
+#### `GET /projects/:projectSlug/family-tree` - Built
+
+**Response:** `{ people, ties }`, as the viewer may see them.
+
+- `ties` are the relationships with a family meaning: `id`, `sourceEntityId`, `targetEntityId`, `family` (the stored value, or the meaning of the labels), `label`, `targetLabel`, `start`, `end`, and `period`.
+- `people` are the characters those ties connect, by name: `id`, `slug`, `name`, `imageUrl`, `imageCrop`, `gender`, `born`, `died`, and `bornAt`, the birth's position on the timeline.
+- `unsettledLabels`, for authors only, counts the label pairs between characters that are left out until an author chooses a `family` for them: the author's own labels, and family labels that disagree.
+- `secret` is present for authors only. For anyone else the answer is that of a world in which the hidden records don't exist.
 
 #### `GET /projects/:projectSlug/galaxy` - Built
 
@@ -2109,6 +2127,10 @@ The same list, 50 characters from `?offset=`.
 #### `GET /worlds/:slug/relationships` - Built
 
 Every relationship of the world, each with the fields above and with `sourceEntity` and `targetEntity`.
+
+#### `GET /worlds/:slug/family-tree` - Built
+
+The family tree of a public world, in the shape of [`GET /projects/:projectSlug/family-tree`](#get-projectsprojectslugfamily-tree---built), without secrets and up to the story cutoff.
 
 #### `GET /worlds/:slug/galaxy` - Built
 

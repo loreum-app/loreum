@@ -127,7 +127,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "relationships",
     title: "Create and edit relationships",
     description:
-      "Create and edit the relationships between entities (the knowledge graph's edges): label and targetLabel, the label read from each side, both required (the same text in each when it reads the same both ways); kind, general or membership; meaning, needs or strong_against, for skill trees, technology trees, and what beats what; and start and end, the period it holds for. Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
+      "Create and edit the relationships between entities (the knowledge graph's edges): label and targetLabel, the label read from each side, both required (the same text in each when it reads the same both ways); kind, general or membership; meaning, needs or strong_against, for skill trees, technology trees, and what beats what; family, what the source is to the target in the family tree when the labels aren't the usual words; and start and end, the period it holds for. Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
     steps: [
       { key: "create", operation: "create_relationship" },
       { key: "update", operation: "update_relationship" },

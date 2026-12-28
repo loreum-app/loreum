@@ -21,6 +21,7 @@ const EMPTY: RelationshipDraft = {
   targetLabel: "",
   kind: "general",
   meaning: null,
+  family: null,
   description: "",
   start: { kind: "open" },
   end: { kind: "open" },
@@ -387,6 +388,92 @@ describe("RelationshipFields", () => {
   });
 });
 
+describe("the family tree choice", () => {
+  const field = () =>
+    screen.getByRole("combobox", { name: "In the family tree" });
+
+  async function choose(word: string) {
+    fireEvent.click(field());
+    const option = await screen.findByRole("option", { name: word });
+    fireEvent.pointerDown(option, { pointerType: "mouse" });
+    fireEvent.click(option);
+  }
+
+  it("shows what the built-in labels mean", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+    expect(field()).toHaveTextContent("Not family");
+
+    pickLabel("Label", "Father of");
+
+    expect(field()).toHaveTextContent("Parent");
+    expect(
+      screen.getByText(
+        "What Anakin Skywalker is to Leia Organa. Everyone who can see this relationship can see this too.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("changes built-in labels to the ones for the chosen kind", async () => {
+    const onDraft = vi.fn();
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{ ...EMPTY, label: "Father of", targetLabel: "Daughter of" }}
+        onDraft={onDraft}
+      />,
+    );
+
+    await choose("Adoptive parent");
+
+    expect(onDraft.mock.lastCall?.[0]).toEqual({
+      ...EMPTY,
+      label: "Adoptive father of",
+      targetLabel: "Adopted daughter of",
+    });
+  });
+
+  it("keeps labels the author wrote and stores the choice beside them", async () => {
+    const onDraft = vi.fn();
+    const own = { ...EMPTY, label: "Sire of", targetLabel: "Scion of" };
+    render(
+      <Fields source={VADER} target={LEIA} initial={own} onDraft={onDraft} />,
+    );
+
+    await choose("Parent");
+    expect(onDraft.mock.lastCall?.[0]).toEqual({ ...own, family: "parent" });
+    await choose("Not family");
+    expect(onDraft.mock.lastCall?.[0]).toEqual(own);
+  });
+
+  it("asks for a choice when the two labels disagree", () => {
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{
+          ...EMPTY,
+          label: "Father of",
+          targetLabel: "Adopted daughter of",
+        }}
+      />,
+    );
+
+    expect(field()).toHaveTextContent("Not family");
+    expect(
+      screen.getByText(/The two labels name different kinds of family/),
+    ).toBeInTheDocument();
+  });
+
+  it("is offered only between two characters", () => {
+    render(<Fields source={VADER} target={REBELLION} />);
+
+    expect(
+      screen.queryByRole("combobox", { name: "In the family tree" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("relationshipBody", () => {
   it("relationshipBody sends a custom-calendar start by value and an open end as null", () => {
     const body = relationshipBody(
@@ -395,6 +482,7 @@ describe("relationshipBody", () => {
         targetLabel: "Has member",
         kind: "membership",
         meaning: null,
+        family: null,
         description: "  ",
         start: { kind: "date", date: "", dateValue: "-19" },
         end: { kind: "open" },
@@ -409,6 +497,7 @@ describe("relationshipBody", () => {
       targetLabel: "Has member",
       kind: "membership",
       meaning: null,
+      family: null,
       description: null,
       start: { dateValue: -19 },
       end: null,
@@ -423,6 +512,7 @@ describe("relationshipBody", () => {
         targetLabel: " Mentored by ",
         kind: "general",
         meaning: null,
+        family: null,
         description: " Taught her the tides. ",
         start: { kind: "event", eventId: "event-1" },
         end: { kind: "date", date: " 0004-05-04 ", dateValue: "" },
@@ -437,6 +527,7 @@ describe("relationshipBody", () => {
       targetLabel: "Mentored by",
       kind: "general",
       meaning: null,
+      family: null,
       description: "Taught her the tides.",
       start: { eventId: "event-1" },
       end: { date: "0004-05-04" },

@@ -23,6 +23,7 @@ import { AuditContext } from "../audit/audit.types";
 import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import type { SetRelationshipFamiliesDto } from "./dto/set-relationship-families.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   loadRelationships,
@@ -31,6 +32,7 @@ import {
   type RelationshipRow,
 } from "./relationship-view";
 import {
+  assertFamilyFits,
   assertKindFits,
   assertMeaningFits,
   assertMeaningIsNew,
@@ -73,6 +75,7 @@ export class RelationshipsService {
       const kind = dto.kind ?? "general";
       assertKindFits(kind, source, target);
       assertMeaningFits(dto.meaning, kind, source.id, target.id);
+      assertFamilyFits(dto.family, kind, source, target);
       const { label, targetLabel } = prepareLabels(dto);
       const bounds = await prepareBounds(tx, projectId, label, dto, null);
       if (kind === "membership") {
@@ -106,6 +109,7 @@ export class RelationshipsService {
           meaning: dto.meaning,
           label,
           targetLabel,
+          family: dto.family,
           description: dto.description,
           secret: secretFlag(this.config, dto.secret),
           ...(dto.metadata && {
@@ -251,6 +255,11 @@ export class RelationshipsService {
             source: relationship.sourceEntity,
             target: relationship.targetEntity,
           };
+      const family =
+        dto.family === undefined ? relationship.family : dto.family;
+      if (dto.family !== undefined || dto.kind !== undefined) {
+        assertFamilyFits(family, kind, source, target);
+      }
       const membershipChanged =
         dto.swapEnds === true ||
         dto.kind !== undefined ||
@@ -293,6 +302,7 @@ export class RelationshipsService {
       }
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.meaning !== undefined) data.meaning = dto.meaning;
+      if (dto.family !== undefined) data.family = dto.family;
       if (dto.description !== undefined) data.description = dto.description;
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
@@ -324,6 +334,50 @@ export class RelationshipsService {
 
       return this.workspaceView(tx, projectId, updated);
     });
+  }
+
+  /**
+   * Sets what several relationships mean for the family tree, as one entry in
+   * the world's history. Nothing is saved when one of them can't be family,
+   * and a relationship that means this already is left out of the entry.
+   */
+  async setFamilies(
+    projectId: string,
+    changes: SetRelationshipFamiliesDto["changes"],
+    audit: AuditContext,
+  ): Promise<{
+    relationships: Relationship[];
+    historyEntryId: string | null;
+  }> {
+    if (new Set(changes.map(({ id }) => id)).size !== changes.length) {
+      throw new BadRequestException("List each relationship once.");
+    }
+    // In id order, the order undo locks them in.
+    const ordered = [...changes].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const { result, historyEntryId } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      async () => {
+        const updated: Relationship[] = [];
+        for (const { id, family } of ordered) {
+          const unchanged = await this.auditLedger.transact(
+            audit,
+            async (tx) => {
+              const row = await this.findRowById(projectId, id, tx);
+              return row.family === family
+                ? this.workspaceView(tx, projectId, row)
+                : null;
+            },
+          );
+          updated.push(
+            unchanged ?? (await this.update(projectId, id, { family }, audit)),
+          );
+        }
+        return updated;
+      },
+      { lockRenames: false },
+    );
+    return { relationships: result, historyEntryId };
   }
 
   async delete(projectId: string, id: string, audit?: AuditContext) {

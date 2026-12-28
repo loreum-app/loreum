@@ -228,9 +228,11 @@ export function WikiShell({
   const [searchUsed, setSearchUsed] = useState(false);
   const { sections, activeId } = usePageSections("[data-wiki-article]");
   const pathname = useDecodedPathname();
-  // The relationship map and maps fill the window below the bar.
+  // The relationship map, the family tree, and maps fill the window below
+  // the bar.
   const onRelationshipMap =
     pathname === `/worlds/${world.slug}/relationships` ||
+    pathname === `/worlds/${world.slug}/relationships/family` ||
     pathname.startsWith(`/worlds/${world.slug}/maps/`);
 
   const openMenu = () => {

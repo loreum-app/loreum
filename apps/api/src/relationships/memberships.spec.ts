@@ -217,6 +217,7 @@ describe("Memberships (integration)", () => {
       label: "Leader",
       targetLabel: "Has member",
       meaning: null,
+      family: null,
       bidirectional: false,
       secret: false,
       description: null,

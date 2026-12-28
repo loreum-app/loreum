@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
 import { GalaxyFallbackNote } from "@/components/galaxy/galaxy-fallback-note";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
@@ -10,8 +11,11 @@ import {
   subscribeToAddressView,
   writeAddressView,
 } from "@/components/galaxy/galaxy-view-toggle";
+import { buttonVariants } from "@loreum/ui/button";
+import { familyTreePath } from "@/lib/family-tree/graph";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { detectWebGL } from "@/lib/galaxy/webgl";
+import { cn } from "@/lib/utils";
 import { WikiPageColumn } from "./page-column";
 
 const noSubscription = () => () => {};
@@ -35,11 +39,14 @@ const serverWebGL = () => true;
 export function WikiGalaxyView({
   payload,
   worldSlug,
+  hasFamilies = false,
   list,
 }: {
   /** Null when the map's data failed to load. */
   payload: GalaxyPayload | null;
   worldSlug: string;
+  /** Whether any of the relationships is in the family tree. */
+  hasFamilies?: boolean;
   /** The server-rendered relationship list, with the page's header. */
   list: React.ReactNode;
 }) {
@@ -60,13 +67,32 @@ export function WikiGalaxyView({
     [worldSlug],
   );
 
-  const toggle = <GalaxyViewToggle view={view} onChange={writeAddressView} />;
+  const familyLink = hasFamilies && (
+    <Link
+      href={familyTreePath(`/worlds/${worldSlug}`)}
+      className={cn(
+        buttonVariants({ variant: "outline" }),
+        "pointer-coarse:h-11",
+      )}
+    >
+      Family tree
+    </Link>
+  );
+  const toggle = (
+    <>
+      {familyLink}
+      <GalaxyViewToggle view={view} onChange={writeAddressView} />
+    </>
+  );
   const listSection = <section aria-label="Relationship list">{list}</section>;
 
   if (!webgl || mapLost || payload === null) {
     return (
       <WikiPageColumn>
         <GalaxyFallbackNote reason={webgl ? "lost" : "unsupported"} />
+        {familyLink && (
+          <div className="mt-6 flex justify-end">{familyLink}</div>
+        )}
         <div data-wiki-article className="mt-6">
           {listSection}
         </div>
@@ -77,7 +103,7 @@ export function WikiGalaxyView({
   if (view === "list") {
     return (
       <WikiPageColumn>
-        <div className="mb-6 flex justify-end">{toggle}</div>
+        <div className="mb-6 flex justify-end gap-2">{toggle}</div>
         <div data-wiki-article>{listSection}</div>
       </WikiPageColumn>
     );

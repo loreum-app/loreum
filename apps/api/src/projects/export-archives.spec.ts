@@ -1314,6 +1314,7 @@ Hoarse voice.
           label: "Learns from",
           targetLabel: "Teaches",
           meaning: "needs",
+          family: "foster_child",
         },
       });
       const work = await prisma.work.create({
@@ -1349,7 +1350,7 @@ Hoarse voice.
         "- **Mira** to **The Drowned King**: serves (secret)",
       );
       expect(archive["relationships.md"]).toContain(
-        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in the chart: Mira needs The Drowned King)",
+        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in the chart: Mira needs The Drowned King, in the family tree: foster child)",
       );
       expect(archive["works/low-water/01-the-pier.md"]).toBe(
         "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",
