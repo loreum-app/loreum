@@ -231,7 +231,7 @@ export async function charactersOfSpecies(
   const characters = new Map(
     (
       await db.entity.findMany({
-        where: { id: { in: page } },
+        where: { projectId, id: { in: page } },
         select: {
           id: true,
           name: true,

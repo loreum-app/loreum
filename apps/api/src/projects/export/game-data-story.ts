@@ -3,7 +3,8 @@ import type { StoryCondition, StoryOutcome } from "@loreum/types";
 import type { Prisma } from "../../../generated/prisma/client";
 import type { ConversationOutline } from "../../quests/conversation-outlines";
 import { inReadingOrder } from "../../quests/line-rules";
-import { pathsFrom, questSelect } from "../../quests/quest-view";
+import { inWorld } from "../../quests/linked-records";
+import { pathsFrom, questSelect, type QuestRow } from "../../quests/quest-view";
 import {
   factUsesSelect,
   outcomesOf,
@@ -16,12 +17,17 @@ import { factId, type GameRow } from "./game-data-tables";
 export const storyQuestSelect = questSelect;
 export const storyConversationSelect = {
   id: true,
+  projectId: true,
   name: true,
   notes: true,
-  lines: { include: { factUses: factUsesSelect } },
+  lines: {
+    include: {
+      factUses: factUsesSelect,
+      speaker: { select: { id: true, projectId: true } },
+    },
+  },
 } satisfies Prisma.ConversationSelect;
 
-type QuestRecord = Prisma.QuestGetPayload<{ select: typeof storyQuestSelect }>;
 type ConversationRecord = Prisma.ConversationGetPayload<{
   select: typeof storyConversationSelect;
 }>;
@@ -164,7 +170,7 @@ function factRows(
 const namesOf = (rows: readonly GameRow[]) => rows.map((row) => row.Name);
 
 export function questRows(
-  quest: QuestRecord,
+  quest: QuestRow,
   outlines: ReadonlyMap<string, ConversationOutline>,
   facts: ExportedFacts,
   context: StoryContext,
@@ -279,10 +285,9 @@ export function conversationRows(
     );
     conditions.push(...used.conditions);
     outcomes.push(...used.outcomes);
+    const speaker = inWorld(conversation.projectId, line.speaker);
     const leftOut =
-      line.speakerId !== null &&
-      !context.secrets &&
-      context.isSecret(line.speakerId);
+      speaker !== null && !context.secrets && context.isSecret(speaker.id);
     return {
       Name: line.id,
       ConversationId: conversation.id,
@@ -290,7 +295,7 @@ export function conversationRows(
       SortOrder: place.get(line.id)!,
       Kind: LINE_KIND[line.kind],
       Text: context.text(line.text),
-      SpeakerId: leftOut ? "" : (line.speakerId ?? ""),
+      SpeakerId: leftOut ? "" : (speaker?.id ?? ""),
       SpeakerLeftOut: leftOut,
       Direction: context.text(line.direction),
       GoesToId: line.goesToId ?? "",

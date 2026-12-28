@@ -35,7 +35,8 @@ import {
 import { infoboxOf } from "../../lore/infobox";
 import { conversationOutlines } from "../../quests/conversation-outlines";
 import { inReadingOrder } from "../../quests/line-rules";
-import { pathsFrom, questSelect } from "../../quests/quest-view";
+import { inWorld } from "../../quests/linked-records";
+import { pathsFrom, questSelect, withinWorld } from "../../quests/quest-view";
 import { loadPrefixes } from "../../references/reference-index";
 import { factUsesSelect, usesView } from "../../story-facts/fact-uses";
 import { Visibility } from "../../world-access/visibility";
@@ -682,12 +683,13 @@ export async function writeMarkdown(
     for await (const batch of quests) {
       const outlines = await conversationOutlines(
         tx,
+        projectId,
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
         { endings: true },
       );
-      for (const quest of batch) {
+      for (const quest of batch.map(withinWorld)) {
         const titleOf = new Map(
           quest.nodes.map((node) => [
             node.id,
@@ -747,7 +749,7 @@ export async function writeMarkdown(
         include: {
           lines: {
             include: {
-              speaker: { select: { name: true } },
+              speaker: { select: { name: true, projectId: true } },
               factUses: factUsesSelect,
             },
           },
@@ -765,7 +767,7 @@ export async function writeMarkdown(
           depth.set(line.id, level);
           const text = oneLine(shown(line.text));
           const spoken = {
-            LINE: `**${oneLine(line.speaker?.name ?? "Narrator")}:** ${text}`,
+            LINE: `**${oneLine(inWorld(projectId, line.speaker)?.name ?? "Narrator")}:** ${text}`,
             REPLY: `**Reply:** ${text}`,
             ENDING: `**Ending:** ${text}`,
             SECTION: `**Section:** ${text}`,

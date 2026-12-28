@@ -429,7 +429,7 @@ async function moveUses(
   factId: string,
   intoFactId: string,
 ): Promise<void> {
-  const owned = { factUses: { some: { factId } } };
+  const owned = { projectId, factUses: { some: { factId } } };
   const select = { id: true, factUses: storedUsesSelect };
   const rows = {
     nodeId: await tx.questNode.findMany({ where: owned, select }),

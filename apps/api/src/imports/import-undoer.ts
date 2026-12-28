@@ -54,7 +54,7 @@ export class ImportUndoer {
         await this.auditLedger.undo(viewer, historyEntryId, audit);
       } catch (error) {
         // The author can undo a part in the history at the same time.
-        if (!(await this.savedParts.isUndone(historyEntryId))) {
+        if (!(await this.savedParts.isUndone(projectId, historyEntryId))) {
           throw stopped(error, done, total);
         }
       }

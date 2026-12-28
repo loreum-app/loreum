@@ -392,7 +392,7 @@ export class UnlinkedNamesService {
     }));
     if (!dismissed) {
       await this.prisma.unlinkedNameDismissal.deleteMany({
-        where: { OR: rows },
+        where: { projectId, OR: rows },
       });
       return;
     }

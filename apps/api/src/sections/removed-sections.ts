@@ -36,10 +36,10 @@ export async function rememberReaders(
   if (!sections.length) return;
   const ids = sections.map(({ id }) => id);
   const grants = await db.knowledgeGrant.findMany({
-    where: { sectionId: { in: ids } },
+    where: { projectId, sectionId: { in: ids } },
   });
   // What an earlier removal left would give back readers taken away since.
-  await db.removedSection.deleteMany({ where: { id: { in: ids } } });
+  await db.removedSection.deleteMany({ where: { projectId, id: { in: ids } } });
   await db.removedSection.createMany({
     data: sections.flatMap(({ id, field, body }) => {
       const own = grants.filter((grant) => grant.sectionId === id);
@@ -54,6 +54,8 @@ export async function rememberReaders(
         grants: (keeps ? own : []) as unknown as Prisma.InputJsonArray,
       };
     }),
+    // A row of another world stays.
+    skipDuplicates: true,
   });
 }
 
@@ -72,11 +74,16 @@ export async function recallReaders(
   if (!created.length) return;
   const { projectId, model, recordId } = record;
   const removed = await db.removedSection.findMany({
-    where: { id: { in: created.map(({ id }) => id) }, model, recordId },
+    where: {
+      projectId,
+      id: { in: created.map(({ id }) => id) },
+      model,
+      recordId,
+    },
   });
   if (!removed.length) return;
   await db.removedSection.deleteMany({
-    where: { id: { in: removed.map(({ id }) => id) } },
+    where: { projectId, id: { in: removed.map(({ id }) => id) } },
   });
 
   const bodyOf = new Map(created.map(({ id, body }) => [id, body]));
@@ -141,11 +148,11 @@ export async function reportUnshared(
 /** Those of these sections that were removed from this record before. */
 export async function removedBefore(
   db: Db,
-  { model, recordId }: SectionRecord,
+  { projectId, model, recordId }: SectionRecord,
   ids: readonly string[],
 ): Promise<string[]> {
   const rows = await db.removedSection.findMany({
-    where: { id: { in: [...ids] }, model, recordId },
+    where: { projectId, id: { in: [...ids] }, model, recordId },
     select: { id: true },
   });
   return rows.map(({ id }) => id);
@@ -162,7 +169,11 @@ export async function reportWithoutReaders(
     db,
     record,
     await db.textSection.findMany({
-      where: { id: { in: [...ids] }, knowledgeGrants: { none: {} } },
+      where: {
+        projectId: record.projectId,
+        id: { in: [...ids] },
+        knowledgeGrants: { none: {} },
+      },
       select: { id: true, field: true },
     }),
   );

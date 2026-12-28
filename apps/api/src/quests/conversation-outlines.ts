@@ -48,6 +48,7 @@ export function speakersOf(
  */
 export async function conversationOutlines(
   db: Tx,
+  projectId: string,
   conversationIds: readonly string[],
   { endings: withEndings = false }: { endings?: boolean } = {},
 ): Promise<Map<string, ConversationOutline>> {
@@ -83,7 +84,7 @@ export async function conversationOutlines(
 
   const [people, lines] = await Promise.all([
     db.entity.findMany({
-      where: { id: { in: ids.flatMap(speakerIdsOf) } },
+      where: { projectId, id: { in: ids.flatMap(speakerIdsOf) } },
       select: entityRefSelect,
     }),
     db.conversationLine.findMany({
