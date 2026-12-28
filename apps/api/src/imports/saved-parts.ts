@@ -46,7 +46,7 @@ export class SavedParts {
    * deleted since, is saved again like any other.
    */
   async records(
-    row: Pick<WorldImport, "saved" | "result">,
+    row: Pick<WorldImport, "projectId" | "saved" | "result">,
     world: WorldSnapshot,
   ): Promise<Record<string, SavedRecord>> {
     const saved = Object.entries(
@@ -55,11 +55,11 @@ export class SavedParts {
     if (!saved.length) return {};
     const result = row.result as StoredResult | null;
     const undone = new Set(
-      (await this.entriesOf(result))
+      (await this.entriesOf(row.projectId, result))
         .filter(({ undoneByEntryId }) => undoneByEntryId !== null)
         .map(({ id }) => id),
     );
-    const undoneAlone = await this.undoneAlone(result);
+    const undoneAlone = await this.undoneAlone(row.projectId, result);
     const inWorld = new Set(world.records.map(({ id }) => id));
     return Object.fromEntries(
       saved.filter(
@@ -82,9 +82,12 @@ export class SavedParts {
     const stored = row.result as StoredResult | null;
     if (!stored) return null;
     const entries = new Map(
-      (await this.entriesOf(stored)).map((entry) => [entry.id, entry]),
+      (await this.entriesOf(row.projectId, stored)).map((entry) => [
+        entry.id,
+        entry,
+      ]),
     );
-    const undoneAlone = await this.undoneAlone(stored);
+    const undoneAlone = await this.undoneAlone(row.projectId, stored);
     const parts = stored.parts.map((part) => {
       const entry = entries.get(part.historyEntryId);
       const undo: ImportPart["undo"] = !entry
@@ -130,9 +133,9 @@ export class SavedParts {
       .reverse();
   }
 
-  async isUndone(historyEntryId: string): Promise<boolean> {
+  async isUndone(projectId: string, historyEntryId: string): Promise<boolean> {
     const entry = await this.prisma.ledgerEntry.findUnique({
-      where: { id: historyEntryId },
+      where: { id: historyEntryId, projectId },
       select: { undoneByEntryId: true },
     });
     return entry !== null && entry.undoneByEntryId !== null;
@@ -167,7 +170,8 @@ export class SavedParts {
         JOIN "ledger_entries" e
           ON e."projectId" = o."projectId"
          AND (e."createdAt", e."sequence") >= (o."createdAt", o."sequence")
-        WHERE o."id" = ${part.historyEntryId}`;
+        WHERE o."id" = ${part.historyEntryId}
+          AND o."projectId" = ${projectId}`;
       if (Number(counts!.newer) + added > maxHistoryEntries) {
         part.undo = "beyond";
       }
@@ -181,10 +185,11 @@ export class SavedParts {
    * add pictures to its gallery.
    */
   private async undoneAlone(
+    projectId: string | null,
     result: StoredResult | null,
   ): Promise<Map<string, UndoneAlone>> {
     const parts = new Map<string, UndoneAlone>();
-    if (!result?.parts.length) return parts;
+    if (projectId === null || !result?.parts.length) return parts;
     const undone = await this.prisma.$queryRaw<
       { part: string; targetId: string; operation: string }[]
     >`
@@ -194,7 +199,8 @@ export class SavedParts {
                "operationId" AS "part", "targetId",
                "operation"::text AS "operation", "undoneByEntryId"
         FROM "ledger_entries"
-        WHERE "operationId" = ANY(${result.parts.map((part) => part.historyEntryId)})
+        WHERE "projectId" = ${projectId}
+          AND "operationId" = ANY(${result.parts.map((part) => part.historyEntryId)})
           AND "targetModel" IN ('Entity', 'LoreArticle')
           AND "operation" <> 'UNDO'
         ORDER BY "operationId", "targetModel", "targetId", "sequence"
@@ -213,10 +219,16 @@ export class SavedParts {
     return parts;
   }
 
-  private async entriesOf(result: StoredResult | null) {
-    if (!result?.parts.length) return [];
+  private async entriesOf(
+    projectId: string | null,
+    result: StoredResult | null,
+  ) {
+    if (projectId === null || !result?.parts.length) return [];
     return this.prisma.ledgerEntry.findMany({
-      where: { id: { in: result.parts.map((part) => part.historyEntryId) } },
+      where: {
+        projectId,
+        id: { in: result.parts.map((part) => part.historyEntryId) },
+      },
       select: { id: true, undoneByEntryId: true },
     });
   }

@@ -417,6 +417,22 @@ describe("Imports (integration)", () => {
     expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
   }, 90_000);
 
+  it("offers no undo of a history entry of another world", async () => {
+    const read = await start({ "people.csv": "Name\nMira" });
+    const done = await save(read.id);
+    const elsewhere = await prisma.project.create({
+      data: { name: "Elsewhere", slug: "elsewhere", ownerId: owner.userId },
+    });
+    await prisma.ledgerEntry.update({
+      where: { id: done.result!.parts[0]!.historyEntryId },
+      data: { projectId: elsewhere.id },
+    });
+
+    const { result } = await settled(read.id);
+
+    expect(result!.parts.map((part) => part.undo)).toEqual(["expired"]);
+  });
+
   /** A spreadsheet of people that needs two parts. */
   const twoParts = {
     "people.csv": `Name\n${Array.from({ length: PART_SIZE + 20 }, (_, n) => `P${n}`).join("\n")}`,
