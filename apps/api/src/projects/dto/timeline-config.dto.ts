@@ -121,7 +121,9 @@ export class TimelineConfigDto implements TimelineConfigInput {
 
   @ApiPropertyOptional({ enum: ZERO_SIDES })
   @IsOptional()
-  @IsIn(ZERO_SIDES)
+  @IsIn(ZERO_SIDES, {
+    message: 'timelineZeroSide must be "before" or "after".',
+  })
   timelineZeroSide?: string;
 
   @ApiPropertyOptional({
