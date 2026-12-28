@@ -455,6 +455,14 @@ note and needs a maintenance window.
   first game data export in the new release. The previous release doesn't read or
   write the table, so what it saves can't change a name.
 
+- **Unreleased, Consistency page:** Expand only, and no maintenance window.
+  `20270311000000_dismissed_problems` adds a table, which the previous release
+  doesn't read or write. It gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock
+  timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270311000000_dismissed_problems`
+  and then the migrations again.
+
 - **0.17.0, deploying it:** No maintenance window and one backfill. The
   entries below describe the backfill and the migrations. The release needs Node 22.19 or later
   (0.16 needed 22.12); check `node --version` as the user that runs PM2.
