@@ -56,8 +56,16 @@ export interface RestoreExposure {
   /** Names it in RestoreChoices.texts. */
   key: string;
   record: HistoryRecord;
+  /** The first of them. */
   passages: string[];
-  /** Null until the author has decided; "keep" leaves its name and texts. */
+  /** How many there are besides these. */
+  more: number;
+  /** The record was deleted since and comes back. */
+  comesBack: boolean;
+  /**
+   * Null until the author has decided. "keep" leaves the record's name and
+   * texts, or for one that comes back, hides them from readers.
+   */
   choice: RestoreTextChoice | null;
 }
 export type RestoreTextChoice = "restore" | "keep";
@@ -105,6 +113,11 @@ export interface RestorePreviewSummary {
    * this moment while there are any.
    */
   unexplained: HistoryRecord[];
+  /**
+   * Records with a part that can't come back, because its id is in use by
+   * now. The world can't be restored to this moment then either.
+   */
+  taken: HistoryRecord[];
 }
 
 /** One record of GET /projects/:slug/restores/:id/records. */

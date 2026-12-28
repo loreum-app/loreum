@@ -100,6 +100,14 @@ This removes the need to support old entry formats. Plans keep 7, 30 or 60 days,
 
 The History page shows the earliest time, and says so when point 2 or 3 sets the limit. Entries before the limit have no restore action, and the API answers an earlier moment with 400 and the earliest one. The plan's limit is checked again when the restore is applied, and pruning skips a world while a restore of it is open, for at most 24 hours.
 
+### Which entries belong together
+
+The entries of one transaction are one operation. A transaction id alone doesn't say so: after a dump is loaded into a new server, ids start again, and a later change can get the id that an earlier one had. Each entry therefore also keeps when its transaction started (`xactStartedAt`), which Postgres fills in, and the two are compared together. Nothing has to be done after a dump is loaded. Entries written before the column was added have the time of its migration, so among those the id alone decides, as before.
+
+### Rows of other worlds
+
+The app chooses the ids of quest cards, paths, conversation lines and secret sections, and an id is unique among all worlds. After a deletion another world can take it. A restore reads and writes rows only with the world's id. When another world has an id that a returning row needs, the preview lists the record under "can't come back" and the restore can't be confirmed for that moment. It names the record of this world and says nothing about the other one.
+
 Two checks guard against a wrong world that the limit didn't catch:
 
 - Every rebuilt row must satisfy the database's foreign keys, unique constraints and checks. A failure cancels the restore, changes nothing, and alerts the operator.
@@ -145,13 +153,13 @@ The `world-restore` queue runs the jobs, one at a time per server. Planning read
 2. The job starts one transaction and takes the world's exclusive lock, which waits for writes already under way.
 3. If anything changed since the plan, the job stops and leaves the world as it is. It works out a new preview, and the author confirms again. Writes stay refused for up to 5 minutes, so that a busy world can be restored at all.
 4. The job writes the rows and the history entries. It then compares what readers can open before and after. If they gained something that the preview didn't say, for example because the event that kept an article behind the story cutoff goes away, it rolls back and asks the author about those records. Otherwise it marks the restore `DONE` and commits. All of it is saved, or none.
-5. `restoringUntil` is cleared. Search, the wiki and open pages are told (section 6).
+5. `restoringUntil` is cleared. Search, the wiki and open pages are told (section 6). What has to be told is stored with the restore, so a job that stopped after the commit does it when it runs again, and otherwise the hourly sweep does.
 
 `assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
 
 The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
 
-`restoringUntil` passes by itself, so a crash can't leave a world closed. A job without progress for 30 minutes is ended as failed.
+`restoringUntil` passes by itself, so a crash can't leave a world closed. A restore keeps the time it set in its own row (`pausedUntil`) and ends only that pause, so a canceled restore can't open a world that another one has closed. A job without progress for 30 minutes is ended as failed.
 
 ### Writing the rows
 
@@ -164,16 +172,19 @@ The lock is the one that `lockRecords` takes on the world with every record lock
 
 ### Size and time
 
-Measured on a shared server with the test process at the lowest priority. Relationships that are deleted and brought back with their entities make up the difference between the first two columns.
+Measured on a shared server with the test process at the lowest priority. History is the text of the changes since the moment. In the first three rows a tenth of the records was deleted, and each other one got 1.5 KB of text. In the last two every record has 200 KB, written anew.
 
-| Records changed | Records in the plan | Working out the preview | Applying it | Writes refused | History added |
-| --------------: | ------------------: | ----------------------: | ----------: | -------------: | ------------: |
-|           3,000 |               3,600 |                     6 s |        15 s |           13 s |          6 MB |
-|          19,000 |              22,800 |                    31 s |        91 s |           78 s |         35 MB |
+| Records in the plan | History since the moment | Working out the preview | Writes refused | Memory added |
+| ------------------: | -----------------------: | ----------------------: | -------------: | -----------: |
+|               1,800 |                     7 MB |                     4 s |            8 s |       0.3 GB |
+|               6,000 |                    24 MB |                    14 s |           24 s |       0.3 GB |
+|              12,000 |                    48 MB |                    27 s |           48 s |       0.2 GB |
+|                 121 |                    40 MB |                     9 s |           24 s |       0.6 GB |
+|                  61 |                    20 MB |                     5 s |           12 s |       0.5 GB |
 
-During the larger restore the process grew from 0.6 GB to 1.5 GB of memory. A write and a read in another world took 0.3 s at the median, and 1.2 s at most.
+A restore takes on at most 4,000 records and 40 MB of history. Undoing one takes on twice as much, which by these figures takes about a minute, half of the 120 s that the transaction may take. A restore whose own history would be more than an undo takes on is rolled back, so every restore can be undone, also after some more work. The limits apply to the records with history since the moment and to the records in the plan, because one deletion can remove many records. Size is counted as text, since Postgres can store a long text in a fiftieth of its length. Above the limits the preview fails and asks for a later moment. The job waits at most 30 s for the lock.
 
-A restore takes on at most 10,000 records and 200 MB of history. Undoing one takes on twice as much, so that every restore can be undone, also after some more work. The limits apply to the records with history since the moment and to the records in the plan, because one deletion can remove many records. Above them the preview fails and asks for a later moment. The transaction may take 120 s, and it waits at most 30 s for the lock.
+The job runs in the API's process and gives other requests a turn between records. Near the limits, two requests in another world that take 0.2 s together took up to 4 s. A process of its own for the `world-restore` queue would prevent that; it needs no other change, because the job shares nothing with the API but the database and Redis.
 
 ### Co-authors with open pages
 
@@ -191,6 +202,7 @@ A restore takes on at most 10,000 records and 200 MB of history. Undoing one tak
 - The author can cancel until they confirm. An error, a timeout or a server restart rolls the transaction back, and the world is unchanged. Changing servers during a deploy waits for a running restore to finish, up to the shutdown limit, and otherwise rolls it back.
 - The queue retries a job once. The status is saved in the same transaction as the rows, so a repeated job sees `DONE` and doesn't restore twice.
 - History shows a restore as one item: "Restored the world to 14 March, 15:04", with its records inside. Each changed record has its own CREATE, UPDATE or DELETE entry, so its page, its text versions, incremental exports and later restores work without special cases. The entries share an `operationId` and a new nullable `restoreId`, and are `reversible: false`, because undoing one record out of a restore could break links to the others.
+- A change from before a restore can't be undone while the restore stands, and the message says to undo the restore first. After that the record is as it was, and the older change can be undone again, unless somebody changed the record since.
 - "Undo this restore" opens a preview for the moment just before it. If people have worked since, the preview lists that work as going away. Secrets that the restore stopped sharing stay unshared.
 - A plan's limit on entries (2,000 on Free) would prune a large restore at once. The entries of a restore therefore count as one, the first, which has `batch` set like a batch's, and expire together with it. The plan's days apply as usual.
 - Undoing a restore doesn't count against the daily limits of section 7, so that a mistake can always be taken back.
@@ -203,7 +215,11 @@ Further rules, because a restore reverses many changes whose authors aren't ther
 
 1. **Sharing isn't rolled back.** Grants on things that the restore doesn't change stay as they are now. A grant that was removed since then doesn't return, and a grant given since then isn't removed. One exception: when a deleted character returns, what the character knew returns with them, for things whose words don't change. The character has no player at that point.
 2. **What is secret now stays secret.** If a record, name, status, section or map layer is secret now and wasn't then, its words are restored and it remains secret.
-3. **A secret passage that was in the open then.** The earlier text can hold words that are in a secret section now. `exposedPassages` already finds these for a single text. The preview lists them, and the author has to choose for each record between the earlier text and the current one.
+3. **Words that are secret now and were in the open then.** The restored open texts are compared with every text of the world that only authors read or that is secret now: secret sections, secret records and parts of them, and the secrets and notes of any record. Secrets that were deleted since the moment count too (`wordsNowSecret`). Members' private notes don't, because the preview would tell admins what is in them. The preview lists each record with the words, and the author has to choose between the earlier text and the current one. A deleted record has no current text, so the other choice brings it back secret, or without the section.
+   - Texts are compared by sentence. A sentence counts when a run of up to six of its words is in a secret, so a sentence that was edited on its way into the secret is still found.
+   - A sentence of one or two words counts only when a secret of the same record has it as a sentence. Compared with the whole world, "She dives." would bring up every record.
+   - A name counts only when it is the name of something secret.
+   - Words that readers can still read in the same record now don't count.
 4. **The story cutoff and the players' present** keep their current values. When the restore changes the calendar, those values have no meaning in it. A world with a cutoff then becomes private, and grants that start at a moment become inactive until the author sets both again. The preview says so.
 5. **The wiki.** The world's visibility doesn't change. In a public world, open records that return are public again, and the preview counts them in its first line. Deleting a record can have been the way to hide it.
 6. **Announcements.** Players get no "new for you" messages for what a restore changes, and digests mention it once.
@@ -221,7 +237,7 @@ The preview is for admins only, and authors can already read all secrets of the 
 - **Plan limits.** Limits that were lowered since then don't block a restore, as with undo.
 - **Search** has an index in `search_entries`, which triggers keep in step with the rows a restore writes. Their cost is part of the times in section 4.
 - **Wiki.** One revalidation for the world, and image cache purges for pictures that are no longer public.
-- **Open pages.** `RecordChanges` sends one message with `everything: true` and an empty record list, instead of 20,000 ids. A release that doesn't know the flag does nothing; its texts still take in the change before their next save.
+- **Open pages.** `RecordChanges` sends one message with `everything: true` and an empty record list, instead of thousands of ids. A release that doesn't know the flag does nothing; its texts still take in the change before their next save.
 - **Export.** The entries have the transaction's `xactId`, so an incremental export contains the restored records and the deletions.
 
 ## 7. API
@@ -264,7 +280,7 @@ Every schema change is a new table or a nullable column. No enum of an existing 
 - **Secrets.** For each rule of section 5, what a player, a member with a grant and a signed-out reader can read before and after. No secret word may become readable that the preview didn't list.
 - **Applying.** A write during the restore is refused and one already under way is waited for. A change after the preview stops it. A failure in the last table leaves the world identical. Exchanged names and positions work. Undoing the restore gives the dump from before it, apart from sharing and character assignments.
 - **Co-editing.** Two people typing in a text that changes back, and in one that goes away, lose no words.
-- **Load.** Worlds with 3,000 and 20,000 changed records: time, memory, time during which writes are refused, and the response time of another world meanwhile.
+- **Load.** Worlds with 1,800 to 12,000 changed records, and with few records of very long texts: time, memory, time during which writes are refused, and the response time of another world meanwhile.
 
 ### Risks
 
@@ -273,7 +289,7 @@ Every schema change is a new table or a nullable column. No enum of an existing 
 | An entry misses a row, and the world is restored partly wrong   | Coverage and round-trip tests; the runtime checks of section 2; the preview ships before the confirm button           |
 | A restore shows a secret                                        | Current secrecy wins; the author confirms each exposed passage; tests per reader                                      |
 | The transaction takes too long and blocks authors               | Everything is prepared before the lock; 120 s limit; rollback; limits set from measurements                           |
-| A large restore fills the disk with history and dead rows       | 200 MB limit, one restore at a time, plan rows deleted at the end                                                     |
+| A large restore fills the disk with history and dead rows       | A limit on the history that a restore adds, one restore at a time, plan rows deleted at the end                       |
 | The world lock slows ordinary writes                            | Shared advisory locks don't wait for each other; measured in WP2                                                      |
 | An older release writes during a deploy without taking the lock | The lock ships a release earlier; after a rollback below that release, restores must be off (`WORLD_RESTORE_ENABLED`) |
 

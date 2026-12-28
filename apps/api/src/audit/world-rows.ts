@@ -8,6 +8,7 @@ import {
   insertSnapshotRows,
   keyWhere,
   type LedgerModel,
+  ofWorld,
   type RecordRef,
   rowsWhere,
   type Table,
@@ -55,9 +56,13 @@ export function rowKey(table: Table, row: Row): string {
   return JSON.stringify(TABLE_KEY[table].map((column) => row[column]));
 }
 
-/** The rows with these keys that exist, by rowKey. */
+/**
+ * The rows of the world with these keys that exist, by rowKey. A client chooses
+ * some ids, so another world can have a row under one of them.
+ */
 export async function storedRows(
   tx: Tx,
+  projectId: string,
   table: Table,
   keys: readonly Row[],
 ): Promise<RowsByKey<Row>> {
@@ -66,7 +71,10 @@ export async function storedRows(
   const found: RowsByKey<Row> = new Map();
   const values = [...new Set(keys.map((key) => key[first!]))];
   for (const ids of inBatches(values)) {
-    for (const row of await rowsWhere(tx, table, { [first!]: { in: ids } })) {
+    for (const row of await rowsWhere(tx, table, {
+      ...ofWorld(table, projectId),
+      [first!]: { in: ids },
+    })) {
       const key = rowKey(table, row);
       if (wanted.has(key)) found.set(key, row);
     }
@@ -290,6 +298,7 @@ export async function writeWorldChanges(
   for (const table of REPLACED) {
     await deleteRows(
       tx,
+      projectId,
       table,
       [...of(table, "update"), ...of(table, "delete")].map((r) => r.before),
     );
@@ -307,7 +316,8 @@ export async function writeWorldChanges(
         await tx.$executeRaw`
           UPDATE ${tableSql(table)}
           SET ${columnOf(table, column)} = 'restoring-' || "id"
-          WHERE "id" = ANY(${ids as string[]}::text[])`;
+          WHERE "id" = ANY(${ids as string[]}::text[])
+            ${andOfWorld(table, projectId)}`;
       }
     }
   }
@@ -321,7 +331,8 @@ export async function writeWorldChanges(
     for (const ids of inBatches(leaving)) {
       await tx.$executeRaw`
         UPDATE ${tableSql(table)} SET "position" = "position" + ${OUT_OF_THE_WAY}
-        WHERE "id" = ANY(${ids as string[]}::text[])`;
+        WHERE "id" = ANY(${ids as string[]}::text[])
+          ${andOfWorld(table, projectId)}`;
     }
   }
   // A path's ending is unique among those from one card.
@@ -336,7 +347,8 @@ export async function writeWorldChanges(
   for (const ids of inBatches(endings)) {
     await tx.$executeRaw`
       UPDATE "quest_paths" SET "endingLineId" = NULL
-      WHERE "id" = ANY(${ids as string[]}::text[])`;
+      WHERE "id" = ANY(${ids as string[]}::text[])
+        AND "projectId" = ${projectId}`;
   }
 
   for (const table of INSERT_ORDER) {
@@ -352,6 +364,7 @@ export async function writeWorldChanges(
     if (REPLACED.has(table)) continue;
     await updateChangedRows(
       tx,
+      projectId,
       table,
       of(table, "update").map(({ before, after }) => ({
         before,
@@ -363,6 +376,7 @@ export async function writeWorldChanges(
     if (REPLACED.has(table)) continue;
     await deleteRows(
       tx,
+      projectId,
       table,
       of(table, "delete").map((r) => r.before),
     );
@@ -371,6 +385,7 @@ export async function writeWorldChanges(
 
 async function updateChangedRows(
   tx: Tx,
+  projectId: string,
   table: Table,
   rows: readonly { before: Row; after: Row }[],
 ): Promise<void> {
@@ -403,13 +418,14 @@ async function updateChangedRows(
         UPDATE ${tableSql(table)} t SET ${assignments}
         FROM json_populate_recordset(
           NULL::${tableSql(table)}, ${JSON.stringify(batch)}::json) r
-        WHERE ${sameKey(table)}`;
+        WHERE ${sameKey(table)} ${andOfWorld(table, projectId, "t")}`;
     }
   }
 }
 
 async function deleteRows(
   tx: Tx,
+  projectId: string,
   table: Table,
   rows: readonly Row[],
 ): Promise<void> {
@@ -419,8 +435,17 @@ async function deleteRows(
       DELETE FROM ${tableSql(table)} t
       USING json_populate_recordset(
         NULL::${tableSql(table)}, ${JSON.stringify(keys)}::json) r
-      WHERE ${sameKey(table)}`;
+      WHERE ${sameKey(table)} ${andOfWorld(table, projectId, "t")}`;
   }
+}
+
+/** Keeps a statement within the world; see storedRows. */
+function andOfWorld(table: Table, projectId: string, alias?: "t"): Prisma.Sql {
+  if (!columnsOf(table).has("projectId")) return Prisma.empty;
+  const column = columnOf(table, "projectId");
+  return alias
+    ? Prisma.sql`AND t.${column} = ${projectId}`
+    : Prisma.sql`AND ${column} = ${projectId}`;
 }
 
 function sameKey(table: Table): Prisma.Sql {

@@ -42,6 +42,7 @@ const summary = (
   becomesPrivate: false,
   alsoReadable: [],
   unexplained: [],
+  taken: [],
   ...overrides,
 });
 
@@ -97,7 +98,9 @@ it("confirms the preview that the author saw", async () => {
   await waitFor(() =>
     expect(requests).toHaveBeenCalledWith("POST /apply", { seen: "12/0" }),
   );
-  expect(await screen.findByText(/^The world is as it was on/)).toBeVisible();
+  expect(
+    await screen.findByText(/^The records of the world were restored to/),
+  ).toBeVisible();
 });
 
 it("waits for a decision about words that are secret now", async () => {
@@ -105,6 +108,8 @@ it("waits for a decision about words that are secret now", async () => {
     key: "LoreArticle:tides",
     record: tides,
     passages: ["The king murdered his brother."],
+    more: 0,
+    comesBack: false,
     choice: null,
   };
   await open({ preview: summary({ exposures: [exposure] }) });
@@ -135,6 +140,35 @@ it("can't be confirmed while the history doesn't explain a record", async () => 
   expect(screen.getByText("Tides (lore article)")).toBeInTheDocument();
 });
 
+it("can't be confirmed while a part of a record can't come back", async () => {
+  await open({ preview: summary({ taken: [tides] }) });
+
+  expect(button()).toBeDisabled();
+  expect(screen.getByText("Tides (lore article)")).toBeInTheDocument();
+});
+
+it("offers to bring a record back without its secret words", async () => {
+  const exposure = {
+    key: "LoreArticle:tides",
+    record: tides,
+    passages: ["The king murdered his brother."],
+    more: 3,
+    comesBack: true,
+    choice: null,
+  };
+  await open({ preview: summary({ exposures: [exposure] }) });
+
+  expect(screen.getByText("And 3 more.")).toBeInTheDocument();
+  expect(
+    screen
+      .getAllByRole("radio")
+      .map((radio) => radio.parentElement!.textContent),
+  ).toEqual([
+    "Bring it back without showing the words",
+    "Bring it back and show the words",
+  ]);
+});
+
 it("warns about readers, players, shared secrets and other authors", async () => {
   await open({
     preview: summary({
@@ -155,13 +189,13 @@ it("warns about readers, players, shared secrets and other authors", async () =>
       .getAllByRole("listitem")
       .map((item) => item.textContent),
   ).toEqual([
-    "2 records will be on your public wiki again, as far as your story cutoff allows. Show",
+    "2 records will be on your public wiki again, as far as your story cutoff allows. Show what readers can find",
     "Your readers can't open these now, and could afterwards: Plans.",
-    "Secrets of 1 record get earlier words back or return. They will be shared with nobody until you share them again. Show",
+    "Secrets of 1 record get earlier words back or return. They will be shared with nobody until you share them again. Show whose secrets",
     "The world becomes private, because your story cutoff has no meaning in the earlier calendar. Set the cutoff again before you publish the world.",
     "Kael goes away, and Vela and Ravi lose this character.",
     "Words that couldn't be saved are lost in Tides (lore article).",
-    "Pictures of 1 record don't come back, because their files are gone. Show",
+    "Pictures of 1 record don't come back, because their files are gone. Show whose pictures",
     "This takes back changes by Dana (4 records).",
     "Ravi has changed something in the last minutes.",
     "Sharing with players, comments, notes, members and the world's settings stay as they are now.",

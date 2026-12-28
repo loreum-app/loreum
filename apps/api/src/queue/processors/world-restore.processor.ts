@@ -38,7 +38,7 @@ export class WorldRestoreProcessor extends WorkerHost {
     );
     if (job.attemptsMade < (job.opts.attempts ?? 1)) return;
     try {
-      await this.restores.giveUp(job.data);
+      await this.restores.giveUp(job.data, error);
     } catch (failure) {
       this.logger.error(
         `Could not tell the author that restore ${job.data.restoreId} failed: ${(failure as Error).message}`,

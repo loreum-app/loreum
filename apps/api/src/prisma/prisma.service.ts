@@ -98,6 +98,7 @@ export class PrismaService
           replacedRows: true,
           rowsVersion: true,
           rowsXactId: true,
+          xactStartedAt: true,
           restoreId: true,
         },
         project: { historyCompleteFrom: true, restoringUntil: true },

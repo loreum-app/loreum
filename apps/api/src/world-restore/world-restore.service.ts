@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -27,6 +29,7 @@ import {
 } from "../../generated/prisma/client";
 import {
   AuditLedgerService,
+  type RestoreFollowUp,
   RestoreNeedsConfirming,
 } from "../audit/audit-ledger.service";
 import { auditContextFromUser } from "../audit/audit.types";
@@ -48,8 +51,11 @@ import {
   UNDO_LIMITS,
 } from "../audit/world-moments";
 import { pauseWorld, resumeWorld } from "../audit/world-pause";
+import { SecretsNotIndexed } from "../audit/words-now-secret";
+import { canonical, ownerKey } from "../audit/world-rows";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Clock } from "../common/clock";
+import { WorldBusy } from "../common/database-conflicts";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -77,6 +83,8 @@ const PAUSE_MS = 5 * MINUTE_MS;
 const WRITING_MS = 5 * MINUTE_MS;
 /** A job that hasn't changed its restore for this long was lost. */
 const LOST_MS = 30 * MINUTE_MS;
+/** What follows a restore, such as telling open pages, is tried again after. */
+const FOLLOW_UP_MS = 10 * MINUTE_MS;
 
 /** One consistent state of the world, for as long as a large plan takes. */
 const PLANNING = {
@@ -91,6 +99,17 @@ const MESSAGE = {
   failed:
     "Something went wrong at Loreum, and it was reported to us. Nothing in the world was changed.",
   gap: "The history doesn't hold everything that this moment needs. Choose a later one. Nothing in the world was changed.",
+  rights:
+    "The person who confirmed this restore isn't an admin of the world any more. Nothing in the world was changed.",
+  busy: "Others were changing the world the whole time, so it couldn't be restored. Try again when it is quieter. Nothing in the world was changed.",
+  notIndexed:
+    "Loreum is still preparing the search index, which it needs to look for secrets. Try again in a while. Nothing in the world was changed.",
+  taken:
+    "A part of a record can't come back any more, so the preview is new. Look through it again.",
+  expired:
+    "This preview has expired. Start another one from the history of the world.",
+  tooOld:
+    "The history of this world doesn't go back to this time any more. Choose a later one.",
   changed:
     "The world was changed after this preview was made, so the preview is new. Look through it again. Changes are held back for a few minutes, so you have time to confirm.",
   readers:
@@ -276,6 +295,9 @@ export class WorldRestoreService {
     seen: string,
   ): Promise<WorldRestoreView> {
     const row = await this.rowOf(project.id, id);
+    if (row.status === "READY" && row.expiresAt <= this.clock.now()) {
+      throw new ConflictException(MESSAGE.expired);
+    }
     const preview = this.readyPreview(row);
     if (seen !== seenOf(row)) {
       throw new ConflictException(
@@ -286,6 +308,16 @@ export class WorldRestoreService {
       throw new ConflictException(
         "The world can't be restored to this moment, because the history doesn't explain some of its records. Choose a later moment.",
       );
+    }
+    if (preview.taken.length) {
+      throw new ConflictException(
+        "The world can't be restored to this moment, because a part of some records can't come back. Choose another moment.",
+      );
+    }
+    // The world may have a plan now that keeps less history.
+    const reach = await this.auditLedger.restoreReach(project.id);
+    if (reach.after > row.afterSequence) {
+      throw new ConflictException(MESSAGE.tooOld);
     }
     const choices = row.choices as RestoreChoices;
     if (preview.exposures.some(({ key }) => !choices.texts?.[key])) {
@@ -370,59 +402,120 @@ export class WorldRestoreService {
 
   /**
    * Restores the world, or changes nothing. A job that runs again after a
-   * crash finds the restore done, or starts from the beginning.
+   * crash starts from the beginning, or finds the restore done and does what
+   * is left to do after it.
    */
   async runApply(id: string): Promise<void> {
     const row = await this.prisma.worldRestore.findUnique({
       where: { id },
       include: { user: { select: { id: true, username: true } } },
     });
+    if (row?.status === "DONE") return this.followUp(row);
     if (row?.status !== "APPLYING") return;
     const { projectId, user } = row;
-    if (!user) return this.end(row, "FAILED", MESSAGE.failed);
-    // They may have lost their rights since they confirmed.
-    await this.worldAccess.resolveById(projectId, { userId: user.id }, "admin");
+    if (!user || !(await this.isStillAdmin(projectId, user.id))) {
+      return this.end(row, "FAILED", MESSAGE.rights);
+    }
 
     // Worked out before the world is paused, which takes much of the time.
     const planned = await this.orFail(row, () =>
       this.withPlan(row, async (_tx, plan, mark) => ({ plan, mark })),
     );
     if (!planned) return;
-    await this.pause(projectId);
+    const { plan } = planned;
+    const { texts = {} } = row.choices as RestoreChoices;
+    if (!(await this.pause(row))) return;
     let isHeld = false;
     try {
-      if (planned.mark !== row.seen) throw new RestoreNeedsConfirming(null);
+      if (
+        planned.mark !== row.seen ||
+        plan.taken.length ||
+        plan.exposures.some(({ record }) => !texts[ownerKey(record)])
+      ) {
+        throw new RestoreNeedsConfirming(null);
+      }
       await this.auditLedger.restoreWorld({
         projectId,
         restoreId: id,
         actor: auditContextFromUser(user),
-        plan: planned.plan,
+        plan,
         mark: planned.mark,
         accepted: new Set(row.accepted),
-        finish: (tx) => this.finish(tx, id),
+        finish: (tx, followUp) => this.finish(tx, id, followUp),
       });
     } catch (error) {
+      if (
+        error instanceof MomentTooFar ||
+        error instanceof ForbiddenException
+      ) {
+        return await this.end(row, "FAILED", error.message);
+      }
       if (!(error instanceof RestoreNeedsConfirming)) throw error;
       isHeld = true;
-      await this.askAgain(row, error.gained);
+      await this.askAgain(row, error.gained, plan.taken.length > 0);
     } finally {
-      if (!isHeld) await resumeWorld(this.prisma, projectId);
+      if (!isHeld) await resumeWorld(this.prisma, projectId, id);
+    }
+    if (!isHeld) await this.followUp(await this.rowOf(projectId, id));
+  }
+
+  private async isStillAdmin(
+    projectId: string,
+    userId: string,
+  ): Promise<boolean> {
+    try {
+      await this.worldAccess.resolveById(projectId, { userId }, "admin");
+      return true;
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        return false;
+      }
+      throw error;
     }
   }
 
+  /** Tells everything else of a restore that was made, once at least. */
+  private async followUp({
+    id,
+    projectId,
+    followUp,
+  }: Pick<WorldRestore, "id" | "projectId" | "followUp">): Promise<void> {
+    if (!followUp) return;
+    await this.auditLedger.followRestore(
+      projectId,
+      followUp as unknown as RestoreFollowUp,
+    );
+    await this.prisma.worldRestore.updateMany({
+      where: { id },
+      data: { followUp: Prisma.DbNull },
+    });
+  }
+
   /** Tells the author that a job failed for good. */
-  async giveUp({ restoreId }: WorldRestoreJob): Promise<void> {
+  async giveUp({ restoreId }: WorldRestoreJob, error: Error): Promise<void> {
     const row = await this.prisma.worldRestore.findUnique({
       where: { id: restoreId },
     });
     if (row && (row.status === "PLANNING" || row.status === "APPLYING")) {
-      await this.end(row, "FAILED", MESSAGE.failed);
+      await this.end(
+        row,
+        "FAILED",
+        error instanceof WorldBusy ? MESSAGE.busy : MESSAGE.failed,
+      );
     }
   }
 
   /** Deletes previews that came to nothing. Restores that were made stay. */
   async sweep(): Promise<number> {
     await this.closeStale();
+    const unfinished = await this.prisma.worldRestore.findMany({
+      where: {
+        status: "DONE",
+        followUp: { not: Prisma.DbNull },
+        updatedAt: { lt: new Date(this.clock.now().getTime() - FOLLOW_UP_MS) },
+      },
+    });
+    for (const row of unfinished) await this.followUp(row);
     const { count } = await this.prisma.worldRestore.deleteMany({
       where: {
         status: { in: ["FAILED", "CANCELED"] },
@@ -511,7 +604,7 @@ export class WorldRestoreService {
         row.projectId,
         { after: row.afterSequence },
         decisionsOf(row.choices as RestoreChoices),
-        row.undoesRestore ? UNDO_LIMITS : RESTORE_LIMITS,
+        limitsOf(row),
       );
       return use(tx, plan, mark);
     }, PLANNING);
@@ -534,15 +627,28 @@ export class WorldRestoreService {
         await this.end(row, "FAILED", MESSAGE.gap);
         return null;
       }
+      if (error instanceof SecretsNotIndexed) {
+        await this.end(row, "FAILED", MESSAGE.notIndexed);
+        return null;
+      }
       throw error;
     }
   }
 
   /** The last step of the restore's transaction. */
-  private async finish(tx: Tx, id: string): Promise<void> {
+  private async finish(
+    tx: Tx,
+    id: string,
+    followUp: RestoreFollowUp,
+  ): Promise<void> {
     const { count } = await tx.worldRestore.updateMany({
       where: { id, status: "APPLYING" },
-      data: { status: "DONE", preview: Prisma.DbNull, message: null },
+      data: {
+        status: "DONE",
+        preview: Prisma.DbNull,
+        message: null,
+        followUp: followUp as unknown as Prisma.InputJsonValue,
+      },
     });
     if (!count) throw new Error(`Restore ${id} was ended by something else`);
     await tx.worldRestoreRecord.deleteMany({ where: { restoreId: id } });
@@ -555,11 +661,12 @@ export class WorldRestoreService {
   private async askAgain(
     row: WorldRestore,
     gained: { id: string; name: string }[] | null,
+    isTaken: boolean,
   ): Promise<void> {
     if (!gained) {
       await this.move(row.id, "APPLYING", {
         status: "PLANNING",
-        message: MESSAGE.changed,
+        message: isTaken ? MESSAGE.taken : MESSAGE.changed,
       });
       await this.queueOr({ name: "plan-restore", restoreId: row.id }, "FAILED");
       return;
@@ -576,9 +683,12 @@ export class WorldRestoreService {
     });
   }
 
-  private pause(projectId: string): Promise<void> {
+  private pause({
+    id,
+    projectId,
+  }: Pick<WorldRestore, "id" | "projectId">): Promise<boolean> {
     const until = new Date(this.clock.now().getTime() + PAUSE_MS);
-    return pauseWorld(this.prisma, projectId, until);
+    return pauseWorld(this.prisma, projectId, id, until);
   }
 
   private async end(
@@ -598,7 +708,7 @@ export class WorldRestoreService {
     await this.prisma.worldRestoreRecord.deleteMany({
       where: { restoreId: id },
     });
-    await resumeWorld(this.prisma, projectId);
+    await resumeWorld(this.prisma, projectId, id);
   }
 
   /** Ends previews that expired, and restores whose job was lost. */
@@ -646,13 +756,17 @@ export class WorldRestoreService {
     try {
       await this.events.emitAsync(WORLD_RESTORE_JOB_EVENT, job);
     } catch (error) {
-      await this.prisma.worldRestore.updateMany({
-        where: { id: job.restoreId, status: { in: ["PLANNING", "APPLYING"] } },
-        data: {
-          status,
-          ...(status === "FAILED" && { message: MESSAGE.failed }),
-        },
+      const row = await this.prisma.worldRestore.findUnique({
+        where: { id: job.restoreId },
       });
+      if (row && status === "FAILED") {
+        await this.end(row, status, MESSAGE.failed);
+      } else if (row) {
+        await this.prisma.worldRestore.updateMany({
+          where: { id: row.id, status: "APPLYING" },
+          data: { status },
+        });
+      }
       throw error;
     }
   }
@@ -728,10 +842,17 @@ export class WorldRestoreService {
   }
 }
 
-/** Names what the author was shown: the history, and what they were told of. */
-function seenOf({ seen, accepted }: WorldRestore): string {
-  return `${seen}/${accepted.length}`;
+/**
+ * Names what the author was shown: the history, what they were told of, and
+ * what they or another admin decided.
+ */
+function seenOf({ seen, accepted, choices }: WorldRestore): string {
+  const decided = createHash("sha256").update(canonical(choices));
+  return `${seen}/${accepted.length}/${decided.digest("hex").slice(0, 12)}`;
 }
+
+const limitsOf = ({ undoesRestore }: WorldRestore) =>
+  undoesRestore ? UNDO_LIMITS : RESTORE_LIMITS;
 
 function decisionsOf({
   sittings = {},

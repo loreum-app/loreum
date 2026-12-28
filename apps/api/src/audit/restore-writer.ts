@@ -186,6 +186,7 @@ async function settleOpenTexts(
             : [],
         ),
       ),
+      skipDuplicates: true,
     });
   }
 
@@ -227,6 +228,7 @@ async function writeEntries(
     // What the rows held before the restore replaced them.
     const before = await snapshotsOf(
       tx,
+      projectId,
       refs.map((ref, index) => ({
         ref,
         rows: records.overlay(ref, after[index]?.rows ?? {}, "before"),

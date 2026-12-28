@@ -24,6 +24,21 @@ export const HEADINGS: Record<RestoreHeading, string> = {
 export const nameOf = ({ kind, name }: HistoryRecord) =>
   name ? `${name} (${kind})` : kind;
 
+/**
+ * The moment of a restore, with the seconds, since several changes can be made
+ * in a minute, and with the reader's time zone.
+ */
+export const formatMoment = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+
 const path = (slug: string, id?: string) =>
   `/projects/${slug}/restores${id ? `/${id}` : ""}`;
 

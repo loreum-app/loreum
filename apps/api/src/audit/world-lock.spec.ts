@@ -14,7 +14,8 @@ import {
   lockWorldForRestore,
   shareWorld,
 } from "./record-snapshot";
-import { pauseWorld, resumeWorld, WORLD_PAUSED_MESSAGE } from "./world-pause";
+import { setPause } from "../test/restores";
+import { WORLD_PAUSED_MESSAGE } from "./world-pause";
 
 const MINUTE = 60_000;
 
@@ -304,11 +305,7 @@ describe("The lock on a world (integration)", () => {
       orderBy: { sequence: "desc" },
     });
     const entries = await prisma.ledgerEntry.count();
-    await pauseWorld(
-      prisma,
-      world.projectId,
-      new Date(Date.now() + 5 * MINUTE),
-    );
+    await setPause(prisma, world.projectId, new Date(Date.now() + 5 * MINUTE));
 
     const refused = [
       await rewrite(mira.slug, "Sails."),
@@ -327,12 +324,12 @@ describe("The lock on a world (integration)", () => {
     expect(await prisma.ledgerEntry.count()).toBe(entries);
     await world.call("get", `/entities/${mira.slug}`).expect(200);
 
-    await resumeWorld(prisma, world.projectId);
+    await setPause(prisma, world.projectId, null);
     await rewrite(mira.slug, "Sails.").expect(200);
   });
 
   it("takes changes again when a pause runs out", async () => {
-    await pauseWorld(prisma, world.projectId, new Date(Date.now() - 1000));
+    await setPause(prisma, world.projectId, new Date(Date.now() - 1000));
 
     await rewrite(mira.slug, "Sails.").expect(200);
   });
@@ -346,7 +343,7 @@ describe("The lock on a world (integration)", () => {
       .then((res) => [res.status, res.body.message as string]);
     // Long enough that it finds the world held at least once.
     await sleep(500);
-    await pauseWorld(prisma, world.projectId, new Date(Date.now() + MINUTE));
+    await setPause(prisma, world.projectId, new Date(Date.now() + MINUTE));
 
     await holder.commit();
 

@@ -20,7 +20,12 @@ import {
   DialogTitle,
 } from "@loreum/ui/dialog";
 import { formatHistoryDate } from "@/components/history/history-entry";
-import { HEADINGS, nameOf, type useRestore } from "@/lib/restores";
+import {
+  formatMoment,
+  HEADINGS,
+  nameOf,
+  type useRestore,
+} from "@/lib/restores";
 import { RestoreRecords } from "./restore-records";
 
 const listOf = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -42,12 +47,12 @@ export function RestorePreview({
   const [confirming, setConfirming] = useState(false);
   const { sending, choose, apply, cancel } = work;
   const undecided = preview.exposures.filter(({ choice }) => !choice).length;
-  const blocked = preview.unexplained.length > 0;
+  const blocked = preview.unexplained.length + preview.taken.length > 0;
   const total = preview.counts.reduce((sum, { count }) => sum + count, 0);
 
   return (
     <>
-      {blocked && (
+      {preview.unexplained.length > 0 && (
         <section className="mt-6 rounded-md border border-destructive px-3 py-2 text-sm">
           <p>
             The world can&apos;t be restored to this time, because the history
@@ -55,6 +60,16 @@ export function RestorePreview({
             time.
           </p>
           <Names records={preview.unexplained} />
+        </section>
+      )}
+      {preview.taken.length > 0 && (
+        <section className="mt-6 rounded-md border border-destructive px-3 py-2 text-sm">
+          <p>
+            The world can&apos;t be restored to this time, because a part of
+            these records was deleted since and can&apos;t come back. Choose
+            another time.
+          </p>
+          <Names records={preview.taken} />
         </section>
       )}
 
@@ -67,33 +82,47 @@ export function RestorePreview({
       {preview.exposures.length > 0 && (
         <Section title="Words that are secret now">
           <p className="text-sm text-muted-foreground">
-            These records had words in the open then that are in a secret now.
+            These records had words in the open then that readers can&apos;t
+            open now, because they are in a secret or in a text for authors.
             Decide for each one whether everyone who can open it may read them
             again.
           </p>
           <ul className="mt-3 divide-y border-y">
-            {preview.exposures.map(({ key, record, passages, choice }) => (
-              <li key={key} className="py-3 text-sm">
-                <Choice<RestoreTextChoice>
-                  legend={nameOf(record)}
-                  value={choice}
-                  disabled={sending}
-                  options={[
-                    ["keep", "Keep the name and texts it has now"],
-                    ["restore", "Restore the earlier ones and show the words"],
-                  ]}
-                  onChange={(next) => void choose({ texts: { [key]: next } })}
-                >
-                  <ul className="my-2 space-y-1">
-                    {passages.map((passage) => (
-                      <li key={passage}>
-                        <q className="break-words">{passage}</q>
-                      </li>
-                    ))}
-                  </ul>
-                </Choice>
-              </li>
-            ))}
+            {preview.exposures.map(
+              ({ key, record, passages, more, comesBack, choice }) => (
+                <li key={key} className="py-3 text-sm">
+                  <Choice<RestoreTextChoice>
+                    legend={nameOf(record)}
+                    value={choice}
+                    disabled={sending}
+                    options={
+                      comesBack
+                        ? [
+                            ["keep", "Bring it back without showing the words"],
+                            ["restore", "Bring it back and show the words"],
+                          ]
+                        : [
+                            ["keep", "Keep the name and texts it has now"],
+                            [
+                              "restore",
+                              "Restore the earlier ones and show the words",
+                            ],
+                          ]
+                    }
+                    onChange={(next) => void choose({ texts: { [key]: next } })}
+                  >
+                    <ul className="my-2 space-y-1">
+                      {passages.map((passage) => (
+                        <li key={passage}>
+                          <q className="break-words">{passage}</q>
+                        </li>
+                      ))}
+                      {more > 0 && <li>And {number(more)} more.</li>}
+                    </ul>
+                  </Choice>
+                </li>
+              ),
+            )}
           </ul>
         </Section>
       )}
@@ -126,7 +155,7 @@ export function RestorePreview({
       <Section title="Every record">
         <RestoreRecords
           // The list of a preview that was worked out again is another one.
-          key={`${preview.seen} ${JSON.stringify(preview.sittings)}`}
+          key={JSON.stringify([preview.counts, preview.sittings])}
           projectSlug={projectSlug}
           restoreId={restore.id}
           flag={flag}
@@ -160,7 +189,7 @@ export function RestorePreview({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Restore this world to {formatHistoryDate(restore.at)}?
+              Restore this world to {formatMoment(restore.at)}?
             </DialogTitle>
             <DialogDescription>
               This changes {number(total)} {total === 1 ? "record" : "records"}.
@@ -262,6 +291,12 @@ function CountTable({
   );
 }
 
+const SHOW: Record<RestoreFlag, string> = {
+  readable: "Show what readers can find",
+  unshared: "Show whose secrets",
+  lostPictures: "Show whose pictures",
+};
+
 const records = (count: number) =>
   `${number(count)} ${count === 1 ? "record" : "records"}`;
 
@@ -277,7 +312,7 @@ function Warnings({
     <li key={flag}>
       {words}{" "}
       <button type="button" className="underline" onClick={() => onShow(flag)}>
-        Show
+        {SHOW[flag]}
       </button>
     </li>
   );

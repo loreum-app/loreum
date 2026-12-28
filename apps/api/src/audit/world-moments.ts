@@ -34,10 +34,14 @@ import {
  * with, 0 for the start of the history.
  */
 
-/** Entries with the same value belong to one operation. */
+/**
+ * Entries with the same value belong to one operation. The time tells
+ * transactions apart that have one id, from before and after the database was
+ * loaded from a dump.
+ */
 const OPERATION = Prisma.sql`
   CASE WHEN "sittingOpenedAt" IS NOT NULL OR "xactId" IS NULL
-    THEN "id" ELSE "xactId"::text END`;
+    THEN "id" ELSE concat("xactId", '@', "xactStartedAt") END`;
 
 /** A world's entries with the last sequence of the operation each is in. */
 const placedEntries = (projectId: string) => Prisma.sql`
@@ -223,14 +227,14 @@ export async function writersAfter(
 export interface RestoreLimits {
   /** Records with history since the moment, and records that change. */
   records: number;
-  /** Bytes of history, as Postgres stores it. */
+  /** Bytes of history, as the text of its JSON. */
   bytes: number;
 }
 
 /** The most a restore takes on; see the spec for the measurements. */
 export const RESTORE_LIMITS: RestoreLimits = {
-  records: 10_000,
-  bytes: 200 * 1024 * 1024,
+  records: 4_000,
+  bytes: 40 * 1024 * 1024,
 };
 
 /**
@@ -238,8 +242,8 @@ export const RESTORE_LIMITS: RestoreLimits = {
  * undone, also after some more work.
  */
 export const UNDO_LIMITS: RestoreLimits = {
-  records: 20_000,
-  bytes: 400 * 1024 * 1024,
+  records: 8_000,
+  bytes: 80 * 1024 * 1024,
 };
 
 /**
@@ -254,25 +258,59 @@ export async function entriesAfter(
   limits: RestoreLimits,
 ): Promise<string[]> {
   const wanted = Prisma.sql`"ends" > ${after} OR "id" = ANY(${[...sittings]}::text[])`;
-  const [size] = await tx.$queryRaw<{ records: bigint; bytes: bigint }[]>`
-    SELECT count(DISTINCT ("targetModel", "targetId")) AS "records",
-      coalesce(sum(
-        coalesce(pg_column_size("beforeData"), 0)
-        + coalesce(pg_column_size("afterData"), 0)
-        + coalesce(pg_column_size("restoreData"), 0)
-        + coalesce(pg_column_size("replacedRows"), 0)), 0)::bigint AS "bytes"
-    FROM (${placedEntries(projectId)}) e WHERE ${wanted}`;
-  if (
-    size &&
-    (size.records > BigInt(limits.records) || size.bytes > BigInt(limits.bytes))
-  ) {
-    throw new MomentTooFar();
-  }
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM (${placedEntries(projectId)}) e WHERE ${wanted}
     ORDER BY "sequence" DESC`;
-  return rows.map(({ id }) => id);
+  const ids = rows.map(({ id }) => id);
+  const entries = Prisma.sql`FROM "ledger_entries" WHERE "id" = ANY(${ids})`;
+  if (await isTooMuch(tx, entries, limits)) throw new MomentTooFar();
+  return ids;
 }
+
+/**
+ * Refuses a restore whose history is more than undoing it could take on, so
+ * that every restore that is made can be undone.
+ */
+export async function assertUndoFits(
+  tx: Tx,
+  projectId: string,
+  restoreId: string,
+): Promise<void> {
+  const entries = Prisma.sql`
+    FROM "ledger_entries"
+    WHERE "projectId" = ${projectId} AND "restoreId" = ${restoreId}`;
+  if (await isTooMuch(tx, entries, UNDO_LIMITS)) throw new MomentTooFar();
+}
+
+/**
+ * Whether these entries are more than the limits. Postgres compresses long
+ * texts, some of them to a fiftieth, so their stored size only rules out what
+ * is far too much without reading it. The limit is on the text itself, which
+ * is what the restore holds in memory.
+ */
+async function isTooMuch(
+  tx: Tx,
+  entries: Prisma.Sql,
+  limits: RestoreLimits,
+): Promise<boolean> {
+  const [stored] = await tx.$queryRaw<{ records: bigint; bytes: bigint }[]>`
+    SELECT count(DISTINCT ("targetModel", "targetId")) AS "records",
+      ${sumOf((column) => Prisma.sql`pg_column_size(${column})`)} AS "bytes"
+    ${entries}`;
+  if (stored!.records > BigInt(limits.records)) return true;
+  if (stored!.bytes > BigInt(limits.bytes)) return true;
+  const [read] = await tx.$queryRaw<{ bytes: bigint }[]>`
+    SELECT ${sumOf((column) => Prisma.sql`octet_length(${column}::text)`)}
+      AS "bytes" ${entries}`;
+  return read!.bytes > BigInt(limits.bytes);
+}
+
+const sumOf = (sizeOf: (column: Prisma.Sql) => Prisma.Sql) => {
+  const sizes = ["beforeData", "afterData", "restoreData", "replacedRows"].map(
+    (name) => Prisma.sql`coalesce(${sizeOf(Prisma.raw(`"${name}"`))}, 0)`,
+  );
+  return Prisma.sql`coalesce(sum(${Prisma.join(sizes, " + ")}), 0)::bigint`;
+};
 
 export class MomentTooFar extends BadRequestException {
   constructor() {
@@ -319,11 +357,13 @@ type EntryRead = EntryWithRows & {
   targetModel: string;
   targetId: string;
   sittingOpenedAt: Date | null;
+  xactStartedAt: Date | null;
 };
 
 /** Takes back the entries, newest first, and gives the rows this changes. */
 export async function rowsAt(
   tx: Tx,
+  projectId: string,
   entryIds: readonly string[],
 ): Promise<WorldThen> {
   const rows: EarlierRows = new Map();
@@ -331,7 +371,7 @@ export async function rowsAt(
   const met = new Set<string>();
   for (const ids of inRewriteBatches(entryIds)) {
     const found = await tx.ledgerEntry.findMany({
-      where: { id: { in: ids } },
+      where: { projectId, id: { in: ids } },
       orderBy: { sequence: "desc" },
       select: {
         id: true,
@@ -346,9 +386,10 @@ export async function rowsAt(
         rowsVersion: true,
         rowsXactId: true,
         xactId: true,
+        xactStartedAt: true,
       },
     });
-    const check = await newestLeft(tx, found, met);
+    const check = await newestLeft(tx, projectId, found, met);
     for (const entry of found) {
       if (check(entry, rows)) {
         mismatches.push({
@@ -368,7 +409,9 @@ function takeBack(all: EarlierRows, entry: EntryRead): void {
     throw new HistoryGap(`History entry ${entry.id} doesn't hold all its rows`);
   }
   const operation =
-    entry.sittingOpenedAt === null ? String(entry.xactId) : entry.id;
+    entry.sittingOpenedAt === null
+      ? `${entry.xactId}@${entry.xactStartedAt?.getTime()}`
+      : entry.id;
   for (const table of INSERT_ORDER) {
     const written = reversed.rows[table] ?? [];
     const added = reversed.added[table] ?? [];
@@ -413,6 +456,7 @@ const NOT_COMPARED = new Set([
  */
 async function newestLeft(
   tx: Tx,
+  projectId: string,
   entries: readonly EntryRead[],
   met: Set<string>,
 ): Promise<(entry: EntryRead, taken: EarlierRows) => boolean> {
@@ -430,7 +474,7 @@ async function newestLeft(
   }
   const stored = new Map<Table, RowsByKey<Row>>();
   for (const [table, keys] of ids) {
-    stored.set(table, await storedRows(tx, table, keys));
+    stored.set(table, await storedRows(tx, projectId, table, keys));
   }
   return (entry, taken) => {
     if (!newest.has(entry.id)) return false;

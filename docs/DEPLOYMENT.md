@@ -348,16 +348,22 @@ note and needs a maintenance window.
 
 - **Unreleased, restoring a world:** Expand-only, with no backfills or
   maintenance window. `20270412000000_world_restores` adds the `world_restores`
-  and `world_restore_records` tables. It gives up after waiting 5 seconds for a
-  lock, and then changes nothing. If it fails with "canceling statement due to
-  lock timeout", run
-  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_world_restores`
+  and `world_restore_records` tables, `20270412000100_ledger_transaction_time`
+  adds a column to `ledger_entries` without rewriting the table, and
+  `20270412000200_restore_follow_up` adds two columns to `world_restores`. The
+  first two give up after waiting 5 seconds for a lock, and then change nothing.
+  If one fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <its name>`
   and then the migrations again. There is a new queue, `world-restore`.
 
   1. Leave `WORLD_RESTORE_ENABLED` unset and deploy.
   2. When the previous slot has drained, set `WORLD_RESTORE_ENABLED=true` in
      `/opt/loreum-shared/env/api.env` and restart the API. The previous release
      would write to a world while it is restored.
+
+  A preview needs the finished search index to look for secrets, and says so
+  while the API is still filling it (see the note on search). Loading a dump
+  into a new server needs no step for the history.
 
   Before a rollback, set `WORLD_RESTORE_ENABLED=false`, restart the API, and
   wait until this query finds nothing:

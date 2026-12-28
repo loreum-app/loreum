@@ -1919,12 +1919,12 @@ Starts a preview and returns the restore with 201. The body is `{ "at": "<ISO ti
 
 `preview` is set while the status is `ready`:
 
-- `seen` names this version of the preview; send it to confirm.
+- `seen` names this version of the preview and of the choices made in it, by any admin; send it to confirm.
 - `counts` has the number of records by `heading` (`back`, `away`, `changed`, or `moved`) and `kind`. `flagged` counts those that readers can find again (`readable`), whose secrets are then shared with nobody (`unshared`), or that lose a picture (`lostPictures`). `readers` is `public`, `players`, or null.
-- `exposures` lists records whose earlier texts show words that are in a secret now, each with a `choice` to make: `restore` or `keep`.
+- `exposures` lists records whose earlier texts show words that only authors can read now, or that are in a secret, each with a `choice` to make: `restore` or `keep`. `passages` has the first 20 and `more` counts the others. With `comesBack` the record was deleted, and `keep` brings it back without showing the words: secret, or without the section.
 - `sittings` lists texts that were being written at that time, with the `choice` of the version from `after` (the default) or `before` it.
 - `losesPlayer`, `unsavedTexts`, `people`, `writing`, `becomesPrivate`, and `alsoReadable` are what else the restore brings with it.
-- `unexplained` lists records that history doesn't explain. While there are any, the restore can't be confirmed.
+- `unexplained` lists records that history doesn't explain, and `taken` lists records with a part whose id is in use elsewhere. While there are any, the restore can't be confirmed.
 
 #### `GET /projects/:projectSlug/restores/:id/records` - Built
 
@@ -1936,7 +1936,7 @@ Stores choices: `{ "sittings": { "<id>": "after" }, "texts": { "<key>": "keep" }
 
 #### `POST /projects/:projectSlug/restores/:id/apply` - Built
 
-Confirms the preview named by `{ "seen": "..." }`. When the world was changed since the preview, or readers could read something that the preview didn't say, nothing is restored: the restore becomes `ready` again with a `message`, and has to be confirmed again. Refusals: 400 while a text in `exposures` has no choice, 409 when `seen` is out of date or records are unexplained, and 429 after 5 restores in 24 hours. Undoing a restore isn't limited.
+Confirms the preview named by `{ "seen": "..." }`. When the world was changed since the preview, or readers could read something that the preview didn't say, nothing is restored: the restore becomes `ready` again with a `message`, and has to be confirmed again. Refusals: 400 while a text in `exposures` has no choice, 409 when `seen` is out of date, the preview has expired, the history no longer goes back to that time, or records are `unexplained` or `taken`, and 429 after 5 restores in 24 hours. Undoing a restore isn't limited.
 
 #### `DELETE /projects/:projectSlug/restores/:id` - Built
 

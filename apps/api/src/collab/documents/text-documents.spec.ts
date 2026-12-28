@@ -23,7 +23,6 @@ import {
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { lockWorld } from "../../audit/record-snapshot";
-import { pauseWorld, resumeWorld } from "../../audit/world-pause";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ProjectsService } from "../../projects/projects.service";
@@ -37,6 +36,7 @@ import {
 import { cleanDatabase } from "../../test/helpers";
 import { heldTransaction, sessionsWait } from "../../test/held-transaction";
 import { TestMcpClient } from "../../test/mcp-client";
+import { latestChange, restoresOf, setPause } from "../../test/restores";
 import {
   addBlock,
   blocksOf,
@@ -573,17 +573,40 @@ describe("Storing texts that are written together", () => {
         blue.module.get(EntitlementsService),
         "assertProjectWritable",
       );
-      await pauseWorld(prisma, projectId, new Date(Date.now() + 60_000));
+      await setPause(prisma, projectId, new Date(Date.now() + 60_000));
 
       typeAfter(hers.document, "Start", "ed");
       await eventually(() =>
         expect(tried.mock.calls.length).toBeGreaterThan(1),
       );
       expect(await storedContent()).toBe("Start.");
-      await resumeWorld(prisma, projectId);
+      await setPause(prisma, projectId, null);
 
       await becomes("Started.");
       tried.mockRestore();
+    });
+
+    it("keeps what was typed offline in a text that a restore changed meanwhile", async () => {
+      vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+      const restores = restoresOf((...request) => api(dana, ...request));
+      const tides = await addTides();
+      const offline = await open(tides);
+      const { document } = offline;
+      await api(dana, "patch", "/lore/tides", {
+        content: text("The tide comes in.", "Ships wait."),
+      }).expect(200);
+      const change = await latestChange(prisma, projectId);
+      await eventually(() => expect(blocksOf(document)[1]).toBe("Ships wait."));
+      offline.tab.leave();
+      typeAfter(document, "The tide comes in", " fast");
+
+      await restores.restoreBefore(change);
+      expect(await storedContent()).toBe(
+        text("The tide comes in.", "Boats wait."),
+      );
+      await blue.tabs.join(dana, slug, tides, document);
+
+      await becomes(text("The tide comes in fast.", "Boats wait."));
     });
 
     it("closes the room of a deleted record", async () => {

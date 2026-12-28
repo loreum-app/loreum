@@ -47,6 +47,7 @@ export type StoredPreview = Pick<
   | "becomesPrivate"
   | "alsoReadable"
   | "unexplained"
+  | "taken"
 > & {
   sittings: Omit<RestoreSitting, "choice">[];
   exposures: Omit<RestoreExposure, "choice">[];
@@ -59,6 +60,8 @@ export type PreviewRecord = Omit<
 
 /** How many records that the history doesn't explain a preview names. */
 const UNEXPLAINED_NAMED = 20;
+/** How many of a record's sentences a preview quotes. */
+const PASSAGES_SHOWN = 20;
 
 /** Parts worth naming of a record that comes back or goes away. */
 const PARTS: readonly Table[] = [
@@ -123,6 +126,7 @@ export async function writePreview(
     const sideOf = (side: "before" | "after") =>
       snapshotsOf(
         tx,
+        projectId,
         some.map(({ ref, rows }) => ({
           ref,
           rows: side === "before" ? rows : records.overlay(ref, rows, side),
@@ -216,10 +220,12 @@ export async function writePreview(
       from: openedAt.toISOString(),
       to: lastChangedAt.toISOString(),
     })),
-    exposures: plan.exposures.map(({ record, passages }, index) => ({
+    exposures: plan.exposures.map(({ record, passages, comesBack }, index) => ({
       key: ownerKey(record),
       record: exposed[index]!,
-      passages,
+      passages: passages.slice(0, PASSAGES_SHOWN),
+      more: Math.max(0, passages.length - PASSAGES_SHOWN),
+      comesBack,
     })),
     unsavedTexts: await nameOf(
       await unsavedTexts(tx, projectId, [...gone.keys(), ...returned]),
@@ -228,6 +234,7 @@ export async function writePreview(
     becomesPrivate: plan.becomesPrivate,
     alsoReadable: [],
     unexplained: await nameOf(plan.unexplained.slice(0, UNEXPLAINED_NAMED)),
+    taken: await nameOf(plan.taken.slice(0, UNEXPLAINED_NAMED)),
   };
 }
 

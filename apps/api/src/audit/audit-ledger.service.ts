@@ -157,7 +157,7 @@ import {
 import { entryData, json, restoreDataFor, storedBefore } from "./entry-data";
 import { historyMark } from "./restore-plan";
 import { type RestoreToWrite, writeRestore } from "./restore-writer";
-import { type Reach, reachOf } from "./world-moments";
+import { assertUndoFits, type Reach, reachOf } from "./world-moments";
 import {
   type GainedReading,
   gainedReadings,
@@ -188,6 +188,7 @@ import { assertHoldersLocked, holdersOf } from "../story-facts/fact-holders";
 import { lockFactNames } from "../story-facts/fact-writes";
 import { nameFields } from "../projects/export/field-export-names";
 import { LINK } from "./view-text";
+import { canonical } from "./world-rows";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
@@ -438,7 +439,7 @@ export class AuditLedgerService {
             ),
           );
           madePrivate = await projectsMadePrivate(tx, changedProjects);
-          written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+          written = await entriesWrittenIn(tx);
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
@@ -533,7 +534,7 @@ export class AuditLedgerService {
       const done = await this.batches.run({ tx, ledger }, work);
       await this.assertFitsHistory(tx, projectId, operation.entries);
       madePrivate = await projectsMadePrivate(tx, changedProjects);
-      written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+      written = await entriesWrittenIn(tx);
       hiding = await this.picturesItHides(tx, written);
       reveals = await this.recordsItReveals(tx, written, hiding, audit);
       return done;
@@ -1059,7 +1060,7 @@ export class AuditLedgerService {
         skip: options?.offset ?? 0,
       }),
       this.prisma.ledgerEntry.count({ where }),
-      options?.mayRestore ? reachOf(this.prisma, projectId, retained) : null,
+      options?.mayRestore ? this.reachForList(projectId, retained) : null,
     ]);
     const restorable = new Set<string>();
     const entries = found.map(({ sequence, ...entry }) => {
@@ -1086,6 +1087,41 @@ export class AuditLedgerService {
       total,
     };
   }
+
+  /**
+   * The reach for a page of the list, which only offers restores: starting
+   * one works it out again. It reads the world's whole history, so it is kept
+   * until the next entry, and a minute at most, since entries also expire.
+   */
+  private async reachForList(
+    projectId: string,
+    retained: Prisma.LedgerEntryWhereInput | null,
+  ): Promise<Reach> {
+    const newest = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    const now = Date.now();
+    const known = this.reaches.get(projectId);
+    if (known && known.newestId === newest?.id && known.until > now) {
+      return known.reach;
+    }
+    const reach = await reachOf(this.prisma, projectId, retained);
+    for (const [id, { until }] of this.reaches) {
+      if (until <= now) this.reaches.delete(id);
+    }
+    this.reaches.set(projectId, {
+      newestId: newest?.id,
+      until: now + REACH_KEPT_MS,
+      reach,
+    });
+    return reach;
+  }
+  private readonly reaches = new Map<
+    string,
+    { newestId: string | undefined; until: number; reach: Reach }
+  >();
 
   /**
    * Adds how many records one undo of each entry takes back. The first entry
@@ -1756,14 +1792,17 @@ export class AuditLedgerService {
       );
       if (changed.has(opener.id)) {
         throw new ConflictException(
-          "This item was changed after this entry; undo the later change first.",
+          changed.get(opener.id)!.byRestore
+            ? "This item was changed by restoring the world after this entry. Undo that restore first, in the history of the world."
+            : "This item was changed after this entry; undo the later change first.",
         );
       }
       const changedMembers = await changedSince(tx, group, opener.id);
       for (const member of group) {
         assertUndoable(member);
-        if (changedMembers.has(member.id)) {
-          throw await memberChanged(entries, member, touched.renames);
+        const change = changedMembers.get(member.id);
+        if (change) {
+          throw await memberChanged(entries, member, touched.renames, change);
         }
       }
 
@@ -1849,12 +1888,11 @@ export class AuditLedgerService {
     restore: RestoreToWrite & {
       mark: string;
       accepted: ReadonlySet<string>;
-      finish: (tx: Tx) => Promise<void>;
+      /** Saves, with the restore, what has to follow it (followRestore). */
+      finish: (tx: Tx, followUp: RestoreFollowUp) => Promise<void>;
     },
   ): Promise<void> {
     const { projectId, plan } = restore;
-    let madePrivate: string[] = [];
-    let hiding: HidingFound = { pictures: [], changed: new Set() };
     await this.prisma.$transaction(async (tx) => {
       await lockWorldForRestore(tx, projectId);
       const project = await tx.project.findUniqueOrThrow({
@@ -1866,6 +1904,7 @@ export class AuditLedgerService {
         throw new RestoreNeedsConfirming(null);
       }
       const { written } = await writeRestore(tx, restore);
+      await assertUndoFits(tx, projectId, restore.restoreId);
       const goneOrNew = new Set(
         [...plan.changes.values()].flatMap((rows) =>
           [...rows.values()].flatMap(({ before, after }) =>
@@ -1882,16 +1921,27 @@ export class AuditLedgerService {
       if (gained.some(({ id }) => !restore.accepted.has(id))) {
         throw new RestoreNeedsConfirming(gained);
       }
-      madePrivate = await projectsMadePrivate(tx, new Set([projectId]));
-      hiding = await this.picturesItHides(tx, written);
-      await restore.finish(tx);
+      const madePrivate = await projectsMadePrivate(tx, new Set([projectId]));
+      const hiding = await this.picturesItHides(tx, written);
+      await restore.finish(tx, {
+        madePrivate: madePrivate.length > 0,
+        pictures: hiding.pictures,
+        hidingChanged: hiding.changed.has(projectId),
+      });
     }, TRANSACTION_OPTIONS);
+  }
+
+  /** What follows a saved restore. Doing it twice changes nothing more. */
+  async followRestore(
+    projectId: string,
+    { madePrivate, pictures, hidingChanged }: RestoreFollowUp,
+  ): Promise<void> {
     // Players get no news of what a restore changes.
     await this.afterCommit(
       new Set([projectId]),
-      madePrivate,
+      madePrivate ? [projectId] : [],
       { everythingIn: projectId },
-      hiding,
+      { pictures, changed: new Set(hidingChanged ? [projectId] : []) },
       [],
     );
   }
@@ -2389,6 +2439,7 @@ async function projectsMadePrivate(
   >`SELECT "targetId", "beforeData" FROM ledger_entries
      WHERE "projectId" = ANY(${[...changedProjects]})
        AND "xactId" = pg_current_xact_id()::text::bigint
+       AND "xactStartedAt" = transaction_timestamp()::timestamptz(3)
        AND "targetModel" = 'Project'
      ORDER BY sequence`;
   const before = new Map<string, unknown>();
@@ -2621,7 +2672,7 @@ async function extendSitting(
     return null;
   }
   const original = stateBefore(restoreOf(newest)!, save.before);
-  const transactionId = await currentTransactionId(tx);
+  const transaction = await currentTransaction(tx);
   const { count } = await tx.ledgerEntry.updateMany({
     where: { id: newest.id },
     data: {
@@ -2637,11 +2688,11 @@ async function extendSitting(
         ...save.writers,
       ]),
       lastChangedAt: save.now,
-      xactId: transactionId,
+      ...transaction,
       ...(hasAllRows(newest)
         ? {
             ...rowsOfChange("UPDATE", original, save.after),
-            rowsXactId: transactionId,
+            rowsXactId: transaction.xactId,
           }
         : UNKNOWN_ROWS),
     },
@@ -2819,8 +2870,8 @@ async function changedSince(
   tx: Tx,
   entries: readonly UndoMember[],
   operationId: string | null,
-): Promise<ReadonlySet<string>> {
-  if (!entries.length) return new Set();
+): Promise<ReadonlyMap<string, LaterChange>> {
+  if (!entries.length) return new Map();
   const isLater = (a: PlaceInHistory, b: PlaceInHistory) =>
     a.createdAt.getTime() === b.createdAt.getTime()
       ? a.sequence > b.sequence
@@ -2828,7 +2879,8 @@ async function changedSince(
   const oldest = entries.reduce((a, b) => (isLater(a, b) ? b : a));
   const keyOf = (entry: { targetModel: string; targetId: string }) =>
     `${entry.targetModel}:${entry.targetId}`;
-  const newest = new Map<string, PlaceInHistory>();
+  type Change = PlaceInHistory & { id: string; restoreId: string | null };
+  const later = new Map<string, Change[]>();
   const targetIds = [...new Set(entries.map((entry) => entry.targetId))];
   const targetModels = [...new Set(entries.map((entry) => entry.targetModel))];
   for (const ids of inBatches(targetIds)) {
@@ -2855,25 +2907,73 @@ async function changedSince(
         ],
       },
       select: {
+        id: true,
+        restoreId: true,
         targetModel: true,
         targetId: true,
         createdAt: true,
         sequence: true,
       },
+      orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
     });
     for (const change of changes) {
-      const known = newest.get(keyOf(change));
-      if (!known || isLater(change, known)) newest.set(keyOf(change), change);
+      const known = later.get(keyOf(change));
+      if (known) known.push(change);
+      else later.set(keyOf(change), [change]);
     }
   }
-  return new Set(
-    entries
-      .filter((entry) => {
-        const change = newest.get(keyOf(entry));
-        return change !== undefined && isLater(change, entry);
-      })
-      .map((entry) => entry.id),
-  );
+  const found = new Map<string, LaterChange>();
+  const restored: { entryId: string; first: string; last: string }[] = [];
+  for (const entry of entries) {
+    const changes = later.get(keyOf(entry)) ?? [];
+    const first = changes.find((change) => isLater(change, entry));
+    if (!first) continue;
+    const last = changes.at(-1)!;
+    found.set(entry.id, { byRestore: last.restoreId !== null });
+    if (first.restoreId && last.restoreId && first !== last) {
+      restored.push({ entryId: entry.id, first: first.id, last: last.id });
+    }
+  }
+  for (const entryId of await takenBackAgain(tx, restored)) {
+    found.delete(entryId);
+  }
+  return found;
+}
+
+/** What changed a record after an entry. */
+interface LaterChange {
+  /** The newest change is a restore of the world. */
+  byRestore: boolean;
+}
+
+/**
+ * Of these entries, those whose record was changed by a restore of the world
+ * that was undone: the last restore left it as the first one found it. Who
+ * knows its secrets can differ, which an undo leaves as it is.
+ */
+async function takenBackAgain(
+  tx: Tx,
+  restored: readonly { entryId: string; first: string; last: string }[],
+): Promise<string[]> {
+  const same: string[] = [];
+  const contentOf = (view: unknown) => {
+    if (!view) return canonical(null);
+    const { knownBy: _, ...content } = view as Record<string, unknown>;
+    return canonical(content);
+  };
+  for (const some of inRewriteBatches(restored)) {
+    const read = await tx.ledgerEntry.findMany({
+      where: { id: { in: some.flatMap(({ first, last }) => [first, last]) } },
+      select: { id: true, beforeData: true, afterData: true },
+    });
+    const byId = new Map(read.map((entry) => [entry.id, entry]));
+    for (const { entryId, first, last } of some) {
+      const found = byId.get(first)?.beforeData;
+      const left = byId.get(last)?.afterData;
+      if (contentOf(found) === contentOf(left)) same.push(entryId);
+    }
+  }
+  return same;
 }
 
 /** Why an undo is refused when a member of the operation changed since. */
@@ -2881,9 +2981,15 @@ async function memberChanged(
   entries: EntriesToUndo,
   member: UndoMember,
   renames: readonly RenameEntry[],
+  { byRestore }: LaterChange,
 ): Promise<ConflictException> {
   const [stored] = await entries.read([member]);
   const name = stored ? describe(stored) : null;
+  if (byRestore) {
+    return new ConflictException(
+      `This change can't be undone: ${name ?? "a record it changed"} was changed by restoring the world after it. Undo that restore first, in the history of the world.`,
+    );
+  }
   return new ConflictException(
     isRename(entries, renames)
       ? `This rename can't be undone: ${name ?? "a record it updated"} changed after the rename, so its links can't be put back safely. Undo that change first.`
@@ -3728,12 +3834,26 @@ async function asSeenBy<
   });
 }
 
-/** The id of the transaction `tx` runs in, as ledger_entries.xactId stores it. */
-async function currentTransactionId(tx: Tx): Promise<bigint> {
-  const [row] = await tx.$queryRaw<{ id: bigint }[]>`
-    SELECT pg_current_xact_id()::text::bigint AS id`;
-  return row!.id;
+/** Names the transaction `tx` runs in, as its history entries do. */
+async function currentTransaction(
+  tx: Tx,
+): Promise<{ xactId: bigint; xactStartedAt: Date }> {
+  const [row] = await tx.$queryRaw<{ xactId: bigint; xactStartedAt: Date }[]>`
+    SELECT pg_current_xact_id()::text::bigint AS "xactId",
+      transaction_timestamp()::timestamptz(3) AS "xactStartedAt"`;
+  return row!;
 }
+
+/** What is left to do for a world once a restore of it is saved. */
+export interface RestoreFollowUp {
+  madePrivate: boolean;
+  /** Pictures the public can't open any more. */
+  pictures: string[];
+  hidingChanged: boolean;
+}
+
+/** How long the list of the history reuses how far back a world goes. */
+const REACH_KEPT_MS = 60_000;
 
 /**
  * What picturesItHides found: the pictures to purge, and the worlds whose
@@ -3745,9 +3865,9 @@ interface HidingFound {
 }
 
 /** The history entries a transaction has written so far. */
-function entriesWrittenIn(tx: Tx, xactId: bigint) {
+async function entriesWrittenIn(tx: Tx) {
   return tx.ledgerEntry.findMany({
-    where: { xactId },
+    where: await currentTransaction(tx),
     select: {
       projectId: true,
       targetModel: true,

@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { formatHistoryDate } from "@/components/history/history-entry";
 import { RestorePreview } from "@/components/restore/restore-preview";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
-import { useRestore } from "@/lib/restores";
+import { formatMoment, useRestore } from "@/lib/restores";
 import { useRouteParams } from "@/lib/use-route-params";
 
 export default function RestorePage() {
@@ -39,7 +38,7 @@ export default function RestorePage() {
     );
   }
 
-  const moment = formatHistoryDate(restore.at);
+  const moment = formatMoment(restore.at);
   const { status, message } = restore;
   return (
     <Page>
@@ -60,8 +59,10 @@ export default function RestorePage() {
           "Loreum is restoring the world. Nobody can change it until this is done."}
         {status === "done" && (
           <>
-            The world is as it was on {moment}. You can see what was restored,
-            and undo it, in {history}.
+            The records of the world were restored to {moment}. Sharing,
+            comments, notes, members and settings stayed as they were, and what
+            was secret stayed secret. You can see what was restored, and undo
+            it, in {history}.
           </>
         )}
         {status === "canceled" && (

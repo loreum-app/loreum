@@ -464,6 +464,20 @@ describe("A world restored to an earlier moment (integration)", () => {
     expect(body.name).toBe("Mira");
   });
 
+  it("has nothing of a character that was made, renamed and deleted since", async () => {
+    await step("a tag", () => save("post", "/tags", { name: "Harbor folk" }));
+    await step("a character", () => world.entity("CHARACTER", "Mira"));
+    await step("renamed", () =>
+      save("patch", "/entities/mira", { name: "Mirabel" }),
+    );
+    await step("deleted", () => save("delete", "/entities/mirabel"));
+
+    await restoreTo(states[0]!);
+
+    await expectState(states[0]!);
+    expect(await prisma.entityFormerSlug.count()).toBe(0);
+  });
+
   it("can't be worked out while a record was changed without the history knowing", async () => {
     let mira = { id: "", slug: "" };
     await step("a character", async () => {

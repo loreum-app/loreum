@@ -138,6 +138,12 @@ export default function ChangeHistoryDocsPage() {
         someone changes the world after your preview, Loreum shows you a new
         preview and asks you again.
       </P>
+      <P>
+        You can&apos;t undo a single change from before the restore while the
+        restore stands, if the restore changed the same record. Undo the restore
+        first. After that you can undo the older change, unless someone has
+        changed the record since.
+      </P>
       <List
         items={[
           <>
@@ -147,8 +153,11 @@ export default function ChangeHistoryDocsPage() {
           </>,
           <>
             Open records that return can be read by your readers again, on the
-            public wiki too. The preview counts them. If an earlier text has
-            words that are in a secret now, you decide whether they come back.
+            public wiki too. The preview counts them. An earlier text can have
+            words that are now in a secret or in a text for authors. The preview
+            shows them, and you decide for each record whether its readers may
+            see them again. A sentence of one or two words is shown only when a
+            secret of the same record has it.
           </>,
           <>
             Members, sharing, comments, notes, and the world&apos;s settings

@@ -979,7 +979,7 @@ export async function insertSnapshotRows(
  * Keeps a filter by id within a world. A row of a table without a projectId
  * belongs to one through its record, and the server made its id.
  */
-function ofWorld(table: Table, projectId: string): Row {
+export function ofWorld(table: Table, projectId: string): Row {
   return columnsOf(table).has("projectId") ? { projectId } : {};
 }
 
@@ -1092,7 +1092,7 @@ async function captureOwnRows(
   ref: RecordRef,
 ): Promise<TableRows | null> {
   if (OWNED_BY_COLUMN[ref.model]) {
-    const rows = await ownRowsOf(tx, ref.model, [ref.targetId]);
+    const rows = await ownRowsOf(tx, ref.projectId, ref.model, [ref.targetId]);
     return rows.get(ref.targetId) ?? null;
   }
   return captureRecordRows(tx, ref);
@@ -1151,6 +1151,7 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
  */
 async function ownRowsOf(
   tx: Tx,
+  projectId: string,
   model: LedgerModel,
   ids: string[],
 ): Promise<Map<string, TableRows>> {
@@ -1161,7 +1162,10 @@ async function ownRowsOf(
   if (model === "Entity") {
     Object.assign(found, await entityRows(tx, ids));
   } else {
-    found[main] = await rowsWhere(tx, main, { id: isIn });
+    found[main] = await rowsWhere(tx, main, {
+      ...ofWorld(main, projectId),
+      id: isIn,
+    });
     for (const [table, column] of found[main].length ? owned : []) {
       found[table] = await rowsWhere(tx, table, { [column]: isIn });
     }
@@ -1169,6 +1173,7 @@ async function ownRowsOf(
 
   const records = new Map<string, TableRows>();
   for (const row of found[main]!) {
+    if (row.projectId != null && row.projectId !== projectId) continue;
     const own: TableRows = { [main]: [row] };
     for (const [table] of owned) own[table] = [];
     const extension = model === "Entity" && EXTENSION_TABLE[String(row.type)];
@@ -1921,7 +1926,12 @@ export async function captureRecords(
       continue;
     }
     for (const ids of inBatches(alike.map((ref) => ref.targetId))) {
-      for (const [targetId, rows] of await ownRowsOf(tx, model, ids)) {
+      for (const [targetId, rows] of await ownRowsOf(
+        tx,
+        alike[0]!.projectId,
+        model,
+        ids,
+      )) {
         together.push({
           model,
           targetId,
@@ -2891,7 +2901,7 @@ function withProjectId(table: Table, row: Row, projectId: string): Row {
 }
 
 /** Tables whose ids come from the client, which may have used one again. */
-const CLIENT_ID_TABLES = new Set<Table>([
+export const CLIENT_ID_TABLES = new Set<Table>([
   "conversationLine",
   "questNode",
   "questPath",

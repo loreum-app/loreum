@@ -11,12 +11,14 @@ import {
 import {
   isSectionModel,
   markerIds,
+  type SectionModel,
   sectionFieldsOf,
 } from "../sections/section-text";
 import { formerNames } from "../story-facts/fact-writes";
-import { exposedPassages } from "./exposed-passages";
+import { sentencesOf } from "./exposed-passages";
 import {
   captureRecords,
+  CLIENT_ID_TABLES,
   collectLabelsOfEach,
   columnsOf,
   copiedDates,
@@ -26,6 +28,7 @@ import {
   type LedgerModel,
   MAIN_TABLE,
   NAME_SOURCE,
+  ofWorld,
   type RecordSnapshot,
   rowsWhere,
   type Table,
@@ -49,6 +52,16 @@ import {
   type RestoreLimits,
   rowsAt,
 } from "./world-moments";
+import {
+  AUTHORS_TEXTS,
+  OPEN_NAMES,
+  OPEN_TEXTS,
+  type OpenWords,
+  type RecordWords,
+  type SecretText,
+  stringsOf,
+  wordsNowSecret,
+} from "./words-now-secret";
 import {
   changedColumns,
   grouped,
@@ -89,6 +102,8 @@ export interface Exposure {
   record: OwnerRef;
   /** Sentences, and names. */
   passages: string[];
+  /** The record was deleted since and comes back. */
+  comesBack: boolean;
 }
 
 export interface RestorePlan {
@@ -105,6 +120,11 @@ export interface RestorePlan {
    * this moment while there are any.
    */
   unexplained: OwnerRef[];
+  /**
+   * Records with a part whose id is in use outside the world by now, so it
+   * can't come back. The world can't be restored to this moment then either.
+   */
+  taken: OwnerRef[];
 }
 
 /** The settings of a world that a restore puts back. */
@@ -138,6 +158,48 @@ const HIDES: Partial<Record<Table, [column: string, value: boolean]>> = {
   entityFieldSchema: ["showSheetOnWiki", false],
   work: ["publishManuscript", false],
 };
+
+/** The tables whose rows readers can't open while HIDES hides them. */
+const SECRET_TABLES: ReadonlySet<Table> = new Set<Table>([
+  "entity",
+  "entityName",
+  "entityStatus",
+  "relationship",
+  "era",
+  "timelineEvent",
+  "loreArticle",
+  "quest",
+]);
+
+function isHidden(table: Table, row: Row): boolean {
+  if (!SECRET_TABLES.has(table)) return false;
+  const [column, value] = HIDES[table]!;
+  return row[column] === value;
+}
+
+function openWords(rows: readonly { table: Table; row: Row }[]): OpenWords {
+  const open = rows.filter(({ table, row }) => !isHidden(table, row));
+  return {
+    texts: open.flatMap(({ table, row }) =>
+      stringsOf(row, OPEN_TEXTS[table] ?? []),
+    ),
+    names: open.flatMap(({ table, row }) =>
+      stringsOf(row, OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
+    ),
+  };
+}
+
+/** Changes every string in a value, those inside stored JSON included. */
+function mapStrings(value: unknown, map: (text: string) => string): unknown {
+  if (typeof value === "string") return map(value);
+  if (Array.isArray(value)) return value.map((each) => mapStrings(each, map));
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, each]) => [key, mapStrings(each, map)]),
+    );
+  }
+  return value;
+}
 
 /** What is on a layer of a map, and hidden with it. */
 const ON_LAYERS = ["mapPlacement", "mapRegion", "mapRoute"] as const;
@@ -177,7 +239,7 @@ export async function planRestore(
     beforeSittings,
     limits,
   );
-  const earlier = await rowsAt(tx, entries);
+  const earlier = await rowsAt(tx, projectId, entries);
   const planner = new Planner(tx, projectId, earlier.rows);
   await planner.start();
   await planner.keepLayersSecret();
@@ -199,10 +261,13 @@ export async function planRestore(
     exposures,
     lostPictures: planner.lostPictures,
     becomesPrivate: planner.becomesPrivate,
-    unexplained: [
-      ...new Map(unexplained.map((ref) => [ownerKey(ref), ref])).values(),
-    ],
+    unexplained: eachOnce(unexplained),
+    taken: eachOnce(await planner.withTakenIds()),
   };
+}
+
+function eachOnce(refs: readonly OwnerRef[]): OwnerRef[] {
+  return [...new Map(refs.map((ref) => [ownerKey(ref), ref])).values()];
 }
 
 /** They aren't recorded, and no snapshot of a world holds them. */
@@ -229,6 +294,7 @@ class Planner {
       if (!places || table === "knowledgeGrant") continue;
       const stored = await storedRows(
         this.tx,
+        this.projectId,
         table,
         [...places.values()].map(({ key }) => key),
       );
@@ -334,6 +400,7 @@ class Planner {
     if (!placed.length) return;
     const stored = await storedRows(
       this.tx,
+      this.projectId,
       "mapLayer",
       placed.map(({ layerId }) => ({ id: layerId })),
     );
@@ -362,8 +429,11 @@ class Planner {
     );
     if (!slugsBack.length && !formers.size && !entities.length) return;
 
+    // Also those that were made and deleted since, which don't change.
     const gone = new Set(
-      entities.flatMap(({ before, after }) => (after ? [] : [before!.id])),
+      [...(this.earlier.get("entity")?.values() ?? [])].flatMap(
+        ({ key, then }) => (then ? [] : [key.id]),
+      ),
     );
     const current = new Set(slugsBack);
     // By slug: the row to have, in the order of who may take it.
@@ -381,7 +451,10 @@ class Planner {
     );
     for (const ids of inBatches(changedIds)) {
       notice(
-        await rowsWhere(this.tx, "entityFormerSlug", { entityId: { in: ids } }),
+        await rowsWhere(this.tx, "entityFormerSlug", {
+          projectId: this.projectId,
+          entityId: { in: ids },
+        }),
       );
     }
     const renamed = entities.flatMap(({ before, after }) =>
@@ -471,7 +544,7 @@ class Planner {
   async compareRecords(
     keepTexts: ReadonlySet<string>,
   ): Promise<{ exposures: Exposure[]; unshared: UnsharedThing[] }> {
-    const renames = this.renames();
+    const { back: renames, kept } = this.renames(keepTexts);
     const unsharing = await WorldUnsharing.start(
       this.tx,
       this.projectId,
@@ -482,17 +555,20 @@ class Planner {
       ? await this.linksTo(renames)
       : (text: string) => text;
     const owned = await RecordRows.of(this.tx, this.projectId, this.changes);
+    const shown = await this.wordsShown(owned);
+    if (kept.length) this.relinkRestored(await this.linksTo(kept));
     for await (const records of owned.now()) {
       for (const { ref, rows: now } of records) {
-        let then = owned.overlay(ref, now, "after");
-        const passages = this.exposed(ref, now, then);
-        if (passages.length) {
-          exposures.push({ record: ref, passages });
+        const passages = shown.get(ownerKey(ref));
+        if (passages) {
+          const comesBack = owned.headingOf(ref) === "back";
+          exposures.push({ record: ref, passages, comesBack });
           if (keepTexts.has(ownerKey(ref))) {
-            this.keepTexts(ref, owned, now, relink);
-            then = owned.overlay(ref, now, "after");
+            if (comesBack) this.bringBackHidden(ref, owned);
+            else this.keepTexts(ref, owned, now, passages, relink);
           }
         }
+        const then = owned.overlay(ref, now, "after");
         if (!then[MAIN_TABLE[ref.model]]?.length) continue;
         unsharing.add({ ...ref, now, then } satisfies ChangedRecord);
       }
@@ -500,22 +576,47 @@ class Planner {
     return { exposures, unshared: await unsharing.result(this.tx) };
   }
 
-  /** The changed names by which links find records. */
-  private renames(): (RenameEntry & { name: string })[] {
-    return (Object.entries(MAIN_TABLE) as [LedgerModel, Table][]).flatMap(
-      ([model, table]) => {
-        if (!isRenameableModel(model)) return [];
-        const column = NAME_SOURCE[table]![1];
-        return this.rowsOf(table).flatMap(({ before, after }) => {
-          if (!before?.[column] || !after?.[column]) return [];
-          const from = referenceKey(String(before[column]));
-          const to = referenceKey(String(after[column]));
-          return from === to
-            ? []
-            : [{ id: "", model, from, to, name: String(after[column]) }];
-        });
-      },
-    );
+  /**
+   * The changed names by which links find records: those that come back, and
+   * those that stay as they are now because the author chose so, each as the
+   * change that a text needs to follow it.
+   */
+  private renames(
+    keepTexts: ReadonlySet<string>,
+  ): Record<"back" | "kept", (RenameEntry & { name: string })[]> {
+    const back: (RenameEntry & { name: string })[] = [];
+    const kept: (RenameEntry & { name: string })[] = [];
+    for (const [model, table] of Object.entries(MAIN_TABLE) as [
+      LedgerModel,
+      Table,
+    ][]) {
+      if (!isRenameableModel(model)) continue;
+      const column = NAME_SOURCE[table]![1];
+      for (const { before, after } of this.rowsOf(table)) {
+        if (!before?.[column] || !after?.[column]) continue;
+        const now = String(before[column]);
+        const then = String(after[column]);
+        const [from, to] = [referenceKey(now), referenceKey(then)];
+        if (from === to) continue;
+        if (keepTexts.has(ownerKey({ model, targetId: String(before.id) }))) {
+          kept.push({ id: "", model, from: to, to: from, name: now });
+        } else {
+          back.push({ id: "", model, from, to, name: then });
+        }
+      }
+    }
+    return { back, kept };
+  }
+
+  /** Makes restored links point at the names that stay. */
+  private relinkRestored(relink: (text: string) => string): void {
+    for (const rows of this.changes.values()) {
+      for (const change of rows.values()) {
+        if (change.after && change.after !== change.before) {
+          change.after = mapStrings(change.after, relink) as Row;
+        }
+      }
+    }
   }
 
   /** Makes the links of a text that stays point at the names that come back. */
@@ -543,39 +644,85 @@ class Planner {
       });
   }
 
-  /** The words of the record's secrets that it would show to its readers. */
-  private exposed(
-    { model, targetId }: OwnerRef,
-    now: TableRows,
-    then: TableRows,
-  ): string[] {
-    const main = MAIN_TABLE[model];
-    const after = then[main]?.[0];
-    if (!after) return [];
-    const passages: string[] = [];
-    const before = now[main]?.[0] ?? this.latest(main, targetId, null) ?? {};
-    if (isSectionModel(model)) {
-      const removed = this.removedSections(targetId);
-      const sections = [...(now.textSection ?? []), ...removed].map((row) =>
-        String(row.body),
+  /** The words, by ownerKey, that a record would show and that are secret now. */
+  private async wordsShown(owned: RecordRows): Promise<Map<string, string[]>> {
+    const words = function* (): Generator<RecordWords> {
+      for (const ref of owned.refs) {
+        const table = MAIN_TABLE[ref.model];
+        const changes = owned.changesOf(ref);
+        const main = changes.find((each) => each.table === table)?.change;
+        if (main && (!main.after || isHidden(table, main.after))) continue;
+        const rowsOf = (side: "before" | "after") =>
+          changes.flatMap(({ table: of, change }) =>
+            change[side] ? [{ table: of, row: change[side] }] : [],
+          );
+        yield {
+          key: ownerKey(ref),
+          recordId: ref.targetId,
+          now: openWords(rowsOf("before")),
+          then: openWords(rowsOf("after")),
+        };
+      }
+    };
+    const found = await wordsNowSecret(this.tx, this.projectId, words, () =>
+      this.removedSecrets(),
+    );
+    // A record that is secret and has only parts that change.
+    const unsure = grouped(
+      owned.refs.filter(
+        (ref) =>
+          found.has(ownerKey(ref)) &&
+          SECRET_TABLES.has(MAIN_TABLE[ref.model]) &&
+          !owned
+            .changesOf(ref)
+            .some(({ table }) => table === MAIN_TABLE[ref.model]),
+      ),
+      ({ model }) => model,
+    );
+    for (const [model, refs] of unsure) {
+      const table = MAIN_TABLE[model];
+      const stored = await storedRows(
+        this.tx,
+        this.projectId,
+        table,
+        refs.map(({ targetId }) => ({ id: targetId })),
       );
-      for (const field of sections.length ? sectionFieldsOf(model) : []) {
-        const restored = String(after[field] ?? "");
-        const current = String(before[field] ?? "");
-        if (!restored || restored === current) continue;
-        passages.push(...exposedPassages({ restored, current, sections }));
+      for (const row of stored.values()) {
+        if (!isHidden(table, row)) continue;
+        found.delete(ownerKey({ model, targetId: String(row.id) }));
       }
     }
-    if (model === "Entity" && after.name !== before.name) {
-      const secret = (now.entityName ?? []).filter(
-        (row) => row.secret === true,
-      );
-      const key = referenceKey(String(after.name));
-      if (secret.some((row) => referenceKey(String(row.name)) === key)) {
-        passages.push(String(after.name));
+    return found;
+  }
+
+  /** The secret texts that the world had since the moment and hasn't now. */
+  private *removedSecrets(): Generator<SecretText> {
+    for (const [table, places] of this.earlier) {
+      const inOwn = AUTHORS_TEXTS[table] ?? [];
+      const isSection = table === "textSection";
+      if (!isSection && !inOwn.length && !SECRET_TABLES.has(table)) continue;
+      for (const [key, { last }] of places) {
+        if (!last || this.changes.get(table)?.get(key)?.before) continue;
+        const hidden = isHidden(table, last);
+        const recordId = String(
+          isSection
+            ? (last.entityId ?? last.loreArticleId ?? last.timelineEventId)
+            : (last.entityId ?? last.id),
+        );
+        const texts = [
+          ...inOwn,
+          ...(isSection ? ["body"] : []),
+          ...(hidden ? (OPEN_TEXTS[table] ?? []) : []),
+        ];
+        for (const text of stringsOf(last, texts)) {
+          yield { recordId, isName: false, text };
+        }
+        const name = hidden ? OPEN_NAMES[table] : undefined;
+        for (const text of name ? stringsOf(last, [name]) : []) {
+          yield { recordId, isName: true, text };
+        }
       }
     }
-    return [...new Set(passages)];
   }
 
   /** Secret sections that the record had since the moment and hasn't now. */
@@ -592,12 +739,94 @@ class Planner {
   }
   private sectionsGone: Map<string, Row[]> | undefined;
 
+  /** Leaves a record that returns secret, or without its open texts. */
+  private bringBackHidden(ref: OwnerRef, owned: RecordRows): void {
+    const table = MAIN_TABLE[ref.model];
+    const { change } = owned
+      .changesOf(ref)
+      .find((each) => each.table === table)!;
+    if (SECRET_TABLES.has(table)) {
+      const [column, value] = HIDES[table]!;
+      change.after = { ...change.after, [column]: value };
+      return;
+    }
+    change.after = {
+      ...change.after,
+      ...Object.fromEntries(
+        (OPEN_TEXTS[table] ?? []).map((column) => [column, null]),
+      ),
+    };
+  }
+
   /**
    * Leaves the name and the texts of a record, with their sections, as they
-   * are, or as they were when the record was deleted.
+   * are now. Another name or status change that returns with secret words is
+   * secret, and a picture's caption with them is left out.
    */
   private keepTexts(
     { model, targetId }: OwnerRef,
+    owned: RecordRows,
+    now: TableRows,
+    passages: readonly string[],
+    relink: (text: string) => string,
+  ): void {
+    for (const { table, change } of owned.changesOf({ model, targetId })) {
+      const columns = [
+        ...(OPEN_TEXTS[table] ?? []),
+        ...(table === MAIN_TABLE[model] && OPEN_NAMES[table]
+          ? [OPEN_NAMES[table]]
+          : []),
+      ];
+      const { before, after } = change;
+      if (!after || (!columns.length && !OPEN_NAMES[table])) continue;
+      if (before) {
+        const keeps = Object.fromEntries(
+          columns.map((column) => [
+            column,
+            column === OPEN_NAMES[table]
+              ? before[column]
+              : mapStrings(before[column], relink),
+          ]),
+        );
+        change.after = {
+          ...after,
+          ...keeps,
+          ...(table === MAIN_TABLE[model] &&
+            OPEN_NAMES[table] &&
+            "slug" in before && { slug: this.freeSlug(table, before, after) }),
+        };
+        continue;
+      }
+      const words = openWords([{ table, row: after }]);
+      const shows = [
+        ...words.names,
+        ...words.texts.flatMap((text) => sentencesOf(text)),
+      ].some((each) => passages.includes(each));
+      if (!shows) continue;
+      change.after = SECRET_TABLES.has(table)
+        ? { ...after, secret: true }
+        : {
+            ...after,
+            ...Object.fromEntries(columns.map((column) => [column, null])),
+          };
+    }
+    if (isSectionModel(model)) {
+      this.keepSections({ model, targetId }, owned, now, relink);
+    }
+  }
+
+  /** The slug that a record keeps, unless another one gets it back. */
+  private freeSlug(table: Table, before: Row, after: Row): unknown {
+    const isTaken = this.rowsOf(table).some(
+      (change) =>
+        change.after?.slug === before.slug && change.after?.id !== before.id,
+    );
+    return isTaken ? after.slug : before.slug;
+  }
+
+  /** Leaves the texts that can hold sections, and the sections, as they are. */
+  private keepSections(
+    { model, targetId }: { model: SectionModel; targetId: string },
     owned: RecordRows,
     now: TableRows,
     relink: (text: string) => string,
@@ -607,7 +836,7 @@ class Planner {
     const main = owned.changesOf(ref).find((each) => each.table === table);
     if (!main) return;
     const latest = this.latest(table, targetId, main.change.before)!;
-    const fields = isSectionModel(model) ? sectionFieldsOf(model) : [];
+    const fields = sectionFieldsOf(model);
     main.change.after = {
       ...main.change.after,
       ...Object.fromEntries(
@@ -616,7 +845,6 @@ class Planner {
           return [field, text && relink(text)];
         }),
       ),
-      ...(model === "Entity" && { name: latest.name, slug: latest.slug }),
     };
     const marked = new Set(
       fields.flatMap((field) => markerIds(latest[field] as string | null)),
@@ -745,6 +973,7 @@ class Planner {
     );
     const present = await storedRows(
       this.tx,
+      this.projectId,
       "knowledgeGrant",
       candidates.map(([, { key }]) => key),
     );
@@ -774,7 +1003,9 @@ class Planner {
     const key = rowKey(table, { id });
     const planned = this.changes.get(table)?.get(key);
     if (planned) return planned.after !== null;
-    return (await storedRows(this.tx, table, [{ id }])).has(key);
+    return (await storedRows(this.tx, this.projectId, table, [{ id }])).has(
+      key,
+    );
   }
 
   dropUnchanged(): void {
@@ -824,6 +1055,7 @@ class Planner {
         );
         for (const ids of inBatches(gone)) {
           const left = await rowsWhere(this.tx, table, {
+            ...ofWorld(table, this.projectId),
             [column]: { in: ids },
           });
           for (const row of left) {
@@ -834,7 +1066,40 @@ class Planner {
         }
       }
     }
-    const parts = await PartLookup.of(this.tx, this.changes, rows);
+    const parts = await PartLookup.of(
+      this.tx,
+      this.projectId,
+      this.changes,
+      rows,
+    );
+    return rows.map(({ table, row }) => ownerOf(table, row, parts.find));
+  }
+
+  /** The records with a row to insert whose id a row of another world has. */
+  async withTakenIds(): Promise<OwnerRef[]> {
+    const rows: { table: Table; row: Row }[] = [];
+    for (const table of CLIENT_ID_TABLES) {
+      const added = new Map(
+        this.rowsOf(table).flatMap(({ before, after }) =>
+          !before && after ? [[String(after.id), after] as const] : [],
+        ),
+      );
+      for (const ids of inBatches([...added.keys()])) {
+        const taken = await rowsWhere(this.tx, table, {
+          id: { in: ids },
+          projectId: { not: this.projectId },
+        });
+        for (const { id } of taken) {
+          rows.push({ table, row: added.get(String(id))! });
+        }
+      }
+    }
+    const parts = await PartLookup.of(
+      this.tx,
+      this.projectId,
+      this.changes,
+      rows,
+    );
     return rows.map(({ table, row }) => ownerOf(table, row, parts.find));
   }
 
@@ -853,6 +1118,7 @@ class Planner {
     const unknown = [...missing].filter((id) => !planned.has(id));
     for (const batch of inBatches(unknown)) {
       for (const row of await rowsWhere(this.tx, table, {
+        ...ofWorld(table, this.projectId),
         [key]: { in: batch },
       })) {
         missing.delete(String(row[key]));
@@ -871,6 +1137,7 @@ class PartLookup {
 
   static async of(
     tx: Tx,
+    projectId: string,
     changes: WorldChanges,
     rows: Iterable<{ table: Table; row: Row }>,
   ): Promise<PartLookup> {
@@ -885,7 +1152,7 @@ class PartLookup {
     }
     const stored = new Map<Table, RowsByKey<Row>>();
     for (const [part, ids] of wanted) {
-      stored.set(part, await storedRows(tx, part, ids));
+      stored.set(part, await storedRows(tx, projectId, part, ids));
     }
     return new PartLookup(changes, stored);
   }
@@ -926,7 +1193,7 @@ export class RecordRows {
         }
       }
     }
-    const parts = await PartLookup.of(tx, changes, rows());
+    const parts = await PartLookup.of(tx, projectId, changes, rows());
     const owned = new Map<string, { ref: OwnerRef; changes: OwnedChange[] }>();
     for (const [table, of] of changes) {
       for (const [key, change] of of) {
@@ -1028,12 +1295,14 @@ export class RecordRows {
  */
 export async function snapshotsOf(
   tx: Tx,
+  projectId: string,
   records: readonly { ref: OwnerRef; rows: TableRows }[],
   changes: WorldChanges,
   side: "before" | "after",
 ): Promise<RecordSnapshot[]> {
   const labels = await collectLabelsOfEach(
     tx,
+    projectId,
     records.map(({ rows }) => ({ rows, cascade: {} })),
   );
   return records.map(({ ref, rows }, index) => {

@@ -2255,6 +2255,10 @@ model LedgerEntry {
   /// The transaction that last wrote replacedRows. It differs from xactId when
   /// a release that doesn't know the column extended the entry since.
   rowsXactId   BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  /// When that transaction began. Transaction ids start again in a database
+  /// that was loaded from a dump, and only the two together name a
+  /// transaction. Entries from before the column share one time.
+  xactStartedAt DateTime? @default(dbgenerated("transaction_timestamp()")) @db.Timestamptz(3)
   /// The restore of the world that wrote the entry. Its entries count as one
   /// in the plan's history limit and are deleted together.
   restoreId    String?
@@ -3302,6 +3306,10 @@ model WorldRestore {
   accepted      String[] @default([])
   /// Why it failed, or why it has to be confirmed again.
   message       String?
+  /// The end of the pause it set, which no other restore lifts.
+  pausedUntil   DateTime?
+  /// A RestoreFollowUp: what is left to do after the restore was saved.
+  followUp      Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
