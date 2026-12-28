@@ -2,6 +2,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { RestoreRecord, WorldRestore } from "@loreum/types";
 import type { WorldCalendar } from "@loreum/references";
+import request from "supertest";
 import {
   afterAll,
   afterEach,
@@ -204,6 +205,67 @@ describe("Restoring a world's calendar (integration)", () => {
       fromDate: "1182.8 AR",
       fromDateValue: 1182.83,
     });
+  });
+
+  describe("with a story cutoff in another calendar of the world's own", () => {
+    const RIME: WorldCalendar["parts"][number] = {
+      ...THAW,
+      id: "m20",
+      name: "Rime",
+      days: 20,
+    };
+    const publish = async (publicUntil: object) => {
+      await save("patch", "", { visibility: "PUBLIC" });
+      await save("put", "/timeline-config", { publicUntil });
+    };
+    /** The events that visitors of the wiki can read. */
+    const readable = async (): Promise<string[]> => {
+      const { body } = await request(app.getHttpServer())
+        .get(`/v1/worlds/${world.slug}/timeline`)
+        .expect(200);
+      return (body as { name: string }[]).map(({ name }) => name).sort();
+    };
+
+    it.each([
+      {
+        change: "a shorter first month",
+        event: { dateValue: 1182.85 },
+        now: TEST_CALENDAR,
+        then: LONG_THAW,
+        cutoff: SIEGE,
+      },
+      {
+        change: "a first month that the restored one doesn't have",
+        event: { dateWritten: "1 Thaw 1182" },
+        now: {
+          ...TEST_CALENDAR,
+          nextId: 21,
+          parts: [RIME, ...TEST_CALENDAR.parts],
+        },
+        then: TEST_CALENDAR,
+        cutoff: { dateWritten: "10 Rime 1182" },
+      },
+    ])(
+      "asks again before readers can read an event that the cutoff of a calendar with $change hides",
+      async ({ event, now, then, cutoff }) => {
+        await useCalendar(then);
+        await save("post", "/timeline", { name: "Landing", ...event });
+        await save("post", "/timeline", { name: "Feast", dateValue: 900 });
+        const from = await useCalendar(now);
+        await publish(cutoff);
+        expect(await readable()).toEqual(["Feast"]);
+
+        const asked = await confirm(await previewBefore(from));
+
+        expect(asked).toMatchObject({ status: "ready" });
+        expect(asked.message).toMatch(/^Readers could also read/);
+        expect(await calendarNow()).toEqual(now);
+        expect(await readable()).toEqual(["Feast"]);
+
+        expect(await confirm(asked)).toMatchObject({ status: "done" });
+        expect(await readable()).toEqual(["Feast", "Landing"]);
+      },
+    );
   });
 
   it("refuses a calendar from an editor that was opened before the restore", async () => {

@@ -202,6 +202,14 @@ Undos at both limits, with Postgres 18 held to two cores:
 
 The last one is above the limit. The transaction may take 120 s, so an undo at the limits has more than half of that left.
 
+The same with a change of the calendar among what is taken back, so that every date of the world is placed again:
+
+| Records | Dates placed again | History taken back | Working out the preview | Writes refused | Heap of the process |
+| ------: | -----------------: | -----------------: | ----------------------: | -------------: | ------------------: |
+|   7,922 |             16,600 |              64 MB |                    20 s |           37 s |              1.2 GB |
+|   7,922 |             46,600 |              87 MB |                    23 s |           43 s |              1.4 GB |
+|   3,962 |             43,300 |              36 MB |                    12 s |           20 s |              1.1 GB |
+
 The job waits at most 30 s for the world's lock. Postgres stops a statement when the transaction's time is over. A restore that took too long, or that never got the lock, fails with a message that says so, and isn't tried again by itself: it would do the same work for the same result. Only a job whose process stopped, or that met an error nobody expected, runs a second time.
 
 The API's build has a second entry point, `restore-worker.ts`, that runs only this queue. Production starts it as a process of its own in each slot, with a memory limit of 2 GB, so a restore can neither slow down the API nor end it. `WORLD_RESTORE_WORKER` says which of the two takes the jobs; the default is the API, for an installation that runs one process. With a separate worker the API looks at a key in Redis that the worker renews every 10 seconds, and refuses previews and restores with 503 while it is missing. In the API's own process a restore gives other requests a turn between records. Near the limits, two requests in another world that take 0.2 s together then took up to 1.2 s.
