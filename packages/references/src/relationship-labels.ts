@@ -75,7 +75,20 @@ export const LABEL_PAIRS: readonly LabelPair[] = [
   { source: oneWord("Ruler of"), target: oneWord("Ruled by") },
   { source: oneWord("Member of"), target: oneWord("Has member") },
   { source: oneWord("Married to"), target: oneWord("Married to") },
+  { source: oneWord("Needs"), target: oneWord("Needed by") },
+  { source: oneWord("Strong against"), target: oneWord("Weak against") },
 ];
+
+/** What a relationship's meaning says of two records: "Blaze needs Ember". */
+export function meaningText(
+  meaning: "needs" | "strong_against",
+  source: string,
+  target: string,
+): string {
+  return meaning === "needs"
+    ? `${source} needs ${target}`
+    : `${source} is strong against ${target}`;
+}
 
 const COLUMNS: readonly GenderColumn[] = ["male", "female", "neutral"];
 

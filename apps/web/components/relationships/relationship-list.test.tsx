@@ -43,6 +43,7 @@ function relationship(
     sourceEntityId: fields.sourceEntity.id,
     targetEntityId: fields.targetEntity.id,
     kind: "general",
+    meaning: null,
     targetLabel: null,
     bidirectional: false,
     description: null,

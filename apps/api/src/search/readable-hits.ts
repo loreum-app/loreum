@@ -1,7 +1,7 @@
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import { fieldsFrom } from "../entities/entities.service";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
+import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import {
   contentsOf,
   contentsShownTo,
@@ -164,7 +164,7 @@ async function parentRule(
 const all: Rule = () => true;
 const none: Rule = () => false;
 
-/** Values the record's page shows this reader (see fieldsFrom). */
+/** Values the record's page shows this reader (see entitySheetSeenBy). */
 async function customFieldRule(
   db: Tx,
   projectId: string,
@@ -201,7 +201,7 @@ async function customFieldRule(
     if (wordless.get(hit.itemTypeId ?? hit.entityType)?.has(key)) return false;
     const stored = { customFields: { [key]: true } };
     const isItem = hit.entityType === "ITEM";
-    const { values } = fieldsFrom(
+    const { values } = entitySheetSeenBy(
       {
         id: hit.recordId,
         type: hit.entityType,

@@ -264,7 +264,12 @@ const characterFields = z
       .describe(
         "Deprecated: use statuses, which tie each status to a timeline event. Still stored, but not shown on the public wiki.",
       ),
-    species: z.string().optional(),
+    species: z
+      .string()
+      .optional()
+      .describe(
+        "The species as text. In a world whose characters have an entity_ref field with the key species (get_entity_field_schema), set the link in customFields.species instead; reading gives the linked record's name here",
+      ),
     age: z.string().optional(),
     gender: z
       .string()

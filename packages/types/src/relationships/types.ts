@@ -2,6 +2,13 @@ import type { EntityNameBound } from "../entities/types";
 
 export type RelationshipKind = "general" | "membership";
 
+/**
+ * What a relationship says of its source and target, for the chart and the
+ * game data export: the source needs the target, or is strong against it.
+ */
+export const RELATIONSHIP_MEANINGS = ["needs", "strong_against"] as const;
+export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];
+
 /** One end of a relationship's period, shaped like an other name's. */
 export interface RelationshipBound extends EntityNameBound {
   /** True when the end's event was deleted; the date is the one it kept. */
@@ -54,6 +61,8 @@ export interface RelationshipCore {
   secret: boolean;
   id: string;
   kind: RelationshipKind;
+  /** Null when only the labels say what it is. */
+  meaning: RelationshipMeaning | null;
   /** The label read from the source side ("Father of"). */
   label: string;
   /** The label read from the target side ("Son of"); null for a one-way relationship. */

@@ -351,6 +351,20 @@ note and needs a maintenance window.
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
 
+- **Unreleased, ready-made types and the relationship chart:** Expand only, and
+  no maintenance window. `20270403000000_ready_made_types_and_meanings` adds
+  `readyMade` to `item_types` and `meaning` to `relationships`, both empty in
+  every row. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270403000000_ready_made_types_and_meanings`
+  and then the migrations again.
+
+  While the previous release still serves requests, and after a rollback to it,
+  it can't undo a delete or a change of a relationship or a custom type that
+  this release saved: the undo fails and changes nothing. A relationship or type
+  that it deletes and brings back itself loses the new value. It shows a
+  character's species record in their fields, and not beside their role.
+
 - **Unreleased, voice scripts and translations:** Expand only, and no
   maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
   and `script_texts` tables, which the previous release doesn't read. It gives

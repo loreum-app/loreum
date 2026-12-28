@@ -6,8 +6,11 @@ import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
-import { Building2, MapPin, Users, type LucideIcon } from "lucide-react";
+import { Building2, MapPin, Plus, Users, type LucideIcon } from "lucide-react";
+import { Button } from "@loreum/ui/button";
+import { AddReadyMadeTypesDialog } from "@/components/dialogs/add-ready-made-types-dialog";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { useWorldReadOnly } from "@/lib/project-context";
 import type { ProjectSummaryResponse } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
@@ -36,6 +39,8 @@ export default function EntitiesOverviewPage() {
   const customTypes = types ?? [];
   const { colors: builtInColors } = useBuiltInTypeColors();
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const readOnly = useWorldReadOnly();
 
   // Entity counts change with every write elsewhere, so the shared type list
   // is refreshed for its counts whenever this page opens.
@@ -105,10 +110,24 @@ export default function EntitiesOverviewPage() {
         <SignalDot />
         {summary?.name ?? "Project"}
       </p>
-      <h1 className="mt-3 text-3xl tracking-[-0.035em]">Entities</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Every kind of thing in your world, and how many of each.
-      </p>
+      <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-3xl tracking-[-0.035em]">Entities</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Every kind of thing in your world, and how many of each.
+          </p>
+        </div>
+        {!readOnly && (
+          <Button
+            variant="outline"
+            className="self-start sm:self-auto"
+            onClick={() => setAdding(true)}
+          >
+            <Plus />
+            Add ready-made types
+          </Button>
+        )}
+      </div>
 
       {error ? (
         <p role="alert" className="mt-10 text-sm text-destructive">
@@ -156,6 +175,12 @@ export default function EntitiesOverviewPage() {
           <TileGridFillers count={tiles.length} />
         </ul>
       )}
+      <AddReadyMadeTypesDialog
+        open={adding}
+        onOpenChange={setAdding}
+        projectSlug={params.slug}
+        onChanged={reloadTypes}
+      />
     </div>
   );
 }

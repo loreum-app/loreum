@@ -347,6 +347,26 @@ export const RECORDS: GameTable = {
   ],
 };
 
+export const RECORD_LINKS: GameTable = {
+  name: "RecordLinks",
+  description:
+    "One row per relationship that says what needs what, as in a skill tree, or what is strong against what. A relationship that only has labels is not here.",
+  columns: [
+    rowId("The relationship's id."),
+    id("FromId", "Records", "The record that needs, or is strong against."),
+    id("ToId", "Records", "The record that is needed, or is weak."),
+    choice(
+      "Kind",
+      ["Needs", "StrongAgainst"],
+      "Needs: a player has to have ToId before FromId. All of them, when there are several. Later exports may add kinds.",
+      true,
+    ),
+    textColumn("Label", "The writer's words for it, read from FromId."),
+    textColumn("Note", "The relationship's description. Markdown."),
+    boolean("Secret", "Whether the relationship is marked secret in Loreum."),
+  ],
+};
+
 export const FIELDS: GameTable = {
   name: "Fields",
   description: "What each column of the sheet tables is, for labels in a UI.",
@@ -402,6 +422,7 @@ export const FIXED_TABLES: readonly GameTable[] = [
   OUTCOMES,
   FACTS,
   RECORDS,
+  RECORD_LINKS,
   FIELDS,
 ];
 

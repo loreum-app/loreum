@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { readFieldValue } from "@/lib/field-values";
+import { singularTypeName } from "@/lib/type-noun";
 import { numberForInput, numberFromInput } from "@/lib/sheet";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { referenceCandidates, type EntityOption } from "./use-entity-options";
@@ -81,11 +82,6 @@ const BUILT_IN_REF_NOUNS: Record<string, string> = {
   ORGANIZATION: "organization",
   [QUEST_REF_TARGET]: "quest",
 };
-
-/** The singular noun for an entity_ref field's target, e.g. "starship". */
-function targetNoun(name: string): string {
-  return name.toLowerCase().replace(/s$/, "");
-}
 
 /**
  * The input for one custom field, typed by the field: number (with unit and
@@ -381,7 +377,7 @@ export function FieldInput({
       const noun = !targetExists
         ? "entity"
         : (BUILT_IN_REF_NOUNS[target ?? ""] ??
-          targetNoun(customTarget?.name ?? ""));
+          singularTypeName(customTarget?.name ?? ""));
       const options = referenceCandidates(
         field,
         entities ?? [],

@@ -112,6 +112,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "Custom item types and their field schemas, and whether the public wiki shows each type's sheet.",
       },
       {
+        name: "get_ready_made_types",
+        access: "read",
+        summary:
+          "The types Loreum can add to the world, such as species, cultures, spells, and technologies, and which of them it has.",
+      },
+      {
         name: "get_built_in_types",
         access: "read",
         summary:
@@ -127,7 +133,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "entity_types",
         access: "write",
         summary:
-          "Create and update custom entity types, and set the color and custom fields of the built-in types: dice, pools, tables with link columns, calculated fields with formulas, number formats, and the switch that hides a type's sheet from the public wiki. A formula that names a missing field or loops is refused.",
+          "Create and update custom entity types, add ready-made ones, and set the color and custom fields of the built-in types: dice, pools, tables with link columns, calculated fields with formulas, number formats, and the switch that hides a type's sheet from the public wiki. A formula that names a missing field or loops is refused.",
       },
     ],
   },
@@ -139,13 +145,13 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_relationships",
         access: "read",
         summary:
-          "Relationships in the world with both labels, kind, and period, optionally only those touching one entity.",
+          "Relationships in the world with both labels, kind, meaning, and period, optionally only those touching one entity.",
       },
       {
         name: "relationships",
         access: "write",
         summary:
-          "Create and update relationships between entities: the label for each side, whether it is a membership, the start and end, the description, and whether it is secret.",
+          "Create and update relationships between entities: the label for each side, whether it is a membership, whether one needs the other or is strong against it, the start and end, the description, and whether it is secret.",
       },
     ],
   },

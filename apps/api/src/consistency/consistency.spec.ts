@@ -162,6 +162,43 @@ describe("Checking a world for mistakes (integration)", () => {
     ]);
   });
 
+  it("lets a character whose species record outlasts death act after it", async () => {
+    const type = await prisma.itemType.create({
+      data: { projectId, name: "Species", slug: "species", fieldSchema: [] },
+    });
+    const ghosts = await prisma.entity.create({
+      data: {
+        projectId,
+        type: "ITEM",
+        name: "Harbor Ghosts",
+        slug: "harbor-ghosts",
+        item: { create: { itemTypeId: type.id } },
+      },
+    });
+    await prisma.entityFieldSchema.create({
+      data: {
+        projectId,
+        entityType: "CHARACTER",
+        fieldSchema: [
+          {
+            key: "species",
+            label: "Species",
+            type: "entity_ref",
+            entityTypeId: type.id,
+          },
+        ],
+      },
+    });
+    await prisma.character.updateMany({
+      where: { entity: { projectId, slug: "vela" } },
+      data: { customFields: { species: ghosts.id } },
+    });
+
+    expect((await check()).problems.map(({ kind }) => kind)).toEqual([
+      "dead-link",
+    ]);
+  });
+
   it("keeps a problem dismissed until the facts behind it change", async () => {
     const dismissed = async () =>
       (await check()).problems.map((problem) => problem.dismissed);

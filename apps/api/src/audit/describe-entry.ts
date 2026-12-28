@@ -127,6 +127,24 @@ const CHARACTER_SPECIES: Options = {
   ai: "AI",
   hybrid: "Hybrid",
 };
+
+/**
+ * The label of a stored value, if it is a built-in choice. The value can be
+ * any text a person wrote, such as "constructor", so only the map's own keys
+ * count.
+ */
+function optionLabel(
+  options: Options | undefined,
+  value: string,
+): string | undefined {
+  return options && Object.hasOwn(options, value) ? options[value] : undefined;
+}
+
+/** A character's species as the app shows it. */
+export function speciesName(species: string): string {
+  return optionLabel(CHARACTER_SPECIES, species) ?? species;
+}
+
 const CHARACTER_ROLE: Options = {
   protagonist: "Protagonist",
   antagonist: "Antagonist",
@@ -183,6 +201,10 @@ const CREDIT_KIND: Options = {
   NONE: "Anonymous",
   PROFILE: "Your public profile",
   CUSTOM: "Custom name",
+};
+const RELATIONSHIP_MEANING: Options = {
+  needs: "Needs",
+  strong_against: "Strong against",
 };
 const RELATIONSHIP_KIND: Options = {
   general: "General",
@@ -319,6 +341,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     secret,
     knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
+    meaning: short("In the chart", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
@@ -444,6 +467,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     fieldSchema: { type: "fieldSchema" },
     showSheetOnWiki: sheetOnWiki,
     actsAsCharacter,
+    readyMade: hidden,
   },
   Tag: { name: short("Name"), color: short("Color") },
   Map: {
@@ -1186,10 +1210,10 @@ function diffUnknown(
 function display(value: unknown, options?: Options): string | null | undefined {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "boolean") {
-    return options?.[String(value)] ?? (value ? "Yes" : "No");
+    return optionLabel(options, String(value)) ?? (value ? "Yes" : "No");
   }
   if (typeof value === "number") return String(value);
-  if (typeof value === "string") return options?.[value] ?? value;
+  if (typeof value === "string") return optionLabel(options, value) ?? value;
   if (isStringList(value)) return value.length ? value.join(", ") : null;
   return nameIn(value) ?? undefined;
 }

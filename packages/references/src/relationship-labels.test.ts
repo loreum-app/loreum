@@ -53,8 +53,8 @@ describe("suggestedPronouns", () => {
 });
 
 describe("LABEL_PAIRS", () => {
-  it("holds the eleven rows of the pair table", () => {
-    assert.equal(LABEL_PAIRS.length, 11);
+  it("holds the thirteen rows of the pair table", () => {
+    assert.equal(LABEL_PAIRS.length, 13);
     assert.deepEqual(LABEL_PAIRS[0], {
       source: { male: "Father of", female: "Mother of", neutral: "Parent of" },
       target: { male: "Son of", female: "Daughter of", neutral: "Child of" },

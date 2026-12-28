@@ -36,6 +36,7 @@ const READ_TOOLS = [
   "get_entity_type_deletion_impact",
   "list_tags",
   "get_world_templates",
+  "get_ready_made_types",
   "list_entities",
   "get_entity",
   "list_relationships",

@@ -16,13 +16,11 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
-  useViewport,
   type OnConnect,
   type OnConnectEnd,
   type OnEdgesChange,
   type OnNodesChange,
 } from "@xyflow/react";
-import { Maximize, Minus, Plus } from "lucide-react";
 import {
   QUEST_LIMITS,
   type Quest,
@@ -46,6 +44,11 @@ import {
   type PathEdgeType,
 } from "@/components/quests/canvas/path-edge";
 import {
+  duration,
+  FIT,
+  ZoomButtons,
+} from "@/components/quests/canvas/view-buttons";
+import {
   DeadEndButton,
   toolbarClass,
   type UndoableEditor,
@@ -67,12 +70,6 @@ import { openPathOf, type Selection } from "@/lib/quests/selection";
 
 const nodeTypes = { card: CardNode };
 const edgeTypes = { path: PathEdge };
-
-/** Keeps the whole quest clear of the toolbars. */
-const FIT = {
-  maxZoom: 1,
-  padding: { top: "84px", right: "36px", bottom: "84px", left: "36px" },
-} as const;
 
 interface Point {
   x: number;
@@ -120,10 +117,6 @@ export interface QuestCanvasProps {
   /** Shown over the flowchart, such as the result of a save. */
   children?: ReactNode;
 }
-
-/** How long a view change takes: none for people who asked for less motion. */
-const duration = () =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250;
 
 /** Whether a key press belongs to a field, a menu, or a dialog. */
 function typing(target: EventTarget | null): boolean {
@@ -556,7 +549,7 @@ function Canvas({
               <Separator />
             </>
           )}
-          <ZoomButtons onFit={fit} />
+          <ZoomButtons fitLabel="Fit the whole quest" onFit={fit} />
           {!readOnly && (
             <>
               <Separator />
@@ -579,42 +572,6 @@ function Canvas({
 
 function Separator() {
   return <span aria-hidden className="mx-1 h-[18px] w-px bg-border" />;
-}
-
-function ZoomButtons({ onFit }: { onFit: () => void }) {
-  const flow = useReactFlow();
-  const { zoom } = useViewport();
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Zoom out"
-        onClick={() => void flow.zoomOut({ duration: duration() })}
-      >
-        <Minus />
-      </Button>
-      <span className="w-[42px] text-center text-[13px] tabular-nums">
-        {Math.round(zoom * 100)}%
-      </span>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Zoom in"
-        onClick={() => void flow.zoomIn({ duration: duration() })}
-      >
-        <Plus />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Fit the whole quest"
-        onClick={onFit}
-      >
-        <Maximize />
-      </Button>
-    </>
-  );
 }
 
 /** The flowchart. Loaded on demand, since only this needs the library. */

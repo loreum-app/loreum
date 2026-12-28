@@ -7,6 +7,14 @@
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
 - A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
 - Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
+- A character's species can link to a species record.
+- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
+- The game data export includes what needs what and what is strong against what.
+
+### Fixes
+
+- Two names that differ only by an underscore or a percent sign no longer count as the same name.
 
 ## [0.18.0] - 2026-12-27
 

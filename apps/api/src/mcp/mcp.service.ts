@@ -15,6 +15,7 @@ import { ProjectsService } from "../projects/projects.service";
 import { EntitiesService } from "../entities/entities.service";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
+import { ReadyMadeService } from "../templates/ready-made.service";
 import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
 import { ReaderStoryService } from "../storyboard/reader-story.service";
@@ -100,6 +101,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private entitiesService: EntitiesService,
     private entityFieldSchemasService: EntityFieldSchemasService,
     private entityTypesService: EntityTypesService,
+    private readyMadeService: ReadyMadeService,
     private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private plotStructuresService: PlotStructuresService,
@@ -292,6 +294,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
+      readyMade: this.readyMadeService,
       tags: this.tagsService,
       worldAccess: this.worldAccess,
     });

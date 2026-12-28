@@ -739,6 +739,16 @@ model Item {
   @@map("items")
 }
 
+/// The types Loreum can add to any world (see templates/ready-made-types.ts).
+enum ReadyMadeType {
+  species
+  culture
+  language
+  magic_system
+  spell
+  technology
+}
+
 model ItemType {
   id              String  @id @default(cuid())
   projectId       String
@@ -753,6 +763,9 @@ model ItemType {
   /// Whether its records are characters, such as droids: they can speak in
   /// conversations, give quests, and appear on a quest's cards.
   actsAsCharacter Boolean @default(false)
+  /// Which ready-made type it is, kept when it is renamed. The oldest type
+  /// counts when several say the same.
+  readyMade       ReadyMadeType?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -839,6 +852,13 @@ enum RelationshipKind {
   membership
 }
 
+/// What a relationship says of its source and target, for the chart and the
+/// game data export. The source needs the target, or beats it.
+enum RelationshipMeaning {
+  needs
+  strong_against
+}
+
 model Relationship {
   id                   String           @id @default(cuid())
   /// Hidden from players and the public wiki; authors see it.
@@ -850,6 +870,8 @@ model Relationship {
   description          String?          @db.Text
   metadata             Json?
   kind                 RelationshipKind @default(general)
+  /// Null for a relationship that only its labels describe.
+  meaning              RelationshipMeaning?
   /// The target side's label; null for a one-way relationship.
   targetLabel          String?
   /// A period, with the same rules as EntityName: each end is a timeline

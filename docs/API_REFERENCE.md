@@ -861,6 +861,31 @@ List all entity types for a project.
 
 **Response:** 204 No Content
 
+### Ready-made types
+
+**Prefix:** `/projects/:projectSlug/ready-made-types`
+
+Loreum has six types ready to add to any world: `species`, `culture`, `language`, `magic_system`, `spell`, and `technology`. Once added, each is an ordinary custom type, and its `readyMade` field still names it after a rename. A world has at most one of each.
+
+#### `GET /projects/:projectSlug/ready-made-types` - Built
+
+For the owner and Authors/GMs. `types` has each type's `key`, `name`, `description`, `icon`, `color`, and the labels of its `fields`. `added` is the world's type that already is this one, and `uses` is a type of the world's own, such as "Spells", that adding this one would use. `speciesAsText` counts the characters whose species is text and gives up to 20 of the `names`. `skipped` counts the characters whose text can't name a record: over 100 characters, with `[[`, `]]`, or `|`, or on a character whose kind doesn't have the species field.
+
+#### `POST /projects/:projectSlug/ready-made-types` - Built
+
+| Field         | Type     | Required | Notes                                                                                    |
+| ------------- | -------- | -------- | ---------------------------------------------------------------------------------------- |
+| `types`       | string[] | yes      | The keys to add. One that the world has is left as it is                                 |
+| `linkSpecies` | boolean  | no       | Makes a species record from each species written as text, and links the characters to it |
+
+Adding `species` or `culture` also gives characters a link field with that key. A link between two ready-made types is added once the world has both. `linkSpecies` needs the world to have `species`, and links up to 200 characters in one request. A species that the public wiki shows on no character becomes a secret record.
+
+**Response:** 201 with `types` (`key`, `id`, `name`, and `slug` of each one asked for), `linkedCharacters`, `remainingCharacters` (left for another request), `skippedCharacters` (see `skipped` above), and `historyEntryId`, whose undo reverses the whole request. The undo is refused with 409 when it would delete a species that other characters were linked to later, or remove the species field while a character uses it.
+
+#### A character's species
+
+While a character's `species` custom field links to a record, `character.species` in every response is that record's name, or null for a reader who can't see the record. Writing other text to it is refused with 400, and writing an empty text clears the link. The `species` field can't be removed or changed to another type while a character links to a species with it (400). Without the link, `character.species` is the text you write.
+
 ### Kinds
 
 Characters, locations, and organizations can be grouped into kinds the world defines, such as Droid or Clone for characters and Superweapon for locations. An entity has at most one kind (`kind`, `null` for none), and keeps every built-in feature of its type. A custom field with a `kind` applies only to entities of that kind; a field without one applies to every entity of the type.
@@ -881,7 +906,7 @@ MCP: the `entities` tool's `create` and `update` take `kind`, `list_entities` ta
 
 **Prefix:** `/projects/:projectSlug/relationships`
 
-A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). Both are required on a new relationship. Relationships saved before each side had a label can have a null `targetLabel`. Each relationship has a `kind`, `general` or `membership`, and an optional period.
+A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). Both are required on a new relationship. Relationships saved before each side had a label can have a null `targetLabel`. Each relationship has a `kind`, `general` or `membership`, and an optional period. Its `meaning` is `needs` when the source needs the target (a spell that needs another spell), `strong_against` when the source beats the target, and otherwise null. The chart and the [game data export](GAME_DATA_EXPORT.md) read the meaning, and not the labels.
 
 Every route returns relationships in this shape:
 
@@ -889,6 +914,7 @@ Every route returns relationships in this shape:
 {
   "id": "cm...",
   "kind": "general",
+  "meaning": null,
   "label": "Father of",
   "targetLabel": "Son of",
   "bidirectional": false,
@@ -951,6 +977,7 @@ Create a relationship between two entities.
 | `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"                  |
 | `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways |
 | `kind`             | enum           | no       | `general` (default) or `membership`                                                    |
+| `meaning`          | enum or null   | no       | `needs` or `strong_against`; null (default) for none                                   |
 | `description`      | string or null | no       |                                                                                        |
 | `metadata`         | object         | no       | Arbitrary JSON                                                                         |
 | `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open          |
@@ -963,15 +990,16 @@ Create a relationship between two entities.
 
 #### `GET /projects/:projectSlug/relationships` - Built
 
-| Query Param | Type   | Notes                 |
-| ----------- | ------ | --------------------- |
-| `entity`    | string | Filter by entity slug |
+| Query Param | Type   | Notes                                                                |
+| ----------- | ------ | -------------------------------------------------------------------- |
+| `entity`    | string | Filter by entity slug                                                |
+| `meaning`   | enum   | `needs`, `strong_against`, or `any` for every one that has a meaning |
 
 #### `GET /projects/:projectSlug/relationships/:id` - Built
 
 #### `PATCH /projects/:projectSlug/relationships/:id` - Built
 
-Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side.
+Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side. `swapEnds: true` makes the source the target and the target the source, and keeps the labels, the meaning, and everything else.
 
 **Response:** the relationship.
 
@@ -986,11 +1014,13 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 - A label the write changes is trimmed and must be 1 to 100 characters. A label sent exactly as stored is kept, even when it is longer: organization roles copied by the 0.9.0 migration keep their full length until they are changed.
 - A new relationship needs both `label` and `targetLabel`, and a write that changes either label must leave both set. A write that leaves both labels as they are, such as a new period or description, is accepted on a relationship whose `targetLabel` is null. A [relabel with a gender change](#relabels-with-a-gender-change) can change the `label` of such a relationship and leave `targetLabel` null, so a gender change never fails on older data.
 - `start` and `end` follow the period rules of [other names](#other-names): each is an event of the same world or a date that fits the world's calendar, not both, and the period can't end before it starts. When an event that bounds a period is deleted, the end keeps the event's date and `needsEvent` becomes true, and undoing the delete links the event again.
-- A `membership` runs from a character to an organization.
+- A `membership` runs from a character to an organization, and can't have a `meaning`.
+- A relationship of an entity with itself can't have a `meaning`.
+- Two relationships with the same source and target can't have the same `meaning`. A write that would make a second one, and an undo that would bring one back, are refused with 409.
 - Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. A create or update that would overlap another membership, and an undo that would write one back, are refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
 - A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label, which counts as sending it. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
 
-Every write is recorded in the world's history, and undo restores the labels, kind, and period.
+Every write is recorded in the world's history, and undo restores the labels, kind, meaning, and period. The response of a create names its history entry in the `Loreum-History-Entry` header.
 
 #### `GET /projects/:projectSlug/galaxy` - Built
 
@@ -999,7 +1029,7 @@ Everything the relationship map shows for a world, read in one snapshot: `{ worl
 - `world` is `{ name, slug, description }`, and `calendar` holds the world's timeline settings as in the [timeline config](#get-projectsslugtimeline-config---built), with the map's opening range as `mapRange` (`{ start, end }` or null) in place of `mapRangeStart` and `mapRangeEnd`.
 - `range` is `{ start, end }`, the smallest span holding the world's timeline bounds, eras, events, periods, lives, and status changes, widened by 1 each way when it is a single point. It is null when nothing can be placed on the timeline.
 - `entities` are ordered by name. Each has `id`, `slug`, `name`, `type`, `itemType` (`{ slug, name, color }` for a custom type, else null), `summary`, `imageUrl`, `imageCrop`, `tags`, `otherNames`, `gender`, `pronouns` (null while the world doesn't use pronouns), `life` (`{ start, end, endDate }`), and `statuses` (`{ status, position }` for each status change that can be placed, in timeline order).
-- `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
+- `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `meaning`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
 - `events` holds the events that can be placed, in timeline order, each with `id`, `name`, `start`, `end`, `significance`, `eraId`, and `entityIds` (the entities linked to it or with a status change at it).
 - `eras` are in their set order, each with `id`, `slug`, `name`, `color`, `start`, and `end`.
 
@@ -2035,7 +2065,7 @@ List public entities. Optional `?type=` filter. Each entity has `names`: its non
 
 Get a public entity with relationships, timeline events, lore articles, `names` (its non-secret other names in order), and `statuses` (its non-secret status changes in timeline order). Both use the shapes above without `secret`. `:entitySlug` may be another address of the entity, as in [Entity addresses](#entity-addresses), and `slug` in the response is the current one.
 
-`sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
+`sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `meaning`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
 
 #### `GET /worlds/:slug/relationships` - Built
 
@@ -2203,6 +2233,7 @@ Read (all credentials):
 | `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
 | `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
 | `get_world_templates`                | —                                          | The templates offered when a world is created, with their types, fields, and relationship labels                                                                                                                                                                                                                                  |
+| `get_ready_made_types`               | —                                          | The types Loreum can add, which of them the world has, and how many characters have a species written as text. Not offered to players                                                                                                                                                                                             |
 | `get_entity_types`                   | —                                          | Custom item types and field schemas, with `showSheetOnWiki`                                                                                                                                                                                                                                                                       |
 | `get_built_in_types`                 | —                                          | The built-in types with their colours                                                                                                                                                                                                                                                                                             |
 | `get_entity_type_deletion_impact`    | `slug`, `entities?`                        | What deleting a custom type with its entities would remove. Not offered to players                                                                                                                                                                                                                                                |
@@ -2237,13 +2268,13 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `lore`          | `create_categories`, `update_categories`, `reorder_categories` (one object), `create_articles`, `update_articles`                                                                                                                                                                                                              |
 | `story`         | `create_plotlines`, `update_plotlines`, `create_works`, `update_works`, `create_chapters`, `update_chapters`, `reorder_chapters`, `create_scenes`, `update_scenes`, `reorder_scenes`, `write_manuscripts`, `create_plot_points`, `update_plot_points`, `reorder_plot_points`, `save_plot_structures`, `update_plot_structures` |
 | `tags`          | `create`, `update`                                                                                                                                                                                                                                                                                                             |
-| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`                                                                                                                                                                                                                                                               |
+| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`, `add_ready_made`                                                                                                                                                                                                                                             |
 | `gallery`       | `add`, `update`, `reorder`                                                                                                                                                                                                                                                                                                     |
 | `maps`          | `create`, `update`, `set_layers`, `place_pins`, `set_routes`, `set_regions`                                                                                                                                                                                                                                                    |
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                                                                        |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                                                                             |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `meaning`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`; `update` also takes `swapEnds`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
 In `maps`, layers are named: `layer` on a pin, route, or region is a layer's name, and `set_layers` adds a layer or changes the one with that name (`newName` renames it), then applies `order`, the names of all the layers. `set_regions` draws regions, or changes the ones with the given `id`, with their `shapes` in the format of [the REST route](#map-layers-and-regions).
 

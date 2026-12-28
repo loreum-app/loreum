@@ -20,6 +20,7 @@ const EMPTY: RelationshipDraft = {
   label: "",
   targetLabel: "",
   kind: "general",
+  meaning: null,
   description: "",
   start: { kind: "open" },
   end: { kind: "open" },
@@ -126,6 +127,41 @@ describe("RelationshipFields", () => {
 
     expect(labelValue("Label")).toBe("father of");
     expect(labelValue("Other side's label")).toBe("Son of");
+  });
+
+  it("picking Needs or Strong against sets what the chart shows, and another suggestion takes it away", () => {
+    const onDraft = vi.fn();
+    const meaning = () =>
+      (onDraft.mock.lastCall?.[0] as RelationshipDraft).meaning;
+    render(<Fields source={VADER} target={LEIA} onDraft={onDraft} />);
+
+    const seen = ["Needs", "Strong against", "Mentor of"].map((label) => {
+      pickLabel("Label", label);
+      return meaning();
+    });
+
+    expect(seen).toEqual(["needs", "strong_against", null]);
+  });
+
+  it("keeps a meaning the author chose when they write their own label", () => {
+    const onDraft = vi.fn();
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{
+          ...EMPTY,
+          meaning: "needs",
+          label: "Needs",
+          targetLabel: "Needed by",
+        }}
+        onDraft={onDraft}
+      />,
+    );
+    pickLabel("Label", "Mentor of");
+    expect((onDraft.mock.lastCall?.[0] as RelationshipDraft).meaning).toBe(
+      "needs",
+    );
   });
 
   it("a typed label outside the pair table leaves the other side empty", () => {
@@ -358,6 +394,7 @@ describe("relationshipBody", () => {
         label: "Member of",
         targetLabel: "Has member",
         kind: "membership",
+        meaning: null,
         description: "  ",
         start: { kind: "date", date: "", dateValue: "-19" },
         end: { kind: "open" },
@@ -371,6 +408,7 @@ describe("relationshipBody", () => {
       label: "Member of",
       targetLabel: "Has member",
       kind: "membership",
+      meaning: null,
       description: null,
       start: { dateValue: -19 },
       end: null,
@@ -384,6 +422,7 @@ describe("relationshipBody", () => {
         label: " Mentor of ",
         targetLabel: " Mentored by ",
         kind: "general",
+        meaning: null,
         description: " Taught her the tides. ",
         start: { kind: "event", eventId: "event-1" },
         end: { kind: "date", date: " 0004-05-04 ", dateValue: "" },
@@ -397,10 +436,73 @@ describe("relationshipBody", () => {
       label: "Mentor of",
       targetLabel: "Mentored by",
       kind: "general",
+      meaning: null,
       description: "Taught her the tides.",
       start: { eventId: "event-1" },
       end: { date: "0004-05-04" },
       secret: true,
     });
+  });
+});
+
+describe("placing a relationship in the chart", () => {
+  const BLAZE: RelationshipParty = {
+    name: "Blaze",
+    type: "ITEM",
+    gender: null,
+  };
+  const EMBER: RelationshipParty = {
+    name: "Ember",
+    type: "ITEM",
+    gender: null,
+  };
+
+  const choose = async (option: string) => {
+    fireEvent.click(screen.getByRole("combobox", { name: "In the chart" }));
+    const item = await screen.findByRole("option", { name: option });
+    // The list takes a mouse click only when it began on the option.
+    fireEvent.pointerDown(item);
+    fireEvent.click(item);
+  };
+
+  it("writes the labels of the chosen meaning, and changes them with it", async () => {
+    render(<Fields source={BLAZE} target={EMBER} />);
+
+    await choose("Blaze needs Ember");
+    expect([labelValue("Label"), labelValue("Other side's label")]).toEqual([
+      "Needs",
+      "Needed by",
+    ]);
+
+    await choose("Blaze is strong against Ember");
+    expect([labelValue("Label"), labelValue("Other side's label")]).toEqual([
+      "Strong against",
+      "Weak against",
+    ]);
+  });
+
+  it("keeps labels the author wrote", async () => {
+    let saved: RelationshipDraft | undefined;
+    render(
+      <Fields
+        source={BLAZE}
+        target={EMBER}
+        initial={{ ...EMPTY, label: "Grows from", targetLabel: "Grows into" }}
+        onDraft={(draft) => (saved = draft)}
+      />,
+    );
+
+    await choose("Blaze needs Ember");
+
+    expect(saved).toMatchObject({
+      meaning: "needs",
+      label: "Grows from",
+      targetLabel: "Grows into",
+    });
+  });
+
+  it("isn't offered between two characters", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+    expect(screen.queryByRole("combobox", { name: "In the chart" })).toBeNull();
   });
 });

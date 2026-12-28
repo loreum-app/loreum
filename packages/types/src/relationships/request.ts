@@ -1,7 +1,7 @@
 import type { ExpectsValues } from "../api/types";
 import type { EntityNameBoundInput } from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
-import type { RelationshipKind } from "./types";
+import type { RelationshipKind, RelationshipMeaning } from "./types";
 
 export interface CreateRelationshipRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
@@ -15,6 +15,8 @@ export interface CreateRelationshipRequest {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** What the source needs or is strong against; not for a membership. */
+  meaning?: RelationshipMeaning | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -28,6 +30,8 @@ export interface CreateRelationshipRequest {
 export interface UpdateRelationshipRequest extends ExpectsValues {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
+  /** True swaps the source and the target, and keeps everything else. */
+  swapEnds?: boolean;
   label?: string;
   /**
    * The label read from the target side. A change to either label must leave
@@ -35,6 +39,8 @@ export interface UpdateRelationshipRequest extends ExpectsValues {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** What the source needs or is strong against; not for a membership. */
+  meaning?: RelationshipMeaning | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -49,4 +55,6 @@ export interface RelationshipFilterParams {
   entity?: string;
   source?: string;
   target?: string;
+  /** Only those with this meaning, or with "any". */
+  meaning?: RelationshipMeaning | "any";
 }

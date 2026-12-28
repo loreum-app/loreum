@@ -127,7 +127,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "relationships",
     title: "Create and edit relationships",
     description:
-      "Create and edit the relationships between entities (the knowledge graph's edges): label and targetLabel, the label read from each side, both required (the same text in each when it reads the same both ways); kind, general or membership; and start and end, the period it holds for. Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
+      "Create and edit the relationships between entities (the knowledge graph's edges): label and targetLabel, the label read from each side, both required (the same text in each when it reads the same both ways); kind, general or membership; meaning, needs or strong_against, for skill trees, technology trees, and what beats what; and start and end, the period it holds for. Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
     steps: [
       { key: "create", operation: "create_relationship" },
       { key: "update", operation: "update_relationship" },
@@ -300,8 +300,13 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entity_types",
     title: "Create and edit entity types",
     description:
-      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. Every type has showSheetOnWiki, which hides its sheet from the public wiki when false, and a custom type has actsAsCharacter, which lets its records speak in conversations and give quests. To remove a custom type, use the delete tool.",
+      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), add ready-made ones for species, cultures, languages, magic systems, spells, and technologies, and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. Every type has showSheetOnWiki, which hides its sheet from the public wiki when false, and a custom type has actsAsCharacter, which lets its records speak in conversations and give quests. To remove a custom type, use the delete tool.",
     steps: [
+      {
+        key: "add_ready_made",
+        operation: "add_ready_made_types",
+        single: true,
+      },
       { key: "create", operation: "create_entity_type" },
       {
         key: "update",

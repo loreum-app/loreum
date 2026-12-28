@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { draftKey, writeDraft } from "@/lib/drafts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyWorldMembership, Project } from "@loreum/types";
 import { MembershipProvider } from "@/lib/membership-context";
@@ -648,7 +656,9 @@ describe("creating a relationship", () => {
       .map(([, init]) => JSON.parse(String(init?.body)));
   }
 
-  function renderCreate(props: { initialKind?: "membership" } = {}) {
+  function renderCreate(
+    props: { initialKind?: "membership"; initialMeaning?: "needs" } = {},
+  ) {
     const onCreated = vi.fn();
     render(
       <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
@@ -690,6 +700,7 @@ describe("creating a relationship", () => {
         label: "Member of",
         targetLabel: "Has member",
         kind: "membership",
+        meaning: null,
         description: null,
         start: null,
         end: null,
@@ -712,6 +723,42 @@ describe("creating a relationship", () => {
     ).toBeInTheDocument();
     expect(labelValue("Label")).toBe("Member of");
     expect(labelValue("Other side's label")).toBe("Has member");
+  });
+
+  it("restores a draft only when it has the meaning the dialog opens with", async () => {
+    mockApi(() => Promise.resolve({ id: "rel-1" }));
+    const storedDraft = (meaning: "needs" | null, description: string) =>
+      writeDraft(draftKey(REACH.id, "new-relationship", "relationship"), {
+        sourceSlug: "rebel-alliance",
+        targetSlug: "leia",
+        draft: {
+          label: "Relies on",
+          targetLabel: "Backs",
+          kind: "general",
+          meaning,
+          description,
+          start: { kind: "open" },
+          end: { kind: "open" },
+          secret: false,
+          grants: null,
+        },
+      });
+    const description = () =>
+      (screen.getByLabelText("Description") as HTMLTextAreaElement).value;
+
+    storedDraft(null, "About something else");
+    renderCreate({ initialMeaning: "needs" });
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    expect([labelValue("Label"), description()]).toEqual(["Needs", ""]);
+    cleanup();
+
+    storedDraft("needs", "About this line");
+    renderCreate({ initialMeaning: "needs" });
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    expect([labelValue("Label"), description()]).toEqual([
+      "Relies on",
+      "About this line",
+    ]);
   });
 
   it("can't create until the other side has a label, and Same label both ways sends the label on both sides", async () => {
@@ -737,6 +784,7 @@ describe("creating a relationship", () => {
         label: "Ally of",
         targetLabel: "Ally of",
         kind: "general",
+        meaning: null,
         description: null,
         start: null,
         end: null,

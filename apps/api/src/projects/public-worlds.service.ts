@@ -9,6 +9,7 @@ import {
   ListPublicWorldsQueryDto,
   PUBLIC_WORLDS_PAGE_SIZE,
 } from "./dto/list-public-worlds.dto";
+import { escapeLike } from "../common/utils/same-text";
 
 /**
  * The window "active" counts changes in. The Free plan keeps 7 days of
@@ -33,7 +34,7 @@ interface RankedWorld {
 
 /** ILIKE pattern matching `text` anywhere, with its wildcards taken literally. */
 function containsPattern(text: string): string {
-  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  return `%${escapeLike(text)}%`;
 }
 
 @Injectable()

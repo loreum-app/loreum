@@ -1,15 +1,31 @@
 "use client";
 
 import { useId, useState } from "react";
-import { LABEL_PAIRS, sameLabel, suggestLabels } from "@loreum/references";
+import { RELATIONSHIP_MEANINGS } from "@loreum/types";
+import {
+  LABEL_PAIRS,
+  meaningText,
+  sameLabel,
+  suggestLabels,
+} from "@loreum/references";
 import type {
   CreateRelationshipRequest,
   RelationshipKind,
+  RelationshipMeaning,
   TimelineEvent,
 } from "@loreum/types";
+import { ArrowLeftRight } from "lucide-react";
+import { Button } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
@@ -22,12 +38,15 @@ import {
 } from "@/components/workspace/period-bound-field";
 import { WhoKnows } from "@/components/knowledge/who-knows";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
+import { MEANING_LABELS } from "@/lib/relationship-meaning";
 
 /** A relationship's editable fields as the create and edit dialogs hold them. */
 export interface RelationshipDraft extends KnowledgeDraft {
   label: string;
   targetLabel: string;
   kind: RelationshipKind;
+  /** What the chart shows the relationship as; null when it isn't in it. */
+  meaning: RelationshipMeaning | null;
   description: string;
   start: BoundDraft;
   end: BoundDraft;
@@ -46,6 +65,9 @@ export interface RelationshipParty {
 const MEMBER_LABEL = "Member of";
 const HAS_MEMBER_LABEL = "Has member";
 
+/** The meaning choice's value for a relationship that has none. */
+const NO_MEANING = "none";
+
 /** Every word of the pair table, once each, in table order. */
 const LABEL_WORDS: readonly string[] = [
   ...new Set(
@@ -55,6 +77,12 @@ const LABEL_WORDS: readonly string[] = [
     ]),
   ),
 ];
+
+/** The meaning a label is the built-in word for, if any. */
+const meaningOfLabel = (label: string): RelationshipMeaning | null =>
+  RELATIONSHIP_MEANINGS.find((meaning) =>
+    sameLabel(MEANING_LABELS[meaning].label, label),
+  ) ?? null;
 
 /** The longest label the API takes. */
 const MAX_LABEL_LENGTH = 100;
@@ -123,6 +151,7 @@ export function relationshipBody(
   | "label"
   | "targetLabel"
   | "kind"
+  | "meaning"
   | "description"
   | "start"
   | "end"
@@ -133,6 +162,7 @@ export function relationshipBody(
     label: draft.label.trim(),
     targetLabel: draft.targetLabel.trim(),
     kind: draft.kind,
+    meaning: draft.meaning,
     description: draft.description.trim() || null,
     start: boundInput(draft.start, mode),
     end: boundInput(draft.end, mode),
@@ -157,6 +187,8 @@ export function relationshipBody(
  * "Same label both ways" hides the other side's field and writes the label
  * to both sides. It starts checked when the two labels match, and the fields
  * check it when a pre-fill gives both sides the same word ("Married to").
+ *
+ * "Needs" and "Strong against" also set what the chart shows.
  */
 export function RelationshipFields({
   projectSlug,
@@ -169,6 +201,7 @@ export function RelationshipFields({
   mode,
   calendar,
   membershipUnavailable,
+  onSwapEnds,
 }: {
   projectSlug: string;
   /** Null for a new relationship. */
@@ -186,6 +219,8 @@ export function RelationshipFields({
    * disabled and this text is its hint.
    */
   membershipUnavailable?: string;
+  /** Swaps the source and the target, where the dialog has no fields for them. */
+  onSwapEnds?: () => void;
 }) {
   const id = useId();
   const [sameBothWays, setSameBothWays] = useState(
@@ -196,32 +231,54 @@ export function RelationshipFields({
   // pre-fill or the label written both ways) and not text the author chose.
   const [targetWritten, setTargetWritten] = useState(sameBothWays);
 
+  // Whether the meaning came with a label and not from the author's choice of
+  // it, so another suggested label takes it away again.
+  const [meaningFromLabel, setMeaningFromLabel] = useState(false);
+
   const sourceGender = source?.gender ?? null;
   const targetGender = target?.gender ?? null;
   const targetFollows = draft.targetLabel.trim() === "" || targetWritten;
 
+  /** The change of meaning that comes with a label. */
+  const meaningWith = (
+    label: string,
+    picked: boolean,
+  ): Pick<Partial<RelationshipDraft>, "meaning"> => {
+    if (draft.kind === "membership") return {};
+    const meaning = meaningOfLabel(label);
+    if (meaning) {
+      if (meaning !== draft.meaning) setMeaningFromLabel(true);
+      return { meaning };
+    }
+    if (!picked || !meaningFromLabel) return {};
+    setMeaningFromLabel(false);
+    return { meaning: null };
+  };
+
   const commitLabel = (label: string, picked: boolean) => {
+    const meaning = meaningWith(label, picked);
     if (sameBothWays) {
-      onChange({ label, targetLabel: label });
+      onChange({ label, targetLabel: label, ...meaning });
       return;
     }
     const suggestion = suggestLabels(label, sourceGender, targetGender);
     if (!suggestion) {
-      onChange({ label });
+      onChange({ label, ...meaning });
       return;
     }
     const sourceLabel = picked ? suggestion.label : label;
     if (!targetFollows) {
-      onChange({ label: sourceLabel });
+      onChange({ label: sourceLabel, ...meaning });
       return;
     }
     setTargetWritten(true);
-    if (sameLabel(suggestion.label, suggestion.targetLabel)) {
-      setSameBothWays(true);
-      onChange({ label: sourceLabel, targetLabel: sourceLabel });
-    } else {
-      onChange({ label: sourceLabel, targetLabel: suggestion.targetLabel });
-    }
+    const same = sameLabel(suggestion.label, suggestion.targetLabel);
+    if (same) setSameBothWays(true);
+    onChange({
+      label: sourceLabel,
+      targetLabel: same ? sourceLabel : suggestion.targetLabel,
+      ...meaning,
+    });
   };
 
   const commitTargetLabel = (targetLabel: string) => {
@@ -248,7 +305,7 @@ export function RelationshipFields({
       return;
     }
     if (draft.label.trim() !== "") {
-      onChange({ kind: "membership" });
+      onChange({ kind: "membership", meaning: null });
       return;
     }
     // Read from the source's side: an organization source has members.
@@ -257,9 +314,31 @@ export function RelationshipFields({
     setSameBothWays(false);
     onChange({
       kind: "membership",
+      meaning: null,
       label: fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL,
       targetLabel: fromOrganization ? MEMBER_LABEL : HAS_MEMBER_LABEL,
     });
+  };
+
+  /**
+   * Sets what the chart shows. The labels follow while they are empty or
+   * still the words another choice wrote.
+   */
+  const setMeaning = (meaning: RelationshipMeaning | null) => {
+    setMeaningFromLabel(false);
+    const written = draft.meaning && MEANING_LABELS[draft.meaning];
+    const untouched =
+      (draft.label.trim() === "" && draft.targetLabel.trim() === "") ||
+      (written !== null &&
+        sameLabel(draft.label, written.label) &&
+        sameLabel(draft.targetLabel, written.targetLabel));
+    if (!meaning || !untouched) {
+      onChange({ meaning });
+      return;
+    }
+    setTargetWritten(true);
+    setSameBothWays(false);
+    onChange({ meaning, ...MEANING_LABELS[meaning] });
   };
 
   const between =
@@ -276,6 +355,24 @@ export function RelationshipFields({
     .join(" ");
   const showMembership =
     canBeMembership(source, target) || draft.kind === "membership";
+  const showMeaning =
+    draft.kind !== "membership" &&
+    (draft.meaning !== null ||
+      source?.type === "ITEM" ||
+      target?.type === "ITEM");
+  const meaningItems = {
+    [NO_MEANING]: "Not in the chart",
+    ...Object.fromEntries(
+      RELATIONSHIP_MEANINGS.map((meaning) => [
+        meaning,
+        meaningText(
+          meaning,
+          source?.name ?? "Source",
+          target?.name ?? "target",
+        ),
+      ]),
+    ),
+  };
   const fieldCalendar = periodCalendar(calendar, mode);
 
   return (
@@ -379,6 +476,53 @@ export function RelationshipFields({
                 "The character belongs to the organization. Memberships of the same pair can't overlap."}
             </p>
           </div>
+        </div>
+      )}
+      {showMeaning && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-meaning`}>In the chart</Label>
+          <Select
+            items={meaningItems}
+            value={draft.meaning ?? NO_MEANING}
+            onValueChange={(value) =>
+              setMeaning(
+                RELATIONSHIP_MEANINGS.find((meaning) => meaning === value) ??
+                  null,
+              )
+            }
+          >
+            <SelectTrigger
+              id={`${id}-meaning`}
+              className="w-full"
+              aria-describedby={`${id}-meaning-hint`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(meaningItems).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p
+            id={`${id}-meaning-hint`}
+            className="text-xs text-muted-foreground"
+          >
+            The chart and the game data use this, and not the labels.
+          </p>
+          {onSwapEnds && draft.meaning !== null && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onSwapEnds}
+            >
+              <ArrowLeftRight />
+              Swap direction
+            </Button>
+          )}
         </div>
       )}
       {/* One bound per row, so an event's name or a date and its side of

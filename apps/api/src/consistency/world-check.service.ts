@@ -6,10 +6,12 @@ import {
   entityStatusesInclude,
   loadStatusCalendar,
 } from "../entities/entity-statuses";
+import { withSpeciesNames } from "../entities/species-link";
 import { PrismaService } from "../prisma/prisma.service";
 import { ReferencesService } from "../references/references.service";
 import { sortChronologically } from "../timeline/era-calendar";
 import { boundEventSelect } from "../timeline/period-bounds";
+import { Visibility } from "../world-access/visibility";
 import { DismissalsService } from "./dismissals.service";
 import { isEnglish } from "./english";
 import {
@@ -131,7 +133,7 @@ export class WorldCheckService {
   private async load(projectId: string): Promise<CheckedWorld> {
     const [
       calendar,
-      entities,
+      entityRows,
       events,
       eras,
       scenes,
@@ -151,7 +153,9 @@ export class WorldCheckService {
           summary: true,
           names: entityNamesInclude,
           statuses: entityStatusesInclude,
-          character: { select: { species: true, age: true } },
+          character: {
+            select: { species: true, age: true, customFields: true },
+          },
           location: { select: { region: true } },
           item: { select: { itemTypeId: true } },
         },
@@ -213,6 +217,12 @@ export class WorldCheckService {
         select: { entityId: true, map: { select: { locationId: true } } },
       }),
     ]);
+    const entities = await withSpeciesNames(
+      this.prisma,
+      projectId,
+      entityRows,
+      Visibility.all(),
+    );
     return {
       calendar,
       isEnglish: isEnglish([

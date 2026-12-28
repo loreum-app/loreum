@@ -1,7 +1,11 @@
 import type { LinkedRecord } from "@loreum/references";
 import type { EntityType } from "../../generated/prisma/client";
 import type { Visibility } from "../world-access/visibility";
-import type { FieldDefinition } from "./field-schema";
+import {
+  type FieldDefinition,
+  fieldsForKind,
+  readFieldSchema,
+} from "./field-schema";
 
 /*
  * The one rule for how much of a record's sheet a reader sees. Authors see
@@ -94,6 +98,67 @@ export function sheetSeenBy(
     Object.entries(sheet.values).filter(([key]) => keys.has(key)),
   );
   return { fields, values, whole };
+}
+
+/** The parts of an entity its field values are read from. */
+export interface EntityFieldsSource {
+  id: string;
+  type: EntityType;
+  kind: string | null;
+  character?: { customFields: unknown } | null;
+  location?: { customFields: unknown } | null;
+  organization?: { customFields: unknown } | null;
+  item?: {
+    fields: unknown;
+    itemType: { fieldSchema: unknown; showSheetOnWiki: boolean } | null;
+  } | null;
+}
+
+/** A built-in type's schema row, as entitySheetSeenBy reads it. */
+export interface BuiltInSchemaRow {
+  fieldSchema: unknown;
+  showSheetOnWiki: boolean;
+}
+
+/**
+ * The part of an entity's sheet `reader` sees (see sheetSeenBy), from its
+ * stored values and, for a built-in type, the type's schema row (null when
+ * the world never saved one, or for an item).
+ */
+export function entitySheetSeenBy(
+  entity: EntityFieldsSource,
+  builtIn: BuiltInSchemaRow | null,
+  reader: SheetReader,
+): SheetSeen {
+  let schema: FieldDefinition[];
+  let stored: unknown;
+  let sheetShown: boolean;
+  if (entity.type === "ITEM") {
+    schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
+    stored = entity.item?.fields;
+    sheetShown = entity.item?.itemType?.showSheetOnWiki ?? true;
+  } else {
+    schema = fieldsForKind(readFieldSchema(builtIn?.fieldSchema), entity.kind);
+    stored = (entity.character ?? entity.location ?? entity.organization)
+      ?.customFields;
+    sheetShown = builtIn?.showSheetOnWiki ?? true;
+  }
+  let values =
+    stored && typeof stored === "object" && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {};
+  if (entity.type !== "ITEM") {
+    // Values kept from another kind stay stored but aren't returned.
+    const full = readFieldSchema(builtIn?.fieldSchema);
+    const kindKeys = new Set(schema.map((f) => f.key));
+    const otherKind = new Set(
+      full.filter((f) => !kindKeys.has(f.key)).map((f) => f.key),
+    );
+    values = Object.fromEntries(
+      Object.entries(values).filter(([key]) => !otherKind.has(key)),
+    );
+  }
+  return sheetSeenBy({ fields: schema, values }, reader, entity, sheetShown);
 }
 
 /**

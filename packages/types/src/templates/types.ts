@@ -1,3 +1,4 @@
+import type { ReadyMadeType } from "./ready-made";
 import type { WorldKind } from "../members";
 import type { BuiltInEntityType } from "../entity-types";
 import type { FieldDefinition, QUEST_REF_TARGET } from "../entity-types/types";
@@ -31,6 +32,8 @@ export interface TemplateCustomType {
   showSheetOnWiki?: boolean;
   /** True when the type's records are characters; see ItemType. */
   actsAsCharacter?: boolean;
+  /** Which ready-made type it is, so the world isn't offered it again. */
+  readyMade?: ReadyMadeType;
 }
 
 export interface TemplateBuiltInType {

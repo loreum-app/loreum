@@ -638,6 +638,64 @@ describe("Markdown and game data exports (integration)", () => {
       ]);
     });
 
+    it("writes what needs what, and what is strong against what, without the secret ones when asked", async () => {
+      const links = [
+        ["mira", "needs", "eel", false],
+        ["eel", "strong_against", "mira", true],
+        ["mira", "needs", "drowned-king", false],
+        ["eel", null, "mira", false],
+      ] as const;
+      for (const [source, meaning, target, secret] of links) {
+        await prisma.relationship.create({
+          data: {
+            projectId,
+            sourceEntityId: ids[source]!,
+            targetEntityId: ids[target]!,
+            label: `${source} to ${target}`,
+            description: "At dusk.",
+            meaning,
+            secret,
+          },
+        });
+      }
+      const rows = async (path: string) =>
+        table(await files(path), "RecordLinks")
+          .map(({ Name, ...columns }) => {
+            expect(Name).not.toBe("");
+            return columns;
+          })
+          .sort((a, b) => String(a.Label).localeCompare(String(b.Label)));
+      const eelNeeded = {
+        FromId: ids.mira,
+        ToId: ids.eel,
+        Kind: "Needs",
+        Label: "mira to eel",
+        Note: "At dusk.",
+        Secret: false,
+      };
+
+      expect(await rows("game-data")).toEqual([
+        {
+          FromId: ids.eel,
+          ToId: ids.mira,
+          Kind: "StrongAgainst",
+          Label: "eel to mira",
+          Note: "At dusk.",
+          Secret: true,
+        },
+        {
+          FromId: ids.mira,
+          ToId: ids["drowned-king"],
+          Kind: "Needs",
+          Label: "mira to drowned-king",
+          Note: "At dusk.",
+          Secret: false,
+        },
+        eelNeeded,
+      ]);
+      expect(await rows("game-data?secrets=omit")).toEqual([eelNeeded]);
+    });
+
     it("keeps every id when records are renamed", async () => {
       const before = await files("game-data");
       await prisma.entity.update({
@@ -1248,6 +1306,16 @@ Hoarse voice.
           secret: true,
         },
       });
+      await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ids.mira!,
+          targetEntityId: ids["drowned-king"]!,
+          label: "Learns from",
+          targetLabel: "Teaches",
+          meaning: "needs",
+        },
+      });
       const work = await prisma.work.create({
         data: {
           projectId,
@@ -1279,6 +1347,9 @@ Hoarse voice.
       );
       expect(archive["relationships.md"]).toContain(
         "- **Mira** to **The Drowned King**: serves (secret)",
+      );
+      expect(archive["relationships.md"]).toContain(
+        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in the chart: Mira needs The Drowned King)",
       );
       expect(archive["works/low-water/01-the-pier.md"]).toBe(
         "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { permanentRedirect, redirect } from "next/navigation";
 import type {
   RelationshipBound,
@@ -138,6 +138,7 @@ function relationship(
   return {
     secret: false,
     kind: "general",
+    meaning: null,
     targetLabel: null,
     bidirectional: false,
     description: null,
@@ -455,6 +456,29 @@ describe("Wiki entity article infobox", () => {
     ]);
     const features = screen.getByText(/Second Wind/);
     expect(features.className).toContain("whitespace-pre-line");
+  });
+
+  it("names a linked species once, and a written one where there is no link", async () => {
+    const tidefolk = ref("tidefolk", "Tidefolk", "ITEM");
+    const withSpecies = (customFields: Record<string, unknown>) =>
+      article(luke, {
+        fieldSchema: [{ key: "species", label: "Species", type: "entity_ref" }],
+        fieldEntities: [tidefolk],
+        character: {
+          species: "Tidefolk",
+          age: null,
+          gender: null,
+          pronouns: null,
+          role: null,
+          customFields,
+        },
+      });
+
+    await renderArticle(withSpecies({ species: "tidefolk" }));
+    expect(infoboxRows()).toEqual(["Species: Tidefolk"]);
+    cleanup();
+    await renderArticle(withSpecies({}));
+    expect(infoboxRows()).toEqual(["Species: Tidefolk"]);
   });
 
   it("shows no infobox for an entry with nothing to show beyond its name", async () => {

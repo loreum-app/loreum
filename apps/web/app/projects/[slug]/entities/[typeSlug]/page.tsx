@@ -13,6 +13,8 @@ import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { singularTypeName } from "@/lib/type-noun";
+import { chartHref } from "@/lib/relationship-chart";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -145,7 +147,7 @@ export default function CustomTypePage() {
   }
 
   const Icon = untyped ? PackageOpen : entityTypeIcon(itemType.icon);
-  const singular = itemType.name.toLowerCase().replace(/s$/, "");
+  const singular = singularTypeName(itemType.name);
   const newButton = !untyped && !readOnly && (
     <Button onClick={() => setDialogOpen(true)}>
       <Plus />
@@ -177,6 +179,13 @@ export default function CustomTypePage() {
                 className={buttonVariants({ variant: "outline" })}
               >
                 Fields and sheet
+              </Link>
+              <Link
+                href={chartHref(params.slug, itemType.slug)}
+                title="See and draw what needs what, for skill trees and tech trees"
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Chart
               </Link>
               {newButton}
             </>

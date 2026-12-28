@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { batchSizes, inBatches } from "../prisma/batches";
+import type { ReadyMadeType } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -21,6 +22,11 @@ import {
   readFieldSchema,
 } from "../entity-field-schemas/field-schema";
 
+/** Set by templates and ReadyMadeService; clients can't send it. */
+interface ReadyMadeMark {
+  readyMade?: ReadyMadeType;
+}
+
 @Injectable()
 export class EntityTypesService {
   constructor(
@@ -31,7 +37,7 @@ export class EntityTypesService {
 
   async create(
     projectId: string,
-    dto: CreateEntityTypeDto,
+    dto: CreateEntityTypeDto & ReadyMadeMark,
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -47,6 +53,7 @@ export class EntityTypesService {
           color: dto.color,
           showSheetOnWiki: dto.showSheetOnWiki,
           actsAsCharacter: dto.actsAsCharacter,
+          readyMade: dto.readyMade,
           fieldSchema: fieldSchemaJson(
             await prepareFieldSchema(
               tx,
@@ -126,7 +133,7 @@ export class EntityTypesService {
   async update(
     projectId: string,
     slug: string,
-    dto: UpdateEntityTypeDto,
+    dto: UpdateEntityTypeDto & ReadyMadeMark,
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -155,6 +162,7 @@ export class EntityTypesService {
       if (dto.actsAsCharacter !== undefined) {
         data.actsAsCharacter = dto.actsAsCharacter;
       }
+      if (dto.readyMade !== undefined) data.readyMade = dto.readyMade;
       if (dto.fieldSchema !== undefined) {
         // Keys and reference targets already stored are kept as they are,
         // as for built-in schemas.

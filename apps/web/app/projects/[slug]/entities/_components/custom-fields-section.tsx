@@ -50,6 +50,8 @@ interface CustomFieldsSectionProps {
 export interface CustomFieldParts {
   summary: React.ReactNode;
   sheet: React.ReactNode;
+  /** The type's fields; null until they have loaded. */
+  schema: FieldDefinition[] | null;
 }
 
 /**
@@ -142,6 +144,7 @@ export function CustomFieldsSection({
 
   if (loadError) {
     return children({
+      schema: null,
       sheet: null,
       summary: (
         <div>
@@ -165,7 +168,9 @@ export function CustomFieldsSection({
     });
   }
 
-  if (!schema) return children({ summary: null, sheet: null });
+  if (!schema) {
+    return children({ summary: null, sheet: null, schema: null });
+  }
 
   // Where the kind can't change, it shows as text.
   const kindRow = !canChangeKind ? (
@@ -238,6 +243,7 @@ export function CustomFieldsSection({
 
   if (!hasSummary) {
     return children({
+      schema: fullSchema,
       sheet,
       summary: (
         <div className="border-t pt-2">
@@ -264,6 +270,7 @@ export function CustomFieldsSection({
   );
 
   return children({
+    schema: fullSchema,
     sheet,
     summary: (
       <div className="border-t">

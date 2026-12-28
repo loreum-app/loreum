@@ -23,12 +23,9 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
-import {
-  fieldsForKind,
-  readFieldSchema,
-  linkedIds,
-} from "../entity-field-schemas/field-schema";
-import { sheetSeenBy } from "../entity-field-schemas/wiki-sheet";
+import { linkedIds } from "../entity-field-schemas/field-schema";
+import { withSpeciesNames } from "../entities/species-link";
+import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
@@ -83,7 +80,7 @@ const entityListSelect = {
   ...entityRef,
   updatedAt: true,
   kind: true,
-  character: { select: { species: true, role: true } },
+  character: { select: { species: true, role: true, customFields: true } },
   location: { select: { region: true, condition: true } },
   organization: { select: { territory: true } },
   item: {
@@ -290,17 +287,6 @@ export interface EntityListFilter {
   type?: string;
   /** A custom type slug, or "none" for items without a custom type. */
   itemType?: string;
-}
-
-/**
- * JSONB field columns are untyped, and older rows stored a JSON string where
- * an object belongs (repaired by migration 20261130200000). Readers expect an
- * object, so anything else is served as an empty one.
- */
-function jsonObject(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 /** A plotline or work by its slug, or by its id. */
@@ -513,17 +499,28 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
-    const cutoff = await loadHiddenForReader(
+    const reader = await Visibility.load(
       this.prisma,
       project.id,
       PUBLIC_READER,
+    );
+    const cutoff = reader.hidden!;
+    const withSpecies = await withSpeciesNames(
+      this.prisma,
+      project.id,
+      entities,
+      reader,
     );
     // In the order of the names entities go by at the cutoff.
     return this.imageUrls.resolve(
       showAsOf(
         cutoff,
-        entities.map((entity) => ({
+        withSpecies.map(({ character, ...entity }) => ({
           ...entity,
+          character: character && {
+            species: character.species,
+            role: character.role,
+          },
           names: entity.names
             .filter((n) => !hides(cutoff, "names", n.id))
             .map(({ name }) => ({ name })),
@@ -574,44 +571,9 @@ export class PublicWikiService {
             select: { fieldSchema: true, showSheetOnWiki: true },
           });
 
-    const fullSchema = readFieldSchema(
-      entity.type === "ITEM"
-        ? entity.item?.itemType?.fieldSchema
-        : builtInSchema?.fieldSchema,
-    );
-    // A type without a schema row, or a record without a type, shows its sheet.
-    const sheetShown =
-      (entity.type === "ITEM"
-        ? entity.item?.itemType?.showSheetOnWiki
-        : builtInSchema?.showSheetOnWiki) ?? true;
     // Fields of another kind, and values kept from one, aren't shown. With
-    // the type's wiki switch off, only the summary fields are (see
-    // sheetSeenBy).
-    const kindFields =
-      entity.type === "ITEM"
-        ? fullSchema
-        : fieldsForKind(fullSchema, entity.kind);
-    const otherKindKeys = new Set(
-      fullSchema.filter((f) => !kindFields.includes(f)).map((f) => f.key),
-    );
-    const sheet = sheetSeenBy(
-      {
-        fields: kindFields,
-        values: Object.fromEntries(
-          Object.entries(
-            jsonObject(
-              entity.character?.customFields ??
-                entity.location?.customFields ??
-                entity.organization?.customFields ??
-                entity.item?.fields,
-            ),
-          ).filter(([key]) => !otherKindKeys.has(key)),
-        ),
-      },
-      reader,
-      entity,
-      sheetShown,
-    );
+    // the type's wiki switch off, only the summary fields are.
+    const sheet = entitySheetSeenBy(entity, builtInSchema, reader);
     const { fields: fieldSchema, values: fieldValues } = sheet;
     // Link values are stored as ids; the infobox and sheet name them. A
     // record the cutoff hides isn't loaded, so its link shows as empty and
@@ -640,6 +602,12 @@ export class PublicWikiService {
       project.id,
       shown.plotPointEntities.map(({ plotPoint }) => plotPoint.plotline.slug),
       cutoff,
+    );
+    const [withSpecies] = await withSpeciesNames(
+      this.prisma,
+      project.id,
+      [entity],
+      reader,
     );
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     const lives = await loadEntityLives(
@@ -708,6 +676,7 @@ export class PublicWikiService {
       })),
       character: entity.character && {
         ...entity.character,
+        species: withSpecies!.character!.species,
         pronouns: visiblePronouns(
           project.usePronouns,
           entity.character.pronouns,

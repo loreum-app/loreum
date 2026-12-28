@@ -52,6 +52,7 @@ import type {
   FieldDefinition,
   HistoryPerson,
   HistoryText,
+  RelationshipMeaning,
   UndoPreview,
 } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
@@ -62,8 +63,13 @@ import {
   relationshipPeriod,
 } from "../relationships/relationship-view";
 import {
+  assertUndoKeepsSpecies,
+  characterFields,
+  type SpeciesBeforeUndo,
+} from "../entities/species-link";
+import {
   firstOverlapping,
-  lockMembershipPairs,
+  lockRelationshipPairs,
 } from "../relationships/relationship-writes";
 import {
   DescribableEntry,
@@ -73,7 +79,7 @@ import {
   EntryDescription,
   entityRefValues,
 } from "./describe-entry";
-import { referenceKey } from "@loreum/references";
+import { meaningText, referenceKey } from "@loreum/references";
 import {
   isPrefixSafeTypeName,
   isReferenceSafeName,
@@ -1623,7 +1629,8 @@ export class AuditLedgerService {
         }
         ledger.projectChanged(projectId);
       }
-      await lockRestoredMemberships(tx, projectId, touched);
+      await lockRestoredPairs(tx, projectId, touched);
+      const species = await speciesBeforeUndo(tx, projectId, entries.all);
       // One undone on its own already isn't undone again.
       const undoing = new Set(entries.all.map(({ id }) => id));
       const plan =
@@ -1674,6 +1681,7 @@ export class AuditLedgerService {
           select: { id: true },
         });
       }
+      if (species) await assertUndoKeepsSpecies(tx, projectId, species);
       return { ...undone.entry, notices: [...new Set(notices)] };
     });
   }
@@ -2532,7 +2540,10 @@ function inLockOrder<Ref extends LedgerTarget>(refs: readonly Ref[]): Ref[] {
 interface TouchedByUndo {
   /** By "Model:id". */
   records: Map<string, LedgerTarget & { projectId: string }>;
-  /** The two ends of each membership it writes back, by "source:target". */
+  /**
+   * The two ends of each membership, and of each relationship with a meaning,
+   * that it writes back, by "source:target".
+   */
   pairs: Map<string, [source: string, target: string]>;
   legacyMemberships: LegacyMemberships[];
   renames: RenameEntry[];
@@ -2582,7 +2593,7 @@ async function touchedByUndo(
       if (isLegacyMembershipEdit(entry, restore)) {
         touched.legacyMemberships.push(legacyMembershipsOf(entry, restore!));
       }
-      for (const row of restoredMemberships(entry, restore)) {
+      for (const row of restoredRelationships(entry, restore)) {
         const source = String(row.sourceEntityId);
         const target = String(row.targetEntityId);
         touched.pairs.set(`${source}:${target}`, [source, target]);
@@ -3023,10 +3034,16 @@ async function reverseEntry(
       left ? (left as { nameKey: string; formerNameKeys: string[] }) : null,
     );
   }
+  const relationships = restoredRelationships(entry, restore);
   await assertRestoredMembershipsDontOverlap(
     tx,
     entry.projectId,
-    restoredMemberships(entry, restore),
+    relationships.filter((row) => row.kind === "membership"),
+  );
+  await assertRestoredMeaningsAreNew(
+    tx,
+    entry.projectId,
+    relationships.filter((row) => row.meaning),
   );
   if (entry.targetModel === "EntityFieldSchema") {
     await assertKindsStillDefined(tx, entry.projectId, entry.targetId);
@@ -3108,8 +3125,44 @@ async function legacyMembershipIds(
   return [...new Set([...current.map((r) => r.id), ...written])].sort();
 }
 
-/** The membership rows an entry's undo writes back. */
-function restoredMemberships(
+/**
+ * What assertUndoKeepsSpecies compares with once these entries are undone,
+ * or null when none of them can take a species from a character.
+ */
+async function speciesBeforeUndo(
+  tx: Tx,
+  projectId: string,
+  entries: readonly UndoMember[],
+): Promise<SpeciesBeforeUndo | null> {
+  const created = entries
+    .filter(
+      ({ operation, targetModel }) =>
+        operation === "CREATE" && targetModel === "Entity",
+    )
+    .map(({ targetId }) => targetId);
+  const deleted: { id: string; name: string }[] = [];
+  for (const ids of inBatches(created)) {
+    deleted.push(
+      ...(await tx.entity.findMany({
+        where: { projectId, id: { in: ids }, type: "ITEM" },
+        select: { id: true, name: true },
+        orderBy: { id: "asc" },
+      })),
+    );
+  }
+  const changesFields = entries.some(
+    ({ targetModel, targetId }) =>
+      targetModel === "EntityFieldSchema" && targetId === "CHARACTER",
+  );
+  if (!deleted.length && !changesFields) return null;
+  return { fields: await characterFields(tx, projectId), deleted };
+}
+
+/**
+ * The relationships an entry's undo writes back that a rule compares with
+ * others of the same pair: memberships, and those with a meaning.
+ */
+function restoredRelationships(
   entry: EntryRow,
   restore: RecordSnapshot | null,
 ): Record<string, unknown>[] {
@@ -3123,18 +3176,19 @@ function restoredMemberships(
       : entry.operation === "UPDATE"
         ? (restore.rows.relationship ?? [])
         : [];
-  return rows.filter((row) => row.kind === "membership");
+  return rows.filter((row) => row.kind === "membership" || row.meaning);
 }
 
 /**
- * Locks what an undo's membership checks read, once the undo holds its
+ * Locks what an undo's relationship checks read, once the undo holds its
  * record locks: the memberships of any legacy membership edit (record locks,
- * as membership writes take them), then the pair of every membership the
- * undo writes back (see lockMembershipPair). Each kind is taken in sorted
- * order, records before pairs, matching relationship writes, so an undo and a
- * membership write never wait on each other in a cycle within one record.
+ * as membership writes take them), then the pair of every relationship that
+ * restoredRelationships finds (see lockRelationshipPair). Each kind is taken
+ * in sorted order, records before pairs, matching relationship writes, so an
+ * undo and a relationship write never wait on each other in a cycle within
+ * one record.
  */
-async function lockRestoredMemberships(
+async function lockRestoredPairs(
   tx: Tx,
   projectId: string,
   { legacyMemberships, pairs }: TouchedByUndo,
@@ -3149,7 +3203,7 @@ async function lockRestoredMemberships(
       .sort()
       .map((targetId) => ({ projectId, model: "Relationship", targetId })),
   );
-  await lockMembershipPairs(
+  await lockRelationshipPairs(
     tx,
     projectId,
     [...pairs.keys()].sort().map((key) => pairs.get(key)!),
@@ -3161,7 +3215,7 @@ async function lockRestoredMemberships(
  * membership of the same character and organization, the rule every
  * membership write keeps. Checked after the restore, so a period whose event
  * was deleted since is compared as restored. The caller holds the pairs'
- * locks (see lockRestoredMemberships).
+ * locks (see lockRestoredPairs).
  */
 async function assertRestoredMembershipsDontOverlap(
   tx: Tx,
@@ -3218,11 +3272,47 @@ async function assertMembershipsDontOverlap(
 }
 
 /**
+ * Refuses an undo that brings back a relationship whose meaning another one
+ * of the same pair has by now, the rule every relationship write keeps. The
+ * caller holds the pairs' locks (see lockRestoredPairs).
+ */
+async function assertRestoredMeaningsAreNew(
+  tx: Tx,
+  projectId: string,
+  relationships: Record<string, unknown>[],
+): Promise<void> {
+  const all = relationships.map((row) => String(row.id)).sort();
+  for (const ids of inBatches(all)) {
+    const [taken] = await tx.$queryRaw<
+      { meaning: RelationshipMeaning; source: string; target: string }[]
+    >`
+      SELECT back."meaning"::text AS "meaning", source."name" AS "source",
+        target."name" AS "target"
+      FROM "relationships" back
+      JOIN "relationships" other
+        ON other."sourceEntityId" = back."sourceEntityId"
+        AND other."targetEntityId" = back."targetEntityId"
+        AND other."meaning" = back."meaning"
+        AND other."id" <> back."id"
+      JOIN "entities" source ON source."id" = back."sourceEntityId"
+      JOIN "entities" target ON target."id" = back."targetEntityId"
+      WHERE back."id" = ANY(${ids}::text[])
+        AND back."projectId" = ${projectId}
+      ORDER BY back."id" LIMIT 1`;
+    if (taken) {
+      throw new ConflictException(
+        `This change can't be undone: the world already has a relationship that says ${meaningText(taken.meaning, taken.source, taken.target)}.`,
+      );
+    }
+  }
+}
+
+/**
  * Refuses a legacy membership edit's undo (see isLegacyMembershipEdit) when
  * any membership it would delete or put back was changed after the entry,
  * so it never overwrites that change. The organization's own later entries
  * don't cover these: since the upgrade, each membership has its own history.
- * The caller holds the memberships' locks (see lockRestoredMemberships).
+ * The caller holds the memberships' locks (see lockRestoredPairs).
  */
 async function assertLegacyMembershipsUnchanged(
   tx: Tx,

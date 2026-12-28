@@ -1,4 +1,5 @@
 import {
+  meaningText,
   calculatedValues,
   factPhrase,
   formatFieldValue,
@@ -31,6 +32,7 @@ import { loadPrefixes } from "../../references/reference-index";
 import { factUsesSelect, usesView } from "../../story-facts/fact-uses";
 import { Visibility } from "../../world-access/visibility";
 import { FileNames, safeFileName } from "./file-names";
+import { withSpeciesNames } from "../../entities/species-link";
 import { pages } from "./pages";
 import { exportedText } from "./plain-text";
 import { MAX_ZIP_FILES, type ZipStream } from "./zip-stream";
@@ -300,7 +302,13 @@ export async function writeMarkdown(
           linkedIds(schema, ...values.values()),
           Visibility.all(),
         );
-        for (const row of batch) {
+        const withSpecies = await withSpeciesNames(
+          tx,
+          projectId,
+          batch,
+          Visibility.all(),
+        );
+        for (const row of withSpecies) {
           const { character, location, organization } = row;
           const prose = (value: string | null) =>
             shown(value, row.textSections);
@@ -406,6 +414,8 @@ export async function writeMarkdown(
               row.targetLabel && `the other way: ${oneLine(row.targetLabel)}`,
               from && `from ${from}`,
               to && `until ${to}`,
+              row.meaning &&
+                `in the chart: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
               row.secret && "secret",
             ].filter(Boolean);
             const description = oneLine(shown(row.description));
