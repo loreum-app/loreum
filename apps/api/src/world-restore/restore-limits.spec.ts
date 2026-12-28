@@ -224,7 +224,9 @@ describe("The limits of a restore (integration)", () => {
         where: { undoneRestoreId: id },
         data: { createdAt: new Date(Date.now() - 11 * MINUTE) },
       });
-      await start(entryId).expect(201);
+      const { body } = await start(entryId).expect(201);
+      // Its job reads the tables that the next test empties.
+      await settled(body.id as string);
     });
 
     it("counts undoing an undo, and a second undo of one restore", async () => {
