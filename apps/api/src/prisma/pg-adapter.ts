@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
@@ -55,6 +56,11 @@ interface ConnectionQueue {
   busy: boolean;
   /** Sends a waiting query; run in the order the queries were made. */
   waiting: Array<() => void>;
+}
+
+/** Adds a query that is sent later, in the async context that made it. */
+function wait(queue: ConnectionQueue, send: () => void): void {
+  queue.waiting.push(AsyncLocalStorage.bind(send));
 }
 
 const queues = new WeakMap<pg.Client, ConnectionQueue>();
@@ -140,7 +146,7 @@ SerializedQueryClient.prototype.query = function serializedQuery(
     return sent;
   }
   return new Promise((resolve, reject) => {
-    queue.waiting.push(() => {
+    wait(queue, () => {
       let sent: Promise<unknown>;
       try {
         sent = sendWith(args) as Promise<unknown>;
@@ -168,7 +174,7 @@ function dispatch(
   reportQueued: (error: unknown) => void,
 ): void {
   if (queue.busy) {
-    queue.waiting.push(() => {
+    wait(queue, () => {
       try {
         sendNow();
       } catch (error) {

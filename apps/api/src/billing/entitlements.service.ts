@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import { Plan, type Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { assertNotPaused } from "../audit/world-pause";
 import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
@@ -254,20 +255,21 @@ export class EntitlementsService {
 
   /**
    * Refuses a write to a world its owner's plan made read-only (see
-   * PlanLimitsService). Every write path calls it inside its transaction:
-   * the audit ledger for each record it captures or records, undo, plain
-   * project settings, and image uploads. Nothing is read-only while billing
-   * is off.
+   * PlanLimitsService), or that is being restored to an earlier moment (see
+   * world-pause.ts). Every write path calls it inside its transaction: the
+   * audit ledger for each record it captures or records, undo, plain project
+   * settings, and image uploads. Nothing is read-only while billing is off.
    */
   async assertProjectWritable(db: Tx, projectId: string): Promise<void> {
-    if (!this.enabled) return;
     const project = await db.project.findUnique({
       where: { id: projectId },
-      select: { readOnlySince: true },
+      select: { readOnlySince: true, restoringUntil: true },
     });
-    if (project && this.isReadOnly(project)) {
+    if (!project) return;
+    if (this.isReadOnly(project)) {
       throw new ForbiddenException(WORLD_READ_ONLY_MESSAGE);
     }
+    assertNotPaused(project);
   }
 
   /**

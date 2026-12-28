@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../../generated/prisma/client";
+import { markHistoryIncomplete } from "../audit/history-rows";
 import { fillLegacyNameSlugs } from "../entities/entity-slugs";
 
 export interface NameSlugChange {
@@ -25,7 +26,15 @@ export async function backfillNameSlugs(
   });
   const changes: NameSlugChange[] = [];
   for (const { id } of projects) {
-    changes.push(...(await fillLegacyNameSlugs(prisma, id, { apply })));
+    const filled = await prisma.$transaction(
+      async (tx) => {
+        const fills = await fillLegacyNameSlugs(tx, id, { apply });
+        if (apply && fills.length) await markHistoryIncomplete(tx, [id]);
+        return fills;
+      },
+      { timeout: 120_000 },
+    );
+    changes.push(...filled);
   }
   return changes;
 }

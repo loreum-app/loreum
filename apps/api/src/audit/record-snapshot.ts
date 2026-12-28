@@ -173,6 +173,12 @@ export interface RecordSnapshot {
    * which stored conditions and outcomes only in words.
    */
   usesInWords?: boolean;
+  /**
+   * Captured for a delete, and not part of restore data: what the delete
+   * overwrites in other records' rows besides `pointers`, such as the dates
+   * it copies into rows linked to a deleted event.
+   */
+  linkedRows?: TableRows;
 }
 
 export interface RecordRef {
@@ -536,6 +542,19 @@ const DATABASE_NAME: Record<Table, string> = {
   knowledgeGrant: "knowledge_grants",
 };
 
+/** Every table that history records, with its name and key in the database. */
+export function recordedTables(): {
+  table: Table;
+  name: string;
+  key: readonly string[];
+}[] {
+  return INSERT_ORDER.map((table) => ({
+    table,
+    name: DATABASE_NAME[table],
+    key: TABLE_KEY[table],
+  }));
+}
+
 // Nullable Json columns must be written as DbNull, not null.
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
@@ -782,6 +801,7 @@ export function isReversible(
 // ── Database access by table name ─────────────────────────────────────────
 
 interface Delegate {
+  updateManyAndReturn(args: object): Promise<Row[]>;
   findMany(args: object): Promise<Row[]>;
   updateMany(args: object): Promise<{ count: number }>;
   deleteMany(args: object): Promise<{ count: number }>;
@@ -1020,7 +1040,7 @@ async function playersNowAt(
 // ── Capture, one function per model ───────────────────────────────────────
 
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
-type Dependents = Pick<Captured, "cascade" | "pointers">;
+type Dependents = Pick<Captured, "cascade" | "pointers" | "linkedRows">;
 
 const EXTENSION_TABLE: Record<string, Table> = {
   CHARACTER: "character",
@@ -1483,25 +1503,28 @@ async function captureDependents(
         cascade: {},
         pointers: await pointersTo(tx, "loreArticle", "categoryId", [id]),
       };
-    case "TimelineEvent":
+    case "TimelineEvent": {
+      const pointers = [
+        ...(await pointersTo(tx, "scene", "timelineEventId", [id])),
+        ...(await pointersTo(tx, "plotPoint", "timelineEventId", [id])),
+        ...(await pointersTo(tx, "loreArticle", "timelineEventId", [id])),
+        ...(await pointersTo(tx, "entityName", "startEventId", [id])),
+        ...(await pointersTo(tx, "entityName", "endEventId", [id])),
+        ...(await pointersTo(tx, "entityStatus", "eventId", [id])),
+        ...(await pointersTo(tx, "relationship", "startEventId", [id])),
+        ...(await pointersTo(tx, "relationship", "endEventId", [id])),
+        ...(await pointersTo(tx, "questNode", "timelineEventId", [id])),
+        ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", [id])),
+        ...(await pointersTo(tx, "mapRegionShape", "startEventId", [id])),
+        ...(await playersNowAt(tx, ref.projectId, own.timelineEvent![0]!)),
+      ];
       return {
         // A journey's routes go with its event.
         cascade: { mapRoute: await rowsWhere(tx, "mapRoute", { eventId: id }) },
-        pointers: [
-          ...(await pointersTo(tx, "scene", "timelineEventId", [id])),
-          ...(await pointersTo(tx, "plotPoint", "timelineEventId", [id])),
-          ...(await pointersTo(tx, "loreArticle", "timelineEventId", [id])),
-          ...(await pointersTo(tx, "entityName", "startEventId", [id])),
-          ...(await pointersTo(tx, "entityName", "endEventId", [id])),
-          ...(await pointersTo(tx, "entityStatus", "eventId", [id])),
-          ...(await pointersTo(tx, "relationship", "startEventId", [id])),
-          ...(await pointersTo(tx, "relationship", "endEventId", [id])),
-          ...(await pointersTo(tx, "questNode", "timelineEventId", [id])),
-          ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", [id])),
-          ...(await pointersTo(tx, "mapRegionShape", "startEventId", [id])),
-          ...(await playersNowAt(tx, ref.projectId, own.timelineEvent![0]!)),
-        ],
+        pointers,
+        linkedRows: await eventLinksOf(tx, pointers),
       };
+    }
     case "Era":
       return {
         cascade: {},
@@ -1659,15 +1682,49 @@ export async function lockRecords(
 }
 
 /**
- * Keeps every other change that locks a record out of a world until the
- * transaction ends, once the ones in flight are done. A create locks no
- * record, so nothing makes it wait. A change that locks records in several
- * steps, and knows from the start that there are more than batchSizes.lock,
- * calls it first. Two that each lock some records and then the world would
- * wait for each other, and one would be rolled back.
+ * Keeps every other change that records an entry out of a world until the
+ * transaction ends, once the ones in flight are done. A change that locks no
+ * record, such as a creation, shares the world when it records its entry (see
+ * shareWorld), so it waits too. A change that locks records in several steps,
+ * and knows from the start that there are more than batchSizes.lock, calls it
+ * first. Two that each lock some records and then the world would wait for
+ * each other, and one would be rolled back.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
+}
+
+/**
+ * Longer than any other change waits for a lock (see PrismaService), but not
+ * so long that a stuck change keeps the world paused.
+ */
+const RESTORE_LOCK_TIMEOUT = "30s";
+
+/**
+ * lockWorld for a restore, which waits longer for the changes in flight. Pause
+ * the world first, so no new ones start meanwhile.
+ */
+export async function lockWorldForRestore(
+  tx: Tx,
+  projectId: string,
+): Promise<void> {
+  const [before] = await tx.$queryRaw<{ timeout: string }[]>`
+    SELECT current_setting('lock_timeout') AS timeout`;
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${RESTORE_LOCK_TIMEOUT}, true)`;
+  await lockWorld(tx, projectId);
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${before!.timeout}, true)`;
+}
+
+/**
+ * Takes the shared lock that comes with every record lock, for a change that
+ * locks no record. Changes that share it don't wait for each other. Throws
+ * WorldBusy, without waiting, while another transaction holds the world or
+ * waits for it.
+ */
+export async function shareWorld(tx: Tx, projectId: string): Promise<void> {
+  const [row] = await tx.$queryRaw<{ free: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free`;
+  if (!row?.free) throw new WorldBusy();
 }
 
 function worldKey(projectId: string): string {
@@ -2809,6 +2866,57 @@ async function insertRows(
   }
 }
 
+/**
+ * One row for each key in the groups, with the columns of all of them. Where
+ * two hold the same column, the later group's counts.
+ */
+export function mergeColumns(...groups: TableRows[]): TableRows {
+  const merged: TableRows = {};
+  for (const [table, rows] of eachTable(...groups)) {
+    const byKey = new Map<string, Row>();
+    for (const row of [...(merged[table] ?? []), ...rows]) {
+      const key = JSON.stringify(keyWhere(table, row));
+      byKey.set(key, { ...byKey.get(key), ...row });
+    }
+    merged[table] = [...byKey.values()];
+  }
+  return merged;
+}
+
+/** The keys of the rows that `after` has and `before` lacks. */
+export function addedKeys(
+  before: RecordSnapshot | null,
+  after: RecordSnapshot,
+): TableRows {
+  const added: TableRows = {};
+  // An outline's rows are the ones that move. A reorder adds none.
+  if (isOutlineModel(after.model)) return added;
+  for (const [table, rows] of eachTable(after.rows)) {
+    const keys = rowDifference(table, before?.rows[table] ?? [], rows).added;
+    if (keys.length) added[table] = keys.map((row) => keyWhere(table, row));
+  }
+  return added;
+}
+
+/** The rows' keys. */
+function keysOf(rows: TableRows): TableRows {
+  return Object.fromEntries(
+    eachTable(rows).map(([table, list]) => [
+      table,
+      list.map((row) => keyWhere(table, row)),
+    ]),
+  );
+}
+
+/** Pointers as the rows that hold them. */
+export function pointerRows(pointers: readonly PointerRestore[]): TableRows {
+  return mergeColumns(
+    ...pointers.map(({ table, keys, field, value }) => ({
+      [table]: keys.map((key) => ({ [singleKey(table)]: key, [field]: value })),
+    })),
+  );
+}
+
 export function mergeRows(...groups: TableRows[]): TableRows {
   const merged: TableRows = {};
   for (const [table, rows] of eachTable(...groups)) {
@@ -3037,6 +3145,28 @@ function copiedDates(event: Row, link: EventLink): Row {
   };
 }
 
+/** The columns that a deleted event's rows change besides the pointer. */
+async function eventLinksOf(
+  tx: Tx,
+  pointers: readonly PointerRestore[],
+): Promise<TableRows> {
+  const linked: TableRows = {};
+  for (const { table, keys, field } of pointers) {
+    const link = EVENT_LINKS[table]?.find((each) => each.field === field);
+    if (!link) continue;
+    const key = singleKey(table);
+    const columns = [link.date, link.dateValue, link.detached];
+    const rows = await db(tx, table).findMany({
+      where: { [key]: { in: keys } },
+      select: Object.fromEntries(
+        [key, ...columns].flatMap((column) => (column ? [[column, true]] : [])),
+      ),
+    });
+    (linked[table] ??= []).push(...plain(rows));
+  }
+  return linked;
+}
+
 /**
  * The event as it was when it was last removed, by a delete or by undoing
  * its creation, from the history. Null when the history has no such entry.
@@ -3162,12 +3292,13 @@ async function reconcileEventLinks(
 /**
  * Puts pointers back where the field still holds what the delete left in it.
  * The ones with a condition come last: a journey goes back only on an event
- * whose location is back.
+ * whose location is back. Resolves to what the changed rows held.
  */
 async function restorePointers(
   tx: Tx,
   pointers: readonly PointerRestore[],
-): Promise<void> {
+): Promise<TableRows> {
+  const replaced: TableRows[] = [];
   // One statement for each field and what it must hold now.
   const plainPointers = new Map<string, PointerRestore[]>();
   for (const pointer of pointers) {
@@ -3186,23 +3317,34 @@ async function restorePointers(
     const held = alike.flatMap(({ keys, value }) =>
       keys.map((key) => ({ key, value })),
     );
-    await tx.$executeRaw`
+    const key = singleKey(table);
+    const written = await tx.$queryRaw<{ key: string }[]>`
       UPDATE ${tableSql(table)} AS holder
       SET ${column} = held."value"${changed}
       FROM unnest(
         ${held.map(({ key }) => key)}::text[],
         ${held.map(({ value }) => value)}::text[]
       ) AS held("key", "value")
-      WHERE holder.${columnOf(table, singleKey(table))} = held."key"
-        AND holder.${column} IS NOT DISTINCT FROM ${expect}::text`;
+      WHERE holder.${columnOf(table, key)} = held."key"
+        AND holder.${column} IS NOT DISTINCT FROM ${expect}::text
+      RETURNING held."key"`;
+    replaced.push({
+      [table]: written.map((row) => ({ [key]: row.key, [field]: expect })),
+    });
   }
   for (const { table, keys, field, value, expect, when } of pointers) {
     if (!when) continue;
-    await db(tx, table).updateMany({
-      where: { ...when, [singleKey(table)]: { in: keys }, [field]: expect },
+    const key = singleKey(table);
+    const written = await db(tx, table).updateManyAndReturn({
+      where: { ...when, [key]: { in: keys }, [field]: expect },
       data: { [field]: value },
+      select: { [key]: true },
+    });
+    replaced.push({
+      [table]: written.map((row) => ({ [key]: row[key], [field]: expect })),
     });
   }
+  return mergeColumns(...replaced);
 }
 
 /** The history entry a snapshot is restored from, with its place in the history. */
@@ -3541,12 +3683,13 @@ export function grantKey(grant: Row): string {
   return `${column}:${String(column && grant[column])}`;
 }
 
-/** Deletes every grant about these things (see grantKey). */
+/** Deletes every grant about these things (see grantKey); resolves to them. */
 export async function stopSharing(
   tx: Tx,
   projectId: string,
   keys: ReadonlySet<string>,
-): Promise<void> {
+): Promise<TableRows> {
+  const taken: Row[] = [];
   const ids = new Map<string, string[]>();
   for (const key of keys) {
     const at = key.indexOf(":");
@@ -3555,11 +3698,12 @@ export async function stopSharing(
   }
   for (const [column, values] of ids) {
     for (const batch of inBatches(values)) {
-      await tx.knowledgeGrant.deleteMany({
-        where: { projectId, [column]: { in: batch } },
-      });
+      const where = { projectId, [column]: { in: batch } };
+      taken.push(...(await rowsWhere(tx, "knowledgeGrant", where)));
+      await tx.knowledgeGrant.deleteMany({ where });
     }
   }
+  return { knowledgeGrant: taken };
 }
 
 /** Restore data that puts nothing back. */
@@ -3642,8 +3786,9 @@ export async function grantsOfDeleted(
 /**
  * Reverses a DELETE: re-inserts the record and everything the delete removed,
  * except grants that no longer give what they gave, and those about the
- * things in `unshared` (see planUnsharing). Returns a sentence for each grant
- * that no longer gives what it gave.
+ * things in `unshared` (see planUnsharing). Resolves to a sentence for each
+ * grant that no longer gives what it gave, and to the rows of the snapshot it
+ * added and what those of other records held.
  */
 export async function restoreDeleted(
   tx: Tx,
@@ -3651,7 +3796,7 @@ export async function restoreDeleted(
   entry: LedgerPlace,
   snapshot: RecordSnapshot,
   unshared: ReadonlySet<string>,
-): Promise<string[]> {
+): Promise<{ notices: string[]; added: TableRows; rows: TableRows }> {
   const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const mainRow = mainRowOf(snapshot);
@@ -3697,15 +3842,21 @@ export async function restoreDeleted(
   // left in it, so rows deleted since, or given another value by the author,
   // stay as they are. Rows that record a detached event are relinked by
   // their detached-event marker below instead.
-  await restorePointers(
-    tx,
-    snapshot.pointers.filter((pointer) => !EVENT_LINK_SCOPE[pointer.table]),
-  );
+  const replaced = [
+    await restorePointers(
+      tx,
+      snapshot.pointers.filter((pointer) => !EVENT_LINK_SCOPE[pointer.table]),
+    ),
+  ];
   if (snapshot.model === "TimelineEvent") {
-    await relinkDetached(tx, projectId, snapshot.targetId);
+    replaced.push(await relinkDetached(tx, projectId, snapshot.targetId));
   }
   await matchUsesAndWords(tx, ledger, entry, snapshot);
-  return notices;
+  return {
+    notices,
+    added: keysOf(toWrite),
+    rows: mergeColumns(...replaced),
+  };
 }
 
 /**
@@ -3761,13 +3912,15 @@ async function matchUsesAndWords(
  * and clears the marker. This covers rows the event's delete detached and rows that were
  * restored detached later (an entity deleted before the event, then
  * restored), which the delete's pointers can't name. Rows the author moved
- * or linked elsewhere have no marker and stay as they are.
+ * or linked elsewhere have no marker and stay as they are. Resolves to what the
+ * changed rows held.
  */
 async function relinkDetached(
   tx: Tx,
   projectId: string,
   eventId: string,
-): Promise<void> {
+): Promise<TableRows> {
+  const replaced: TableRows[] = [];
   for (const [table, links] of Object.entries(EVENT_LINKS)) {
     for (const link of links ?? []) {
       if (!link.detached) continue;
@@ -3775,16 +3928,18 @@ async function relinkDetached(
       if (!scope) {
         throw new Error(`No project scope for ${table}'s event links`);
       }
-      await db(tx, table as Table).updateMany({
-        where: {
-          ...scope(projectId),
-          [link.field]: null,
-          [link.detached]: eventId,
-        },
+      const held = { [link.field]: null, [link.detached]: eventId };
+      const written = await db(tx, table as Table).updateManyAndReturn({
+        where: { ...scope(projectId), ...held },
         data: { [link.field]: eventId, [link.detached]: null },
+        select: { id: true },
+      });
+      replaced.push({
+        [table]: written.map(({ id }) => ({ id, ...held })),
       });
     }
   }
+  return mergeColumns(...replaced);
 }
 
 /**
@@ -4635,6 +4790,25 @@ function withoutUnneededStructure(
 
 /** The default of works.format in schema.prisma. */
 const DEFAULT_WORK_FORMAT: WorkFormat = "NOVEL";
+
+/**
+ * Whole rows with the columns that storing a delete leaves out where they hold
+ * their default (see withoutUnneededFormat and withoutUnneededStructure).
+ */
+export function withStoredDefaults(rows: TableRows): TableRows {
+  const out: TableRows = { ...rows };
+  const defaults: TableRows = { work: [{ format: DEFAULT_WORK_FORMAT }] };
+  for (const [name, columns] of Object.entries(STRUCTURE_COLUMNS)) {
+    defaults[name as Table] = [
+      Object.fromEntries(columns.map((column) => [column, null])),
+    ];
+  }
+  for (const [table, [row]] of eachTable(defaults)) {
+    out[table] = rows[table]?.map((stored) => ({ ...row, ...stored }));
+    if (!out[table]) delete out[table];
+  }
+  return out;
+}
 
 /**
  * The earlier state an UPDATE's undo writes back: the record's own rows, and

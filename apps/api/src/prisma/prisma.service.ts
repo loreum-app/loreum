@@ -84,13 +84,23 @@ export class PrismaService
       onPoolError: onError,
       onConnectionError: onError,
     });
-    // `sequence` and `xactId` are BigInts used only for ordering and export
-    // cursors; JSON cannot encode them. For the world copies, see
-    // WORLD_COPY_MODELS.
+    // `sequence`, `xactId`, `rowsXactId`, and `historyCompleteFrom` are BigInts
+    // used only inside the API; JSON cannot encode them. `replacedRows` can
+    // hold secrets and long texts, and a project's snapshot must not hold
+    // `restoringUntil`, which an undo would write back. For the world copies,
+    // see WORLD_COPY_MODELS.
     super({
       adapter,
       omit: {
-        ledgerEntry: { sequence: true, xactId: true },
+        ledgerEntry: {
+          sequence: true,
+          xactId: true,
+          replacedRows: true,
+          rowsVersion: true,
+          rowsXactId: true,
+          restoreId: true,
+        },
+        project: { historyCompleteFrom: true, restoringUntil: true },
         ...Object.fromEntries(
           WORLD_COPY_MODELS.map((model) => [model, { projectId: true }]),
         ),

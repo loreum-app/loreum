@@ -80,6 +80,7 @@ export type ReaderAudience = "author" | "player" | "public";
 const AUTHOR_ONLY_KEYS = new Set([
   "voiceNotes",
   "restoreData",
+  "replacedRows",
   // The players' present says that prepared reveals are waiting, and may name
   // a hidden event.
   "playersNowSet",

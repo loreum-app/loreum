@@ -1,4 +1,5 @@
 import { formulaInputs } from "@loreum/references";
+import { markHistoryIncomplete } from "../audit/history-rows";
 import {
   EntityType,
   Prisma,
@@ -85,6 +86,7 @@ export async function backfillSheetOptions(
           where: { projectId_entityType: { projectId, entityType } },
           data: { fieldSchema },
         });
+        await markHistoryIncomplete(tx, [projectId]);
       }
     });
     options.onBatch?.({ ...total });
@@ -104,6 +106,7 @@ export async function backfillSheetOptions(
           row && convert(row.projectId, row.slug, row.fieldSchema);
         if (!fieldSchema || !options.apply) continue;
         await tx.itemType.update({ where: { id }, data: { fieldSchema } });
+        await markHistoryIncomplete(tx, [row.projectId]);
       }
     });
     options.onBatch?.({ ...total });

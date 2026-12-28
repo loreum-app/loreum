@@ -29,6 +29,7 @@ import {
   createTestApp,
   giveSubscription,
 } from "../test/helpers";
+import { allowIncompleteEntries } from "../test/history-coverage";
 import { blocksOf, paragraph, section } from "../test/shared-text";
 
 interface Session {
@@ -111,6 +112,7 @@ describe("Project export (integration)", () => {
    * becomes "sibling".
    */
   async function holdRelationshipEdit() {
+    allowIncompleteEntries();
     let commit!: () => void;
     const held = new Promise<void>((resolve) => (commit = resolve));
     let written!: () => void;
@@ -1305,6 +1307,7 @@ describe("Project export (integration)", () => {
     });
 
     it("includes a change whose transaction was still open during the previous export, however old its timestamp", async () => {
+      allowIncompleteEntries();
       let commit!: () => void;
       const held = new Promise<void>((resolve) => (commit = resolve));
       let written!: () => void;

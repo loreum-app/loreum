@@ -30,6 +30,7 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { allowIncompleteEntries } from "../test/history-coverage";
 import { TestMcpClient } from "../test/mcp-client";
 
 /*
@@ -1386,6 +1387,7 @@ describe("What players can derive (integration)", () => {
     });
 
     it("are purged when a write changed rows before its first history call", async () => {
+      allowIncompleteEntries();
       const watch = await watchPurges();
       const vela = await as(owner, "post", world("/entities"))
         .send({ type: "CHARACTER", name: "Vela" })

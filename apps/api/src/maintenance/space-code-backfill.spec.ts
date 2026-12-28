@@ -113,6 +113,23 @@ describe("Removing the codes of spaces from stored texts (integration)", () => {
     ]);
   });
 
+  it("marks the world's history as having a gap up to its newest entry", async () => {
+    await addKael();
+    const newest = await prisma.ledgerEntry.findFirstOrThrow({
+      orderBy: { sequence: "desc" },
+      select: { sequence: true },
+    });
+
+    await clean();
+
+    expect(
+      await prisma.project.findFirstOrThrow({
+        where: { slug },
+        select: { historyCompleteFrom: true },
+      }),
+    ).toEqual({ historyCompleteFrom: newest.sequence });
+  });
+
   it("only counts without apply, and finds nothing the second time", async () => {
     await addKael();
     const before = await kael();

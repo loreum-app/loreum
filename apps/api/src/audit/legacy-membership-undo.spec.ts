@@ -12,6 +12,7 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { allowIncompleteEntries } from "../test/history-coverage";
 
 /*
  * History recorded before organization members became membership
@@ -221,6 +222,8 @@ describe("Undoing organization member changes recorded before memberships were r
   }
 
   it("undoing a pre-upgrade added member removes that membership and keeps memberships added since", async () => {
+    // The undo also changes memberships, which have a history of their own.
+    allowIncompleteEntries();
     await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
     await legacyAddLeia();
     await upgradeHistory();
@@ -242,6 +245,8 @@ describe("Undoing organization member changes recorded before memberships were r
   });
 
   it("undoing a pre-upgrade removed member brings the membership back", async () => {
+    // The undo also changes memberships, which have a history of their own.
+    allowIncompleteEntries();
     await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
     await legacyRemoveHan();
     await upgradeHistory();
@@ -265,6 +270,8 @@ describe("Undoing organization member changes recorded before memberships were r
   });
 
   it("undoing a pre-upgrade removed member of a secret organization shares it with nobody", async () => {
+    // The undo also changes memberships, which have a history of their own.
+    allowIncompleteEntries();
     await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
     await legacyRemoveHan();
     await upgradeHistory();

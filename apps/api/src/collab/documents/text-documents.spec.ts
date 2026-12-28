@@ -23,6 +23,7 @@ import {
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { lockWorld } from "../../audit/record-snapshot";
+import { pauseWorld, resumeWorld } from "../../audit/world-pause";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ProjectsService } from "../../projects/projects.service";
@@ -564,6 +565,25 @@ describe("Storing texts that are written together", () => {
       readOnly.mockRestore();
       expect(await storedContent()).toBe("Start.");
       expect(saves(hers)).toBe(0);
+    });
+
+    it("saves what is typed during a restore of the world once the world takes changes again", async () => {
+      const hers = await open(await addTides("Start."));
+      const tried = vi.spyOn(
+        blue.module.get(EntitlementsService),
+        "assertProjectWritable",
+      );
+      await pauseWorld(prisma, projectId, new Date(Date.now() + 60_000));
+
+      typeAfter(hers.document, "Start", "ed");
+      await eventually(() =>
+        expect(tried.mock.calls.length).toBeGreaterThan(1),
+      );
+      expect(await storedContent()).toBe("Start.");
+      await resumeWorld(prisma, projectId);
+
+      await becomes("Started.");
+      tried.mockRestore();
     });
 
     it("closes the room of a deleted record", async () => {
