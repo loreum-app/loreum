@@ -13,7 +13,7 @@ import {
   type GalaxyState,
 } from "@/lib/galaxy/state";
 import { eraAt, eventsAt } from "@/lib/galaxy/time";
-import { nearestStop, sliderTime, steppedTime } from "@/lib/story-steps";
+import { movedTo, sliderTime } from "@/lib/story-steps";
 import { formatEraBound } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
 
@@ -237,25 +237,12 @@ export function GalaxyTimeline({
         step={steps.small}
         largeStep={steps.large}
         disabled={range === null}
-        onValueChange={(value, { reason }) => {
+        onValueChange={(value, { event }) => {
           if (typeof value !== "number") return;
-          // Months have uneven lengths, so keys move to the next one.
-          const move = value - year;
-          const next =
-            reason === "keyboard"
-              ? steppedTime(
-                  year,
-                  move < 0 ? -1 : 1,
-                  {
-                    step: steps.small,
-                    large: Math.abs(move) > steps.small * 1.5,
-                  },
-                  calendar,
-                )
-              : null;
+          const key = event instanceof KeyboardEvent ? event.key : null;
           dispatch({
             type: "setYear",
-            year: next ?? nearestStop(value, steps.small, calendar),
+            year: movedTo(value, year, key, steps.small, calendar),
           });
         }}
         thumbProps={{

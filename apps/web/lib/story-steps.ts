@@ -56,6 +56,27 @@ export function nearestStop(
   return at - before <= after - at ? before : after;
 }
 
+/**
+ * Where a slider goes when its control reports a new value. The arrow and page
+ * keys report a number of steps, which becomes the next day, month, or year;
+ * Home, End, and a drag go to the reported value's stop.
+ */
+export function movedTo(
+  value: number,
+  from: number,
+  key: string | null,
+  step: number,
+  config: TimelineConfig,
+): number {
+  const byStep = key !== null && key !== "Home" && key !== "End";
+  const direction = value < from ? -1 : 1;
+  const large = Math.abs(value - from) > step * 1.5;
+  return (
+    (byStep ? steppedTime(from, direction, { step, large }, config) : null) ??
+    nearestStop(value, step, config)
+  );
+}
+
 /** The time on a slider by the unit it steps by: "Frostfall 1182 AR". */
 export function sliderTime(
   at: number,

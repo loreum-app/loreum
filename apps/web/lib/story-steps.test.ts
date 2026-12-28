@@ -3,6 +3,7 @@ import { hundredDays, hundredDaysConfig } from "./calendar-test-fixtures";
 import { sliderSteps } from "./galaxy/time";
 import {
   duringSliderTime,
+  movedTo,
   nearestStop,
   nowOnSlider,
   steppedTime,
@@ -26,6 +27,14 @@ describe("a time slider in a world with months", () => {
     );
     expect(steppedTime(1182.05, 1, { step: days, large: true }, config)).toBe(
       1182.3,
+    );
+  });
+
+  it("goes to the ends of the slider with Home and End, and to the next month with an arrow", () => {
+    expect(movedTo(1180, 1190.3, "Home", months, config)).toBe(1180);
+    expect(movedTo(1200, 1190.3, "End", months, config)).toBe(1200);
+    expect(movedTo(1190.3 + months, 1190.3, "ArrowRight", months, config)).toBe(
+      1190.6,
     );
   });
 

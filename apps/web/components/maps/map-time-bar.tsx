@@ -7,7 +7,7 @@ import { Slider } from "@loreum/ui/slider";
 import type { GalaxyCalendar, GalaxyEra, MapEvent } from "@loreum/types";
 import { eraAt } from "@/lib/galaxy/time";
 import { formatMapTime } from "@/lib/maps/time";
-import { nearestStop, sliderTime, steppedTime } from "@/lib/story-steps";
+import { movedTo, sliderTime, steppedTime } from "@/lib/story-steps";
 import { cn } from "@/lib/utils";
 
 /** How long playing takes to cross the whole range, in seconds. */
@@ -142,10 +142,16 @@ export function MapTimeBar({
       </div>
       {/* One line each, so the bar keeps its height while the date changes;
           a taller bar would shrink the map and make it refit at every step. */}
-      <div className="w-40 shrink-0">
+      <div className="w-44 shrink-0">
         {range ? (
           <>
-            <p className="truncate font-display text-xl leading-none font-semibold whitespace-nowrap tabular-nums">
+            <p
+              title={timeText(at)}
+              className={cn(
+                "h-5 truncate font-display leading-5 font-semibold tabular-nums",
+                timeText(at).length > 12 ? "text-sm" : "text-xl",
+              )}
+            >
               {timeText(at)}
             </p>
             <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -183,20 +189,10 @@ export function MapTimeBar({
           step={steps.small}
           largeStep={steps.large}
           disabled={range === null}
-          onValueChange={(value, { reason }) => {
+          onValueChange={(value, { event }) => {
             if (typeof value !== "number" || !range) return;
-            // Months have uneven lengths, so keys move to the next one.
-            const move = value - at;
-            const large = Math.abs(move) > steps.small * 1.5;
-            const next =
-              (reason === "keyboard"
-                ? steppedTime(
-                    at,
-                    move < 0 ? -1 : 1,
-                    { step: steps.small, large },
-                    calendar,
-                  )
-                : null) ?? nearestStop(value, steps.small, calendar);
+            const key = event instanceof KeyboardEvent ? event.key : null;
+            const next = movedTo(value, at, key, steps.small, calendar);
             onAt(Math.min(range.end, Math.max(range.start, next)));
           }}
           thumbProps={{
