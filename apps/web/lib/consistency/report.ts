@@ -11,6 +11,7 @@ export const PROBLEM_KINDS: { kind: WorldProblemKind; label: string }[] = [
   { kind: "two-places", label: "In two places at once" },
   { kind: "relationships", label: "Relationships that don't fit together" },
   { kind: "shared-name", label: "Names that two records share" },
+  { kind: "names-hidden", label: "Events that name what readers can't see" },
   { kind: "dead-link", label: "Links that lead nowhere" },
 ];
 

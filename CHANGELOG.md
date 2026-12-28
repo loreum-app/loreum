@@ -13,6 +13,7 @@
 - A character's species can link to a species record, and the species' page lists its characters.
 - Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
 - The game data export includes what needs what and what is strong against what.
+- The Consistency page lists events that readers can see but that name something hidden from them.
 - The game data export includes who is a parent, child, partner, or sibling of whom.
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 - The history shows an import as one entry, which you can open or undo.

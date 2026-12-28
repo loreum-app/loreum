@@ -689,7 +689,13 @@ const phases: RoadmapPhase[] = [
       {
         title: "Family tree",
         description:
-          "Parents, children, and partners drawn as a tree, from the relationships you already have",
+          "Parents, children, and partners drawn as a tree, from the relationships you already have, and in the game data export",
+        status: "done",
+      },
+      {
+        title: "Hidden names in events",
+        description:
+          "The Consistency page lists events that readers can see but that name something hidden from them",
         status: "done",
       },
     ],

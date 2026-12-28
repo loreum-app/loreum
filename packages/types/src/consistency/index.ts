@@ -10,6 +10,7 @@ export type WorldProblemKind =
   | "two-places"
   | "relationships"
   | "shared-name"
+  | "names-hidden"
   | "dead-link";
 
 /** Something in a world's data that may be a mistake. */

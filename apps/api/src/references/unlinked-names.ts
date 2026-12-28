@@ -60,6 +60,11 @@ export interface Candidate {
   noLink: UnlinkedNameCandidate["noLink"];
 }
 
+/** A text to look for names in; a title is one only for the check of events. */
+export interface SearchedText extends SourceText {
+  isTitle?: true;
+}
+
 /** A place in one of a record's texts. */
 export interface Place {
   id: string;
@@ -67,7 +72,7 @@ export interface Place {
   hash: string;
   /** The places of the record that read the same, this one among them. */
   alike: number;
-  text: SourceText;
+  text: SearchedText;
   start: number;
   end: number;
   sure: boolean;
@@ -227,14 +232,14 @@ export class WorldNames {
    * The names written in a record's texts, its own left out. Give it every
    * text of the record, because an id counts the places that read the same.
    */
-  *find(source: Source, texts: SourceText[]): Generator<void, Place[]> {
+  *find(source: Source, texts: SearchedText[]): Generator<void, Place[]> {
     const own = recordKey(source);
     const alike = new Map<string, Place[]>();
     const places: Place[] = [];
     for (const text of texts) {
       if (!text.text) continue;
       const field = text.sectionId ? text.field : withoutIndex(text.field);
-      const found = yield* this.finder.search(text.text);
+      const found = yield* this.finder.search(text.text, text);
       for (const [index, { names, ...at }] of found.entries()) {
         if (index % 200 === 199) yield;
         const list = this.listOf(names);
@@ -405,7 +410,32 @@ export class WorldReaders {
     private readonly played: ReadonlySet<string>,
     /** Scenes whose manuscript the world's readers can read. */
     private readonly published: ReadonlySet<string>,
+    /** Nobody but its players reads the world. */
+    private readonly isPrivate: boolean,
   ) {}
+
+  /** Whether anyone who reads the world sees one record and not the other. */
+  seeOnly(
+    seen: { model: string; id: string },
+    other: { model: string; id: string },
+  ): boolean {
+    const readers = this.isPrivate
+      ? [this.player]
+      : [this.publicReader, this.player];
+    return readers.some(
+      (reader) =>
+        !this.hidesRecord(reader, seen) && this.hidesRecord(reader, other),
+    );
+  }
+
+  private hidesRecord(
+    reader: Visibility,
+    { model, id }: { model: string; id: string },
+  ): boolean {
+    // Quests are never on the public wiki, secret or not.
+    if (model === "Quest" && reader === this.publicReader) return false;
+    return reader.hides(id);
+  }
 
   /** What a link at a place would tell the people who can read the text. */
   judge(
@@ -453,9 +483,7 @@ export class WorldReaders {
     target: ReferenceTarget,
     { nameId }: RecordName,
   ): "record" | "name" | null {
-    // Quests are never on the public wiki, secret or not.
-    if (target.model === "Quest" && reader === this.publicReader) return null;
-    if (reader.hides(target.id)) return "record";
+    if (this.hidesRecord(reader, target)) return "record";
     const hidden = nameId
       ? reader.hides(nameId)
       : reader.hidden?.asOf.has(target.id);

@@ -9,6 +9,11 @@ import {
 import { withSpeciesNames } from "../entities/species-link";
 import { PrismaService } from "../prisma/prisma.service";
 import { ReferencesService } from "../references/references.service";
+import {
+  UnlinkedNamesService,
+  type Asker,
+  type HiddenInEvent,
+} from "../references/unlinked-names.service";
 import { sortChronologically } from "../timeline/era-calendar";
 import { boundEventSelect } from "../timeline/period-bounds";
 import { Visibility } from "../world-access/visibility";
@@ -48,11 +53,12 @@ export class WorldCheckService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly references: ReferencesService,
+    private readonly names: UnlinkedNamesService,
     private readonly dismissals: DismissalsService,
   ) {}
 
   /** Refuses with 409 while another check of the same world runs. */
-  async check(projectId: string): Promise<WorldCheckResult> {
+  async check(projectId: string, asker: Asker): Promise<WorldCheckResult> {
     if (this.running.has(projectId)) {
       throw new ConflictException(
         "This world is being checked already. Try again in a moment.",
@@ -60,18 +66,25 @@ export class WorldCheckService {
     }
     this.running.add(projectId);
     try {
-      return await this.run(projectId);
+      return await this.run(projectId, asker);
     } finally {
       this.running.delete(projectId);
     }
   }
 
-  private async run(projectId: string): Promise<WorldCheckResult> {
-    const [world, deadLinks] = await Promise.all([
+  private async run(
+    projectId: string,
+    asker: Asker,
+  ): Promise<WorldCheckResult> {
+    const [world, deadLinks, hiddenInEvents] = await Promise.all([
       this.load(projectId),
       this.deadLinks(projectId),
+      this.names.hiddenInEvents(projectId, asker),
     ]);
-    const found = checkWorld(world);
+    const found = [
+      ...checkWorld(world),
+      ...hiddenNameProblems(world.events, hiddenInEvents),
+    ];
     const dismissed = await this.dismissals.among(projectId, [
       ...found.map(({ key }) => key),
       ...deadLinks.map(({ key }) => key),
@@ -266,6 +279,42 @@ export class WorldCheckService {
       ),
     };
   }
+}
+
+/** In the order of the timeline. */
+function hiddenNameProblems(
+  events: CheckedWorld["events"],
+  found: readonly HiddenInEvent[],
+): FoundProblem[] {
+  const byEvent = new Map<string, HiddenInEvent[]>();
+  for (const each of found) {
+    const ofEvent = byEvent.get(each.event.id);
+    if (ofEvent) ofEvent.push(each);
+    else byEvent.set(each.event.id, [each]);
+  }
+  return events.flatMap(({ id }) =>
+    (byEvent.get(id) ?? [])
+      .sort((a, b) => a.record.name.localeCompare(b.record.name))
+      .map(({ event, record, inTitle, inDescription }) => {
+        let words = ["description", inDescription ? "names" : "links to"];
+        if (inTitle) {
+          words = inDescription
+            ? ["title and description", "name"]
+            : ["title", "names"];
+        }
+        const [where, verb] = words;
+        return {
+          key: problemKey("names-hidden", id, record.model, record.id),
+          kind: "names-hidden" as const,
+          likely: false,
+          message: `The ${where} of “${event.name}” ${verb} “${record.name}”, which is hidden from readers.`,
+          records: [
+            { model: event.model, id },
+            { model: record.model, id: record.id },
+          ],
+        };
+      }),
+  );
 }
 
 function boundsOf(row: RowBounds) {

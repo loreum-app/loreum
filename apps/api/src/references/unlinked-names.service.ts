@@ -49,6 +49,7 @@ import {
   WorldNames,
   WorldReaders,
   type Candidate,
+  type SearchedText,
   type Place,
   type Source,
 } from "./unlinked-names";
@@ -77,6 +78,15 @@ export interface PlacesOf {
   sources?: Source[];
   /** Only places that several records may be meant by, with this name. */
   sharedName?: string;
+}
+
+/** A record that readers can't see, and an event they see that names it. */
+export interface HiddenInEvent {
+  event: ReferenceTarget;
+  record: ReferenceTarget;
+  /** Where its name is written; nowhere when the description only links to it. */
+  inTitle?: true;
+  inDescription?: true;
 }
 
 /** A place, with what the authors and the readers have to do with it. */
@@ -223,6 +233,77 @@ export class UnlinkedNamesService {
       ),
       shared: mostFirst(shared),
       total: named.size + shared.size,
+    });
+  }
+
+  /**
+   * The records that readers can't see but an event they see names, in its
+   * title or its description outside secret sections. A name without a link
+   * counts only where it is sure to mean one record, so an everyday word that
+   * is also a name needs a link. Quests need one too, because every quest is
+   * hidden until it is shown to players.
+   */
+  async hiddenInEvents(
+    projectId: string,
+    { userId, signal }: Asker,
+  ): Promise<HiddenInEvent[]> {
+    const turn = { person: userId, world: projectId, wholeWorld: true, signal };
+    return this.turns.run(turn, async () => {
+      const slices = new Slices(signal);
+      const readers = await this.loadReaders(projectId);
+      const { names, judge } = await this.loadWorld(
+        this.prisma,
+        projectId,
+        readers,
+        slices,
+      );
+      const found = new Map<string, HiddenInEvent>();
+      const add = (
+        event: ReferenceTarget,
+        record: ReferenceTarget,
+        where: Pick<HiddenInEvent, "inTitle" | "inDescription"> = {},
+      ) => {
+        const key = `${event.id} ${recordKey(record)}`;
+        found.set(key, { event, record, ...found.get(key), ...where });
+      };
+      for await (const [source, stored] of this.texts(projectId, {
+        models: ["TimelineEvent"],
+      })) {
+        const event = names.target(source);
+        // Made since the names were read.
+        if (!event) continue;
+        const texts: SearchedText[] = [
+          { field: "name", text: event.name, isPrivate: false, isTitle: true },
+          ...stored.filter(({ sectionId }) => sectionId === undefined),
+        ];
+        const places = await slices.run(names.find(source, texts));
+        const judged = judge(source, places, () => undefined);
+        for (const place of await slices.run(judged)) {
+          const [candidate] = openCandidates(place);
+          if (!candidate || !place.sure || isShared(place)) continue;
+          const { target } = candidate;
+          if (target.model === "Quest" || !readers.seeOnly(source, target)) {
+            continue;
+          }
+          add(
+            event,
+            target,
+            place.text.isTitle ? { inTitle: true } : { inDescription: true },
+          );
+        }
+      }
+      for (const { sourceId, record } of await this.references.linkedFrom(
+        projectId,
+        "TimelineEvent",
+        "description",
+      )) {
+        const source = { model: "TimelineEvent", id: sourceId };
+        const event = names.target(source);
+        if (event && readers.seeOnly(event, record)) {
+          add(event, record);
+        }
+      }
+      return [...found.values()];
     });
   }
 
@@ -542,7 +623,9 @@ export class UnlinkedNamesService {
         }
         return false;
       };
-      for await (const [source, texts] of this.texts(projectId, of.sources)) {
+      for await (const [source, texts] of this.texts(projectId, {
+        only: of.sources,
+      })) {
         if (!(await isNamedIn(texts))) continue;
         const places = await slices.run(names.find(source, texts));
         if (places.length) {
@@ -553,12 +636,15 @@ export class UnlinkedNamesService {
     });
   }
 
-  /** The texts of every record of a world, or of those given. */
+  /** The texts of every record of some kinds in a world, or of those given. */
   private async *texts(
     projectId: string,
-    only?: Source[],
+    {
+      only,
+      models: kinds = SOURCE_MODELS,
+    }: { only?: Source[]; models?: readonly SourceModel[] },
   ): AsyncGenerator<[Source, SourceText[]]> {
-    const models = SOURCE_MODELS.filter(
+    const models = kinds.filter(
       (model) =>
         (!only || only.some((source) => source.model === model)) &&
         (this.config.quests.enabled ||
@@ -653,10 +739,10 @@ export class UnlinkedNamesService {
   }
 
   private async loadReaders(projectId: string): Promise<WorldReaders> {
-    const { playersSeeStoryboard } =
+    const { playersSeeStoryboard, visibility } =
       await this.prisma.project.findUniqueOrThrow({
         where: { id: projectId },
-        select: { playersSeeStoryboard: true },
+        select: { playersSeeStoryboard: true, visibility: true },
       });
     const [publicReader, player, grants, played, published] = await Promise.all(
       [
@@ -695,6 +781,7 @@ export class UnlinkedNamesService {
       new Set(shown),
       new Set(played.map(({ entityId }) => entityId)),
       new Set(published.map(({ id }) => id)),
+      visibility === "PRIVATE",
     );
   }
 }
