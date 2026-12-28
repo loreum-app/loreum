@@ -174,6 +174,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Credential management: a connection must not revoke credentials.",
   "DELETE projects/:projectSlug/connections/:connectionId":
     "Credential management: a connection must not revoke connections.",
+  "POST projects/:slug/export/manuscript":
+    "Not a write: it downloads a work as a file, and MCP clients read the text with get_scene_manuscript.",
   "POST projects/:slug/export/image-links":
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
