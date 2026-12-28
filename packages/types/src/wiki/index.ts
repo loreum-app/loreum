@@ -77,6 +77,11 @@ export interface WikiOverview {
    * out of every public read.
    */
   publicUntil: string | null;
+  /**
+   * The last day of `publicUntil` as a timeline position, in years. Null when
+   * the wiki shows everything.
+   */
+  publicUntilAt: number | null;
   /** How the world's timeline dates are written; see the timeline-config endpoint. */
   calendar: {
     mode: "standard" | "custom";

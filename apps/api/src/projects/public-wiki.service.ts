@@ -482,6 +482,7 @@ export class PublicWikiService {
       // The date up to which the wiki shows the story, as the world writes
       // dates, or null when it shows everything.
       publicUntil: cutoff.label || null,
+      publicUntilAt: cutoff.at,
       // The wiki labels custom-calendar dates from their values, so they
       // follow the calendar's current labels.
       calendar: {

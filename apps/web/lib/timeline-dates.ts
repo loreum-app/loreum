@@ -111,6 +111,15 @@ export function parseIsoDate(text: string): number | null {
   return date.getTime();
 }
 
+/**
+ * A stored date's text, no more exact than its author wrote it: "2040-03" for
+ * a standard date that has the first of March as its day. The label of a
+ * custom date is as exact already.
+ */
+export function exactDateText(date: string, written?: string | null): string {
+  return written && parseIsoDate(date) !== null ? written : date;
+}
+
 /** The local calendar day an instant falls on, as YYYY-MM-DD. */
 export function formatIsoDate(ms: number): string {
   const date = new Date(ms);
