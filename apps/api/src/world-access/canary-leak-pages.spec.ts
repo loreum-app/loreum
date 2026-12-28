@@ -601,9 +601,10 @@ describe("Canary leak test: pages and AI connections (integration)", () => {
       ownerCategories: ["Legends", "Zqxcanary Dossiers"],
       playerCategories: ["Legends"],
       publicCategories: ["Legends"],
-      ownerTypes: ["Creatures", "Weapons", "Zqxcanary Relics"],
-      playerTypes: ["Creatures", "Weapons"],
-      publicTypes: ["Creatures"],
+      ownerTypes: ["Creatures", "Species", "Weapons", "Zqxcanary Relics"],
+      // Species has a record that everyone may see, besides the secret one.
+      playerTypes: ["Creatures", "Species", "Weapons"],
+      publicTypes: ["Creatures", "Species"],
       playerTagCount: 0,
     });
   });
