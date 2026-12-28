@@ -3972,7 +3972,10 @@ interface HidingFound {
   changed: Set<string>;
 }
 
-/** The history entries a transaction has written so far, all in `projectIds`. */
+/**
+ * The history entries a transaction has written so far, all in `projectIds`,
+ * oldest first: what reads them may stop at the first change it looks for.
+ */
 async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
   if (!projectIds.size) return [];
   return tx.ledgerEntry.findMany({
@@ -3987,6 +3990,7 @@ async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
       targetId: true,
       operation: true,
     },
+    orderBy: { sequence: "asc" },
   });
 }
 
