@@ -2,6 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_URL, api } from "./api";
 import {
+  appHrefForSource,
+  appHrefForTarget,
   REFERENCE_CACHE_LIFETIME_MS,
   resetReferenceCaches,
   useReferenceResolutions,
@@ -21,6 +23,37 @@ const han = (name: string) => ({
       kind: "character",
     },
   },
+});
+
+it("links to an event so that the timeline opens it", () => {
+  const opened = "/projects/saltmere/timeline?event=ev1";
+
+  expect(
+    appHrefForTarget("saltmere", {
+      model: "TimelineEvent",
+      id: "ev1",
+      name: "The storm",
+      slug: null,
+      kind: "EVENT",
+      itemTypeId: null,
+      itemTypeSlug: null,
+      itemTypeName: null,
+      summary: null,
+      imageUrl: null,
+      imageCrop: null,
+    }),
+  ).toBe(opened);
+  expect(
+    appHrefForSource("saltmere", {
+      model: "TimelineEvent",
+      id: "ev1",
+      title: "The storm",
+      slug: null,
+      entityType: null,
+      itemTypeSlug: null,
+      parent: null,
+    }),
+  ).toBe(opened);
 });
 
 let answers: Record<string, unknown>[];

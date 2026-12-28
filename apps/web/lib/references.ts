@@ -50,7 +50,7 @@ export function appHrefForTarget(
     case "LoreArticle":
       return `/projects/${projectSlug}/lore/${target.slug}`;
     case "TimelineEvent":
-      return `/projects/${projectSlug}/timeline`;
+      return `/projects/${projectSlug}/timeline?event=${target.id}`;
     case "Quest":
       return `/projects/${projectSlug}/quests/${target.slug}`;
   }
@@ -73,7 +73,7 @@ export function appHrefForSource(
     case "LoreArticle":
       return `${base}/lore/${source.slug}`;
     case "TimelineEvent":
-      return `${base}/timeline`;
+      return `${base}/timeline?event=${source.id}`;
     case "Plotline":
       return `${base}/storyboard/plotlines/${source.slug}`;
     case "PlotPoint":
