@@ -127,8 +127,8 @@ export interface RestorePlan {
   /** Secrets shared with nobody afterwards. */
   unshared: UnsharedThing[];
   exposures: Exposure[];
-  /** How many pictures of a record have no file any more. */
-  lostPictures: ReadonlyMap<string, number>;
+  /** The records, by ownerKey, with pictures that have no file any more. */
+  lostPictures: ReadonlyMap<string, OwnerRef>;
   /** The world becomes private, because its story cutoff can mean another day. */
   becomesPrivate: boolean;
   /**
@@ -309,7 +309,7 @@ function withoutPlainSettings(project: Row): void {
 
 class Planner {
   readonly changes: WorldChanges = new Map();
-  readonly lostPictures = new Map<string, number>();
+  readonly lostPictures = new Map<string, OwnerRef>();
   becomesPrivate = false;
   /** Whether the author keeps today's calendar, for secret words in the earlier one. */
   private keepsCalendar = false;
@@ -628,8 +628,7 @@ class Planner {
         table === "map"
           ? { model: "Map", targetId: String(after.id) }
           : { model: "Entity", targetId: String(after.entityId) };
-      const lost = this.lostPictures.get(ownerKey(ref)) ?? 0;
-      this.lostPictures.set(ownerKey(ref), lost + 1);
+      this.lostPictures.set(ownerKey(ref), ref);
       if (table === "map") {
         change.after = { ...after, imageId: change.before?.imageId ?? null };
       } else {

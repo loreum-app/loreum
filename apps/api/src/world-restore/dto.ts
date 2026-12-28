@@ -16,7 +16,7 @@ import type {
   RestoreHeading,
 } from "@loreum/types";
 
-const HEADINGS: RestoreHeading[] = ["back", "away", "changed", "moved"];
+const HEADINGS: RestoreHeading[] = ["back", "away", "changed", "moved", "same"];
 const FLAGS: RestoreFlag[] = ["unshared", "readable", "lostPictures"];
 
 export class CreateRestoreDto {

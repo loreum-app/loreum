@@ -22,8 +22,11 @@ export interface RestoreReach {
 export type RestoreStatus =
   "planning" | "ready" | "applying" | "done" | "failed" | "canceled";
 
-/** What happens to a record. "moved" ones only change their place in an order. */
-export type RestoreHeading = "back" | "away" | "changed" | "moved";
+/**
+ * What happens to a record. "moved" ones only change their place in an order.
+ * "same" ones don't change: the list has them for a flag, and no count does.
+ */
+export type RestoreHeading = "back" | "away" | "changed" | "moved" | "same";
 
 /** What else a list of the preview's records can be about. */
 export type RestoreFlag =

@@ -78,6 +78,8 @@ export function RestorePreview({
         {isUnchanged ? (
           <p className="text-sm">
             Nothing would change, so there is nothing to restore.
+            {preview.flagged.lostPictures > 0 &&
+              ` Pictures of ${records(preview.flagged.lostPictures)} can't come back, because their files are gone.`}
           </p>
         ) : (
           <CountTable preview={preview} />
@@ -159,7 +161,7 @@ export function RestorePreview({
         </Section>
       )}
 
-      {!isUnchanged && (
+      {(!isUnchanged || preview.flagged.lostPictures > 0) && (
         <Section title="Every record">
           <RestoreRecords
             // The list of a preview that was worked out again is another one.

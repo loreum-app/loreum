@@ -219,6 +219,24 @@ it("warns about readers, players, shared secrets and other authors", async () =>
   );
 });
 
+it("names whose pictures are lost when nothing else would change", async () => {
+  await open({
+    preview: summary({
+      counts: [],
+      flagged: { unshared: 0, readable: 0, lostPictures: 1 },
+    }),
+  });
+
+  const section = screen.getByRole("region", { name: "What changes" });
+  expect(section).toHaveTextContent(
+    "Nothing would change, so there is nothing to restore. Pictures of 1 record can't come back, because their files are gone.",
+  );
+  expect(button()).toBeDisabled();
+  expect(
+    screen.getByRole("region", { name: "Every record" }),
+  ).toBeInTheDocument();
+});
+
 it("says why a restore has to be confirmed again", async () => {
   await open({ message: "The world was changed after this preview was made." });
 

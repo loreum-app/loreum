@@ -337,6 +337,26 @@ describe("Restoring a world (integration)", () => {
         expect(await images()).toBe(0);
       });
 
+      it("counts and lists a character that would get only the picture back", async () => {
+        const from = await change("delete", `/entities/mira/images/${imageId}`);
+        await prisma.image.delete({ where: { id: imageId } });
+
+        const { id, preview } = await previewBefore(from);
+
+        expect(preview).toMatchObject({
+          counts: [],
+          flagged: { unshared: 0, readable: 0, lostPictures: 1 },
+        });
+        expect(await recordsOf(id, "?flag=lostPictures")).toMatchObject([
+          {
+            heading: "same",
+            record: { kind: "character", name: "Mira" },
+            flags: ["lostPictures"],
+            changes: [],
+          },
+        ]);
+      });
+
       it("names the character it was taken from by hand until the character is saved again", async () => {
         const from = await change("patch", "/entities/mira", {
           summary: "A diver.",

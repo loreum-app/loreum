@@ -18,6 +18,7 @@ export const HEADINGS: Record<RestoreHeading, string> = {
   away: "Goes away",
   changed: "Changes",
   moved: "Changes place",
+  same: "Stays the same",
 };
 
 /** A record in a sentence or a list. */

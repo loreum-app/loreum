@@ -122,6 +122,7 @@ export async function writePreview(
   const gone = new Map<string, HistoryRecord>();
   const returned: string[] = [];
 
+  const lostPictures = new Map(plan.lostPictures);
   const records = await RecordRows.of(tx, projectId, plan.changes);
   let position = 0;
   for await (const some of records.now()) {
@@ -173,7 +174,7 @@ export async function writePreview(
           ...(heading === "back" && isReadable(after, audience)
             ? ["readable" as const]
             : []),
-          ...(plan.lostPictures.has(key) ? ["lostPictures" as const] : []),
+          ...(lostPictures.delete(key) ? ["lostPictures" as const] : []),
         ];
         for (const flag of flags) flagged[flag]++;
         const at = `${heading}:${record.kind}`;
@@ -197,6 +198,24 @@ export async function writePreview(
       }),
     );
   }
+
+  // Without the picture nothing of these changes, so no count has them.
+  for (const some of inBatches([...lostPictures.values()], 100)) {
+    const described = await describeRefs(tx, projectId, some, describe);
+    await store(
+      described.map(({ kind, name }, index) => ({
+        position: position++,
+        record: ownerKey(some[index]!),
+        heading: "same",
+        kind,
+        name,
+        flags: ["lostPictures"],
+        parts: null,
+        changes: [],
+      })),
+    );
+  }
+  flagged.lostPictures += lostPictures.size;
 
   const nameOf = async (
     refs: readonly OwnerRef[],
