@@ -744,7 +744,6 @@
         "entityTags": [],
         "description": null,
         "backstory": null,
-        "notes": null,
         "timelineEventEntities": [
           {
             "timelineEvent": {
@@ -977,7 +976,6 @@
         "entityTags": [],
         "description": null,
         "backstory": null,
-        "notes": null,
         "timelineEventEntities": [
           {
             "timelineEvent": {
@@ -2498,12 +2496,13 @@
           "description": null,
           "color": null,
           "startDate": 1182.5,
-          "endDate": null,
+          "endDate": 1182.857534,
           "sortOrder": 0,
           "_count": {
             "timelineEvents": 0
           },
-          "loreArticles": []
+          "loreArticles": [],
+          "ongoing": true
         },
         {
           "id": "id-26",
@@ -2534,7 +2533,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2564,7 +2562,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2594,7 +2591,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -2624,7 +2620,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -2690,7 +2685,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2718,7 +2712,6 @@
           "summary": null,
           "description": null,
           "backstory": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -2804,7 +2797,6 @@
         "summary": null,
         "description": null,
         "backstory": null,
-        "notes": null,
         "imageUrl": null,
         "kind": null,
         "character": {
@@ -3009,7 +3001,6 @@
         "summary": null,
         "description": null,
         "backstory": null,
-        "notes": null,
         "imageUrl": null,
         "kind": null,
         "character": {

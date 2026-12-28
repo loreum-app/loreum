@@ -18,14 +18,17 @@ import {
  * author read is compared with fixtures/plain-year-world.json, recorded from
  * the code before calendars could have months. Don't record it again to make
  * a change pass: a difference means that existing worlds show their dates,
- * names, ages, or hidden records differently. One value was corrected by hand:
- * since 0.16.4 a player isn't told that a relationship ends after the cutoff.
+ * names, ages, or hidden records differently. What later releases changed on
+ * purpose was corrected by hand: players aren't told that a relationship ends
+ * after the cutoff, they read an era that does as going on at the cutoff, and
+ * they and the public get no "notes" field, which only authors can read.
  */
 
 type Reads = Record<string, unknown>;
 
-/** Added with written dates; plain-year worlds must not have a value in them. */
-const NEW_FIELD = /[wW]ritten$|^timelineCalendar$|^approximate$/;
+/** Added since the recording; these worlds must not have a value in them. */
+const NEW_FIELD =
+  /[wW]ritten$|^timelineCalendar$|^approximate$|^(meaning|family|speciesCharacters)$/;
 const LEFT_OUT = new Set([
   "createdAt",
   "updatedAt",
