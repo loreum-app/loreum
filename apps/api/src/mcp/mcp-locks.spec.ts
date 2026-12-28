@@ -63,7 +63,7 @@ describe("Concurrent writes and renames (integration)", () => {
 
   beforeEach(async () => {
     vi.restoreAllMocks();
-    ledger.batchLockWaitMs = 10_000;
+    ledger.worldWaitMs = 10_000;
     await cleanDatabase(prisma);
     const { user } = await createAuthenticatedUser(prisma, module, {
       email: "mcp-locks@example.com",
@@ -496,7 +496,7 @@ describe("Concurrent writes and renames (integration)", () => {
 
   it("tells a rename call to try again when another rename holds the world longer than it waits", async () => {
     await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
-    ledger.batchLockWaitMs = 500;
+    ledger.worldWaitMs = 500;
     let release!: () => void;
     const released = new Promise<void>((r) => (release = r));
     let locked!: () => void;
@@ -518,8 +518,7 @@ describe("Concurrent writes and renames (integration)", () => {
       expect({ ok: res.ok, data: res.data }).toEqual({
         ok: false,
         data: {
-          error:
-            "entities failed, so nothing was saved: another change to this world is in progress, so these changes couldn't start; try again in a moment",
+          error: `entities failed, so nothing was saved: ${BUSY}`,
         },
       });
     } finally {
@@ -620,7 +619,7 @@ describe("Concurrent writes and renames (integration)", () => {
     });
   });
 
-  it("tells a web rename to try again as soon as the lock timeout passes, without retrying", async () => {
+  it("tells a web rename to try again once it has waited long enough for another rename", async () => {
     await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
     let release!: () => void;
     const released = new Promise<void>((r) => (release = r));
@@ -635,6 +634,7 @@ describe("Concurrent writes and renames (integration)", () => {
       { timeout: 60_000 },
     );
     await isLocked;
+    ledger.worldWaitMs = 500;
     const attempts = reruns();
     const started = Date.now();
     try {
@@ -646,7 +646,6 @@ describe("Concurrent writes and renames (integration)", () => {
         409,
         { statusCode: 409, message: BUSY },
       ]);
-      // One 2-second lock timeout, not one per attempt.
       expect(Date.now() - started).toBeLessThan(4_000);
       expect(attempts()).toEqual([]);
     } finally {

@@ -43,7 +43,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
 import {
   shouldRerunTransaction,
-  WorldLockBusy,
+  whenWorldIsFree,
 } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -124,8 +124,6 @@ import {
   stateBefore,
   StoredRestore,
   Table,
-  tryLockRenames,
-  tryShareWorld,
   shareWorld,
   Tx,
   updateViews,
@@ -285,13 +283,8 @@ interface FindOptions {
 // that brings back a type with thousands of records.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
 
-/** How long a batch waits for a world another batch or rename holds. */
-export const BATCH_LOCK_WAIT_MS = 10_000;
-// The longest pause between a waiting batch's attempts at the lock.
-const BATCH_LOCK_RETRY_MAX_MS = 1_000;
-
-/** Thrown inside a batch's transaction when the rename lock is taken. */
-class RenameLockBusy extends Error {}
+/** How long a write waits for a world that a large change or rename holds. */
+export const WORLD_WAIT_MS = 10_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -325,8 +318,8 @@ export class AuditLedgerService {
     ledger: LedgerWriter;
   }>();
 
-  /** How long a batch waits for a busy world; tests shorten it. */
-  batchLockWaitMs = BATCH_LOCK_WAIT_MS;
+  /** How long a write waits for a busy world; tests shorten it. */
+  worldWaitMs = WORLD_WAIT_MS;
   /** How many times a unit of work runs (see retryConflicts); tests change it. */
   conflictAttempts = CONFLICT_ATTEMPTS;
 
@@ -354,51 +347,59 @@ export class AuditLedgerService {
    * Values it generates, such as ids, are simply generated again. A lock
    * wait that reaches lock_timeout is not run again: the client is told to
    * try again at once, so the timeout still caps how long a request waits.
+   * While a change to the whole world or another rename holds the world, the
+   * transaction ends and `work` runs again after a pause, for up to
+   * worldWaitMs (see whenWorldIsFree). A caller that holds something others
+   * need meanwhile, such as a turn at the database, passes `waitForWorld:
+   * false` and waits itself; it then gets the WorldBusy at once.
    */
   async transact<T>(
     audit: AuditContext | undefined,
     work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
+    { waitForWorld = true }: { waitForWorld?: boolean } = {},
   ): Promise<T> {
     const batch = this.batches.getStore();
     if (batch) return work(batch.tx, batch.ledger);
 
-    return this.retryConflicts(async (heldWorld) => {
-      const touchedProjects = new Set<string>();
-      const changedProjects = new Set<string>();
-      const autosavedProjects = new Set<string>();
-      let madePrivate: string[] = [];
-      let written: WrittenEntry[] = [];
-      let hiding: HidingFound = { pictures: [], changed: new Set() };
-      let reveals: WorldRecordRevealed[] = [];
-      const result = await this.prisma.$transaction(async (tx) => {
-        if (heldWorld) await shareWorld(tx, heldWorld);
-        const done = await work(
-          tx,
-          this.writer(
+    return this.rerun(
+      async () => {
+        const touchedProjects = new Set<string>();
+        const changedProjects = new Set<string>();
+        const autosavedProjects = new Set<string>();
+        let madePrivate: string[] = [];
+        let written: WrittenEntry[] = [];
+        let hiding: HidingFound = { pictures: [], changed: new Set() };
+        let reveals: WorldRecordRevealed[] = [];
+        const result = await this.prisma.$transaction(async (tx) => {
+          const done = await work(
             tx,
-            audit,
-            touchedProjects,
-            changedProjects,
-            null,
-            autosavedProjects,
-          ),
+            this.writer(
+              tx,
+              audit,
+              touchedProjects,
+              changedProjects,
+              null,
+              autosavedProjects,
+            ),
+          );
+          madePrivate = await projectsMadePrivate(tx, changedProjects);
+          written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+          hiding = await this.picturesItHides(tx, written);
+          reveals = await this.recordsItReveals(tx, written, hiding, audit);
+          return done;
+        }, TRANSACTION_OPTIONS);
+        await this.afterCommit(
+          touchedProjects,
+          madePrivate,
+          written,
+          hiding,
+          reveals,
+          autosavedProjects,
         );
-        madePrivate = await projectsMadePrivate(tx, changedProjects);
-        written = await entriesWrittenIn(tx, await currentTransactionId(tx));
-        hiding = await this.picturesItHides(tx, written);
-        reveals = await this.recordsItReveals(tx, written, hiding, audit);
-        return done;
-      }, TRANSACTION_OPTIONS);
-      await this.afterCommit(
-        touchedProjects,
-        madePrivate,
-        written,
-        hiding,
-        reveals,
-        autosavedProjects,
-      );
-      return result;
-    });
+        return result;
+      },
+      waitForWorld ? this.worldWaitMs : 0,
+    );
   }
 
   /**
@@ -412,11 +413,8 @@ export class AuditLedgerService {
    * With lockRenames, for work that may rename a record whose references
    * are rewritten, the batch takes the project's rename lock first, so the
    * rename never waits for the lock while holding record locks, and renames
-   * in one project run one at a time. While another holds it, the batch rolls
-   * back and tries again after a pause, holding no database connection
-   * meanwhile, for up to batchLockWaitMs; then it is refused with an error
-   * asking the client to try again. Nothing has run by then, so starting
-   * over is safe. Other batches take no lock.
+   * in one project run one at a time. Other batches take no lock. While another
+   * change holds the world, a batch waits as transact does.
    *
    * Like transact, a batch that collides with concurrent work (a deadlock or
    * a serialization failure) is rolled back and run again
@@ -437,9 +435,17 @@ export class AuditLedgerService {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
-    return this.retryConflicts((heldWorld) =>
-      this.batchAttempt(projectId, audit, work, options.lockRenames, heldWorld),
+    return this.rerun(() =>
+      this.batchAttempt(projectId, audit, work, options.lockRenames),
     );
+  }
+
+  /** Runs a unit of work again after a busy world or a conflict. */
+  private rerun<T>(
+    run: () => Promise<T>,
+    worldWaitMs = this.worldWaitMs,
+  ): Promise<T> {
+    return this.retryConflicts(() => whenWorldIsFree(run, worldWaitMs));
   }
 
   /** One run of a batch; see batch. */
@@ -447,64 +453,44 @@ export class AuditLedgerService {
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
-    lockRenames: boolean,
-    heldWorld: string | null,
+    renames: boolean,
   ): Promise<{ result: T; historyEntryId: string | null }> {
-    const deadline = Date.now() + this.batchLockWaitMs;
-    for (let attempt = 0; ; attempt++) {
-      const touchedProjects = new Set<string>();
-      const changedProjects = new Set<string>();
-      let madePrivate: string[] = [];
-      let written: WrittenEntry[] = [];
-      let hiding: HidingFound = { pictures: [], changed: new Set() };
-      let reveals: WorldRecordRevealed[] = [];
-      const operation: BatchOperation = {
-        id: undefined,
-        renameLocked: lockRenames,
-        entries: 0,
-      };
-      try {
-        const result = await this.prisma.runInSharedTransaction(async (tx) => {
-          if (lockRenames && !(await tryLockRenames(tx, projectId))) {
-            throw new RenameLockBusy();
-          }
-          if (heldWorld) await shareWorld(tx, heldWorld);
-          const ledger = this.writer(
-            tx,
-            audit,
-            touchedProjects,
-            changedProjects,
-            operation,
-          );
-          const done = await this.batches.run({ tx, ledger }, work);
-          await this.assertFitsHistory(tx, projectId, operation.entries);
-          madePrivate = await projectsMadePrivate(tx, changedProjects);
-          written = await entriesWrittenIn(tx, await currentTransactionId(tx));
-          hiding = await this.picturesItHides(tx, written);
-          reveals = await this.recordsItReveals(tx, written, hiding, audit);
-          return done;
-        }, TRANSACTION_OPTIONS);
-        await this.afterCommit(
-          touchedProjects,
-          madePrivate,
-          written,
-          hiding,
-          reveals,
-        );
-        return { result, historyEntryId: operation.id ?? null };
-      } catch (err) {
-        if (!(err instanceof RenameLockBusy)) throw err;
-        const left = deadline - Date.now();
-        if (left <= 0) {
-          throw new ConflictException(
-            "another change to this world is in progress, so these changes couldn't start; try again in a moment",
-          );
-        }
-        // Exponential with jitter, so batches queued together spread out.
-        const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);
-        await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
-      }
-    }
+    const touchedProjects = new Set<string>();
+    const changedProjects = new Set<string>();
+    let madePrivate: string[] = [];
+    let written: WrittenEntry[] = [];
+    let hiding: HidingFound = { pictures: [], changed: new Set() };
+    let reveals: WorldRecordRevealed[] = [];
+    const operation: BatchOperation = {
+      id: undefined,
+      renameLocked: renames,
+      entries: 0,
+    };
+    const result = await this.prisma.runInSharedTransaction(async (tx) => {
+      if (renames) await lockRenames(tx, projectId);
+      const ledger = this.writer(
+        tx,
+        audit,
+        touchedProjects,
+        changedProjects,
+        operation,
+      );
+      const done = await this.batches.run({ tx, ledger }, work);
+      await this.assertFitsHistory(tx, projectId, operation.entries);
+      madePrivate = await projectsMadePrivate(tx, changedProjects);
+      written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+      hiding = await this.picturesItHides(tx, written);
+      reveals = await this.recordsItReveals(tx, written, hiding, audit);
+      return done;
+    }, TRANSACTION_OPTIONS);
+    await this.afterCommit(
+      touchedProjects,
+      madePrivate,
+      written,
+      hiding,
+      reveals,
+    );
+    return { result, historyEntryId: operation.id ?? null };
   }
 
   /**
@@ -527,24 +513,16 @@ export class AuditLedgerService {
    * shouldRerunTransaction says the database rolled it back because of
    * concurrent work: a deadlock (40P01) or a serialization failure (40001),
    * which Postgres expects to be retried. A lock timeout (55P03) goes
-   * straight to the caller. After WorldLockBusy, `run` is given the world
-   * that was held, and waits for it before anything else. It tries up to
-   * CONFLICT_ATTEMPTS times, pausing briefly with jitter between attempts,
-   * outside any transaction; after the last attempt the error goes to the
-   * caller, which tells the client to try again (see isRetryableConflict).
+   * straight to the caller. It tries up to CONFLICT_ATTEMPTS times, pausing
+   * briefly with jitter between attempts, outside any transaction; after the
+   * last attempt the error goes to the caller, which tells the client to try
+   * again (see isRetryableConflict).
    */
-  private async retryConflicts<T>(
-    run: (heldWorld: string | null) => Promise<T>,
-  ): Promise<T> {
-    let heldWorld: string | null = null;
+  private async retryConflicts<T>(run: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await run(heldWorld);
+        return await run();
       } catch (err) {
-        if (err instanceof WorldLockBusy && attempt < this.conflictAttempts) {
-          heldWorld = err.projectId;
-          continue;
-        }
         if (attempt >= this.conflictAttempts || !shouldRerunTransaction(err)) {
           throw err;
         }
@@ -606,9 +584,7 @@ export class AuditLedgerService {
     // finished before a change to the whole world starts.
     const assertWorldShared = async (projectId: string) => {
       if (lockedWorlds.has(projectId)) return;
-      if (!(await tryShareWorld(tx, projectId))) {
-        throw new WorldLockBusy(projectId);
-      }
+      await shareWorld(tx, projectId);
       lockedWorlds.add(projectId);
     };
 

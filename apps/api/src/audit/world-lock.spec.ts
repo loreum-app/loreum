@@ -1,11 +1,13 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import { WORLD_BUSY_MESSAGE } from "../common/database-conflicts";
 import { PrismaService } from "../prisma/prisma.service";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { questWorld, type QuestWorld } from "../test/quest-world";
-import { AuditLedgerService } from "./audit-ledger.service";
+import { AuditLedgerService, WORLD_WAIT_MS } from "./audit-ledger.service";
 import { lockWorldForRestore, shareWorld } from "./record-snapshot";
 import { pauseWorld, resumeWorld, WORLD_PAUSED_MESSAGE } from "./world-pause";
 
@@ -157,12 +159,35 @@ describe("Holding a world still for a restore (integration)", () => {
     const creation = world
       .call("post", "/entities", { type: "CHARACTER", name: "Vela" })
       .then((res) => res.status);
-    await sessionsWait(prisma);
+    const meanwhile = await Promise.race([creation, sleep(500, "no answer")]);
 
     await holder.commit();
 
+    expect(meanwhile).toBe("no answer");
     expect(await creation).toBe(201);
     expect(await prisma.entity.count({ where: { name: "Vela" } })).toBe(1);
+  });
+
+  it("refuses a creation when a change holds the world longer than it waits, and saves nothing", async () => {
+    const holder = await heldTransaction(prisma, (tx) =>
+      lockWorldForRestore(tx, world.projectId),
+    );
+    ledger.worldWaitMs = 300;
+    try {
+      const refused = await world.call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Vela",
+      });
+
+      expect([refused.status, refused.body.message]).toEqual([
+        409,
+        WORLD_BUSY_MESSAGE,
+      ]);
+      expect(await prisma.entity.count({ where: { name: "Vela" } })).toBe(0);
+    } finally {
+      ledger.worldWaitMs = WORLD_WAIT_MS;
+      await holder.commit();
+    }
   });
 
   it("doesn't make another world wait", async () => {
@@ -236,7 +261,8 @@ describe("Holding a world still for a restore (integration)", () => {
     const creation = world
       .call("post", "/entities", { type: "CHARACTER", name: "Vela" })
       .then((res) => [res.status, res.body.message as string]);
-    await sessionsWait(prisma);
+    // Long enough that it finds the world held at least once.
+    await sleep(500);
     await pauseWorld(prisma, world.projectId, new Date(Date.now() + MINUTE));
 
     await holder.commit();

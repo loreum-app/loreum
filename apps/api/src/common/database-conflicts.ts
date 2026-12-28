@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { setTimeout as sleep } from "node:timers/promises";
 import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
 
 /** What a client is told when its request lost a race for a lock. */
@@ -6,12 +6,11 @@ export const WORLD_BUSY_MESSAGE =
   "Another change to this world is in progress. Try again in a moment.";
 
 /**
- * A change found its world held by a larger one after it had already written
- * rows. Waiting while it holds them could deadlock, so it is rolled back and
- * the ledger runs it again, waiting for the world first.
+ * Thrown when a transaction needs a lock that a change to the whole world, or
+ * another rename in it, holds. whenWorldIsFree runs the transaction again.
  */
-export class WorldLockBusy extends ConflictException {
-  constructor(readonly projectId: string) {
+export class WorldBusy extends Error {
+  constructor() {
     super(WORLD_BUSY_MESSAGE);
   }
 }
@@ -40,16 +39,43 @@ export function shouldRerunTransaction(err: unknown): boolean {
 }
 
 /**
- * Whether a database error means the request collided with concurrent work
+ * Whether an error means the request collided with concurrent work
  * and was rolled back, so retrying it is safe and likely to succeed.
  */
 export function isRetryableConflict(err: unknown): boolean {
-  if (err instanceof WorldLockBusy) return true;
+  if (err instanceof WorldBusy) return true;
   if (!(err instanceof PrismaClientKnownRequestError)) return false;
   // P2034: "Transaction failed due to a write conflict or a deadlock".
   if (err.code === "P2034") return true;
   const code = originalSqlState(err);
   return code !== null && RETRYABLE_SQLSTATES.has(code);
+}
+
+// The longest pause between attempts at a busy world.
+const BUSY_RETRY_MAX_MS = 1_000;
+
+/**
+ * Runs a transaction, and runs it again after a pause each time it finds the
+ * world busy, for up to `waitMs`; then it throws the WorldBusy. A transaction
+ * that waits inside the database holds one of the pool's few connections, so a
+ * long change to one world would hold up requests to all the others.
+ */
+export async function whenWorldIsFree<T>(
+  run: () => Promise<T>,
+  waitMs: number,
+): Promise<T> {
+  const deadline = Date.now() + waitMs;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      const left = deadline - Date.now();
+      if (!(err instanceof WorldBusy) || left <= 0) throw err;
+      // Exponential with jitter, so writes that wait together spread out.
+      const pause = Math.min(BUSY_RETRY_MAX_MS, 50 * 2 ** attempt);
+      await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
+    }
+  }
 }
 
 /** Postgres's own SQLSTATE for a failed query, or null for another error. */

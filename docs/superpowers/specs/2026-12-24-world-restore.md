@@ -141,7 +141,7 @@ A new `world-restore` queue runs the jobs, one at a time per server. Planning re
 
 `assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
 
-The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. By then it has written rows, so it doesn't wait there, where it could deadlock: when the world is held, the ledger rolls the change back and runs it again, waiting for the world first. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
+The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
 
 `restoringUntil` passes by itself, so a crash can't leave a world closed. The job moves it ahead while it works.
 
@@ -168,6 +168,10 @@ First limits: 20,000 changed records and 500 MB of rows for one restore, and 120
 
 - The editor shows that the world is being restored and stops saving. Typing continues, and `lib/co-editing/kept-copies.ts` keeps the words on the device.
 - Afterwards each open text takes in the restored version through the existing rule for outside writes: the difference is applied as block edits, and words typed meanwhile are kept or offered back.
+- The restore writes only the record's text and its secret sections, and never `text_documents`. `TextDocuments.upToDate` compares the two under the record's lock and applies the difference, so an open text and one opened later both get the restored version.
+- The message after the commit must reach rooms: `CollabRooms.refreshRecords` looks for record ids, so `everything: true` has to call its counterpart for all rooms of the world. Without that, a text changes only at the next periodic comparison.
+- The restore clears the `removed_sections` rows of the records it changes. Otherwise a section that somebody brings back in an open text, with undo or paste, would get its earlier readers back.
+- The document of a deleted record stays in `text_documents` until the daily cleanup. When the record returns, words in it that were never saved would return too, so the restore clears its `unsavedState`.
 - When the open record is gone, the editor says who restored the world and offers the text to copy.
 - Forms with a Save button already refuse to overwrite a record that changed; they show the restored values.
 - Everyone in the world sees a notice with the person, the moment, and a link to the restore in History.

@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
-import { originalSqlState } from "../common/database-conflicts";
+import { originalSqlState, WorldBusy } from "../common/database-conflicts";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { batchSizes, inBatches } from "../prisma/batches";
@@ -1558,34 +1558,20 @@ async function captureDependents(
 /**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
- * rewrite each other's references queue instead of deadlocking. The wait is
- * bounded by the connection's lock_timeout (see PrismaService).
+ * rewrite each other's references queue instead of deadlocking. Throws
+ * WorldBusy, without waiting, while another transaction holds it.
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${renameLockKey(projectId)}))`;
-}
-
-/**
- * Takes the project's rename lock (see lockRenames) only if it is free right
- * now, without waiting. Resolves to whether it was taken.
- */
-export async function tryLockRenames(
-  tx: Tx,
-  projectId: string,
-): Promise<boolean> {
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(hashtext(${renameLockKey(projectId)})) AS locked`;
-  return row?.locked === true;
-}
-
-function renameLockKey(projectId: string): string {
-  return `rename:${projectId}`;
+    SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
+  if (!row?.locked) throw new WorldBusy();
 }
 
 /**
  * Serialises writes and undos on one record for the rest of the transaction.
  * Without it, an undo can pass its "changed since?" check while an edit is in
- * flight and then overwrite that edit once it commits.
+ * flight and then overwrite that edit once it commits. Throws WorldBusy while
+ * another transaction holds the whole world (see lockRecords).
  */
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
   await lockRecords(tx, [ref]);
@@ -1595,9 +1581,11 @@ export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
  * Locks several records of one world like lockRecord, one after the other as
  * listed, or the whole world when there are more than batchSizes.lock. Every
  * lock on a record comes with a shared lock on its world, so a change that
- * holds the world waits for the changes to single records in flight, and
- * later ones wait for it. Call it once for all of a change's records: a call
- * for each batch would add up to more locks than one call takes.
+ * holds the world waits for the changes to single records in flight. Later
+ * ones can't lock anything until it is done: this throws WorldBusy, and
+ * whenWorldIsFree runs them again, so they hold no database connection in the
+ * meantime. Call it once for all of a change's records: a call for each batch
+ * would add up to more locks than one call takes.
  */
 export async function lockRecords(
   tx: Tx,
@@ -1614,20 +1602,26 @@ export async function lockRecords(
     await lockWorld(tx, projectId);
     return;
   }
-  await tx.$executeRaw`
-    SELECT CASE WHEN at = 1
-      THEN pg_advisory_xact_lock_shared(hashtext(key))
-      ELSE pg_advisory_xact_lock(hashtext(key))
-    END
-    FROM unnest(${[worldLockKey(projectId), ...keys]}::text[]) WITH ORDINALITY AS named (key, at)`;
+  const [row] = await tx.$queryRaw<{ free: boolean }[]>`
+    WITH world AS MATERIALIZED (
+      SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+    )
+    SELECT free,
+      CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
+    FROM world, unnest(${keys}::text[]) WITH ORDINALITY AS named (key, at)`;
+  if (!row?.free) throw new WorldBusy();
 }
 
 /**
- * Holds the whole world for the rest of the transaction: waits for every
- * change to it under way, and later ones wait for this transaction.
+ * Keeps every other change that locks a record out of a world until the
+ * transaction ends, once the ones in flight are done. A create locks no
+ * record, so nothing makes it wait. A change that locks records in several
+ * steps, and knows from the start that there are more than batchSizes.lock,
+ * calls it first. Two that each lock some records and then the world would
+ * wait for each other, and one would be rolled back.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldLockKey(projectId)}))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
 }
 
 /**
@@ -1637,8 +1631,8 @@ export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
 const RESTORE_LOCK_TIMEOUT = "30s";
 
 /**
- * Holds the world for the rest of the transaction, once every change under way
- * is done. Pause the world first, so no new ones start meanwhile.
+ * lockWorld for a restore, which waits longer for the changes in flight. Pause
+ * the world first, so no new ones start meanwhile.
  */
 export async function lockWorldForRestore(
   tx: Tx,
@@ -1653,27 +1647,17 @@ export async function lockWorldForRestore(
 
 /**
  * Takes the shared lock that comes with every record lock, for a change that
- * locks no record. Changes that share it don't wait for each other.
+ * locks no record. Changes that share it don't wait for each other. Throws
+ * WorldBusy, without waiting, while another transaction holds the world or
+ * waits for it.
  */
 export async function shareWorld(tx: Tx, projectId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${worldLockKey(projectId)}))`;
+  const [row] = await tx.$queryRaw<{ free: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free`;
+  if (!row?.free) throw new WorldBusy();
 }
 
-/**
- * Takes the shared lock on the world only if nothing holds the world or waits
- * for it, without waiting. Resolves to whether the transaction has it, which
- * includes having it already.
- */
-export async function tryShareWorld(
-  tx: Tx,
-  projectId: string,
-): Promise<boolean> {
-  const [row] = await tx.$queryRaw<{ shared: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldLockKey(projectId)})) AS shared`;
-  return row?.shared === true;
-}
-
-function worldLockKey(projectId: string): string {
+function worldKey(projectId: string): string {
   return `world:${projectId}`;
 }
 

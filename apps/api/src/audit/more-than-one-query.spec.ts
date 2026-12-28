@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
@@ -12,9 +13,12 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { recordsLinkingTo } from "../test/records-linking-to";
 import { storedRows } from "../test/stored-rows";
 import { typeWithRecords } from "../test/type-with-records";
+import { AuditLedgerService, WORLD_WAIT_MS } from "./audit-ledger.service";
+import { WORLD_BUSY_MESSAGE } from "../common/database-conflicts";
 import { lockRecord, lockRecords, type RecordRef } from "./record-snapshot";
 
 /*
@@ -201,24 +205,106 @@ describe("Changes to more records than one query names (integration)", () => {
       expect(status).toBe(200);
     }, 30_000);
 
-    it("makes an edit wait for a change to many records in its world, and not for one in another", async () => {
+    it("makes edits wait for a change to many records in their world, and not those in another world", async () => {
       await person("Mira");
-      const edit = () =>
-        call("patch", `/${slug}/entities/mira`).send({ summary: "A pilot" });
-
-      const status = await sendWhileHeld(
-        (tx) => lockRecords(tx, refs(20)),
-        edit,
+      const other = await call("post", "")
+        .send({ name: "Tideholm", kind: "TABLETOP" })
+        .expect(201);
+      const edit = (at: string, summary: string) =>
+        call("patch", `/${at}`).send({ description: summary });
+      const change = await heldTransaction(prisma, (tx) =>
+        lockRecords(tx, refs(20)),
       );
-      expect(status).toBe(200);
 
-      await prisma.$transaction(async (tx) => {
-        await lockRecords(
-          tx,
-          refs(20).map((ref) => ({ ...ref, projectId: "another" })),
-        );
-        await edit().expect(200);
-      });
+      // More than the pool has connections: a waiting edit holds none.
+      const waiting = Array.from(
+        { length: prisma.connectionPoolSize + 5 },
+        (_, i) => edit(slug, `Edit ${i}`).then((res) => res.status),
+      );
+      let answered = 0;
+      for (const answer of waiting) void answer.then(() => answered++);
+      await sleep(1_000);
+      const started = Date.now();
+      await edit(other.body.slug as string, "Low tide").expect(200);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(answered).toBe(0);
+      await change.commit();
+
+      expect(new Set(await Promise.all(waiting))).toEqual(new Set([200]));
     }, 30_000);
+
+    it("refuses an edit with the try-again message when a change holds the world longer than it waits", async () => {
+      await person("Mira");
+      const ledger = module.get(AuditLedgerService);
+      const change = await heldTransaction(prisma, (tx) =>
+        lockRecords(tx, refs(20)),
+      );
+      ledger.worldWaitMs = 300;
+      try {
+        const refused = await call("patch", `/${slug}/entities/mira`).send({
+          summary: "A pilot",
+        });
+
+        expect([refused.status, refused.body]).toEqual([
+          409,
+          { statusCode: 409, message: WORLD_BUSY_MESSAGE },
+        ]);
+      } finally {
+        ledger.worldWaitMs = WORLD_WAIT_MS;
+        await change.commit();
+      }
+    }, 30_000);
+
+    it("lets a change that holds the world lock single records while another waits for the world", async () => {
+      const waiting = await prisma.$transaction(
+        async (tx) => {
+          await lockRecords(tx, refs(20));
+          const next = prisma.$transaction((other) =>
+            lockRecords(other, refs(20)),
+          );
+          // Settled below, after this transaction has ended.
+          void next.catch(() => undefined);
+          await sessionsWait(prisma);
+          await lockRecord(tx, refs(1)[0]!);
+          return { next };
+        },
+        { timeout: 20_000 },
+      );
+      await waiting.next;
+    }, 30_000);
+
+    it("locks the world before anything else when a type is deleted with many records, and when that is undone", async () => {
+      const type = await typeWithRecords(prisma, projectId, 20);
+      const url = `/${slug}/entity-types/${type.slug}?entities=delete`;
+      /** The advisory locks a request has while an edit in flight holds it up. */
+      const lockedFirst = async (send: () => request.Test, status: number) => {
+        const edit = await heldTransaction(prisma, (tx) =>
+          lockRecord(tx, { projectId, model: "Entity", targetId: "in flight" }),
+        );
+        const answer = send().then((res) => res.status);
+        await sessionsWait(prisma);
+        const held = await prisma.$queryRaw<{ mode: string }[]>`
+          SELECT mine.mode FROM pg_locks waiting
+          JOIN pg_locks mine ON mine.pid = waiting.pid AND mine.granted
+            AND mine.locktype = 'advisory' AND mine.objid = waiting.objid
+          WHERE NOT waiting.granted AND waiting.locktype = 'advisory'
+            AND waiting.database =
+              (SELECT oid FROM pg_database WHERE datname = current_database())`;
+        await edit.commit();
+        expect(await answer).toBe(status);
+        return held;
+      };
+
+      expect(await lockedFirst(() => call("delete", url), 204)).toEqual([]);
+      const { id } = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetId: type.id, operation: "DELETE" },
+      });
+      expect(
+        await lockedFirst(
+          () => call("post", `/${slug}/history/${id}/undo`),
+          200,
+        ),
+      ).toEqual([]);
+    }, 60_000);
   });
 });

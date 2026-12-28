@@ -22,6 +22,7 @@ import {
 } from "@loreum/types";
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
+import { lockWorld } from "../../audit/record-snapshot";
 import { pauseWorld, resumeWorld } from "../../audit/world-pause";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -1794,6 +1795,66 @@ describe("Storing texts that are written together", () => {
           ...rooms.slice(12).map(() => "The tide comes in."),
           ...written.map(() => "The tide comes in fast."),
         ].sort(),
+      );
+    });
+
+    it("wait for a large change to their world without holding up the texts of another", async () => {
+      const documents = blue.module.get(TextDocuments);
+      const other = await blue.module
+        .get(ProjectsService)
+        .create(dana.userId, { name: "Brinefall", kind: "TABLETOP" });
+      const openText = async (worldId: string, name: string) => {
+        const { id: recordId } = await prisma.loreArticle.create({
+          data: {
+            projectId: worldId,
+            title: name,
+            slug: name.toLowerCase(),
+            content: "The tide comes in.",
+          },
+        });
+        const room = {
+          projectId: worldId,
+          model: "LoreArticle",
+          id: recordId,
+          field: "content",
+        } as const;
+        const live = new Y.Doc();
+        await documents.load(room, live, dana.userId);
+        typeAfter(live, "comes in", " fast");
+        return () => documents.save(room, live, [dana.userId]);
+      };
+      // More texts than saves that run at once.
+      const waiting = await Promise.all(
+        ["Ebb", "Flood", "Neap", "Slack", "Spring", "Surge"].map((name) =>
+          openText(projectId, name),
+        ),
+      );
+      const saveElsewhere = await openText(other.id, "Tides");
+      const contentsOf = async (worldId: string) =>
+        (
+          await prisma.loreArticle.findMany({
+            where: { projectId: worldId },
+            select: { content: true },
+          })
+        ).map(({ content }) => content);
+
+      const change = await heldTransaction(green.prisma, (tx) =>
+        lockWorld(tx, projectId),
+      );
+      const saving = Promise.all(waiting.map((save) => save()));
+      const elsewhere = await Promise.race([
+        saveElsewhere().then(() => "saved"),
+        sleep(5_000, "no answer"),
+      ]);
+      const duringChange = await contentsOf(projectId);
+      await change.commit();
+
+      expect(elsewhere).toBe("saved");
+      expect(await contentsOf(other.id)).toEqual(["The tide comes in fast."]);
+      expect(duringChange).toEqual(waiting.map(() => "The tide comes in."));
+      expect(await saving).toEqual(waiting.map(() => null));
+      expect(await contentsOf(projectId)).toEqual(
+        waiting.map(() => "The tide comes in fast."),
       );
     });
   });
