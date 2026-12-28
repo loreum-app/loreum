@@ -41,6 +41,7 @@ import {
 } from "../notifications/world-activity";
 import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
+import { omit } from "../common/utils/omit";
 import {
   shouldRerunTransaction,
   whenWorldIsFree,
@@ -2334,8 +2335,7 @@ function olderThan(entry: {
 function withoutPronouns(snapshot: unknown): unknown {
   if (snapshot === null || typeof snapshot !== "object") return snapshot;
   if (Array.isArray(snapshot)) return snapshot;
-  const { pronouns: _hidden, ...rest } = snapshot as Record<string, unknown>;
-  return rest;
+  return omit(snapshot as Record<string, unknown>, "pronouns");
 }
 
 /**
@@ -2378,7 +2378,7 @@ function storedBefore(
   after: RecordSnapshot | null,
 ): StoredRestore {
   // Kept in the entry's replacedRows (see rowsOfChange).
-  const { linkedRows: _, ...snapshot } = before;
+  const snapshot = omit(before, "linkedRows");
   return compactForStorage(
     after ? changedRowsOnly(snapshot, after) : snapshot,
     beforeView,

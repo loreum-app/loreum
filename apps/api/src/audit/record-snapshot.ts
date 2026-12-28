@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
+import { omit } from "../common/utils/omit";
 import { Prisma } from "../../generated/prisma/client";
 import { originalSqlState, WorldBusy } from "../common/database-conflicts";
 import { slugify } from "../common/utils/slug";
@@ -4710,7 +4711,7 @@ function separateMapLayers(snapshot: StoredRestore): StoredRestore {
           .filter((row) => row.layerId != null)
           .map((row) => ({ ...keyWhere(table, row), layerId: row.layerId })),
       ];
-      out[table] = list.map(({ layerId: _, ...row }) => row);
+      out[table] = list.map((row) => omit(row, "layerId"));
     }
     return out;
   };
@@ -4857,8 +4858,10 @@ function withoutUnneededFormat(
   if (snapshot.model !== "Work" || !work) return snapshot;
   const format = after ? after.rows.work?.[0]?.format : DEFAULT_WORK_FORMAT;
   if (work.format !== format) return snapshot;
-  const { format: _, ...row } = work;
-  return { ...snapshot, rows: { ...snapshot.rows, work: [row] } };
+  return {
+    ...snapshot,
+    rows: { ...snapshot.rows, work: [omit(work, "format")] },
+  };
 }
 
 /** What plotlines and plot points copy from a structure. */

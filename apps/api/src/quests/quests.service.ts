@@ -11,6 +11,7 @@ import type {
   QuestSummary,
   UpdateQuestRequest,
 } from "@loreum/types";
+import { omit } from "../common/utils/omit";
 import type { Prisma } from "../../generated/prisma/client";
 import {
   AuditLedgerService,
@@ -548,13 +549,13 @@ async function writeFlow(
   });
 
   await tx.questNode.createMany({
-    data: nodes.created.map(({ characterIds: _, ...node }) => ({
-      ...withoutUses(node),
+    data: nodes.created.map((node) => ({
+      ...omit(withoutUses(node), "characterIds"),
       ...owner,
     })),
   });
   for (const node of nodes.updated) {
-    const { id, characterIds: _, ...data } = withoutUses(node);
+    const { id, ...data } = omit(withoutUses(node), "characterIds");
     await tx.questNode.update({ where: { id, ...owner }, data });
   }
   const written = [...nodes.created, ...nodes.updated];

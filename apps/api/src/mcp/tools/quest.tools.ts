@@ -8,6 +8,7 @@ import {
   type Conversation,
   type Quest,
 } from "@loreum/types";
+import { omit } from "../../common/utils/omit";
 import {
   CheckOutcome,
   ConversationLineKind,
@@ -183,13 +184,13 @@ async function withNames<T>(
 }
 
 /** A quest without its flowchart, for the result of a write. */
-function questWritten({ nodes: _, paths: __, ...quest }: Quest) {
-  return quest;
+function questWritten(quest: Quest) {
+  return omit(quest, "nodes", "paths");
 }
 
 /** A conversation without its lines, for the result of a write. */
-function conversationWritten({ lines: _, ...conversation }: Conversation) {
-  return conversation;
+function conversationWritten(conversation: Conversation) {
+  return omit(conversation, "lines");
 }
 
 /**

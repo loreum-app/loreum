@@ -10,6 +10,7 @@ import type {
 import { strFromU8, unzipSync } from "fflate";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { omit } from "../common/utils/omit";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -575,7 +576,7 @@ describe("Ready-made types (integration)", () => {
         character: { species: "Tidefolk" },
       });
       await added(["species"], { linkSpecies: true });
-      const { entityTypeId: _, ...field } = await speciesField();
+      const field = omit(await speciesField(), "entityTypeId");
       const removed = await saveFields([]);
       const retyped = await saveFields([{ ...field, type: "text" }]);
 
