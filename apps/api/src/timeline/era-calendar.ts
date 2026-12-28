@@ -349,6 +349,31 @@ export function withShownDate<D extends StoredDate>(
   return { ...stored, dateWritten: shownWritten(stored, calendar) };
 }
 
+/**
+ * An event as another record names it, with one text for its date: as exact as
+ * its author wrote it, so a standard date known to the month is "2040-03" and
+ * not the first of March. A custom date's label is as exact already.
+ */
+export function eventReference<
+  E extends { date: string; dateWritten: string | null },
+>({ dateWritten, ...event }: E): Omit<E, "dateWritten"> {
+  return { ...event, date: exactDateText(event.date, dateWritten) };
+}
+
+/** A stored date's text, no more exact than what its author wrote. */
+export function exactDateText(
+  date: string,
+  dateWritten: string | null,
+): string {
+  const written = dateWritten === null ? null : readIso(dateWritten);
+  const ms = parseIsoDate(date);
+  return written &&
+    ms !== null &&
+    standardSpan(written).first === msToEraYear(ms)
+    ? dateWritten!
+    : date;
+}
+
 /** An event with only the written dates that count (see shownWritten). */
 export function withShownDates<E extends EventDates>(
   event: E,

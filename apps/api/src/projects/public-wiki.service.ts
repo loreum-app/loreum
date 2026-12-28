@@ -50,6 +50,7 @@ import {
 } from "../relationships/relationship-view";
 import {
   eventDatesSelect,
+  eventReference,
   statusCalendarOf,
   withShownDate,
 } from "../timeline/era-calendar";
@@ -1067,7 +1068,9 @@ export class PublicWikiService {
             entities: { select: { entity: { select: entityRef } } },
             location: { select: entityRef },
             scene: { select: sceneRef },
-            timelineEvent: { select: { id: true, name: true, date: true } },
+            timelineEvent: {
+              select: { id: true, name: true, date: true, dateWritten: true },
+            },
           },
         },
       },
@@ -1082,7 +1085,7 @@ export class PublicWikiService {
       ...plotline,
       plotPoints: shownPlotPoints(plotline.plotPoints, cutoff).map((p) => ({
         ...p,
-        timelineEvent: p.timelineEvent && openEventEnd(p.timelineEvent, cutoff),
+        timelineEvent: p.timelineEvent && eventReference(p.timelineEvent),
       })),
     });
   }
@@ -1254,7 +1257,13 @@ export class PublicWikiService {
         this.prisma.timelineEvent.findMany({
           where: { projectId },
           orderBy: { sortOrder: "asc" },
-          select: { id: true, name: true, date: true, description: true },
+          select: {
+            id: true,
+            name: true,
+            date: true,
+            dateWritten: true,
+            description: true,
+          },
         }),
         this.prisma.plotline.findMany({
           where: { projectId },
@@ -1329,7 +1338,7 @@ export class PublicWikiService {
           kind: "event" as const,
           id: event.id,
           title: event.name,
-          label: event.date,
+          label: eventReference(event).date,
           summary: excerpt(event.description, 160),
         })),
       ...plotlines.map((plotline) => ({

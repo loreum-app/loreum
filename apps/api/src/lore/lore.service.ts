@@ -24,6 +24,7 @@ import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
 import { infoboxOf } from "./infobox";
 import { createSections, saveSections } from "../sections/section-writes";
 import { withAuthorSections } from "../sections/section-reads";
+import { eventReference } from "../timeline/era-calendar";
 
 const articleInclude = {
   entities: {
@@ -46,7 +47,9 @@ const articleInclude = {
   },
   category: { select: { name: true } },
   parentArticle: { select: { id: true, title: true, slug: true } },
-  timelineEvent: { select: { id: true, name: true, date: true } },
+  timelineEvent: {
+    select: { id: true, name: true, date: true, dateWritten: true },
+  },
   era: { select: { id: true, name: true, slug: true } },
   childArticles: {
     select: { id: true, title: true, slug: true },
@@ -70,6 +73,7 @@ function toArticle(row: ArticleRow) {
     ...row,
     category: row.category?.name ?? null,
     infobox: infoboxOf(row.infobox),
+    timelineEvent: row.timelineEvent && eventReference(row.timelineEvent),
     // Custom-typed items are routed by their type's slug.
     entities: row.entities.map(({ entity: { item, ...entity }, ...link }) => ({
       ...link,

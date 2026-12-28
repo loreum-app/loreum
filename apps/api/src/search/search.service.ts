@@ -4,6 +4,7 @@ import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { wordsOf } from "../sections/section-reads";
 import { composeSections, MARKER_WORD } from "../sections/section-text";
+import { eventReference } from "../timeline/era-calendar";
 import type { SectionsShown, Visibility } from "../world-access/visibility";
 
 export const SEARCH_KINDS = [
@@ -354,6 +355,7 @@ export class SearchService {
                 id: true,
                 name: true,
                 date: true,
+                dateWritten: true,
                 significance: true,
                 description: true,
                 textSections,
@@ -500,7 +502,7 @@ export class SearchService {
         kind: "timeline" as const,
         id: ev.id,
         name: ev.name,
-        detail: `${ev.date} · ${ev.significance}`,
+        detail: `${eventReference(ev).date} · ${ev.significance}`,
         excerpt: excerpt(
           readField(reader, resultSections, ev, "description", ev.description),
           q,

@@ -104,7 +104,7 @@ import {
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
-import type { StatusCalendar } from "../timeline/era-calendar";
+import { eventReference, type StatusCalendar } from "../timeline/era-calendar";
 import {
   ownerFormerSlugs,
   recordFormerSlug,
@@ -166,7 +166,13 @@ const hubInclude = {
   timelineEventEntities: {
     include: {
       timelineEvent: {
-        select: { id: true, name: true, date: true, significance: true },
+        select: {
+          id: true,
+          name: true,
+          date: true,
+          dateWritten: true,
+          significance: true,
+        },
       },
     },
   },
@@ -237,6 +243,10 @@ function toHub(
       sourceEntity: row.sourceEntity,
     })),
     formerSlugs,
+    timelineEventEntities: entity.timelineEventEntities.map((link) => ({
+      ...link,
+      timelineEvent: eventReference(link.timelineEvent),
+    })),
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {

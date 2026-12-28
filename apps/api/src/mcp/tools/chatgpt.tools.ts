@@ -15,6 +15,7 @@ import { conversationText, questText } from "./quest-text";
 import { wordsOf } from "../../sections/section-reads";
 import { composeSections } from "../../sections/section-text";
 import { McpAuthContext } from "../../oauth/oauth.types";
+import { exactDateText } from "../../timeline/era-calendar";
 import { ToolRegistrar, structuredResult } from "../tool-utils";
 import { relationshipFromSide, relationshipLine } from "./entity-relationships";
 
@@ -266,8 +267,11 @@ export function registerChatGptTools(
         const ev = await visibility.redact(
           await deps.timeline.findById(ctx.projectId, key, visibility),
         );
+        const date = exactDateText(ev.date, ev.dateWritten);
+        const endDate =
+          ev.endDate && exactDateText(ev.endDate, ev.endDateWritten);
         const text =
-          `# ${ev.name}\n\nDate: ${ev.date}${ev.endDate ? ` – ${ev.endDate}` : ""}\nSignificance: ${ev.significance}` +
+          `# ${ev.name}\n\nDate: ${date}${endDate ? ` – ${endDate}` : ""}\nSignificance: ${ev.significance}` +
           (ev.era ? `\nEra: ${ev.era.name}` : "") +
           section("Description", authorText(ev.description, ev)) +
           section(
@@ -285,7 +289,7 @@ export function registerChatGptTools(
           title: ev.name,
           text,
           url: urls.timeline(),
-          metadata: { kind, date: ev.date, significance: ev.significance },
+          metadata: { kind, date, significance: ev.significance },
         });
       }
 

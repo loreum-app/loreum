@@ -215,6 +215,58 @@ describe("Dates written in a world's own calendar (integration)", () => {
     });
   });
 
+  it("names no day in the entity, lore, plot point, and search results of an event known to the month", async () => {
+    await useStandardCalendar();
+    const mira = (
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Mira",
+      }).expect(201)
+    ).body.slug;
+    const { id: timelineEventId } = await event("Launch", {
+      dateWritten: "March 2040",
+      entitySlugs: [mira],
+    });
+    const lore = await call("post", "/lore", {
+      title: "The launch",
+      content: "How it began.",
+      timelineEventId,
+    }).expect(201);
+    const plotline = await call("post", "/storyboard/plotlines", {
+      name: "Departure",
+    }).expect(201);
+    await call("post", `/storyboard/plotlines/${plotline.body.slug}/points`, {
+      title: "Lift-off",
+      sequenceNumber: 1,
+      timelineEventId,
+    }).expect(201);
+
+    const wiki = `/v1/worlds/${slug}`;
+    const read = async (path: string) =>
+      (await request(app.getHttpServer()).get(path).expect(200)).body;
+    const outline = await call(
+      "get",
+      `/storyboard/plotlines/${plotline.body.slug}`,
+    ).expect(200);
+    const entity = await call("get", `/entities/${mira}`).expect(200);
+    const search = await call("get", "/search?q=Launch&types=timeline").expect(
+      200,
+    );
+    const publicPlotline = await read(
+      `${wiki}/plotlines/${plotline.body.slug}`,
+    );
+
+    const reference = { id: timelineEventId, name: "Launch", date: "2040-03" };
+    expect(lore.body.timelineEvent).toEqual(reference);
+    expect(outline.body.plotPoints[0].timelineEvent).toEqual(reference);
+    expect(publicPlotline.plotPoints[0].timelineEvent).toEqual(reference);
+    expect(entity.body.timelineEventEntities[0].timelineEvent).toEqual({
+      ...reference,
+      significance: "moderate",
+    });
+    expect(JSON.stringify(search.body)).toContain("2040-03 · moderate");
+  });
+
   describe("the story cutoff", () => {
     const publicEvents = async () => {
       const res = await request(app.getHttpServer())
