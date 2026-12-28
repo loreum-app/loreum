@@ -22,12 +22,13 @@ import {
   planStressWorld,
 } from "../src/maintenance/galaxy-stress";
 import { slugify } from "../src/common/utils/slug";
-import { statusCalendarOf } from "../src/entities/entity-statuses";
 import {
   customDateLabel,
   eraYearToMs,
+  eventDatesSelect,
   eventExtent,
   formatIsoDate,
+  statusCalendarOf,
 } from "../src/timeline/era-calendar";
 
 const PROJECT_SLUG = "star-wars";
@@ -78,14 +79,7 @@ async function main() {
       include: {
         entities: { select: { id: true, type: true, slug: true } },
         eras: { select: { startDate: true, endDate: true } },
-        timelineEvents: {
-          select: {
-            date: true,
-            dateValue: true,
-            endDate: true,
-            endDateValue: true,
-          },
-        },
+        timelineEvents: { select: eventDatesSelect },
       },
     });
     if (!project) {
@@ -98,7 +92,7 @@ async function main() {
     if (project.timelineEnd !== null) positions.push(project.timelineEnd);
     for (const era of project.eras) positions.push(era.startDate, era.endDate);
     for (const event of project.timelineEvents) {
-      const extent = eventExtent(event, calendar.mode);
+      const extent = eventExtent(event, calendar);
       if (extent) positions.push(extent.start, extent.end);
     }
     if (positions.length === 0) {

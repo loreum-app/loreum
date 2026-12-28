@@ -1,4 +1,3 @@
-import { omit } from "../common/utils/omit";
 import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
 import {
   brokenPeriods,
@@ -52,6 +51,7 @@ import {
 } from "../notifications/world-activity";
 import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
+import { omit } from "../common/utils/omit";
 import {
   shouldRerunTransaction,
   whenWorldIsFree,
