@@ -588,12 +588,12 @@ const phases: RoadmapPhase[] = [
         title: "Game data export",
         description:
           "Quests, conversations, and the stat sheets of characters, creatures, and items as simple JSON tables with ids that never change, ready to import into Unreal, Unity, Godot, or an engine of your own",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Export from the app",
         description: "Download your whole world as JSON or as Markdown files",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Manuscript download",
@@ -604,13 +604,13 @@ const phases: RoadmapPhase[] = [
         title: "Story checker",
         description:
           "Find lines nobody can reach, conditions nothing makes true, and quests that can get stuck",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story facts with numbers and text",
         description:
           "Track values such as a companion's approval, use them in conditions, and see every fact on one page",
-        status: "planned",
+        status: "done",
       },
     ],
   },

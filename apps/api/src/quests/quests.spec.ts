@@ -5,7 +5,13 @@ import { lockRecord } from "../audit/record-snapshot";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
-import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
+import {
+  clientId,
+  holds,
+  makes,
+  questWorld,
+  type QuestWorld,
+} from "../test/quest-world";
 
 const HISTORY_HEADER = "loreum-history-entry";
 
@@ -332,6 +338,8 @@ describe("Quests (integration)", () => {
           fromNodeId: ARRIVE,
           toNodeId: DECIDE,
           label: "",
+          conditions: [],
+          outcomes: [],
           onlyIf: [],
           makesTrue: [],
           sortOrder: 0,
@@ -342,6 +350,8 @@ describe("Quests (integration)", () => {
           fromNodeId: DECIDE,
           toNodeId: PEACE,
           label: "Spare them",
+          conditions: [],
+          outcomes: [],
           onlyIf: [],
           makesTrue: [],
           sortOrder: 0,
@@ -352,6 +362,8 @@ describe("Quests (integration)", () => {
           fromNodeId: DECIDE,
           toNodeId: WAR,
           label: "Fight",
+          conditions: [],
+          outcomes: [],
           onlyIf: [],
           makesTrue: [],
           sortOrder: 1,
@@ -579,6 +591,8 @@ describe("Quests (integration)", () => {
           fromNodeId: TALK,
           toNodeId: null,
           label: "Agrees",
+          conditions: [],
+          outcomes: [makes("Has the lamp")],
           onlyIf: [],
           makesTrue: ["Has the lamp"],
           sortOrder: 0,
@@ -589,6 +603,8 @@ describe("Quests (integration)", () => {
           fromNodeId: TALK,
           toNodeId: PEACE,
           label: "Refuses",
+          conditions: [holds("Is angry")],
+          outcomes: [],
           onlyIf: ["Is angry"],
           makesTrue: [],
           sortOrder: 1,
@@ -617,6 +633,8 @@ describe("Quests (integration)", () => {
         fromNodeId: TALK,
         toNodeId: null,
         label: "",
+        conditions: [],
+        outcomes: [],
         onlyIf: [],
         makesTrue: [],
         sortOrder: 0,
@@ -861,14 +879,14 @@ describe("Quests (integration)", () => {
       };
       expect(res.body).toEqual([
         {
-          text: "has the lamp",
+          text: "Has the lamp",
           madeTrueBy: [
             { ...inConversation, part: { id: AGREES, text: "Agrees" } },
           ],
           neededBy: [{ ...inQuest, part: { id: SPARE, text: "Light it" } }],
         },
         {
-          text: "is ANGRY",
+          text: "Is angry",
           madeTrueBy: [{ ...inQuest, part: { id: ARRIVE, text: "Arrive" } }],
           neededBy: [
             { ...inConversation, part: { id: REFUSES, text: "Refuses" } },

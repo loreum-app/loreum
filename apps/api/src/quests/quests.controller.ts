@@ -25,6 +25,7 @@ import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { User } from "../auth/decorators/user.decorator";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { AuthUser } from "../auth/types/jwt.types";
+import { StoryFactsService } from "../story-facts/story-facts.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -43,6 +44,7 @@ export class QuestsController {
   constructor(
     private quests: QuestsService,
     private questImport: QuestImportService,
+    private facts: StoryFactsService,
   ) {}
 
   @WorldAccess("read")
@@ -100,10 +102,11 @@ export class QuestsController {
   @WorldAccess("read-all")
   @Get("phrases")
   @ApiOperation({
-    summary: "Every condition phrase the quests and conversations use",
+    summary:
+      "Every condition and outcome in words, with where it is used; story-facts lists the facts themselves",
   })
   async phrases(@Viewer() viewer: WorldViewer): Promise<QuestPhrase[]> {
-    return this.quests.phrases(viewer.project.id);
+    return this.facts.phrases(viewer.project.id);
   }
 
   @WorldAccess("read")

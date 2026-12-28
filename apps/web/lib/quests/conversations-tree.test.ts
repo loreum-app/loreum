@@ -38,7 +38,11 @@ const people = new Map([FENN, SABLE].map((person) => [person.id, person]));
 const apply = (
   change: ConversationLineChange,
   lines: ConversationLine[] = FENN_LINES,
-) => applyLineChange(lines, change, (id) => people.get(id) ?? null);
+) =>
+  applyLineChange(lines, change, {
+    speakerOf: (id) => people.get(id) ?? null,
+    factOf: () => null,
+  });
 /** Each line's id under its parent, in reading order. */
 const outline = (lines: ConversationLine[]) => {
   const result = lineTree(lines);

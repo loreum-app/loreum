@@ -195,6 +195,11 @@ const QUEST_STATUS: Options = {
   FAILED: "Failed",
   ABANDONED: "Abandoned",
 };
+const FACT_TYPE: Options = {
+  BOOLEAN: "Yes/no",
+  NUMBER: "Number",
+  TEXT: "Text",
+};
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
 /** What people call a field of a record listed in FIELDS. */
@@ -523,6 +528,17 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     lineOrder: other("Line order", "Moved lines", ["lines"]),
     conditions: other("Conditions", "Changed conditions", ["lines"]),
   },
+  StoryFact: {
+    name: short("Name"),
+    type: short("Type", FACT_TYPE),
+    startValue: short("Starting value"),
+    description: long("Description"),
+    mergedExportKeys: other("Merged facts", "Merged another fact into it"),
+    nameKey: hidden,
+    formerNameKeys: hidden,
+    saidNo: hidden,
+    exportKey: hidden,
+  },
   StyleGuide: {
     pov: short("Point of view", POV),
     tense: short("Tense", TENSE),
@@ -604,6 +620,7 @@ const MODEL_NOUN: Record<string, string> = {
   Map: "map",
   Quest: "quest",
   Conversation: "conversation",
+  StoryFact: "story fact",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",

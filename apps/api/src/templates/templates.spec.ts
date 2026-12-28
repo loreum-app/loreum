@@ -372,6 +372,27 @@ describe("World templates (integration)", () => {
     });
   });
 
+  it("names every field of its sheets for the game data export", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+    const { projectId, fieldSchema } =
+      await prisma.entityFieldSchema.findUniqueOrThrow({
+        where: {
+          projectId_entityType: {
+            projectId: world.id,
+            entityType: "CHARACTER",
+          },
+        },
+      });
+    const names = await prisma.fieldExportName.findMany({
+      where: { projectId, typeKey: "CHARACTER", tableKey: "" },
+      select: { fieldKey: true, name: true },
+    });
+
+    const keys = (fieldSchema as { key: string }[]).map((field) => field.key);
+    expect(new Set(names.map((name) => name.fieldKey))).toEqual(new Set(keys));
+    expect(names.filter(({ name }) => name.includes("_"))).toEqual([]);
+  });
+
   it("records the setup as one history entry after the world's own, and undoing it leaves an empty world", async () => {
     const world = await createWorld("5e-campaign", "Lost Mine");
     const entries = await prisma.ledgerEntry.findMany({

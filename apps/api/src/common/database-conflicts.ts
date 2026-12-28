@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { ConflictException } from "@nestjs/common";
 import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
 
 /** What a client is told when its request lost a race for a lock. */
@@ -24,13 +25,21 @@ const RETRYABLE_SQLSTATES = new Set([
 ]);
 
 /**
+ * Thrown by a transaction that found, once it had its locks, that someone else
+ * changed what it chose them by. It runs again, and only when that happens
+ * every time does the client get this message.
+ */
+export class ChangedMeanwhile extends ConflictException {}
+
+/**
  * Whether a whole transaction should simply run again: Postgres rolled it
- * back for a deadlock or a serialization failure. A lock timeout is not one:
+ * back for a deadlock or a serialization failure, or it asked to. A lock timeout is not one:
  * lock_timeout exists to cap a wait, so running the transaction again would
  * multiply it; the client is told to try again instead (see
  * isRetryableConflict).
  */
 export function shouldRerunTransaction(err: unknown): boolean {
+  if (err instanceof ChangedMeanwhile) return true;
   if (!(err instanceof PrismaClientKnownRequestError)) return false;
   // P2034: "Transaction failed due to a write conflict or a deadlock".
   if (err.code === "P2034") return true;

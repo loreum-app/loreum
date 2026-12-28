@@ -325,6 +325,7 @@ fresh database, is harmless.
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
 | Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
 | Codes for spaces (0.17.0)         | `pnpm --filter api db:backfill-space-codes --apply`   | Removes the codes `&#x20;` that earlier releases wrote for spaces at the start and end of lines, from texts and their history. Run it only after 0.16 has stopped serving. Without `--apply` it prints how many it would clean and writes nothing. Exits non-zero and names any record it could not clean; run it again to retry them.                                                                                                                                                                                                                                                                                                   |
+| Story facts (`story_facts`)       | `CALL story_facts_backfill();` in `psql`              | Makes a story fact of each condition and result that quests and conversations have in words, as the `20270302000100_story_facts_backfill` migration does. It works in batches of 500, skips what already has its facts, and is safe while people write.                                                                                                                                                                                                                                                                                                                                                                                  |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -396,6 +397,59 @@ note and needs a maintenance window.
   overwritten by such a change on the new one. Upgrade to 0.17.0 first, or put
   this release in place in a maintenance window, with the old slot stopped
   before the new one takes requests.
+
+- **Unreleased, story facts:** Expand and migrate, and no maintenance
+  window. The migrations, in order:
+
+  - `20270302000000_story_facts` adds the `story_facts` and
+    `story_fact_uses` tables, and triggers on `quest_nodes`, `quest_paths`, and
+    `conversation_lines`. It gives up after waiting 5 seconds for a lock, and
+    then changes nothing. If it fails with "canceling statement due to lock
+    timeout", run
+    `pnpm --filter api exec prisma migrate resolve --rolled-back 20270302000000_story_facts`
+    and then the migrations again.
+  - `20270302000100_story_facts_backfill` makes a fact of each condition and
+    result that quests and conversations have, 500 rows at a time. It skips
+    what it has done, so after an interruption mark it rolled back as above
+    and run the migrations again. The same backfill can be run by
+    hand; see "Backfills" above.
+
+  While the previous release still serves requests, and after a rollback to
+  it, the triggers read the conditions it saves into facts. It shows a
+  condition on a number or a text as a phrase, such as "Approval is at least
+  5", and keeps its meaning. Facts made by the backfill and the triggers have
+  no history entry. Until the switch is complete:
+
+  - A phrase that ends in ": no" stays a fact of its own, as it is to the
+    previous release. The exception is a phrase that is new to a card, path,
+    or line, after someone used the new release to say that the same fact is
+    no. "Has the key: no" then means that fact.
+  - A phrase that would read like a number or text fact, such as the name
+    "Approval" alone, becomes a yes/no fact with " (yes or no)" after its
+    name.
+  - After an undo in the previous release, it can show a fact's earlier name on
+    a card, path, or line until someone saves that in the new release. The
+    condition is on the right fact.
+  - The previous release answers 409, with "Another change to this world is in
+    progress", when someone undoes a change to a fact there. The undo works in
+    the new release.
+
+  After a rollback:
+
+  - The previous release goes on refusing to undo creating, changing, merging,
+    or deleting a fact.
+  - An incremental export fails for a world whose facts changed after its
+    cursor. A full export works and leaves the facts out.
+
+- **Unreleased, names of custom fields in game data:** Expand only, and no
+  maintenance window. `20270303000000_field_export_names` adds a table. It gives
+  up after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270303000000_field_export_names`
+  and then the migrations again. Fields that exist already, and those that the
+  previous release adds, get their names at the next save of their type or the
+  first game data export in the new release. The previous release doesn't read or
+  write the table, so what it saves can't change a name.
 
 - **0.17.0, deploying it:** No maintenance window and one backfill. The
   entries below describe the backfill and the migrations. The release needs Node 22.19 or later
@@ -2242,6 +2296,8 @@ Counters belong to one API process: give each process its own
 
 **Alerts.** The API counts, per credential or IP and across processes,
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
+Markdown and game data exports count only once their project's daily limit
+refuses them.
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
 repeatedly" is logged, emailed to the operator alert recipients (see

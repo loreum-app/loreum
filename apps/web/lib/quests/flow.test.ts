@@ -24,9 +24,11 @@ import {
   quietRelay,
   RELAY_NINE,
   SABLE,
+  yesNo,
 } from "./test-fixtures";
 
 const lookups: FlowLookups = {
+  factOf: yesNo,
   entities: new Map([FENN, SABLE, RELAY_NINE].map((e) => [e.id, e])),
   events: new Map([["event-1", { id: "event-1", name: "The relay fails" }]]),
   conversations: new Map([
@@ -71,8 +73,8 @@ describe("the paths a card shows", () => {
         pathId: null,
         endingLineId: null,
         label: "",
-        onlyIf: [],
-        makesTrue: [],
+        conditions: [],
+        outcomes: [],
         toNodeId: null,
       },
     ]);

@@ -28,6 +28,15 @@ import {
   ConversationLineKind as LineKinds,
 } from "../../../generated/prisma/client";
 import { PROSE_MAX } from "../../common/prose-limits";
+import type {
+  StoryConditionInputDto,
+  StoryOutcomeInputDto,
+} from "../../story-facts/dto/story-fact.dto";
+import {
+  ConditionsField,
+  OutcomesField,
+  WordsField,
+} from "../../story-facts/dto/uses-fields";
 import { QUEST_FIELD_LIMITS, QUEST_POSITION_LIMIT } from "../field-limits";
 
 export class CreateConversationDto implements CreateConversationRequest {
@@ -120,16 +129,16 @@ export class ConversationLineInputDto implements ConversationLineInput {
   @MaxLength(QUEST_FIELD_LIMITS.direction)
   direction?: string | null;
 
-  @ApiPropertyOptional({ type: [String] })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsArray()
-  @IsString({ each: true })
+  @ConditionsField()
+  conditions?: StoryConditionInputDto[];
+
+  @OutcomesField()
+  outcomes?: StoryOutcomeInputDto[];
+
+  @WordsField("conditions")
   onlyIf?: string[];
 
-  @ApiPropertyOptional({ type: [String] })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsArray()
-  @IsString({ each: true })
+  @WordsField("outcomes")
   makesTrue?: string[];
 
   @ApiPropertyOptional({

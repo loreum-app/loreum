@@ -22,7 +22,11 @@ import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
-import { ProjectExportService } from "./project-export.service";
+import {
+  isArchiveLimitRefusal,
+  ProjectExportService,
+  type ArchiveFormat,
+} from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
@@ -36,6 +40,7 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
 import { ExportImageLinksDto } from "./dto/export-image-links.dto";
+import { GameDataExportQueryDto } from "./dto/game-data-export-query.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -91,6 +96,79 @@ export class ProjectsController {
     await this.exportService.write(
       project.id,
       { caller: user.id, since, ifNoneMatch: req.headers["if-none-match"] },
+      res,
+    );
+  }
+
+  /**
+   * Archives have a daily limit of their own, so only a request past it
+   * counts as possible abuse: using what a project is allowed never does.
+   */
+  private async sendArchive(
+    user: AuthUser,
+    viewer: WorldViewer,
+    options: { format: ArchiveFormat; secrets: boolean },
+    req: Request,
+    res: Response,
+  ) {
+    this.metrics.exports.inc();
+    try {
+      await this.exportService.writeArchive(
+        viewer.project.id,
+        { ...options, caller: user.id },
+        res,
+      );
+    } catch (error) {
+      if (isArchiveLimitRefusal(error)) {
+        void this.abuse.record("export", trackerOf(req));
+      }
+      throw error;
+    }
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/markdown")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project as Markdown files in a ZIP archive, secrets included",
+  })
+  async exportMarkdown(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    await this.sendArchive(
+      user,
+      viewer,
+      { format: "markdown", secrets: true },
+      req,
+      res,
+    );
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/game-data")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project's quests, conversations, and sheets as JSON tables for a game engine, in a ZIP archive",
+  })
+  async exportGameData(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Query() query: GameDataExportQueryDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    await this.sendArchive(
+      user,
+      viewer,
+      { format: "game-data", secrets: query.secrets !== "omit" },
+      req,
       res,
     );
   }

@@ -8,7 +8,7 @@ export interface RowChanges<T> {
   deletedIds: string[];
 }
 
-/** Compares rows by id and content. Rows hold only strings, numbers, and lists of strings. */
+/** Compares rows by id and content. Rows hold only strings, numbers, and lists of these or of objects made with their keys in one order. */
 export function rowChanges<T extends { id: string }>(
   stored: readonly T[],
   wanted: readonly T[],

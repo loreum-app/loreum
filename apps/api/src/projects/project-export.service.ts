@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
 import type { Response } from "express";
+import type { FullExportAllowance } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type {
   LedgerModel,
@@ -12,17 +13,33 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 import { ImagesService } from "../images/images.service";
 import { VARIANT_CONTENT_TYPE } from "../images/image-variants";
+import { ExportStopped, ExportWriter } from "./export/export-writer";
+import { attachment } from "./export/file-names";
+import { nameWorldFields } from "./export/field-export-names";
+import { writeGameData } from "./export/game-data-export";
+import {
+  markdownRecordCount,
+  MAX_MARKDOWN_RECORDS,
+  writeMarkdown,
+} from "./export/markdown-export";
+import { ZipStream } from "./export/zip-stream";
 import { readUnsavedTexts } from "./unsaved-texts";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
 
-/** Exports one API process streams at once; more get 503. */
+/** JSON exports one API process streams at once; more get 503. */
 export const MAX_CONCURRENT_EXPORTS = 2;
-// A caller, or a project, has one export running at a time, so one caller
-// cannot take every slot. Each process keeps its own running exports, and
-// each running export also holds a Redis lease per caller and per project so
-// other processes see it.
+/**
+ * ZIP archives one API process streams at once, apart from the JSON exports,
+ * so a slow download never makes a backup fail. Each running export or
+ * archive holds one database connection and about a page of rows.
+ */
+export const MAX_CONCURRENT_ARCHIVES = 2;
+// A caller, or a project, has one JSON export and one archive running at a
+// time, so one caller cannot take every slot. Each process keeps its own
+// running exports, and each running export also holds a Redis lease per
+// caller and per project so other processes see it.
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
@@ -34,6 +51,14 @@ export const CURSOR_LIFETIME_MS = 7 * 24 * 60 * 60_000;
  */
 export const FULL_EXPORT_INTERVAL_MS = 24 * 60 * 60_000;
 export const MAX_FULL_EXPORT_STARTS = 3;
+/**
+ * The archives a project can start in the same interval, completed or not.
+ * Each format has its own count, apart from the full export's, so reading a
+ * world as files never uses up a backup client's daily export. Game data is
+ * exported again after each change a game's designer tries out.
+ */
+export const MAX_ARCHIVE_STARTS = { markdown: 10, "game-data": 50 } as const;
+export type ArchiveFormat = keyof typeof MAX_ARCHIVE_STARTS;
 // Wall-clock limit for a whole export, including time waiting on a slow
 // reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
@@ -53,8 +78,37 @@ export type ExportRefusalCode =
   | "server_busy"
   | "full_export_used"
   | "full_export_starts_used"
+  | "download_limit_used"
+  | "too_many_files"
   | "cursor_too_old"
   | "cursor_invalid";
+
+/** The running exports of one kind in this process, and their limit. */
+interface RunningExports {
+  max: number;
+  count: number;
+  callers: Set<string>;
+  projects: Set<string>;
+  /** Starts the Redis keys of their leases. */
+  leasePrefix: string;
+}
+
+function runningExports(max: number, leasePrefix: string): RunningExports {
+  return {
+    max,
+    count: 0,
+    callers: new Set(),
+    projects: new Set(),
+    leasePrefix,
+  };
+}
+
+/** The Redis keys and the most starts of one kind of limited export. */
+interface StartLimit {
+  completedKey: string;
+  startsKey: string;
+  maxStarts: number;
+}
 
 /** The full export limits of a project as Redis reports them. */
 type FullExportLimits =
@@ -67,19 +121,6 @@ type FullExportLimits =
       startsUsed: number;
     }
   | { state: "unknown" };
-
-/** What GET /projects/:slug/export/allowance answers. */
-export interface FullExportAllowance {
-  /** `unknown` while the limits cannot be read. */
-  state: "allowed" | "refused" | "unknown";
-  /** The code a full export would be refused with now, else null. */
-  reason: "full_export_used" | "full_export_starts_used" | null;
-  /** When a full export is next allowed, while refused; else null. */
-  nextAllowedAt: string | null;
-  /** Full exports started in the last 24 hours, completed or not. */
-  startsUsed: number | null;
-  startsRemaining: number | null;
-}
 
 type Tx = Prisma.TransactionClient;
 type IdWhere = { id: { gt: string } } | { id: { in: string[] } };
@@ -164,6 +205,17 @@ const SECTIONS: Section[] = [
     incremental: false,
     read: (tx, projectId, where) =>
       tx.itemType.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  // Not in the world's history, so every export sends them whole.
+  {
+    key: "fieldExportNames",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.fieldExportName.findMany({
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
@@ -353,6 +405,29 @@ const SECTIONS: Section[] = [
         include: { lines: { orderBy: byId } },
       }),
   },
+  // The database makes facts and their uses without a history entry when it
+  // reads a condition that the previous release stored in words, so every
+  // export sends both whole.
+  {
+    key: "storyFacts",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.storyFact.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "storyFactUses",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.storyFactUse.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
   // Comments and notes aren't in the world's history, so every export sends
   // them whole. Deleted comments stay, without their text, as the head of
   // their replies.
@@ -423,6 +498,7 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Map: "maps",
   Quest: "quests",
   Conversation: "conversations",
+  StoryFact: null,
   ItemType: null,
   StyleGuide: null,
   EntityFieldSchema: null,
@@ -494,6 +570,8 @@ const ROW_HOLDER: Record<
   questPath: { section: "quests", column: "questId" },
   conversation: { section: "conversations", column: "id" },
   conversationLine: { section: "conversations", column: "conversationId" },
+  storyFact: null,
+  storyFactUse: null,
   image: null,
   knowledgeGrant: null,
   textSection: null,
@@ -613,13 +691,6 @@ async function holderIdsOf(
   }
 }
 
-/** Ends an export mid-stream: the client left, or time ran out. */
-class ExportStopped extends Error {
-  constructor(readonly reason: "client-gone" | "deadline") {
-    super(reason);
-  }
-}
-
 /**
  * Everything a project holds, as stored: the owner's secrets are included,
  * so only the owner (or a key for this project) may request it. Images are
@@ -636,10 +707,14 @@ class ExportStopped extends Error {
 @Injectable()
 export class ProjectExportService {
   private readonly logger = new Logger("ProjectExport");
-  /** Exports this process is streaming, and their callers and projects. */
-  private running = 0;
-  private readonly callers = new Set<string>();
-  private readonly projects = new Set<string>();
+  private readonly jsonExports = runningExports(
+    MAX_CONCURRENT_EXPORTS,
+    "export:running",
+  );
+  private readonly archives = runningExports(
+    MAX_CONCURRENT_ARCHIVES,
+    "export:archive-running",
+  );
 
   constructor(
     private readonly prisma: PrismaService,
@@ -676,10 +751,117 @@ export class ProjectExportService {
     if (since === null && !options.ifNoneMatch) {
       await this.checkFullExportLimits(projectId, res, { countStart: false });
     }
-    if (this.callers.has(options.caller) || this.projects.has(projectId)) {
-      throw stillRunning(res, this.callers.has(options.caller));
+    const outcome = await this.stream(
+      this.jsonExports,
+      projectId,
+      options,
+      res,
+      (tx, out) =>
+        this.writeFromSnapshot(tx, projectId, since, options, res, out),
+    );
+    // A full export counts against the day's allowance once its whole body
+    // has gone out; one that stops before then only counts as a start.
+    if (since === null && outcome === "sent" && (await sentInFull(res))) {
+      await this.recordCompletedFullExport(projectId);
     }
-    if (this.running >= MAX_CONCURRENT_EXPORTS) {
+  }
+
+  /**
+   * Writes a project to `res` as a ZIP archive: Markdown files to read, or
+   * the tables of docs/GAME_DATA_EXPORT.md. It runs as a full export does,
+   * from one snapshot and with the same time limit, but in the archives' own
+   * slots, and counts against its own format's starts.
+   */
+  async writeArchive(
+    projectId: string,
+    options: {
+      format: ArchiveFormat;
+      caller: string;
+      /** Whether game data holds the world's secrets; Markdown always does. */
+      secrets: boolean;
+      deadlineMs?: number;
+    },
+    res: Response,
+  ): Promise<void> {
+    const { format, caller } = options;
+    // Before the snapshot, so that it holds the names it exports.
+    if (format === "game-data") await nameWorldFields(this.prisma, projectId);
+    await this.stream(
+      this.archives,
+      projectId,
+      options,
+      res,
+      async (tx, out) => {
+        const project = await tx.project.findUniqueOrThrow({
+          where: { id: projectId },
+          include: { styleGuide: true },
+        });
+        const noteWhere = exportedNotes(projectId, caller);
+        if (
+          format === "markdown" &&
+          (await markdownRecordCount(tx, projectId, noteWhere)) >
+            MAX_MARKDOWN_RECORDS
+        ) {
+          throw exportRefusal(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "too_many_files",
+            "This world has more records than one ZIP file can hold. Export it as JSON.",
+          );
+        }
+        const limits = await this.startLimits(
+          projectId,
+          archiveLimit(projectId, format),
+          Date.now(),
+          { claimStart: true },
+        );
+        if (limits.state === "refused") {
+          throw archiveRefused(res, format, limits.waitMs);
+        }
+        res
+          .status(200)
+          .setHeader("Content-Type", "application/zip")
+          .setHeader("Cache-Control", "private, no-store")
+          .setHeader(
+            "Content-Disposition",
+            attachment(project.slug, format, "zip"),
+          );
+        const exportedAt = new Date();
+        const zip = new ZipStream(out, exportedAt);
+        if (format === "markdown") {
+          await writeMarkdown(tx, project, { exportedAt, noteWhere }, zip);
+        } else {
+          await writeGameData(
+            tx,
+            project,
+            { exportedAt, secrets: options.secrets },
+            zip,
+          );
+        }
+        await zip.end();
+      },
+    );
+  }
+
+  /**
+   * Runs one export and ends its response: takes a slot of its kind and the
+   * caller's and the project's leases, and calls `body` in a snapshot with a writer that
+   * stops at the time limit. Returns what `body` did, or undefined for an
+   * export that failed after its response began, whose connection is closed.
+   */
+  private async stream<T>(
+    running: RunningExports,
+    projectId: string,
+    options: { caller: string; deadlineMs?: number },
+    res: Response,
+    body: (tx: Tx, out: ExportWriter) => Promise<T>,
+  ): Promise<T | undefined> {
+    if (
+      running.callers.has(options.caller) ||
+      running.projects.has(projectId)
+    ) {
+      throw stillRunning(res, running.callers.has(options.caller));
+    }
+    if (running.count >= running.max) {
       res.setHeader("Retry-After", "30");
       throw exportRefusal(
         HttpStatus.SERVICE_UNAVAILABLE,
@@ -687,12 +869,12 @@ export class ProjectExportService {
         "Too many exports are running on this server. Try again in a minute.",
       );
     }
-    this.running += 1;
-    this.callers.add(options.caller);
-    this.projects.add(projectId);
+    running.count += 1;
+    running.callers.add(options.caller);
+    running.projects.add(projectId);
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
     const lease = randomUUID();
-    let outcome: "not-modified" | "sent" | undefined;
+    let outcome: T | undefined;
     let failure: { error: unknown } | null = null;
     try {
       await this.takeLease(
@@ -701,36 +883,37 @@ export class ProjectExportService {
         lease,
         limitMs + LEASE_MARGIN_MS,
         res,
+        running.leasePrefix,
       );
-      const deadline = Date.now() + limitMs;
+      const out = new ExportWriter(res, Date.now() + limitMs);
       res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
-      outcome = await this.prisma.$transaction(
-        (tx) =>
-          this.writeFromSnapshot(tx, projectId, since, options, res, deadline),
-        {
-          isolationLevel: "RepeatableRead",
-          timeout: limitMs + 5_000,
-          maxWait: 10_000,
-        },
-      );
+      outcome = await this.prisma.$transaction((tx) => body(tx, out), {
+        isolationLevel: "RepeatableRead",
+        timeout: limitMs + 5_000,
+        maxWait: 10_000,
+      });
     } catch (error) {
       failure = { error };
     } finally {
       // Freed before the response ends, so a client that has the whole body
       // and starts its next export at once never finds this one running.
-      this.running -= 1;
-      this.callers.delete(options.caller);
-      this.projects.delete(projectId);
+      running.count -= 1;
+      running.callers.delete(options.caller);
+      running.projects.delete(projectId);
       // Also after a take whose answer was lost: Redis may have taken it.
-      await this.releaseLease(projectId, options.caller, lease);
+      await this.releaseLease(
+        projectId,
+        options.caller,
+        lease,
+        running.leasePrefix,
+      );
     }
-    if (failure) return this.endFailed(projectId, res, failure.error);
+    if (failure) {
+      this.endFailed(projectId, res, failure.error);
+      return undefined;
+    }
     res.end();
-    // A full export counts against the day's allowance once its whole body
-    // has gone out; one that stops before then only counts as a start.
-    if (since === null && outcome === "sent" && (await sentInFull(res))) {
-      await this.recordCompletedFullExport(projectId);
-    }
+    return outcome;
   }
 
   /** Answers an export that failed: an error, or a cut-off body. */
@@ -762,7 +945,7 @@ export class ProjectExportService {
     since: bigint | null,
     options: { caller: string; ifNoneMatch?: string; since?: string },
     res: Response,
-    deadline: number,
+    out: ExportWriter,
   ): Promise<"not-modified" | "sent"> {
     // The first statement fixes the transaction's snapshot. Its xmin is the
     // oldest transaction still running then: everything older is committed
@@ -805,9 +988,9 @@ export class ProjectExportService {
     ];
 
     res.status(200).setHeader("Content-Type", "application/json");
-    const out = new JsonWriter(res, deadline);
     await out.write(
       `{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION}` +
+        `,"containsSecrets":true` +
         `,"exportedAt":${JSON.stringify(exportedAt.toISOString())}` +
         `,"since":${JSON.stringify(options.since ?? null)}` +
         `,"cursor":${JSON.stringify(this.issueCursor(projectId, cursor))}` +
@@ -847,7 +1030,7 @@ export class ProjectExportService {
     caller: string,
     section: Section,
     only: string[] | null,
-    out: JsonWriter,
+    out: ExportWriter,
   ): Promise<Set<string>> {
     const written = new Set<string>();
     await out.write(`,${JSON.stringify(section.key)}:[`);
@@ -890,7 +1073,7 @@ export class ProjectExportService {
    * `imageLinksExpireAt`, so a backup can fetch them straight from storage;
    * the ETags let it skip files it already has.
    */
-  private async writeImages(tx: Tx, projectId: string, out: JsonWriter) {
+  private async writeImages(tx: Tx, projectId: string, out: ExportWriter) {
     const expiresIn = this.config.imageLinkTtlSeconds;
     await out.write(
       `,"imageLinksExpireAt":${JSON.stringify(new Date(Date.now() + expiresIn * 1000).toISOString())},"images":[`,
@@ -1018,6 +1201,7 @@ export class ProjectExportService {
     };
     const reorderedWorks: string[] = [];
     const reorderedPlotlines: string[] = [];
+    const changedFacts: string[] = [];
     let categoriesReordered = false;
 
     for (const { targetModel, targetId } of entries) {
@@ -1030,6 +1214,7 @@ export class ProjectExportService {
       else if (model === "WorkOutline") reorderedWorks.push(targetId);
       else if (model === "PlotlineOutline") reorderedPlotlines.push(targetId);
       else if (model === "LoreCategoryOrder") categoriesReordered = true;
+      else if (model === "StoryFact") changedFacts.push(targetId);
     }
 
     // Rows a change removed or altered besides its own record: rows deleted
@@ -1066,6 +1251,26 @@ export class ProjectExportService {
     // those rows by their own id; the export sends them with the record that holds them.
     for (const [table, ids] of namedRows) {
       add(ROW_HOLDER[table]!.section, await holderIdsOf(tx, table, ids));
+    }
+
+    // A new name for a fact changes onlyIf and makesTrue wherever it is used.
+    if (changedFacts.length) {
+      const uses = await tx.storyFactUse.findMany({
+        where: { projectId, factId: { in: changedFacts } },
+        select: {
+          node: { select: { questId: true } },
+          path: { select: { questId: true } },
+          line: { select: { conversationId: true } },
+        },
+      });
+      add(
+        "quests",
+        uses.flatMap(({ node, path }) => (node ?? path)?.questId ?? []),
+      );
+      add(
+        "conversations",
+        uses.flatMap(({ line }) => line?.conversationId ?? []),
+      );
     }
 
     // A reorder changes the position of every child, so all of them are sent.
@@ -1185,8 +1390,22 @@ export class ProjectExportService {
    * allowed export counts as a start in the same Redis call. `unknown` when
    * Redis cannot answer.
    */
-  private async fullExportLimits(
+  private fullExportLimits(
     projectId: string,
+    now: number,
+    options: { claimStart: boolean },
+  ): Promise<FullExportLimits> {
+    const limit = {
+      completedKey: fullExportKey(projectId),
+      startsKey: fullExportStartsKey(projectId),
+      maxStarts: MAX_FULL_EXPORT_STARTS,
+    };
+    return this.startLimits(projectId, limit, now, options);
+  }
+
+  private async startLimits(
+    projectId: string,
+    { completedKey, startsKey, maxStarts }: StartLimit,
     now: number,
     { claimStart }: { claimStart: boolean },
   ): Promise<FullExportLimits> {
@@ -1196,17 +1415,17 @@ export class ProjectExportService {
       answer = (await this.redis.eval(
         claimStart ? CLAIM_FULL_EXPORT_START : FULL_EXPORT_STATUS,
         2,
-        fullExportKey(projectId),
-        fullExportStartsKey(projectId),
+        completedKey,
+        startsKey,
         now,
         FULL_EXPORT_INTERVAL_MS,
-        MAX_FULL_EXPORT_STARTS,
+        maxStarts,
         randomUUID(),
         `(${now - FULL_EXPORT_INTERVAL_MS}`,
       )) as [number, number, number];
     } catch (error) {
       this.logger.warn(
-        `Could not read project ${projectId}'s full export limits: ${(error as Error).message}`,
+        `Could not read project ${projectId}'s export limits: ${(error as Error).message}`,
       );
       return { state: "unknown" };
     }
@@ -1249,6 +1468,7 @@ export class ProjectExportService {
     token: string,
     ttlMs: number,
     res: Response,
+    prefix: string,
   ): Promise<void> {
     let held: number;
     try {
@@ -1256,8 +1476,8 @@ export class ProjectExportService {
       held = (await this.redis.eval(
         TAKE_LEASE,
         2,
-        callerLeaseKey(caller),
-        projectLeaseKey(projectId),
+        callerLeaseKey(prefix, caller),
+        projectLeaseKey(prefix, projectId),
         token,
         ttlMs,
       )) as number;
@@ -1274,14 +1494,19 @@ export class ProjectExportService {
    * Gives back the lease taken under `token`; compare-and-delete, so never
    * one another export holds.
    */
-  private async releaseLease(projectId: string, caller: string, token: string) {
+  private async releaseLease(
+    projectId: string,
+    caller: string,
+    token: string,
+    prefix: string,
+  ) {
     try {
       if (!this.redis.ready) return;
       await this.redis.eval(
         RELEASE_LEASE,
         2,
-        callerLeaseKey(caller),
-        projectLeaseKey(projectId),
+        callerLeaseKey(prefix, caller),
+        projectLeaseKey(prefix, projectId),
         token,
       );
     } catch (error) {
@@ -1410,6 +1635,8 @@ export class ProjectExportService {
         _count: true,
         _max: { updatedAt: true },
       }),
+      // A name never changes, and none is ever removed.
+      fieldExportNames: await tx.fieldExportName.count({ where: inProject }),
       entityFieldSchemas: await tx.entityFieldSchema.aggregate({
         where: inProject,
         _count: true,
@@ -1484,6 +1711,12 @@ export class ProjectExportService {
         _count: true,
         _max: { updatedAt: true },
       }),
+      storyFacts: await tx.storyFact.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      storyFactUses: await usesFingerprint(tx, projectId),
       images: await tx.image.aggregate({
         where: inProject,
         _count: true,
@@ -1525,40 +1758,19 @@ export class ProjectExportService {
 }
 
 /**
- * Writes to a response, waiting when its buffer is full, but never past the
- * export's deadline: a client that stops reading would otherwise hold an
- * export slot forever.
+ * Changes with any condition or outcome. They have no time of their own, and
+ * the database writes some without touching the quest or conversation. The
+ * hashes are combined in any order, so nothing is sorted.
  */
-class JsonWriter {
-  constructor(
-    private readonly res: Response,
-    private readonly deadline: number,
-  ) {}
-
-  async write(text: string) {
-    this.check();
-    if (this.res.write(text)) return;
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.res.off("drain", done);
-        this.res.off("close", done);
-        resolve();
-      };
-      const timer = setTimeout(done, Math.max(0, this.deadline - Date.now()));
-      this.res.on("drain", done);
-      this.res.on("close", done);
-    });
-    this.check();
-  }
-
-  private check() {
-    if (this.res.destroyed) throw new ExportStopped("client-gone");
-    if (Date.now() >= this.deadline) {
-      this.res.destroy();
-      throw new ExportStopped("deadline");
-    }
-  }
+async function usesFingerprint(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+) {
+  const [uses] = await tx.$queryRaw<{ count: number; hash: string | null }[]>`
+    SELECT count(*)::int AS "count",
+           bit_xor(hashtextextended(u::text, 0))::text AS "hash"
+    FROM "story_fact_uses" u WHERE u."projectId" = ${projectId}`;
+  return uses;
 }
 
 /**
@@ -1626,12 +1838,12 @@ for _, key in ipairs(KEYS) do
 end
 return 0`;
 
-function callerLeaseKey(caller: string): string {
-  return `export:running:caller:${caller}`;
+function callerLeaseKey(prefix: string, caller: string): string {
+  return `${prefix}:caller:${caller}`;
 }
 
-function projectLeaseKey(projectId: string): string {
-  return `export:running:project:${projectId}`;
+function projectLeaseKey(prefix: string, projectId: string): string {
+  return `${prefix}:project:${projectId}`;
 }
 
 function fullExportStartsKey(projectId: string): string {
@@ -1677,6 +1889,36 @@ function fullExportRefused(
       ? "One completed full export of a project is allowed per day, and this project has had one. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way."
       : `A project's full export can be started ${MAX_FULL_EXPORT_STARTS} times a day, completed or not, and this project has used them. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.`,
   );
+}
+
+/** Nothing sets an archive's completed key, so only its starts are limited. */
+function archiveLimit(projectId: string, format: ArchiveFormat): StartLimit {
+  return {
+    completedKey: `export:archive-completed:${format}:${projectId}`,
+    startsKey: `export:archive-starts:${format}:${projectId}`,
+    maxStarts: MAX_ARCHIVE_STARTS[format],
+  };
+}
+
+function archiveRefused(
+  res: Response,
+  format: ArchiveFormat,
+  waitMs: number,
+): HttpException {
+  res.setHeader("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
+  return exportRefusal(
+    HttpStatus.TOO_MANY_REQUESTS,
+    "download_limit_used",
+    `A project can be exported as ${format === "markdown" ? "Markdown" : "game data"} ${MAX_ARCHIVE_STARTS[format]} times a day, and this one has used them.`,
+  );
+}
+
+/** Whether an archive was refused because its project used the day's. */
+export function isArchiveLimitRefusal(error: unknown): boolean {
+  if (!(error instanceof HttpException)) return false;
+  const body = error.getResponse();
+  const code: ExportRefusalCode = "download_limit_used";
+  return typeof body === "object" && "error" in body && body.error === code;
 }
 
 function cursorTooOld(): HttpException {

@@ -61,6 +61,24 @@ export async function send<T>(
 }
 
 /**
+ * Saves a file the API sends under `filename`. It is saved only once the
+ * whole file has arrived, so a download that is cut off throws and leaves
+ * no broken file behind.
+ */
+export async function downloadFile(
+  path: string,
+  filename: string,
+): Promise<void> {
+  const res = await request(path);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
  * Like `api`, and also returns the history entry the write recorded, from the
  * Loreum-History-Entry header, so the change can be undone with
  * POST /projects/:slug/history/:id/undo. Null when the API names none.

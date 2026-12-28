@@ -8,8 +8,6 @@ import type {
   PlayerQuest,
   Quest,
   QuestFlowChange,
-  QuestPhrase,
-  QuestPhraseUse,
   QuestSummary,
   UpdateQuestRequest,
 } from "@loreum/types";
@@ -28,13 +26,25 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
-import { applyFlowChange, type Flow, type FlowNode } from "./flow-rules";
+import {
+  changedUses,
+  resolveUses,
+  storedUses,
+  storedUsesSelect,
+  withoutUses,
+  writeUses,
+} from "../story-facts/fact-uses";
+import {
+  applyFlowChange,
+  type Flow,
+  type FlowNode,
+  type FlowPath,
+} from "./flow-rules";
 import {
   assertCharacters,
   assertEntitiesOfType,
   assertWorldHasQuests,
 } from "./linked-records";
-import { phraseKey } from "./phrases";
 import {
   playerQuest,
   playerQuestSelect,
@@ -248,16 +258,33 @@ export class QuestsService {
         "update",
       );
       const current = await flowOf(tx, quest.id);
+      const read = await resolveUses(
+        tx,
+        ledger,
+        projectId,
+        { questId: quest.id },
+        [...(change.nodes ?? []), ...(change.paths ?? [])],
+      );
       const wanted = applyFlowChange(
         current,
-        change,
+        {
+          ...change,
+          nodes: change.nodes?.map(read),
+          paths: change.paths?.map(read),
+        },
         await endingsUsed(tx, projectId, current, change),
       );
       const nodes = rowChanges(current.nodes, wanted.nodes);
       const paths = rowChanges(current.paths, wanted.paths);
       if (hasChanges(nodes) || hasChanges(paths)) {
         await assertNodeLinksInWorld(tx, projectId, current, change);
-        await writeFlow(tx, { projectId, questId: quest.id }, nodes, paths);
+        await writeFlow(
+          tx,
+          { projectId, questId: quest.id },
+          current,
+          nodes,
+          paths,
+        );
         await tx.quest.update({
           where: { id: quest.id },
           data: { updatedAt: new Date() },
@@ -272,110 +299,6 @@ export class QuestsService {
       }
       return this.written(tx, ledger, projectId, quest.id);
     });
-  }
-
-  /** Every phrase the world's quests and conversations use, alphabetically. */
-  async phrases(projectId: string): Promise<QuestPhrase[]> {
-    const record = { select: { id: true, name: true, slug: true } };
-    const [nodes, paths, lines] = await Promise.all([
-      this.prisma.questNode.findMany({
-        where: { projectId, makesTrue: { isEmpty: false } },
-        orderBy: [{ quest: { name: "asc" } }, { y: "asc" }, { id: "asc" }],
-        select: {
-          id: true,
-          title: true,
-          makesTrue: true,
-          quest: record,
-          conversation: { select: { name: true } },
-        },
-      }),
-      this.prisma.questPath.findMany({
-        where: {
-          projectId,
-          OR: [
-            { onlyIf: { isEmpty: false } },
-            { makesTrue: { isEmpty: false } },
-          ],
-        },
-        orderBy: [
-          { quest: { name: "asc" } },
-          { from: { y: "asc" } },
-          { sortOrder: "asc" },
-          { id: "asc" },
-        ],
-        select: {
-          id: true,
-          label: true,
-          onlyIf: true,
-          makesTrue: true,
-          quest: record,
-        },
-      }),
-      this.prisma.conversationLine.findMany({
-        where: {
-          projectId,
-          OR: [
-            { onlyIf: { isEmpty: false } },
-            { makesTrue: { isEmpty: false } },
-          ],
-        },
-        orderBy: [
-          { conversation: { name: "asc" } },
-          { sortOrder: "asc" },
-          { id: "asc" },
-        ],
-        select: {
-          id: true,
-          text: true,
-          onlyIf: true,
-          makesTrue: true,
-          conversation: record,
-        },
-      }),
-    ]);
-
-    const phrases = new Map<string, QuestPhrase>();
-    const add = (
-      texts: string[],
-      list: "madeTrueBy" | "neededBy",
-      use: QuestPhraseUse,
-    ) => {
-      for (const text of texts) {
-        const key = phraseKey(text);
-        const phrase = phrases.get(key) ?? {
-          text,
-          madeTrueBy: [],
-          neededBy: [],
-        };
-        phrase[list].push(use);
-        phrases.set(key, phrase);
-      }
-    };
-    for (const { quest, conversation, ...node } of nodes) {
-      const text = conversation?.name ?? node.title;
-      add(node.makesTrue, "madeTrueBy", {
-        kind: "quest",
-        ...quest,
-        part: { id: node.id, text },
-      });
-    }
-    for (const { quest, ...path } of paths) {
-      const part = { id: path.id, text: path.label };
-      add(path.makesTrue, "madeTrueBy", { kind: "quest", ...quest, part });
-      add(path.onlyIf, "neededBy", { kind: "quest", ...quest, part });
-    }
-    for (const { conversation, ...line } of lines) {
-      const use = {
-        kind: "conversation" as const,
-        ...conversation,
-        part: { id: line.id, text: line.text },
-      };
-      add(line.makesTrue, "madeTrueBy", use);
-      add(line.onlyIf, "neededBy", use);
-    }
-    return [...phrases.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([, phrase]) => phrase);
   }
 
   private async idOf(db: Tx, projectId: string, slug: string) {
@@ -500,22 +423,28 @@ async function flowOf(tx: Tx, questId: string): Promise<Flow> {
   const rows = await tx.questNode.findMany({
     where: { questId },
     orderBy: { id: "asc" },
-    omit: { projectId: true, questId: true },
+    omit: { projectId: true, questId: true, makesTrue: true },
     include: {
+      factUses: storedUsesSelect,
       characters: { orderBy: { entityId: "asc" }, select: { entityId: true } },
     },
   });
   const paths = await tx.questPath.findMany({
     where: { questId },
     orderBy: { id: "asc" },
-    omit: { projectId: true, questId: true },
+    omit: { projectId: true, questId: true, onlyIf: true, makesTrue: true },
+    include: { factUses: storedUsesSelect },
   });
   return {
-    nodes: rows.map(({ characters, ...node }) => ({
+    nodes: rows.map(({ characters, factUses, ...node }) => ({
       ...node,
+      outcomes: storedUses(factUses).outcomes,
       characterIds: characters.map(({ entityId }) => entityId).sort(),
     })),
-    paths,
+    paths: paths.map(({ factUses, ...path }) => ({
+      ...path,
+      ...storedUses(factUses),
+    })),
   };
 }
 
@@ -583,8 +512,9 @@ async function endingsUsed(
 async function writeFlow(
   tx: Tx,
   owner: { projectId: string; questId: string },
+  before: Flow,
   nodes: RowChanges<FlowNode>,
-  paths: RowChanges<Flow["paths"][number]>,
+  paths: RowChanges<FlowPath>,
 ): Promise<void> {
   const { questId } = owner;
   assertIdsUnused(
@@ -615,11 +545,12 @@ async function writeFlow(
 
   await tx.questNode.createMany({
     data: nodes.created.map(({ characterIds: _, ...node }) => ({
-      ...node,
+      ...withoutUses(node),
       ...owner,
     })),
   });
-  for (const { id, characterIds: _, ...data } of nodes.updated) {
+  for (const node of nodes.updated) {
+    const { id, characterIds: _, ...data } = withoutUses(node);
     await tx.questNode.update({ where: { id }, data });
   }
   const written = [...nodes.created, ...nodes.updated];
@@ -637,9 +568,31 @@ async function writeFlow(
   });
 
   await tx.questPath.createMany({
-    data: paths.created.map((path) => ({ ...path, ...owner })),
+    data: paths.created.map((path) => ({ ...withoutUses(path), ...owner })),
   });
-  for (const { id, ...data } of paths.updated) {
+  for (const path of paths.updated) {
+    const { id, ...data } = withoutUses(path);
     await tx.questPath.update({ where: { id }, data });
   }
+
+  const nodeUses = ({ id, outcomes }: FlowNode) => ({
+    id,
+    conditions: [],
+    outcomes,
+  });
+  await writeUses(
+    tx,
+    owner.projectId,
+    "nodeId",
+    changedUses(before.nodes.map(nodeUses), {
+      created: nodes.created.map(nodeUses),
+      updated: nodes.updated.map(nodeUses),
+    }),
+  );
+  await writeUses(
+    tx,
+    owner.projectId,
+    "pathId",
+    changedUses(before.paths, paths),
+  );
 }

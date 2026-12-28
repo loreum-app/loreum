@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   choosePlayOption,
+  factPhrase,
   goBack,
   playOptions,
   startPlay,
@@ -31,7 +32,7 @@ import { ProjectReferenceMarkdown } from "@/components/references/project-refere
 import { LoadFailure } from "@/components/load-failure";
 import { referenceWords } from "@/lib/article-outline";
 import { cn } from "@/lib/utils";
-import { PhraseChip } from "../phrase-chip";
+import { FactChip } from "../fact-chip";
 import { PersonAvatar } from "../person-avatar";
 
 /** What the options that have no text of their own say. */
@@ -41,6 +42,8 @@ function optionText(option: PlayOption): string {
       return "Continue";
     case "outcome":
       return option.key === "PASS" ? "They pass" : "They fail";
+    case "decision":
+      return option.key === "TRUE" ? "It's true" : "It isn't true";
     case "back":
       return "Ask about something else";
     case "leave":
@@ -238,6 +241,12 @@ function Player({
             Roll {checkText(material.lines.get(position.lineId))}
           </p>
         )}
+        {position.kind === "decide" && (
+          <p className="text-muted-foreground">
+            The story doesn't say whether this is true:{" "}
+            {factPhrase(position.condition)}
+          </p>
+        )}
         {listed.map((option) => (
           <Choice
             key={option.key}
@@ -354,7 +363,7 @@ function Entry({
             {entry.notes.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {entry.notes.map((note) => (
-                  <PhraseChip key={note} kind="needed" text={note} />
+                  <FactChip key={note} kind="condition" text={note} />
                 ))}
               </div>
             )}
@@ -380,11 +389,17 @@ function Entry({
         </p>
       );
     }
+    case "decision":
+      return (
+        <p className="self-center text-center text-[13px] break-words text-muted-foreground">
+          {entry.holds ? "True" : "Not true"}: {entry.text}
+        </p>
+      );
     case "fact":
       return (
-        <PhraseChip
-          kind="made-true"
-          text={entry.text}
+        <FactChip
+          kind="outcome"
+          text={factPhrase({ ...entry, operator: "SET" })}
           className="self-center"
         />
       );

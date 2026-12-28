@@ -95,6 +95,12 @@ export const docSections: DocSection[] = [
         href: "/docs/change-history",
         summary: "Every change recorded, with a preview before each undo.",
       },
+      {
+        title: "Exporting your world",
+        href: "/docs/export",
+        summary:
+          "Download a backup, readable files, or data for Unreal Engine, Unity, and Godot.",
+      },
     ],
   },
   {

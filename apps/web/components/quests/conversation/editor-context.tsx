@@ -1,7 +1,12 @@
 "use client";
 
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { Quest, QuestEntityRef, QuestPhrase } from "@loreum/types";
+import type {
+  CreateStoryFactRequest,
+  Quest,
+  QuestEntityRef,
+  StoryFact,
+} from "@loreum/types";
 import type { LinePlace } from "@/lib/quests/conversations-tree";
 import type {
   ConversationEditor,
@@ -32,7 +37,9 @@ export interface ConversationContextValue {
   /** Nobody can edit here: a read-only world or a read-only member. */
   readOnly: boolean;
   quests: readonly Quest[];
-  phrases: readonly QuestPhrase[];
+  facts: readonly StoryFact[];
+  /** Saves a new story fact and adds it to `facts`. */
+  createFact: (request: CreateStoryFactRequest) => Promise<StoryFact>;
   characters: readonly SpeakingCharacter[];
   createCharacter: (
     name: string,

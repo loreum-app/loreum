@@ -2,22 +2,22 @@
 
 import { useMemo } from "react";
 import { playScript } from "@loreum/references";
-import type { Conversation, QuestPhrase } from "@loreum/types";
-import { madeTrueElsewhere } from "@/lib/quests/conversations-links";
+import type { Conversation, StoryFact } from "@loreum/types";
+import { changedElsewhere } from "@/lib/quests/story-facts";
 import { PlayDialog } from "./play-dialog";
 
 /** Plays one conversation by itself, from its first line. */
 export function TryConversation({
   projectSlug,
   conversation,
-  phrases,
+  facts,
   open,
   onOpenChange,
 }: {
   projectSlug: string;
   conversation: Conversation;
-  /** The world's phrases, which tell a tracked condition from a note. */
-  phrases: readonly QuestPhrase[];
+  /** The world's facts, which tell a tracked condition from a note. */
+  facts: readonly StoryFact[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -25,12 +25,12 @@ export function TryConversation({
     () => ({
       script: playScript({
         conversation,
-        madeTrueElsewhere: madeTrueElsewhere(phrases, [conversation.id]),
+        changedElsewhere: changedElsewhere(facts, [conversation.id]),
       }),
       lines: new Map(conversation.lines.map((line) => [line.id, line])),
       nodes: new Map(),
     }),
-    [conversation, phrases],
+    [conversation, facts],
   );
   return (
     <PlayDialog

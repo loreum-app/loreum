@@ -1,7 +1,8 @@
 "use client";
 
 import { ChevronRight, Lock } from "lucide-react";
-import type { Quest, QuestNode } from "@loreum/types";
+import { factPhrase } from "@loreum/references";
+import type { Quest, QuestNode, StoryCondition } from "@loreum/types";
 import { cardKind } from "@/components/quests/icons";
 import {
   cardTitle,
@@ -17,13 +18,17 @@ const rowClass =
   "flex w-full items-center justify-between gap-4 px-3.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** The conditions of a path on one line, with a lock. */
-export function PathConditions({ onlyIf }: { onlyIf: string[] }) {
-  if (onlyIf.length === 0) return null;
+export function PathConditions({
+  conditions,
+}: {
+  conditions: readonly StoryCondition[];
+}) {
+  if (conditions.length === 0) return null;
   return (
     <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
       <Lock aria-hidden className="size-[11px] shrink-0" />
       <span className="sr-only">Only if </span>
-      <span className="truncate">{onlyIf.join(", ")}</span>
+      <span className="truncate">{conditions.map(factPhrase).join(", ")}</span>
     </span>
   );
 }
@@ -77,7 +82,7 @@ function CardItem({
           >
             <span className="min-w-0">
               <span className="block break-words">{pathLabel(row)}</span>
-              <PathConditions onlyIf={row.onlyIf} />
+              <PathConditions conditions={row.conditions} />
             </span>
             <span
               className={cn(

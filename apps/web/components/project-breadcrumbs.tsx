@@ -30,6 +30,8 @@ const labelMap: Record<string, string> = {
   "new-plotline": "New plotline",
   quests: "Quests",
   search: "Search",
+  "story-facts": "Story facts",
+  "story-checker": "Story checker",
   tags: "Tags",
 };
 

@@ -66,6 +66,9 @@ import { MapViewService } from "../maps/map-view.service";
 import { MapLayersService } from "../maps/map-layers.service";
 import { ConversationsService } from "../quests/conversations.service";
 import { QuestsService } from "../quests/quests.service";
+import { StoryCheckService } from "../story-facts/story-check.service";
+import { CallLimits } from "../throttle/call-limits";
+import { StoryFactsService } from "../story-facts/story-facts.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { Visibility } from "../world-access/visibility";
@@ -115,6 +118,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private mapLayersService: MapLayersService,
     private questsService: QuestsService,
     private conversationsService: ConversationsService,
+    private storyFactsService: StoryFactsService,
+    private storyCheckService: StoryCheckService,
+    private callLimits: CallLimits,
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
@@ -201,7 +207,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           ctx.permissions === "READ_WRITE" && ctx.role === "PLAYER"
             ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one. Comment on records with add_comment, and write notes with write_note."
             : ctx.permissions === "READ_WRITE"
-              ? `There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, ${this.config.quests.enabled ? "conversations, quests, " : ""}knowledge, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting.`
+              ? `There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, ${this.config.quests.enabled ? "story_facts, conversations, quests, " : ""}knowledge, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting.`
               : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
@@ -325,6 +331,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       registerQuestTools(reg, ctx, {
         quests: this.questsService,
         conversations: this.conversationsService,
+        storyFacts: this.storyFactsService,
+        storyCheck: this.storyCheckService,
+        callLimits: this.callLimits,
         prisma: this.prisma,
       });
     }

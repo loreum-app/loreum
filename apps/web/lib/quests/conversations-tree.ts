@@ -6,6 +6,7 @@ import type {
   ConversationLineKind,
   QuestEntityRef,
 } from "@loreum/types";
+import { factUses, type FactLookup } from "./story-facts";
 
 /*
  * The tree of a conversation's lines, and the changes an editor makes to it.
@@ -89,15 +90,21 @@ export function newLineId(): string {
   return Array.from(bytes, (byte) => ID_CHARACTERS[byte % 36]).join("");
 }
 
-/** Finds a character a change names as speaker. */
-export type SpeakerLookup = (id: string) => QuestEntityRef | null;
+/** Finds the records a change names. */
+export interface LineLookups {
+  speakerOf: (id: string) => QuestEntityRef | null;
+  factOf: FactLookup;
+}
 
-function changedLine(
+/** A line as it is once an input saves. */
+export function changedLine(
   line: ConversationLine,
   input: ConversationLineInput,
-  speakerOf: SpeakerLookup,
+  { speakerOf, factOf }: LineLookups,
 ): ConversationLine {
-  const { speakerId, ...fields } = input;
+  // Conditions in words, from an old draft, show once the API has read them.
+  const { speakerId, conditions, outcomes, onlyIf, makesTrue, ...fields } =
+    input;
   const moved =
     input.parentId !== undefined && input.parentId !== line.parentId;
   return {
@@ -108,6 +115,8 @@ function changedLine(
     ...(speakerId !== undefined && {
       speaker: speakerId === null ? null : speakerOf(speakerId),
     }),
+    ...(conditions && { conditions: factUses(conditions, factOf) }),
+    ...(outcomes && { outcomes: factUses(outcomes, factOf) }),
   };
 }
 
@@ -120,13 +129,13 @@ function changedLine(
 export function applyLineChange(
   lines: readonly ConversationLine[],
   change: ConversationLineChange,
-  speakerOf: SpeakerLookup,
+  lookups: LineLookups,
 ): ConversationLine[] {
   const byId = new Map(lines.map((line) => [line.id, line]));
   for (const input of change.lines ?? []) {
     const current = byId.get(input.id);
     if (current) {
-      byId.set(input.id, changedLine(current, input, speakerOf));
+      byId.set(input.id, changedLine(current, input, lookups));
     } else if (input.kind) {
       const empty: ConversationLine = {
         id: input.id,
@@ -136,13 +145,13 @@ export function applyLineChange(
         text: "",
         speaker: null,
         direction: null,
-        onlyIf: [],
-        makesTrue: [],
+        conditions: [],
+        outcomes: [],
         goesToId: null,
         difficulty: null,
         outcome: null,
       };
-      byId.set(input.id, changedLine(empty, input, speakerOf));
+      byId.set(input.id, changedLine(empty, input, lookups));
     }
   }
   const changed = [...byId.values()];

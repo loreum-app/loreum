@@ -31,6 +31,11 @@ export const THROTTLE_TIERS = {
   /** Project export: reads every table of a project. */
   export: tier(2, 5, 10),
   /**
+   * Story check: reads every quest and conversation of a world and works on
+   * them for a while. People run it again after each fix.
+   */
+  storyCheck: tier(1, 5, 20),
+  /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register
    * from shared addresses, so it stays high enough for several people
