@@ -169,9 +169,9 @@ export default function RelationshipsDocsPage() {
         <Ui>-</Ui> keys. <Ui>Reset view</Ui> or the <Ui>0</Ui> key returns you
         to the whole world. On a phone or tablet, you orbit with one finger,
         zoom with a pinch, and tap an entity to focus it, and you can pull the
-        entity browser and the details up part way or fully. When a device
-        can&apos;t draw 3D graphics, Loreum shows the list with a note that
-        explains why.
+        entity browser and the details up part way or fully. With a phone on its
+        side, they open beside the map. When a device can&apos;t draw 3D
+        graphics, Loreum shows the list with a note that explains why.
       </P>
       <P>
         The map stays still until you move it or play the timeline. When you

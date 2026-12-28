@@ -76,11 +76,18 @@ import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyLegend, ShowLegendButton } from "./galaxy-legend";
 import { DRAWER_PANEL, GalaxyMobile } from "./galaxy-mobile";
 import { GalaxyTimeline } from "./galaxy-timeline";
-import { GalaxyTopBar, ViewControls } from "./galaxy-top-bar";
+import {
+  ConnectStatus,
+  GalaxyTopBar,
+  ResetViewButton,
+  ShortScreenActions,
+  ViewControls,
+} from "./galaxy-top-bar";
 import type { GalaxyViewProps } from "./galaxy-view";
 import { MAP_CONTAINER, MapLoading } from "./map-loading";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { useGalaxyLayout } from "./use-galaxy-layout";
+import { SHORT_SCREEN, useMapScreen } from "./use-map-screen";
 
 // Three.js loads only here, so pages without the map don't download it.
 const GalaxyScene = dynamic(
@@ -237,9 +244,12 @@ export function GalaxyStage({
     () => buildGalaxyModel(payload, viewRange),
     [payload, viewRange],
   );
-  const mobile = useIsMobile();
   const reducedMotion = useMediaQuery(REDUCED_MOTION);
   const touch = useMediaQuery(COARSE_POINTER);
+  // Only for how the map opens; the layout also follows the map's own width.
+  const shortWindow = useMediaQuery(SHORT_SCREEN);
+  const narrowWindow = useIsMobile();
+  const phoneWindow = narrowWindow || shortWindow;
   const editable = editing !== undefined;
   const reducer = useMemo(
     () => galaxyReducer(model, { reducedMotion, editable }),
@@ -249,9 +259,15 @@ export function GalaxyStage({
     initialGalaxyState(
       model,
       readGalaxyUrl(new URLSearchParams(window.location.search), model),
-      { mobile },
+      { mobile: phoneWindow },
     ),
   );
+
+  const container = useRef<HTMLDivElement>(null);
+  const mapScreen = useMapScreen(container, state.fullScreen);
+  const short = mapScreen === "short";
+  // A short screen has the phone's parts, arranged for its height.
+  const mobile = mapScreen !== "desktop";
 
   // A new payload drops focus, history, and connect references to entities
   // it no longer has, before anything renders with them.
@@ -277,7 +293,6 @@ export function GalaxyStage({
     latest.current = { state, reducer, model, editing, mobile };
   });
 
-  const container = useRef<HTMLDivElement>(null);
   // The area the panels leave free. The camera rig measures it every frame to
   // center the view in it, so the view follows panels as they open, close, or
   // resize; it also sizes each new view's framing to it. A phone's drawer
@@ -628,6 +643,7 @@ export function GalaxyStage({
       state={state}
       dispatch={dispatch}
       compact={mobile}
+      slim={short}
       onViewRange={changeViewRange}
     />
   );
@@ -702,10 +718,15 @@ export function GalaxyStage({
         <GalaxyMobile
           state={state}
           dispatch={dispatch}
+          short={short}
           focused={focused !== null}
           topBar={
             fullScreen ? (
-              <div className="flex justify-end p-2">{exitFullScreen}</div>
+              <div className={cn("flex justify-end", !short && "p-2")}>
+                {exitFullScreen}
+              </div>
+            ) : short ? (
+              <ShortScreenActions toolbar={toolbar} dispatch={dispatch} />
             ) : (
               <GalaxyTopBar
                 className="pointer-events-auto relative bg-background/85 backdrop-blur"
@@ -723,13 +744,30 @@ export function GalaxyStage({
           }
           viewControls={
             fullScreen ? null : (
-              <ViewControls
-                focused={focused !== null}
-                arrangement={state.arrangement}
-                zoomLimit={state.zoomLimit}
-                dispatch={dispatch}
-              />
+              <>
+                {short && (
+                  <ResetViewButton
+                    className="bg-card/90 backdrop-blur"
+                    dispatch={dispatch}
+                  />
+                )}
+                <ViewControls
+                  focused={focused !== null}
+                  arrangement={state.arrangement}
+                  zoomLimit={state.zoomLimit}
+                  dispatch={dispatch}
+                />
+              </>
             )
+          }
+          notice={
+            short && connectingFrom !== null ? (
+              <ConnectStatus
+                source={connectingFrom}
+                touch={touch}
+                onCancel={() => dispatch({ type: "cancelConnect" })}
+              />
+            ) : null
           }
           timeline={timeline}
           map={map}

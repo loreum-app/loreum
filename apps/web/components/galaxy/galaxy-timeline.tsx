@@ -24,6 +24,12 @@ export interface GalaxyTimelineProps {
   /** The phone's bar under the header: the readout above a full-width track, band names hidden. */
   compact: boolean;
   /**
+   * One row for a short screen, inside a container-query container: the year,
+   * its era, and the slider, with the step and range buttons only where the
+   * row has room for them.
+   */
+  slim?: boolean;
+  /**
    * Zooms the slider to a range of the timeline, or back to all of it
    * (null). Without it the slider has no range controls.
    */
@@ -80,6 +86,7 @@ export function GalaxyTimeline({
   state,
   dispatch,
   compact,
+  slim = false,
   onViewRange,
 }: GalaxyTimelineProps) {
   const { year, playing } = state;
@@ -107,12 +114,13 @@ export function GalaxyTimeline({
     (range.start !== fullRange.start || range.end !== fullRange.end);
 
   const iconButton = "size-9 pointer-coarse:size-11";
+  const extraButton = cn(iconButton, slim && "hidden @min-[40rem]:inline-flex");
   const controls = (
     <div className="flex shrink-0 items-center gap-1">
       <Button
         variant="ghost"
         size="icon"
-        className={iconButton}
+        className={extraButton}
         aria-label="Step back"
         disabled={range === null}
         onClick={() => dispatch({ type: "step", direction: -1, large: false })}
@@ -132,7 +140,7 @@ export function GalaxyTimeline({
       <Button
         variant="ghost"
         size="icon"
-        className={iconButton}
+        className={extraButton}
         aria-label="Step forward"
         disabled={range === null}
         onClick={() => dispatch({ type: "step", direction: 1, large: false })}
@@ -144,7 +152,7 @@ export function GalaxyTimeline({
           ref={zoomButton}
           variant={zoomed ? "secondary" : "ghost"}
           size="icon"
-          className={iconButton}
+          className={extraButton}
           aria-label="Time range"
           aria-expanded={rangeOpen}
           disabled={range === null}
@@ -153,9 +161,9 @@ export function GalaxyTimeline({
           <ZoomIn />
         </Button>
       )}
-      {onViewRange && (
-        // Always there, so the controls don't shift; it does nothing until
-        // the slider is zoomed.
+      {onViewRange && (zoomed || !slim) && (
+        // Always there unless the row is slim, so the controls don't shift;
+        // it does nothing until the slider is zoomed.
         <Button
           variant="ghost"
           size="sm"
@@ -178,11 +186,20 @@ export function GalaxyTimeline({
     <div
       className={cn(
         "min-w-0",
-        compact ? "flex flex-1 items-baseline gap-2.5" : "w-32 shrink-0",
+        slim
+          ? "max-w-32 min-w-14 shrink-0"
+          : compact
+            ? "flex flex-1 items-baseline gap-2.5"
+            : "w-32 shrink-0",
       )}
     >
       {range ? (
-        <p className="font-display text-xl leading-none font-semibold tabular-nums">
+        <p
+          className={cn(
+            "font-display leading-none font-semibold tabular-nums",
+            slim ? "text-base" : "text-xl",
+          )}
+        >
           {sliderTime(year, steps.small, calendar)}
         </p>
       ) : (
@@ -192,7 +209,7 @@ export function GalaxyTimeline({
         <p
           className={cn(
             "truncate text-xs text-muted-foreground",
-            !compact && "mt-1",
+            (slim || !compact) && "mt-1",
           )}
         >
           {era ? era.name : "Between eras"}
@@ -205,7 +222,12 @@ export function GalaxyTimeline({
   // the slider keeps its thumb from the track's ends, so they line up with it.
   // They overlap the slider's touch target, so they let taps through to it.
   const track = (
-    <div className={cn("relative h-11 min-w-0", compact && "mx-1 basis-full")}>
+    <div
+      className={cn(
+        "relative h-11 min-w-0",
+        compact && !slim && "mx-1 basis-full",
+      )}
+    >
       <div
         aria-hidden
         data-timeline-layer="ticks"
@@ -296,7 +318,10 @@ export function GalaxyTimeline({
   const eventList = (
     <ul
       aria-label="Events at this year"
-      className="min-h-4 truncate text-xs text-muted-foreground"
+      className={cn(
+        "min-h-4 truncate text-xs text-muted-foreground",
+        slim && "sr-only",
+      )}
     >
       {current.map((event, index) => (
         <li key={event.id} className="inline">
@@ -312,6 +337,19 @@ export function GalaxyTimeline({
       <RangeForm range={range} calendar={calendar} onZoom={onViewRange} />
     ) : null;
 
+  if (slim) {
+    return (
+      <section aria-label="Timeline" className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          {controls}
+          {readout}
+          <div className="min-w-0 flex-1">{track}</div>
+        </div>
+        {rangeForm}
+        {eventList}
+      </section>
+    );
+  }
   if (compact) {
     return (
       <section aria-label="Timeline" className="px-2.5 py-1">

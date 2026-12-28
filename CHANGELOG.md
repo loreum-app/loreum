@@ -23,7 +23,8 @@
 - Point at a record on the relationship map, or at a connection in its details, to see what it is connected to and how.
 - Memberships are dashed lines on the relationship map.
 - The relationship map has zoom buttons and keys, and Reset view always brings you back.
-- On a phone, the relationship map has more room.
+- On a phone, the relationship map has more room, also with the phone on its side.
+- The relationship map's panels no longer cover each other on a tablet.
 - The relationship map fits itself to the window and the open panels until you move it.
 
 ### Your world's own calendar

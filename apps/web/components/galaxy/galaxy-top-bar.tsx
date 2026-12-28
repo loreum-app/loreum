@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
+  Ellipsis,
   Maximize,
   PanelLeftOpen,
   PanelRightOpen,
@@ -10,6 +11,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@loreum/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import type { FocusArrangement } from "@/lib/galaxy/layout";
 import type {
@@ -81,7 +83,8 @@ export function GalaxyTopBar({
       aria-label="Map controls"
       data-galaxy-panel="top"
       className={cn(
-        "pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-2 *:pointer-events-auto",
+        // A container, so the page's actions drop their text in a narrow bar.
+        "@container pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-2 *:pointer-events-auto",
         className,
       )}
     >
@@ -97,15 +100,7 @@ export function GalaxyTopBar({
           {PANEL_TABS[panel].icon}
         </Button>
       ))}
-      <Button
-        variant="outline"
-        size="icon"
-        className={iconButton}
-        aria-label="Reset view"
-        onClick={() => dispatch({ type: "resetView" })}
-      >
-        <RotateCcw />
-      </Button>
+      <ResetViewButton dispatch={dispatch} />
       {!compact && (
         <ViewControls
           focused={focused}
@@ -123,17 +118,85 @@ export function GalaxyTopBar({
       )}
       <div className="ml-auto flex items-center gap-2">
         {toolbar}
-        <Button
-          variant="outline"
-          size="icon"
-          className={iconButton}
-          aria-label="Full screen"
-          onClick={() => dispatch({ type: "toggleFullScreen" })}
-        >
-          <Maximize />
-        </Button>
+        <FullScreenButton dispatch={dispatch} />
       </div>
     </div>
+  );
+}
+
+/**
+ * The end of a short screen's single row: the page's own actions behind one
+ * button, and full screen. The other controls are over the map.
+ */
+export function ShortScreenActions({
+  toolbar,
+  dispatch,
+}: Pick<GalaxyTopBarProps, "toolbar" | "dispatch">) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      role="toolbar"
+      aria-label="Map controls"
+      className="flex shrink-0 items-center gap-1"
+    >
+      {toolbar && (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                size="icon"
+                className={iconButton}
+                aria-label="More actions"
+              />
+            }
+          >
+            <Ellipsis />
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            aria-label="More actions"
+            className="w-auto max-w-80 flex-row flex-wrap"
+            // Every action opens something else, so the list has done its job.
+            onClick={() => setOpen(false)}
+          >
+            {toolbar}
+          </PopoverContent>
+        </Popover>
+      )}
+      <FullScreenButton dispatch={dispatch} />
+    </div>
+  );
+}
+
+function FullScreenButton({ dispatch }: Pick<GalaxyTopBarProps, "dispatch">) {
+  return (
+    <Button
+      variant="outline"
+      size="icon"
+      className={iconButton}
+      aria-label="Full screen"
+      onClick={() => dispatch({ type: "toggleFullScreen" })}
+    >
+      <Maximize />
+    </Button>
+  );
+}
+
+export function ResetViewButton({
+  dispatch,
+  className,
+}: Pick<GalaxyTopBarProps, "dispatch" | "className">) {
+  return (
+    <Button
+      variant="outline"
+      size="icon"
+      className={cn(iconButton, className)}
+      aria-label="Reset view"
+      onClick={() => dispatch({ type: "resetView" })}
+    >
+      <RotateCcw />
+    </Button>
   );
 }
 
@@ -209,7 +272,7 @@ export function ViewControls({
 }
 
 /** Connect mode's status, shown wherever the map's controls are. */
-function ConnectStatus({
+export function ConnectStatus({
   source,
   touch,
   onCancel,
