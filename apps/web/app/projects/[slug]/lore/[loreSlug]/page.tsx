@@ -18,6 +18,7 @@ import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { UnlinkedNamesSection } from "@/components/references/unlinked/unlinked-names-section";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -424,6 +425,15 @@ export default function LoreArticlePage() {
               targetModel="LoreArticle"
               targetId={article.id}
               reloadKey={historyKey}
+            />
+            <UnlinkedNamesSection
+              projectSlug={params.slug}
+              target={{
+                model: "LoreArticle",
+                id: article.id,
+                name: article.title,
+              }}
+              onChanged={() => setReloadKey((k) => k + 1)}
             />
             <WorkspaceComments
               projectSlug={params.slug}

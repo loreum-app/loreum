@@ -4,13 +4,19 @@ import { ImageStorageModule } from "../images/image-storage.module";
 import {
   PublicReferencesController,
   ReferencesController,
+  UnlinkedNamesController,
 } from "./references.controller";
 import { ReferencesService } from "./references.service";
+import { UnlinkedNamesService } from "./unlinked-names.service";
 
 @Module({
   imports: [ProjectsModule, ImageStorageModule],
-  controllers: [ReferencesController, PublicReferencesController],
-  providers: [ReferencesService],
+  controllers: [
+    ReferencesController,
+    UnlinkedNamesController,
+    PublicReferencesController,
+  ],
+  providers: [ReferencesService, UnlinkedNamesService],
   exports: [ReferencesService],
 })
 export class ReferencesModule {}

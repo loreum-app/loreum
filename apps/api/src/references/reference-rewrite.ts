@@ -82,7 +82,7 @@ export interface PlannedRewrite extends SourceRecord {
 }
 
 /** The prefix that names a target's own type, for writing it unambiguously. */
-function ownPrefix(target: TargetInfo): string {
+export function ownPrefix(target: TargetInfo): string {
   switch (target.kind) {
     case "CHARACTER":
       return "Character";

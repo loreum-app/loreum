@@ -135,6 +135,7 @@ describe("ProjectSidebar", () => {
       "Storyboard",
       "History",
       "World bible",
+      "Unlinked names",
       "Style Guide",
       "Consistency",
       "Settings",

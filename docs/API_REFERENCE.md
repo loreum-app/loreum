@@ -632,6 +632,23 @@ Requests may send a name's `id` (from the entity's `names`) to update that name 
 
 When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again, unless the author has since moved that end to another date, opened it, or linked it to an event; sending the same date back (in any form that names the same day or value), also with a new name, keeps it linkable. Changes to other names are recorded in the entity's history and undo with it.
 
+#### Names without a link
+
+Only authors reach these routes; a player gets `403`. A request that reads every text of the world is limited to 20 a minute, and one that names its records to 60. One such request of a person, and of a world, runs at a time; others wait, and get `503` when too many do.
+
+| Method | Path                                             | Description                                                                                                                                                         |
+| ------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/projects/:slug/references/unlinked`            | Records whose names are written without a link, most places first, and names several records share                                                                  |
+| GET    | `/projects/:slug/references/unlinked/places`     | The first 100 places for `targetModel` and `targetId` (one record's names), for `source=LoreArticle:<id>` (the names in that record's texts; up to 20), or for both |
+| POST   | `/projects/:slug/references/unlinked/link`       | Links places and answers `{ linked, gone, remaining, left, changed, historyEntryId }`; `all` links up to 20 records, and `left` names the next ones                 |
+| PUT    | `/projects/:slug/references/unlinked/dismissals` | `{ targets, place, dismissed }` says no to a place, `{ targets, name, dismissed }` to a name everywhere; `dismissed: false` takes it back                           |
+
+`link` takes `{ places: [{ id, target: { model, id } }], warningsSeen }`, at most 100 places in at most 20 records, or `{ all: { target, sources, sharedName, firstInEachText } }`. `all` links the sure places without a warning. It changes at most 20 records a request. `remaining` counts the places left, and `left` names the first 1,000 records they are in, for the next requests' `sources`. Every link of a request is in one operation of the history, so undoing `historyEntryId` takes them all back. `gone` counts chosen places whose sentence changed since they were read; they are left as they are. `changed` names the records whose texts changed.
+
+Saying no to a place covers every place of the text that reads the same; the place's `alike` counts them. A name that many records share has the first 50 as `candidates`, and `moreCandidates` counts the others.
+
+A place has a `warning` for a record when readers may be able to read the text and the record, or the name the link uses, is hidden from them. Linking such a place without `warningsSeen: true` gets `409`. A candidate without a `link` says why in `noLink`: `shared`, `brackets`, or `hidden` (a link would say whose secret name the words are).
+
 #### Status changes
 
 An entity of any type has a list of status changes. Each status takes effect at a timeline event and holds until the entity's next change. Entity responses include `statuses`, ordered by their event's start date in the world's calendar, with changes at the same date in the order they were sent:

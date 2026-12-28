@@ -154,6 +154,10 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 
 /** Write routes with no MCP tool, and why. */
 const EXCLUDED_ROUTES: Record<string, string> = {
+  "POST projects/:slug/references/unlinked/link":
+    "Links names an author picked from a list in the web app; an AI app writes [[links]] with the text it edits.",
+  "PUT projects/:slug/references/unlinked/dismissals":
+    "Remembers what an author said no to in that list; MCP doesn't show it.",
   "PUT projects/:projectSlug/members/:memberId/preview":
     "Starts a picture preview in the author's browser; MCP has no browser.",
   "DELETE projects/:projectSlug/members/preview":

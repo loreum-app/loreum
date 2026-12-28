@@ -1,4 +1,6 @@
+import type { ExecutionContext } from "@nestjs/common";
 import type { ThrottlerOptions } from "@nestjs/throttler";
+import type { Request } from "express";
 
 const SECOND = 1000;
 
@@ -44,6 +46,10 @@ export const THROTTLE_TIERS = {
    * every quest and conversation, once for each filter an author picks.
    */
   scriptSheets: tier(3, 15, 60),
+  /** Names without a link in a few records' texts: reads a world's names. */
+  unlinkedNames: tier(4, 20, 60),
+  /** Names without a link in every text of a world. */
+  unlinkedNamesOfWorld: tier(2, 8, 20),
   /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register
@@ -52,3 +58,19 @@ export const THROTTLE_TIERS = {
    */
   oauthRegister: tier(2, 10, 30),
 } as const;
+
+type Tier = ReturnType<typeof tier>;
+
+/**
+ * A tier for a route whose cost depends on what is asked. The requests of a
+ * route are counted together, whichever limit each of them has.
+ */
+export function tierByRequest(choose: (request: Request) => Tier) {
+  const limit = (name: keyof Tier) => (context: ExecutionContext) =>
+    choose(context.switchToHttp().getRequest<Request>())[name].limit;
+  return {
+    short: { limit: limit("short"), ttl: SECOND },
+    medium: { limit: limit("medium"), ttl: 10 * SECOND },
+    long: { limit: limit("long"), ttl: 60 * SECOND },
+  };
+}

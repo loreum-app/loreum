@@ -214,6 +214,14 @@ export function SceneOutline({
           {scene.wordCount.toLocaleString("en-US")}
         </OutlineFact>
       </dl>
+      {!readOnly && (
+        <Link
+          href={`/projects/${projectSlug}/unlinked?in=Scene:${scene.id}`}
+          className="block text-muted-foreground hover:text-foreground hover:underline"
+        >
+          Find names without a link
+        </Link>
+      )}
       {scene.styleNotes && (
         <div>
           <p className="eyebrow text-muted-foreground">Style notes</p>

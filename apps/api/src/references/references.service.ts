@@ -505,7 +505,7 @@ export class ReferencesService {
    * While quests are off, theirs are left out, and so are quests and
    * conversations from every list built from it.
    */
-  private async loadSources(
+  async loadSources(
     refs: readonly { sourceModel: string; sourceId: string }[],
   ): Promise<Map<string, SourceInfo>> {
     const shown = (model: SourceModel) =>

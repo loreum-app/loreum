@@ -343,6 +343,14 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, unlinked names:** Expand-only, with no environment variables,
+  backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
+  adds a table. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270410000000_unlinked_name_dismissals`
+  and then the migrations again. The previous release ignores the table, and
+  reads and undoes the links as it does any other change.
+
 - **Unreleased, voice scripts and translations:** Expand only, and no
   maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
   and `script_texts` tables, which the previous release doesn't read. It gives

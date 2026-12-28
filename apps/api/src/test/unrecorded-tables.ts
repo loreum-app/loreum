@@ -38,6 +38,8 @@ export const UNRECORDED_TABLES: Readonly<Record<string, string>> = {
   comments: NOTES,
   dismissed_problems:
     "what authors hid from the Consistency page, which a restore keeps",
+  unlinked_name_dismissals:
+    "names that authors want no link for, which a restore keeps",
   member_notes: NOTES,
   content_references: DERIVED,
   removed_sections: DERIVED,

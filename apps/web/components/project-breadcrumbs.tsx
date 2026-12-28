@@ -37,6 +37,7 @@ const labelMap: Record<string, string> = {
   tags: "Tags",
   "world-bible": "World bible",
   consistency: "Consistency",
+  unlinked: "Unlinked names",
 };
 
 /** A readable label from a URL segment, for pages that register no name. */

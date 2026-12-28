@@ -6,6 +6,7 @@
 
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
 - A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
+- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
 
 ## [0.18.0] - 2026-12-27
 

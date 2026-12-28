@@ -647,7 +647,7 @@ const phases: RoadmapPhase[] = [
         title: "Unlinked names",
         description:
           "Find names in your text that match an entry but aren't linked to it yet",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story grid",

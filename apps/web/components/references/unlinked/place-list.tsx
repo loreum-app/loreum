@@ -1,0 +1,756 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import type {
+  LinkUnlinkedNamesRequest,
+  LinkUnlinkedNamesResult,
+  ReferenceTargetModel,
+  TextRecordRef,
+  UnlinkedNameCandidate,
+  UnlinkedNamePlace,
+  UnlinkedNamePlaces,
+} from "@loreum/types";
+import { Button } from "@loreum/ui/button";
+import { Checkbox } from "@loreum/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import { api, ApiError } from "@/lib/api";
+import { useWorldReadOnly } from "@/lib/project-context";
+import { appHrefForSource } from "@/lib/references";
+import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
+import { counted } from "./counted";
+import {
+  inGroups,
+  MOST_LEFT,
+  RECORDS_AT_ONCE,
+  withRecordsReadAgain,
+} from "./places";
+
+/** The places of a record's names, or the names in a record's texts. */
+export type PlacesQuery =
+  | {
+      target: { model: ReferenceTargetModel; id: string; name: string };
+      /** A name several records have, taken to mean the target. */
+      sharedName?: string;
+    }
+  | { source: TextRecordRef };
+
+const targetKey = ({ target }: UnlinkedNameCandidate) =>
+  `${target.model}:${target.id}`;
+
+const refOf = ({ target: { model, id } }: UnlinkedNameCandidate) => ({
+  model,
+  id,
+});
+
+const message = (error: unknown, fallback: string) =>
+  error instanceof ApiError ? error.message : fallback;
+
+function searchOf(
+  query: PlacesQuery,
+  dismissed: boolean,
+  records: TextRecordRef[] = "source" in query ? [query.source] : [],
+): string {
+  const search = new URLSearchParams(
+    "target" in query
+      ? { targetModel: query.target.model, targetId: query.target.id }
+      : {},
+  );
+  for (const { model, id } of records)
+    search.append("source", `${model}:${id}`);
+  if ("target" in query && query.sharedName) {
+    search.set("sharedName", query.sharedName);
+  }
+  if (dismissed) search.set("dismissed", "true");
+  return search.toString();
+}
+
+/** Links that were added together, in one or more history entries. */
+interface Linked {
+  key: number;
+  text: string;
+  entryIds: string[];
+  records: TextRecordRef[];
+}
+
+/**
+ * Places where a name is written without a link, to link or to say no to.
+ * `onChanged` runs after texts changed, so a page can read its record again.
+ */
+export function UnlinkedPlaceList({
+  projectSlug,
+  query,
+  onLoaded,
+  onChanged,
+}: {
+  projectSlug: string;
+  query: PlacesQuery;
+  onLoaded?: (found: UnlinkedNamePlaces) => void;
+  onChanged?: () => void;
+}) {
+  const readOnly = useWorldReadOnly();
+  const base = `/projects/${projectSlug}/references/unlinked`;
+  const [wantsDismissed, setWantsDismissed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const search = searchOf(query, wantsDismissed);
+  const [found, setFound] = useState<{
+    data: UnlinkedNamePlaces;
+    dismissed: boolean;
+  } | null>(null);
+  /** The search that was answered last, whether well or not. */
+  const [answered, setAnswered] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** What is being done, for as long as it takes. */
+  const [working, setWorking] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /** The record chosen for a place that several may be meant by. */
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  /** What was linked here, the last first. */
+  const [linked, setLinked] = useState<Linked[]>([]);
+  const nextKey = useRef(0);
+  // The list stays in view while a new one is on its way, but can't be used.
+  const searchKey = `${reload} ${base} ${search}`;
+  const busy = answered !== searchKey || working !== null;
+
+  const show = (data: UnlinkedNamePlaces, dismissed: boolean) => {
+    setFound({ data, dismissed });
+    setSelected(new Set());
+    if (!dismissed) onLoaded?.(data);
+  };
+
+  useEffect(() => {
+    let stale = false;
+    api<UnlinkedNamePlaces>(`${base}/places?${search}`)
+      .then((data) => {
+        if (stale) return;
+        show(data, wantsDismissed);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!stale) setError(message(err, "Couldn't search the texts."));
+      })
+      .finally(() => {
+        if (!stale) setAnswered(searchKey);
+      });
+    return () => {
+      stale = true;
+    };
+    // onLoaded is told of each answer once, whichever function it is by then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, search, reload]);
+
+  /**
+   * Brings the list up to date after these records changed. It reads only
+   * them again when it can, and otherwise searches everything anew.
+   */
+  const update = async (records: TextRecordRef[]) => {
+    if (!found || !records.length) return;
+    const { data, dismissed } = found;
+    const readAgain = async () =>
+      withRecordsReadAgain(
+        data,
+        records,
+        await api<UnlinkedNamePlaces>(
+          `${base}/places?${searchOf(query, dismissed, records)}`,
+        ),
+      );
+    // A whole search that fails says so itself.
+    const updated =
+      records.length <= RECORDS_AT_ONCE
+        ? await readAgain().catch(() => null)
+        : null;
+    if (updated) show(updated, dismissed);
+    else setReload((n) => n + 1);
+  };
+
+  const act = async (
+    what: string,
+    work: () => Promise<void>,
+    fallback: string,
+  ) => {
+    setWorking(what);
+    setError(null);
+    try {
+      await work();
+    } catch (err) {
+      setError(message(err, fallback));
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  /** Sends link requests until `next` has none, as one thing to undo. */
+  const link = (
+    next: (last: LinkUnlinkedNamesResult | null) => {
+      request: LinkUnlinkedNamesRequest;
+      of: number;
+    } | null,
+  ) =>
+    act(
+      "Adding links...",
+      async () => {
+        const sum = { linked: 0, gone: 0 };
+        const entryIds: string[] = [];
+        const records: TextRecordRef[] = [];
+        let last: LinkUnlinkedNamesResult | null = null;
+        try {
+          for (let step = next(null); step; step = next(last)) {
+            if (last) {
+              setWorking(
+                `Linked ${sum.linked} of ${counted(step.of, "place")}...`,
+              );
+            }
+            last = await api<LinkUnlinkedNamesResult>(`${base}/link`, {
+              method: "POST",
+              body: JSON.stringify(step.request),
+            });
+            sum.linked += last.linked;
+            sum.gone += last.gone;
+            records.push(...last.changed);
+            if (last.historyEntryId) entryIds.push(last.historyEntryId);
+          }
+        } finally {
+          // What was linked before a failure can be undone as well.
+          if (last) {
+            const key = nextKey.current++;
+            setLinked((before) => [
+              { key, text: linkedText(sum), entryIds, records },
+              ...before.filter((earlier) => earlier.entryIds.length),
+            ]);
+          }
+          if (sum.linked) onChanged?.();
+          if (sum.gone) setReload((n) => n + 1);
+          else await update(records);
+        }
+      },
+      "Couldn't add the links.",
+    );
+
+  const linkPlaces = (
+    places: { place: UnlinkedNamePlace; candidate: UnlinkedNameCandidate }[],
+    warningsSeen: boolean,
+  ) => {
+    const groups = inGroups(places, ({ place }) => place.source);
+    return link(() => {
+      const group = groups.shift();
+      return group
+        ? {
+            of: places.length,
+            request: {
+              places: group.map(({ place, candidate }) => ({
+                id: place.id,
+                target: refOf(candidate),
+              })),
+              warningsSeen,
+            },
+          }
+        : null;
+    });
+  };
+
+  const linkAll = (all: NonNullable<LinkUnlinkedNamesRequest["all"]>) => {
+    let done = 0;
+    let of = 0;
+    let left: TextRecordRef[] = [];
+    let leftAreAll = false;
+    let isWhole = true;
+    return link((last) => {
+      if (last) {
+        done += last.linked;
+        if (isWhole) {
+          of = done + last.remaining;
+          left = [...last.left];
+          leftAreAll = left.length < MOST_LEFT;
+        }
+        if (!left.length && leftAreAll) return null;
+      }
+      isWhole = !left.length;
+      const sources = left.splice(0, RECORDS_AT_ONCE);
+      return { of, request: { all: isWhole ? all : { ...all, sources } } };
+    });
+  };
+
+  const undo = ({ key, entryIds, records }: Linked) =>
+    act(
+      "Taking the links back...",
+      async () => {
+        const open = [...entryIds];
+        try {
+          while (open.length) {
+            await api(`/projects/${projectSlug}/history/${open.at(-1)}/undo`, {
+              method: "POST",
+            });
+            open.pop();
+          }
+        } finally {
+          setLinked((all) =>
+            all.map((action) =>
+              action.key !== key
+                ? action
+                : {
+                    ...action,
+                    entryIds: open,
+                    text: open.length
+                      ? action.text
+                      : "The links were taken back.",
+                  },
+            ),
+          );
+          if (open.length < entryIds.length) {
+            onChanged?.();
+            await update(records);
+          }
+        }
+      },
+      "Couldn't undo the links.",
+    );
+
+  const dismiss = (
+    place: UnlinkedNamePlace,
+    dismissed: boolean,
+    name?: string,
+  ) =>
+    act(
+      "Saving your answer...",
+      async () => {
+        const candidates = name
+          ? place.candidates.filter((candidate) => candidate.name === name)
+          : place.candidates;
+        // A name that was refused everywhere is offered again everywhere.
+        const byName = dismissed
+          ? name
+          : candidates.find((c) => c.dismissed === "name")?.name;
+        await api(`${base}/dismissals`, {
+          method: "PUT",
+          body: JSON.stringify({
+            targets: candidates.map(refOf),
+            ...(byName ? { name: byName } : { place: place.id }),
+            dismissed,
+          }),
+        });
+        const { data } = found!;
+        if (!byName) await update([place.source]);
+        else if (data.total > data.places.length) setReload((n) => n + 1);
+        else await update(data.byRecord);
+      },
+      "Couldn't save your answer.",
+    );
+
+  const target = "target" in query ? query.target : null;
+  const sharedName = "target" in query ? query.sharedName : undefined;
+  const data = found?.data ?? null;
+  const showDismissed = found?.dismissed ?? false;
+
+  /** The candidate a place would be linked to, once that is clear. */
+  const meantBy = (place: UnlinkedNamePlace) => {
+    const asked = target && `${target.model}:${target.id}`;
+    const key = chosen[place.id] ?? asked;
+    return place.candidates.length === 1
+      ? place.candidates[0]
+      : place.candidates.find((candidate) => targetKey(candidate) === key);
+  };
+  const linkSelected = () =>
+    linkPlaces(
+      (data?.places ?? []).flatMap((place) => {
+        const candidate = meantBy(place);
+        return selected.has(place.id) && candidate
+          ? [{ place, candidate }]
+          : [];
+      }),
+      false,
+    );
+  const all = target
+    ? { target: { model: target.model, id: target.id }, sharedName }
+    : { sources: [(query as { source: TextRecordRef }).source] };
+
+  return (
+    <div className="space-y-4" aria-busy={busy}>
+      <div role="status" className="space-y-2 text-sm empty:hidden">
+        {linked.map((action) => (
+          <p key={action.key} className="flex flex-wrap items-center gap-3">
+            {action.text}
+            {action.entryIds.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void undo(action)}
+              >
+                Undo
+              </Button>
+            )}
+          </p>
+        ))}
+        {busy && !error && (
+          <p className="text-muted-foreground">
+            {working ?? "Searching the texts..."}
+          </p>
+        )}
+      </div>
+      {error && (
+        <p
+          role="alert"
+          className="flex flex-wrap items-center gap-3 text-sm text-destructive"
+        >
+          {error}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setReload((n) => n + 1)}
+          >
+            Search again
+          </Button>
+        </p>
+      )}
+      {data && (
+        <>
+          {!readOnly && !showDismissed && data.total > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {data.linkable > 0 && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void linkAll(all)}
+                >
+                  {sharedName
+                    ? `Link all ${data.linkable} to this record`
+                    : `Link all ${data.linkable}`}
+                </Button>
+              )}
+              {data.linkableFirsts > 0 &&
+                data.linkableFirsts < data.linkable && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void linkAll({ ...all, firstInEachText: true })
+                    }
+                  >
+                    Link the first {data.linkableFirsts} in each text
+                  </Button>
+                )}
+              {selected.size > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void linkSelected()}
+                >
+                  Link {selected.size} selected
+                </Button>
+              )}
+              {data.linkable > 0 && data.linkable < data.total && (
+                <span className="text-xs text-muted-foreground">
+                  Link all leaves out shared and secret names, less sure places,
+                  and those with a warning.
+                </span>
+              )}
+            </div>
+          )}
+          {data.total === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {showDismissed
+                ? "You haven't said no to any place here."
+                : "No names without a link here."}
+            </p>
+          )}
+          <PlaceGroup
+            places={data.places.filter(({ sure }) => sure)}
+            render={renderPlace}
+          />
+          <PlaceGroup
+            title="Less sure"
+            places={data.places.filter(({ sure }) => !sure)}
+            render={renderPlace}
+          />
+          {data.total > data.places.length && (
+            <p className="text-sm text-muted-foreground">
+              These are the first {data.places.length} of {data.total}. The
+              others follow once these are linked or dismissed.
+            </p>
+          )}
+          {(showDismissed || data.dismissed > 0) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setWantsDismissed(!showDismissed)}
+            >
+              {showDismissed
+                ? "Back to the places on offer"
+                : `Show ${counted(data.dismissed, "place")} you said no to`}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  function renderPlace(place: UnlinkedNamePlace) {
+    const candidate = meantBy(place);
+    const canLink = !readOnly && !showDismissed && !!candidate?.link;
+    const warned = !!candidate?.link && !!candidate.warning;
+    return (
+      <li key={place.id} className="flex gap-3 py-3 first:pt-0 last:pb-0">
+        {!readOnly && !showDismissed && (
+          <Checkbox
+            className="mt-0.5"
+            aria-label={`Select "${place.words}" in ${place.source.title}`}
+            // A place with a warning is linked on its own, beside the warning.
+            disabled={busy || !canLink || warned}
+            checked={selected.has(place.id)}
+            onCheckedChange={(checked) =>
+              setSelected((before) => {
+                const next = new Set(before);
+                if (checked) next.add(place.id);
+                else next.delete(place.id);
+                return next;
+              })
+            }
+          />
+        )}
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+            <Link
+              href={appHrefForSource(projectSlug, place.source)}
+              className="text-sm font-medium text-foreground hover:underline"
+            >
+              {place.source.title}
+            </Link>
+            {sourceLabel(place.source)}
+            {place.source.parent ? ` in ${place.source.parent.title}` : ""}
+            {" · "}
+            {fieldLabel(place.field)}
+            {place.inSection ? ", secret section" : ""}
+            {target && (
+              <Link
+                href={`/projects/${projectSlug}/unlinked?in=${place.source.model}:${place.source.id}`}
+                className="hover:text-foreground hover:underline"
+              >
+                All names in this text
+              </Link>
+            )}
+          </p>
+          <p className="text-sm break-words">
+            {place.before}
+            <mark className="rounded-sm bg-primary/20 px-0.5 text-foreground">
+              {place.words}
+            </mark>
+            {place.after}
+          </p>
+          {place.candidates.length > 1 ? (
+            <CandidateChoice
+              place={place}
+              value={candidate ? targetKey(candidate) : null}
+              disabled={busy || readOnly}
+              onChoose={(key) =>
+                setChosen((before) => ({ ...before, [place.id]: key }))
+              }
+            />
+          ) : (
+            candidate &&
+            candidate.target.name !== place.words && (
+              <p className="text-xs text-muted-foreground">
+                Means {recordLabel(candidate.target)}
+              </p>
+            )
+          )}
+          {place.moreCandidates > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {counted(place.moreCandidates, "more record")} with this name{" "}
+              {place.moreCandidates === 1 ? "isn't" : "aren't"} listed. To link
+              one of them, search from its own page.
+            </p>
+          )}
+          {candidate?.link && !showDismissed && (
+            <p className="text-xs text-muted-foreground">
+              The text will have{" "}
+              <code className="break-all">{candidate.link}</code>
+            </p>
+          )}
+          {candidate?.noLink && (
+            <p className="text-xs text-muted-foreground">
+              {noLinkText(candidate)}
+            </p>
+          )}
+          {warned && !showDismissed && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              {warningText(candidate)}
+            </p>
+          )}
+          {!readOnly && (
+            <div className="flex flex-wrap gap-1">
+              {showDismissed ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void dismiss(place, false)}
+                >
+                  {place.candidates.some((c) => c.dismissed === "name")
+                    ? `Offer "${place.candidates[0]!.name}" again everywhere`
+                    : place.alike > 1
+                      ? `Offer these ${place.alike} again`
+                      : "Offer again"}
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !canLink}
+                    onClick={() =>
+                      void linkPlaces(
+                        [{ place, candidate: candidate! }],
+                        warned,
+                      )
+                    }
+                  >
+                    {warned ? "Link anyway" : "Link"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void dismiss(place, true)}
+                  >
+                    {place.alike > 1
+                      ? `Not these ${place.alike}, which read the same`
+                      : "Not this one"}
+                  </Button>
+                  {candidate && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void dismiss(place, true, candidate.name)}
+                    >
+                      Never &quot;{candidate.name}&quot;
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </li>
+    );
+  }
+}
+
+function PlaceGroup({
+  title,
+  places,
+  render,
+}: {
+  title?: string;
+  places: UnlinkedNamePlace[];
+  render: (place: UnlinkedNamePlace) => React.ReactNode;
+}) {
+  if (!places.length) return null;
+  return (
+    <div>
+      {title && (
+        <h3 className="mb-3 text-sm font-medium text-muted-foreground">
+          {title}
+        </h3>
+      )}
+      <ul className="divide-y">{places.map(render)}</ul>
+    </div>
+  );
+}
+
+function CandidateChoice({
+  place,
+  value,
+  disabled,
+  onChoose,
+}: {
+  place: UnlinkedNamePlace;
+  value: string | null;
+  disabled: boolean;
+  onChoose: (key: string) => void;
+}) {
+  const items = place.candidates.map((candidate) => ({
+    value: targetKey(candidate),
+    label: recordLabel(candidate.target),
+  }));
+  return (
+    <Select
+      items={items}
+      value={value}
+      disabled={disabled}
+      onValueChange={(key) => key && onChoose(key)}
+    >
+      <SelectTrigger
+        size="sm"
+        className="max-w-full"
+        aria-label={`Which record "${place.words}" means`}
+      >
+        <SelectValue placeholder="Choose which one" />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** A record's name with its type, for records that share a name. */
+export function recordLabel({
+  name,
+  kind,
+  itemTypeName,
+}: UnlinkedNameCandidate["target"]): string {
+  const type = itemTypeName ?? kind[0] + kind.slice(1).toLowerCase();
+  return `${name} (${type})`;
+}
+
+function linkedText({ linked, gone }: { linked: number; gone: number }) {
+  return [
+    linked ? `Linked ${counted(linked, "place")}.` : "Nothing was linked.",
+    gone
+      ? `${counted(gone, "place")} had changed since, so ${gone === 1 ? "it was" : "they were"} left alone.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function noLinkText({ noLink, target }: UnlinkedNameCandidate) {
+  switch (noLink) {
+    case "shared":
+      return `Another record of the same type has this name. Give ${target.name} another name to link it.`;
+    case "brackets":
+      return "This name has brackets that would break a link. Give the record another name to link it.";
+    case "hidden":
+      return `People who can read this text can't see every name of ${target.name}, and a link would tell them who is meant.`;
+  }
+}
+
+function warningText({ warning, target, name }: UnlinkedNameCandidate) {
+  const who = {
+    public: "Readers of the public wiki",
+    players: "Players",
+  };
+  const readers = warning!.readers.map((reader, i) =>
+    i ? who[reader].toLowerCase() : who[reader],
+  );
+  const hidden =
+    warning!.hidden === "record"
+      ? `${target.name} is hidden from them`
+      : `the name "${name}" is hidden from them`;
+  return `${readers.join(" and ")} may be able to read this text, and ${hidden}. A link could give that away.`;
+}

@@ -26,6 +26,7 @@ import type { RecordText } from "@/components/co-editing/edited-together";
 import type { TextSectionField } from "@/lib/text-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { UnlinkedNamesSection } from "@/components/references/unlinked/unlinked-names-section";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
@@ -616,6 +617,11 @@ export default function OrganizationDetailPage() {
               targetModel="Entity"
               targetId={entity.id}
               reloadKey={historyKey}
+            />
+            <UnlinkedNamesSection
+              projectSlug={params.slug}
+              target={{ model: "Entity", id: entity.id, name: entity.name }}
+              onChanged={() => setReloadKey((k) => k + 1)}
             />
             <WorkspaceComments
               projectSlug={params.slug}
