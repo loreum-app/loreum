@@ -351,12 +351,12 @@ migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
 - **Unreleased, restoring a world:** Expand-only, with no backfills or
-  maintenance window. `20270412000000_world_restores` adds the `world_restores`
-  and `world_restore_records` tables, `20270412000100_ledger_transaction_time`
+  maintenance window. `20270421000000_world_restores` adds the `world_restores`
+  and `world_restore_records` tables, `20270421000100_ledger_transaction_time`
   adds a column to `ledger_entries` without rewriting the table, and
-  `20270412000200_restore_follow_up` adds two columns to `world_restores`.
-  `20270412000300_removed_sections_world_key` builds an index without blocking
-  writes, and `20270412000400_removed_sections_primary_key` makes it the
+  `20270421000200_restore_follow_up` adds two columns to `world_restores`.
+  `20270421000300_removed_sections_world_key` builds an index without blocking
+  writes, and `20270421000400_removed_sections_primary_key` makes it the
   primary key of `removed_sections`, which then has the world in it. All but
   the index give up after waiting 5 seconds for a lock, and then change
   nothing. If one fails with "canceling statement due to lock timeout", run
