@@ -1,10 +1,8 @@
 import type { Era, TimelineEvent } from "@loreum/types";
 import {
-  customDateLabel,
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
-  shiftLocalDate,
   timelineMode,
   type TimelineConfig,
   type ZeroSide,
