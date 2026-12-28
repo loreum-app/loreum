@@ -56,8 +56,9 @@ const imported: HistoryImport = {
   id: "import1",
   isUndo: false,
   records: 2,
-  undone: false,
+  undone: "none",
   canUndo: true,
+  left: [],
 };
 const importRow = (data: Partial<HistoryImport> = {}) =>
   entry("row", {
@@ -164,13 +165,35 @@ it("undoes the whole import after saying what stays, and shows the progress on i
   );
 });
 
+it("undoes the rest of a partly undone import, one part after the other", async () => {
+  serve([importRow({ undone: "partly", canUndo: false, left: ["b", "a"] })]);
+  render(<HistoryPage />);
+  const undoRest = await screen.findByRole("button", { name: "Undo the rest" });
+  expect(screen.getByText("Imported 2 records")).toHaveTextContent(
+    "(partly undone)",
+  );
+
+  fireEvent.click(undoRest);
+  const dialog = await screen.findByRole("dialog");
+  serve([importRow({ undone: "all", canUndo: false })]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));
+
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Undo the rest" })).toBeNull(),
+  );
+  expect(calls("/history/")).toEqual([
+    "/projects/saltmere/history/b/undo",
+    "/projects/saltmere/history/a/undo",
+  ]);
+});
+
 it("offers no undo of an import that the reader can't undo, or of the undo of one", async () => {
   serve([
     entry("undo", {
       summary: "Undid an import of 2 records",
-      import: { ...imported, isUndo: true, undone: true, canUndo: false },
+      import: { ...imported, isUndo: true, undone: "all", canUndo: false },
     }),
-    importRow({ undone: true, canUndo: false }),
+    importRow({ undone: "all", canUndo: false }),
   ]);
   render(<HistoryPage />);
   await screen.findByText("Undid an import of 2 records");

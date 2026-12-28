@@ -208,6 +208,10 @@ export default function HistoryPage() {
                     targetModel={targetModel}
                     refreshKey={refreshKey}
                     renderEntry={renderEntry}
+                    onUndone={(unshared) => {
+                      setNotices(unshared);
+                      setRefreshKey((k) => k + 1);
+                    }}
                   />
                 ) : (
                   renderEntry(entry)
