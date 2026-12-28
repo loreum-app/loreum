@@ -903,6 +903,90 @@ A world's own list of beats for new plotlines to start from. Plotlines copy the 
 
 ---
 
+### StoryFact `story_facts` - Built
+
+Something that quests and conversations check or change, such as "Has the key" or "Gold".
+
+| Field              | Type          | Notes                                                               |
+| ------------------ | ------------- | ------------------------------------------------------------------- |
+| `id`               | String (cuid) | PK                                                                  |
+| `projectId`        | String        | FK -> Project, deleted with it                                      |
+| `name`             | String        |                                                                     |
+| `nameKey`          | String        | The name as names are compared                                      |
+| `description`      | String?       | Authors only                                                        |
+| `type`             | StoryFactType | `BOOLEAN`, `NUMBER`, or `TEXT`. Fixed after creation                |
+| `startValue`       | String        | Default `"false"`                                                   |
+| `exportKey`        | String        | Source of the id in game data, unchanged by a rename                |
+| `mergedExportKeys` | String[]      | Export keys of facts merged into this one                           |
+| `formerNameKeys`   | String[]      | Earlier names, for history entries and the previous release's words |
+| `saidNo`           | Boolean       | Whether a condition or outcome ever said that the fact is no        |
+| `createdAt`        | DateTime      |                                                                     |
+| `updatedAt`        | DateTime      |                                                                     |
+
+**Unique:** `[projectId, nameKey]`, `[projectId, exportKey]`, `[projectId, id]`
+
+---
+
+### StoryFactUse `story_fact_uses` - Built
+
+One condition or outcome of a quest card, a quest path, or a conversation line.
+
+| Field       | Type              | Notes                                           |
+| ----------- | ----------------- | ----------------------------------------------- |
+| `id`        | String (cuid)     | PK                                              |
+| `projectId` | String            | FK -> Project, deleted with it                  |
+| `factId`    | String            | FK -> StoryFact. A fact in use can't be deleted |
+| `operator`  | StoryFactOperator |                                                 |
+| `value`     | String            |                                                 |
+| `sortOrder` | Int               | Among the owner's conditions, or its outcomes   |
+| `nodeId`    | String?           | FK -> QuestNode, deleted with it                |
+| `pathId`    | String?           | FK -> QuestPath, deleted with it                |
+| `lineId`    | String?           | FK -> ConversationLine, deleted with it         |
+
+**Check:** exactly one of `nodeId`, `pathId`, and `lineId` is set
+**Indexes:** `[projectId, factId]`, `nodeId`, `pathId`, `lineId`
+
+---
+
+### DismissedProblem `dismissed_problems` - Built
+
+A problem on the Consistency page that the authors chose to leave as it is. It is a preference, so it has no history entry and is not in a backup.
+
+| Field         | Type     | Notes                                       |
+| ------------- | -------- | ------------------------------------------- |
+| `projectId`   | String   | FK -> Project, deleted with it              |
+| `key`         | String   | Hash of the facts that the problem rests on |
+| `dismissedAt` | DateTime |                                             |
+
+**Primary key:** `[projectId, key]`
+
+---
+
+### SearchEntry `search_entries` - Built
+
+A piece of searchable text. Database triggers write the rows.
+
+| Field         | Type     | Notes                                             |
+| ------------- | -------- | ------------------------------------------------- |
+| `source`      | String   | Table that the text comes from                    |
+| `partId`      | String   | Row that the text comes from                      |
+| `field`       | String   |                                                   |
+| `chunk`       | Int      | Long text is split into overlapping pieces        |
+| `projectId`   | String   | No FK. A trigger removes a deleted world's rows   |
+| `kind`        | String   |                                                   |
+| `recordId`    | String   | Record that a result opens                        |
+| `gates`       | String[] | Records that hide this text while they are hidden |
+| `secret`      | Boolean  | The source row's own marker                       |
+| `authorsOnly` | Boolean  |                                                   |
+| `isName`      | Boolean  |                                                   |
+| `nameKey`     | String?  | A name as names are compared                      |
+| `text`        | String   |                                                   |
+| `words`       | tsvector | Empty for a name                                  |
+
+**Primary key:** `[source, partId, field, chunk]`
+
+---
+
 ### Work `works` - Built
 
 A discrete narrative work (novel, film, game chapter). Contains chapters.

@@ -417,7 +417,7 @@ Fresh `downloadUrl`s for a long backup whose links expired, without another full
 
 #### `GET /projects/:slug/export/markdown` - Built
 
-The project as Markdown files in a ZIP archive, to read or to open in a notes app. The same people and keys as the JSON export can call it, and secrets are always included and marked. There is one file for each entity (`characters/`, `locations/`, `organizations/`, `types/<type>/`), lore article, plotline, chapter (`works/<work>/`), quest, conversation, and note, and one each for the `README`, `style-guide`, `timeline`, and `relationships`. Notes are the shared ones and the exporter's own private notes. Maps, images, comments, and knowledge grants are only in the JSON export. File names are made from slugs and titles and hold only letters, digits, and hyphens.
+The project as Markdown files in a ZIP archive, to read or to open in a notes app. The same people and keys as the JSON export can call it, and secrets are always included and marked. There is one file for each entity (`characters/`, `locations/`, `organizations/`, `types/<type>/`), lore article, plotline, chapter (`works/<work>/`), quest, conversation, and note, and one each for the `README`, `style-guide`, `timeline`, `relationships`, and `story-facts`. Notes are the shared ones and the exporter's own private notes. Maps, images, comments, and knowledge grants are only in the JSON export. File names are made from slugs and titles and hold only letters, digits, and hyphens.
 
 #### `GET /projects/:slug/export/game-data` - Built
 

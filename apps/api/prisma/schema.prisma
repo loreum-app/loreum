@@ -413,8 +413,10 @@ model Project {
   removedSections RemovedSection[]
   works           Work[]
   quests          Quest[]
+  questNodes      QuestNode[]
   conversations   Conversation[]
   storyFacts      StoryFact[]
+  storyFactUses   StoryFactUse[]
 
   fieldExportNames FieldExportName[]
 
@@ -1790,6 +1792,8 @@ model QuestNode {
   /// The outcomes in words, for the previous release (see StoryFactUse).
   makesTrue       String[]      @default([])
 
+  // Deletes a world's cards before "conversation" is checked.
+  project       Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
   quest         Quest                @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
   location      Entity?              @relation("QuestNodeLocation", fields: [locationId], references: [id], onDelete: SetNull)
   timelineEvent TimelineEvent?       @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
@@ -2003,11 +2007,13 @@ model StoryFactUse {
   pathId    String?
   lineId    String?
 
+  // Deletes a world's uses together with its facts, before "fact" is checked.
+  project Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   // NoAction: deleting a fact that is in use is refused.
-  fact StoryFact         @relation(fields: [projectId, factId], references: [projectId, id], onDelete: NoAction)
-  node QuestNode?        @relation(fields: [nodeId], references: [id], onDelete: Cascade)
-  path QuestPath?        @relation(fields: [pathId], references: [id], onDelete: Cascade)
-  line ConversationLine? @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  fact    StoryFact         @relation(fields: [projectId, factId], references: [projectId, id], onDelete: NoAction)
+  node    QuestNode?        @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  path    QuestPath?        @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  line    ConversationLine? @relation(fields: [lineId], references: [id], onDelete: Cascade)
 
   @@index([projectId, factId])
   @@index([nodeId])

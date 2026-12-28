@@ -742,15 +742,13 @@ describe("Story facts (integration)", () => {
 
     it("puts both facts and all their uses back when it is undone", async () => {
       const { merge } = await twoKeys();
-      const read = async () => {
-        const { updatedAt: _, ...questNow } = await quest();
-        const { updatedAt: __, ...talkNow } = await talk();
-        return {
-          quest: questNow,
-          talk: talkNow,
-          facts: (await facts()).map(({ updatedAt: ___, ...fact }) => fact),
-        };
-      };
+      // toEqual ignores a property that is undefined.
+      const updatedAt = undefined;
+      const read = async () => ({
+        quest: { ...(await quest()), updatedAt },
+        talk: { ...(await talk()), updatedAt },
+        facts: (await facts()).map((fact) => ({ ...fact, updatedAt })),
+      });
       const before = await read();
       const merged = await merge().expect(200);
 
@@ -854,6 +852,48 @@ describe("Story facts (integration)", () => {
           [400, 204],
         ]).toContainEqual([saved.status, deleted.status]);
       }
+    });
+  });
+
+  describe("deleting the world", () => {
+    it("deletes facts that a card, an option, and a line use", async () => {
+      await changeFlow({
+        nodes: [{ id: ARRIVE, makesTrue: ["Has the key"] }],
+        paths: [{ id: TRADE, onlyIf: ["Has the key"] }],
+      }).expect(200);
+      await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]).expect(200);
+      expect(await prisma.storyFactUse.count()).toBe(3);
+
+      await world.call("delete", "").expect(204);
+
+      expect(await prisma.storyFact.count()).toBe(0);
+      expect(await prisma.storyFactUse.count()).toBe(0);
+    });
+
+    it("deletes a conversation that a card shows, also in a restored database", async () => {
+      const { id: conversationId } = await talk();
+      await changeFlow({
+        nodes: [
+          {
+            id: clientId("cardtalk"),
+            kind: "CONVERSATION",
+            conversationId,
+            y: 400,
+          },
+        ],
+      }).expect(200);
+      // A restore can create the keys in another order, and the database
+      // deletes quests and conversations in the order of their keys.
+      await prisma.$executeRaw`ALTER TABLE quests DROP CONSTRAINT "quests_projectId_fkey"`;
+      await prisma.$executeRaw`
+        ALTER TABLE quests ADD CONSTRAINT "quests_projectId_fkey"
+        FOREIGN KEY ("projectId") REFERENCES projects(id)
+        ON DELETE CASCADE ON UPDATE CASCADE`;
+
+      await world.call("delete", "").expect(204);
+
+      expect(await prisma.conversation.count()).toBe(0);
+      expect(await prisma.questNode.count()).toBe(0);
     });
   });
 

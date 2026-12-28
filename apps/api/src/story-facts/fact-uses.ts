@@ -184,14 +184,9 @@ export async function refreshWords(
     lineId?: Prisma.ConversationLineWhereInput;
   },
 ): Promise<void> {
-  const select = {
-    id: true,
-    onlyIf: true,
-    makesTrue: true,
-    factUses: factUsesSelect,
-  };
-  const { onlyIf: _, ...nodeColumns } = select;
-  const nodeSelect = { ...nodeColumns, questId: true };
+  const columns = { id: true, makesTrue: true, factUses: factUsesSelect };
+  const nodeSelect = { ...columns, questId: true };
+  const select = { ...columns, onlyIf: true };
   if (where.nodeId) {
     const nodes = await tx.questNode.findMany({
       where: where.nodeId,
