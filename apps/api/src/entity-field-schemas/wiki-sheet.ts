@@ -79,6 +79,30 @@ function seesWholeSheet(
 }
 
 /**
+ * seesWholeSheet for all characters at once, for a query: whether the reader
+ * sees the whole sheet of characters in general, and the ids of those that it
+ * is the other way round for.
+ */
+export function characterSheetsSeen(
+  reader: SheetReader,
+  sheetShown: boolean,
+): { shown: boolean; except: string[] } {
+  const { playerSheets } = reader;
+  const shown = !reader.restricted || (playerSheets?.npcs ?? sheetShown);
+  const candidates = [
+    ...reader.ownCharacters,
+    ...(playerSheets?.partyCharacterIds ?? []),
+  ];
+  return {
+    shown,
+    except: [...new Set(candidates)].filter(
+      (id) =>
+        seesWholeSheet(reader, { id, type: "CHARACTER" }, sheetShown) !== shown,
+    ),
+  };
+}
+
+/**
  * The part of a record's sheet `reader` sees. `sheetShown` is the record's
  * type's showSheetOnWiki switch; a type without a schema row shows its
  * sheet. Without the whole sheet, only summary fields (see isSummaryField)

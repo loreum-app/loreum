@@ -373,6 +373,13 @@ note and needs a maintenance window.
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
 
+- **Unreleased, characters of a species:** Expand only, and no maintenance
+  window. `20270412000000_characters_species_index` builds an index with
+  `CREATE INDEX CONCURRENTLY`. If it fails, run
+  `DROP INDEX CONCURRENTLY IF EXISTS "characters_species_idx";` and
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_characters_species_index`,
+  and then the migrations again.
+
 - **Unreleased, ready-made types and the relationship chart:** Expand only, and
   no maintenance window. `20270403000000_ready_made_types_and_meanings` adds
   `readyMade` to `item_types` and `meaning` to `relationships`, both empty in

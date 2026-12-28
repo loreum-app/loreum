@@ -413,6 +413,56 @@ describe("Sheets a player reads (integration)", () => {
       });
     });
 
+    it("lists on a species' page the characters whose sheets show the player their species", async () => {
+      await party({ kind: "TABLETOP" });
+      await as(owner, "put", "/entity-schemas/CHARACTER")
+        .send({
+          fieldSchema: [
+            {
+              key: "species",
+              label: "Species",
+              type: "entity_ref",
+              placement: "sheet",
+            },
+          ],
+          showSheetOnWiki: true,
+        })
+        .expect(200);
+      const { body: tidefolk } = await as(owner, "post", "/entities")
+        .send({ type: "ORGANIZATION", name: "Tidefolk" })
+        .expect(201);
+      await prisma.character.updateMany({
+        where: { entity: { projectId } },
+        data: { customFields: { species: tidefolk.id } },
+      });
+      const listed = async (settings: Record<string, boolean>) => {
+        await as(owner, "patch", "").send(settings).expect(200);
+        const { body } = await as(
+          player,
+          "get",
+          "/entities/tidefolk/species-characters",
+        ).expect(200);
+        return [
+          body.total,
+          ...body.characters.map(({ name }: { name: string }) => name),
+        ];
+      };
+
+      expect(
+        await listed({
+          playersSeePartySheets: true,
+          playersSeeNpcSheets: false,
+        }),
+      ).toEqual([2, "Kael", "Vela"]);
+      expect(
+        await listed({
+          playersSeePartySheets: false,
+          playersSeeNpcSheets: true,
+        }),
+      ).toEqual([2, "Kael", "Orsk"]);
+      expect(await listed({ playersSeeNpcSheets: false })).toEqual([1, "Kael"]);
+    });
+
     it("refuses to let a player change which sheets players see", async () => {
       await as(player, "patch", "")
         .send({ playersSeeNpcSheets: true })
