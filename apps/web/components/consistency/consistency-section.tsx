@@ -129,6 +129,15 @@ function Report({ projectSlug }: { projectSlug: string }) {
                 and check again.
               </p>
             )}
+            {result.unchecked.includes("names-hidden") && (
+              <p
+                role="note"
+                className="rounded-xl border bg-muted/50 px-4 py-3 text-sm"
+              >
+                Loreum couldn&apos;t look for events that name something hidden,
+                because other searches are running. Check again in a moment.
+              </p>
+            )}
             <p role="status" className="flex items-center gap-2 text-sm">
               {openCount === 0 && (
                 <CircleCheck

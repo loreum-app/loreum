@@ -36,6 +36,11 @@ export interface WorldCheckResult {
   eventCount: number;
   /** There are more problems than the list holds. */
   cutShort: boolean;
+  /**
+   * The kinds this answer says nothing about, because other searches took the
+   * server's turns. The next check can include them.
+   */
+  unchecked: WorldProblemKind[];
 }
 
 /** POST /projects/:slug/consistency/dismissals */

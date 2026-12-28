@@ -83,7 +83,7 @@ export class WorldCheckService {
     ]);
     const found = [
       ...checkWorld(world),
-      ...hiddenNameProblems(world.events, hiddenInEvents),
+      ...hiddenNameProblems(world.events, hiddenInEvents ?? []),
     ];
     const dismissed = await this.dismissals.among(projectId, [
       ...found.map(({ key }) => key),
@@ -104,6 +104,7 @@ export class WorldCheckService {
       entityCount: world.entities.length,
       eventCount: world.events.length,
       cutShort: all.length > MAX_PROBLEMS,
+      unchecked: hiddenInEvents ? [] : ["names-hidden"],
     };
   }
 

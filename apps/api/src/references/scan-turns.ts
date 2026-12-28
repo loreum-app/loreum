@@ -42,6 +42,23 @@ export class ScanTurns {
   async run<T>(request: ScanRequest, scan: () => Promise<T>): Promise<T> {
     if (this.mayStart(request)) this.running.add(request);
     else await this.wait(request);
+    return this.finish(request, scan);
+  }
+
+  /** Runs a scan if it can start at once, and else resolves to null. */
+  async runNow<T>(
+    request: ScanRequest,
+    scan: () => Promise<T>,
+  ): Promise<T | null> {
+    if (!this.mayStart(request)) return null;
+    this.running.add(request);
+    return this.finish(request, scan);
+  }
+
+  private async finish<T>(
+    request: ScanRequest,
+    scan: () => Promise<T>,
+  ): Promise<T> {
     try {
       return await scan();
     } finally {

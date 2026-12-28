@@ -4,6 +4,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { WorldCheckResult } from "@loreum/types";
 import { reindexSource } from "../references/reference-index";
+import { UnlinkedNamesService } from "../references/unlinked-names.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cleanDatabase,
@@ -131,7 +132,12 @@ describe("Checking a world for mistakes (integration)", () => {
   it("lists each problem with the records to open", async () => {
     const { problems, ...counts } = await check();
 
-    expect(counts).toEqual({ entityCount: 1, eventCount: 2, cutShort: false });
+    expect(counts).toEqual({
+      entityCount: 1,
+      eventCount: 2,
+      cutShort: false,
+      unchecked: [],
+    });
     expect(
       problems.map(({ kind, likely, message, dismissed, records }) => ({
         kind,
@@ -372,6 +378,50 @@ describe("Checking a world for mistakes (integration)", () => {
 
       expect(await messages()).toEqual([
         "The description of “The storm” names “Orrin Tal”, which is hidden from readers.",
+      ]);
+    });
+
+    it("reports none in a private world that no player reads", async () => {
+      await character("Orrin Tal");
+      await event("The storm", "Orrin Tal drowned.");
+      expect(await messages()).toHaveLength(1);
+
+      await prisma.worldMember.update({
+        where: { id: memberId },
+        data: { status: "REMOVED" },
+      });
+
+      expect(await messages()).toEqual([]);
+    });
+
+    it("gives the other results while the world's names are being searched", async () => {
+      await character("Orrin Tal");
+      await event("The storm", "Orrin Tal drowned.");
+      let endSearch!: () => void;
+      const search = module
+        .get(UnlinkedNamesService)
+        ["turns"].run(
+          { person: author.userId, world: projectId, wholeWorld: true },
+          () => new Promise<void>((resolve) => (endSearch = resolve)),
+        );
+
+      const [first, second] = [await check(), await check()];
+      endSearch();
+      await search;
+      const after = await check();
+
+      const kindsOf = ({ problems, unchecked }: WorldCheckResult) => ({
+        kinds: problems.map(({ kind }) => kind),
+        unchecked,
+      });
+      const meanwhile = {
+        kinds: ["after-death", "dead-link"],
+        unchecked: ["names-hidden"],
+      };
+      expect([first, second, after].map(kindsOf)).toEqual([
+        meanwhile,
+        meanwhile,
+        { kinds: ["after-death", "names-hidden", "dead-link"], unchecked: [] },
       ]);
     });
   });

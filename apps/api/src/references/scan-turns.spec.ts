@@ -79,6 +79,20 @@ describe("Turns of scans", () => {
     await expect(begin("last").done).rejects.toThrow(SCAN_BUSY);
   });
 
+  it("doesn't start a scan that can't wait while another reads the same world", async () => {
+    const turns = new ScanTurns();
+    const { begin } = scansIn(turns);
+    const now = (world: string) =>
+      turns.runNow({ person: "mira", world, wholeWorld: true }, async () => 7);
+    const a = begin("a");
+
+    expect(await now("a")).toBeNull();
+    expect(await now("b")).toBe(7);
+    a.end();
+    await a.done;
+    expect(await now("a")).toBe(7);
+  });
+
   it("gives up the turn of a scan whose client left while it waited", async () => {
     const { begin, started, settle } = scansIn(new ScanTurns());
     const a = begin("a");

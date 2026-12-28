@@ -241,14 +241,16 @@ export class UnlinkedNamesService {
    * title or its description outside secret sections. A name without a link
    * counts only where it is sure to mean one record, so an everyday word that
    * is also a name needs a link. Quests need one too, because every quest is
-   * hidden until it is shown to players.
+   * hidden until it is shown to players. Null, without waiting, while other
+   * searches take the turns.
    */
   async hiddenInEvents(
     projectId: string,
     { userId, signal }: Asker,
-  ): Promise<HiddenInEvent[]> {
+  ): Promise<HiddenInEvent[] | null> {
+    if (!(await this.hasReaders(projectId))) return [];
     const turn = { person: userId, world: projectId, wholeWorld: true, signal };
-    return this.turns.run(turn, async () => {
+    return this.turns.runNow(turn, async () => {
       const slices = new Slices(signal);
       const readers = await this.loadReaders(projectId);
       const { names, judge } = await this.loadWorld(
@@ -736,6 +738,20 @@ export class UnlinkedNamesService {
       return judged;
     };
     return { names, slices, judge };
+  }
+
+  /** Whether anyone besides its authors reads the world. */
+  private async hasReaders(projectId: string): Promise<boolean> {
+    const readers = await this.prisma.project.count({
+      where: {
+        id: projectId,
+        OR: [
+          { visibility: { not: "PRIVATE" } },
+          { members: { some: { role: "PLAYER", status: "ACTIVE" } } },
+        ],
+      },
+    });
+    return readers > 0;
   }
 
   private async loadReaders(projectId: string): Promise<WorldReaders> {
