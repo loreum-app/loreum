@@ -713,8 +713,8 @@ const phases: RoadmapPhase[] = [
       {
         title: "Invented calendars",
         description:
-          "Your own months, weekdays, leap days, and moons, used by every date in the world",
-        status: "planned",
+          "Your own months, festivals, leap years, weekdays, seasons, and moons. Dates can be a day, a month, a season, or a year, and the timeline has a month view.",
+        status: "done",
       },
       {
         title: "Family tree",

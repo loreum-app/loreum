@@ -112,6 +112,8 @@ All three support user-defined custom fields (like Items already do with `fieldS
 | Drag to move/resize events              | Built   | Free |
 | Standard calendar mode (ISO dates)      | Built   | Free |
 | Custom numeric mode (fantasy calendars) | Built   | Free |
+| Own months, weeks, seasons, and moons   | Built   | Free |
+| Month view, in the workspace and wiki   | Built   | Free |
 | Multiple timeline tracks                | Planned | Free |
 | Event-entity linking                    | Built   | Free |
 

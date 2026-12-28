@@ -1419,6 +1419,68 @@ describe("Project export (integration)", () => {
       }
     });
 
+    it("sends every dated record once the world's calendar changed, and only then", async () => {
+      const config = "/v1/projects/yavin-world/timeline-config";
+      const saveConfig = (body: object) =>
+        request(app.getHttpServer())
+          .put(config)
+          .set("Cookie", owner.cookie)
+          .set("x-csrf-token", owner.csrfToken)
+          .send(body)
+          .expect(200);
+      const month = (id: string, name: string, days: number) => ({
+        id,
+        kind: "month",
+        name,
+        days,
+        inWeek: true,
+      });
+      const calendar = (thaw: number) => ({
+        version: 1,
+        nextId: 20,
+        parts: [month("m13", "Thaw", thaw), month("m14", "Frostfall", 30)],
+        leap: [],
+        week: null,
+        seasons: [],
+        moons: [],
+      });
+      await saveConfig({
+        timelineMode: "custom",
+        timelineCalendar: calendar(30),
+      });
+      const siege = (
+        await send("post", "/v1/projects/yavin-world/timeline", {
+          name: "The siege",
+          dateWritten: "1182/m14/1",
+        }).expect(201)
+      ).body;
+      // A transaction that still runs anywhere on the database server makes an
+      // export repeat the changes made since it started.
+      await vi.waitFor(
+        async () => {
+          const [entries] = await prisma.$queryRaw<{ settled: boolean }[]>`
+            SELECT bool_and("xactId" < pg_snapshot_xmin(pg_current_snapshot())::text::bigint) AS settled
+            FROM ledger_entries`;
+          expect(entries?.settled).toBe(true);
+        },
+        { timeout: 10_000, interval: 100 },
+      );
+      const full = await exportOf("yavin-world").expect(200);
+      const changesSince = async (since: string) =>
+        (await exportOf("yavin-world").query({ since }).expect(200)).body;
+
+      await saveConfig({ timelineLabelSuffix: " AR" });
+      expect((await changesSince(full.body.cursor)).timelineEvents).toEqual([]);
+
+      await saveConfig({ timelineCalendar: calendar(10) });
+      const changes = await changesSince(full.body.cursor);
+      // Ten of forty days have passed, where it was thirty of sixty.
+      expect(changes.timelineEvents).toMatchObject([
+        { id: siege.id, dateWritten: "1182/m14/1", dateValue: 1182.25 },
+      ]);
+      expect(changes.tags).toEqual([]);
+    });
+
     it("answers the documented backup loop with 304 and a renewed cursor while nothing changes, then 200 with the change", async () => {
       const full = await exportOf("yavin-world").expect(200);
       const etag = full.headers.etag as string;

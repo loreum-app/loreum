@@ -13,6 +13,16 @@
 - When two authors change the same record, both changes are kept, and Loreum asks which to keep where they differ.
 - AI assistants can check that a text hasn't changed before they replace it.
 
+### Your world's own calendar
+
+- A world can have its own months, festivals, leap years, weekdays, seasons, and moons.
+- You can date anything to a day, a month, a season, or a year, and Loreum shows it only that exactly.
+- The timeline has a month view, in your workspace and on the public wiki.
+- Before a changed calendar is saved, Loreum shows which dates change and who would see something new.
+- Date fields take words, such as a month and a year, and open a month to choose from.
+- The time sliders on maps move by days or months when the story covers a short time.
+- Dates known only to the month no longer show as the first of the month on maps and the wiki.
+
 ### Fixes
 
 - A text that is too complex to show with formatting opens as Markdown.
