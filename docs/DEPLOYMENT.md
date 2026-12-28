@@ -358,16 +358,20 @@ is live.
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270420000000_invented_calendars`
   and then the migrations again.
 
-  The release before it ignores the columns, so after a rollback it shows a
-  month or a day of an invented calendar as a number, such as 1182.9. A date
-  that is moved there stays a number until an author writes it again. It can't
-  undo a change to a calendar, or to a date that was written as a month, a
-  season, a year, or a day of an invented calendar; this release can.
+  The release before it ignores the columns. After a rollback, its timeline
+  chart, maps, and wiki timeline place and show a date of an invented calendar
+  as a number, such as 1182.9, while lists of events keep the words. It reads a
+  date of the standard calendar that was written as a month or a year as the
+  first day of it. A date that is moved there stays a number until an author
+  writes it again. It can't undo a change to a calendar, nor any change to a
+  record that has a date in the new columns, such as a new name for an event in
+  "Frostfall 1182"; this release can.
 
   While the release before it serves the same database, it can show readers a
-  record dated only by year or month that the story cutoff hides in this one. The
-  blue/green switch moves all traffic at once, so this can happen only after a
-  rollback. Before one, move the cutoff of each such world to before that date.
+  record dated only by year, season, or month that the story cutoff hides in
+  this one. The blue/green switch moves all traffic at once, so this can happen
+  only after a rollback. Before one, move the cutoff of each such world to
+  before that date.
 
 - **Unreleased, family tree:** Expand only, and no maintenance window.
   `20270415000000_relationship_family` adds `family` to `relationships`, empty

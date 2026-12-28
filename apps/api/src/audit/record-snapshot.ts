@@ -33,6 +33,7 @@ import {
   type EventDates,
 } from "../timeline/era-calendar";
 import type { RewrittenDate } from "../timeline/calendar-dates";
+import { calendarKey, lockCalendar } from "../timeline/calendar-lock";
 import {
   DATE_LABELS,
   emptyDates,
@@ -1693,6 +1694,7 @@ async function captureDependents(
  * WorldBusy, without waiting, while another transaction holds it.
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
     SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
   if (!row?.locked) throw new WorldBusy();
@@ -1734,8 +1736,11 @@ export async function lockRecords(
     return;
   }
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
-    WITH world AS MATERIALIZED (
+    WITH calendar AS MATERIALIZED (
+      SELECT pg_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)}))::text
+    ), world AS MATERIALIZED (
       SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+      FROM calendar
     )
     SELECT free,
       CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
@@ -1757,6 +1762,7 @@ export async function lockRecords(
  * stronger one. Postgres 16 refuses it then, which would be a false WorldBusy.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
 }
 

@@ -747,6 +747,10 @@ async function runPlan(
     ),
   );
 
+  const setsCalendar = plan.some((step) =>
+    step.items.some(({ operation, args }) => operation.setsCalendar?.(args)),
+  );
+
   const reasonFor = (err: unknown) =>
     // A player's item gets one "not found" for hidden and missing records
     // alike.
@@ -843,7 +847,7 @@ async function runPlan(
         }
         return done;
       },
-      { lockRenames: renames },
+      { lockRenames: renames, setsCalendar },
     )
     .catch(async (err: unknown) => {
       if (err instanceof CallRefused && err.thrown) {

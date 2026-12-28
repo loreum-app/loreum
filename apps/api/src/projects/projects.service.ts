@@ -37,10 +37,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
-import {
-  AuditLedgerService,
-  type LedgerWriter,
-} from "../audit/audit-ledger.service";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { WorldViewer } from "../world-access/world-viewer";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -581,7 +578,18 @@ export class ProjectsService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const saved = await this.changeTimeline(tx, ledger, project.id, config);
+      await lockCalendar(
+        tx,
+        project.id,
+        setsCalendar(config) ? "alone" : "shared",
+      );
+      const before = await ledger.capture(
+        project.id,
+        "Project",
+        project.id,
+        "update",
+      );
+      const saved = await this.changeTimeline(tx, project.id, config);
       const { review } = saved;
       if (review?.endsBeforeStart.total) {
         throw calendarConflict(
@@ -609,7 +617,7 @@ export class ProjectsService {
         operation: "UPDATE",
         model: "Project",
         targetId: project.id,
-        before: saved.before,
+        before,
         calendarDates: {
           forUndo: saved.placed.forUndo,
           shortened: saved.placed.rewritten.length,
@@ -626,20 +634,19 @@ export class ProjectsService {
   /**
    * What saving these settings would do to the world's dates and readers. The
    * change is made in a transaction that is then rolled back, so the review
-   * can't differ from what a save does.
+   * can't differ from what a save does. It works on a snapshot of the world and
+   * doesn't lock the calendar, so authors go on writing meanwhile. Only a change
+   * to a date that it has placed waits for it.
    */
   async previewCalendar(
     { project }: WorldViewer,
     config: TimelineConfigInput,
   ): Promise<CalendarReview> {
     try {
-      await this.auditLedger.transact(undefined, async (tx, ledger) => {
-        const { review } = await this.changeTimeline(
-          tx,
-          ledger,
-          project.id,
-          config,
-        );
+      await this.auditLedger.transact(undefined, async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`;
+        await this.entitlements.assertProjectWritable(tx, project.id);
+        const { review } = await this.changeTimeline(tx, project.id, config);
         throw new PreviewDone(review ?? NOTHING_TO_REVIEW);
       });
     } catch (err) {
@@ -652,7 +659,6 @@ export class ProjectsService {
   /** Changes the settings and, with new months, the world's dates. */
   private async changeTimeline(
     tx: Tx,
-    ledger: LedgerWriter,
     projectId: string,
     config: TimelineConfigInput,
   ) {
@@ -665,16 +671,6 @@ export class ProjectsService {
       );
     }
     const mapRange = checkedMapRange(config.mapRange);
-    const maySetCalendar =
-      config.timelineCalendar !== undefined ||
-      config.timelineMode !== undefined;
-    await lockCalendar(tx, projectId, maySetCalendar ? "alone" : "shared");
-    const before = await ledger.capture(
-      projectId,
-      "Project",
-      projectId,
-      "update",
-    );
     const project = await tx.project.findUniqueOrThrow({
       where: { id: projectId },
     });
@@ -705,11 +701,7 @@ export class ProjectsService {
     const from = statusCalendarOf(project);
     const to = statusCalendarOf(next);
     const isPlacedAgain = placesDatesAgain(from, to);
-    const moves = checkedMoves(
-      from,
-      to,
-      checkedDateChanges(config.dateChanges),
-    );
+    const moves = checkedMoves(from, to, config.dateChanges ?? []);
     const [periodsBefore, readersBefore] = isPlacedAgain
       ? [
           await brokenPeriods(tx, projectId, from),
@@ -744,7 +736,7 @@ export class ProjectsService {
         forUndo: [],
         replaced: {},
       };
-      return { before, updated: await save(), placed, review: null };
+      return { updated: await save(), placed, review: null };
     }
 
     // The cutoff this request sets is written in the new calendar already, so
@@ -763,7 +755,7 @@ export class ProjectsService {
       ),
       countsPlainNumbers: from.mode === "custom" && from.months === null,
     });
-    return { before, updated, placed, review };
+    return { updated, placed, review };
   }
 
   /**
@@ -833,7 +825,7 @@ export interface TimelineConfigInput {
    */
   calendarVersion?: string;
   /** What happens to the dates of months that timelineCalendar removes. */
-  dateChanges?: unknown;
+  dateChanges?: CalendarDateChange[];
   /** The digest of the review that the author accepted. */
   acceptedPreview?: string;
   /**
@@ -941,24 +933,6 @@ function checkedCalendar(
 const calendarIds = ({ parts, seasons, moons }: WorldCalendar) =>
   [...parts, ...seasons, ...moons].map(({ id }) => id);
 
-/** The REST body isn't typed by a DTO, so shapes are checked. */
-function checkedDateChanges(sent: unknown): CalendarDateChange[] {
-  if (sent == null) return [];
-  const isChange = (value: unknown): value is CalendarDateChange =>
-    typeof value === "object" &&
-    value !== null &&
-    "from" in value &&
-    typeof value.from === "string" &&
-    "to" in value &&
-    (value.to === null || typeof value.to === "string");
-  if (!Array.isArray(sent) || !sent.every(isChange)) {
-    throw new BadRequestException(
-      "dateChanges must be a list of objects with the id of a removed month as from, and a month's id or null as to.",
-    );
-  }
-  return sent;
-}
-
 /** Where the dates of removed months go, by the id of the removed month. */
 function checkedMoves(
   from: StatusCalendar,
@@ -990,28 +964,18 @@ function checkedMoves(
   return calendarMoves(changes);
 }
 
-/**
- * A map range as sent: left out, null, or a start before its end, both
- * finite numbers. The REST body isn't typed by a DTO, so shapes are checked.
- */
-function checkedMapRange(
-  range: unknown,
-): { start: number; end: number } | null | undefined {
-  if (range === undefined || range === null) return range;
-  const start: unknown =
-    typeof range === "object" && "start" in range ? range.start : undefined;
-  const end: unknown =
-    typeof range === "object" && "end" in range ? range.end : undefined;
-  if (
-    typeof start !== "number" ||
-    typeof end !== "number" ||
-    !Number.isFinite(start) ||
-    !Number.isFinite(end) ||
-    start >= end
-  ) {
+/** Refuses a map range that doesn't start before its end. */
+function checkedMapRange<R extends TimelineConfigInput["mapRange"]>(
+  range: R,
+): R {
+  if (range && range.start >= range.end) {
     throw new BadRequestException(
       "mapRange needs a start and an end, both numbers, with the start before the end.",
     );
   }
-  return { start, end };
+  return range;
 }
+
+/** Whether saving these settings can change the calendar. */
+const setsCalendar = (config: TimelineConfigInput) =>
+  config.timelineCalendar !== undefined || config.timelineMode !== undefined;

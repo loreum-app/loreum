@@ -12,6 +12,7 @@ import {
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { lockRecord, Tx } from "../audit/record-snapshot";
+import { lockCalendar } from "../timeline/calendar-lock";
 import { CATEGORY_NAME_MAX } from "./dto/lore-category.dto";
 import { sameText } from "../common/utils/same-text";
 
@@ -264,6 +265,7 @@ function findByName(db: Tx, projectId: string, name: string) {
  * Taken before the category order lock.
  */
 async function lockCategoryNames(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   const key = `lore-categories:${projectId}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }

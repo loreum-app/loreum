@@ -89,10 +89,12 @@ export async function placeDatesAgain(
   for (const [name, dates] of Object.entries(WRITTEN_DATES)) {
     const table = name as Table;
     const rows = await datedRows(tx, table, projectId, dates, change.from);
-    for (const columns of dates) {
-      const updates: (StoredDate & { id: string })[] = [];
-      for (const row of rows) {
-        const id = String(row.id);
+    const updates: Row[] = [];
+    for (const row of rows) {
+      const id = String(row.id);
+      const placedRow = { ...row };
+      let isMoved = false;
+      for (const columns of dates) {
         const place = { table, id, column: columns.written };
         const stored = storedDateIn(row, columns);
         const kept = former.get(keyOf(place));
@@ -117,10 +119,13 @@ export async function placeDatesAgain(
           });
         }
         if (sameDate(stored, after)) continue;
-        updates.push({ id, ...after });
+        isMoved = true;
+        const { date, value, written } = columns;
+        if (date !== null) placedRow[date] = after.date;
+        placedRow[value] = after.dateValue;
+        placedRow[written] = after.dateWritten;
         // The history entry holds the world's own row.
         if (table === "project") continue;
-        const { date, value, written } = columns;
         (placed.replaced[table] ??= []).push({
           id,
           ...(date !== null && { [date]: row[date] }),
@@ -128,8 +133,9 @@ export async function placeDatesAgain(
           [written]: row[written],
         });
       }
-      await updateDates(tx, table, columns, updates);
+      if (isMoved) updates.push(placedRow);
     }
+    await updateDates(tx, table, dates, updates);
   }
   return placed;
 }
@@ -226,23 +232,32 @@ async function datedRows(
   });
 }
 
+/** Writes every date of the rows in one update of each, as the rows hold them. */
 async function updateDates(
   tx: Tx,
   table: Table,
-  { date, value, written }: DateColumns,
-  updates: readonly (StoredDate & { id: string })[],
+  dates: readonly DateColumns[],
+  rows: readonly Row[],
 ): Promise<void> {
-  const column = (name: string) => Prisma.raw(`"${name}"`);
-  for (let at = 0; at < updates.length; at += ROWS_PER_UPDATE) {
-    const batch = JSON.stringify(updates.slice(at, at + ROWS_PER_UPDATE));
+  const name = (column: string) => Prisma.raw(`"${column}"`);
+  const columns = dates.flatMap(({ date, value, written }) => [
+    ...(date === null ? [] : [{ column: name(date), type: "text" }]),
+    { column: name(value), type: "double precision" },
+    { column: name(written), type: "text" },
+  ]);
+  const set = columns.map(
+    ({ column }) => Prisma.sql`${column} = placed.${column}`,
+  );
+  const types = columns.map(
+    ({ column, type }) => Prisma.sql`${column} ${Prisma.raw(type)}`,
+  );
+  for (let at = 0; at < rows.length; at += ROWS_PER_UPDATE) {
+    const batch = JSON.stringify(rows.slice(at, at + ROWS_PER_UPDATE));
     await tx.$executeRaw`
-      UPDATE ${column(TABLE_NAMES[table]!)} AS stored
-      SET ${date === null ? Prisma.empty : Prisma.sql`${column(date)} = placed."date",`}
-        ${column(value)} = placed."dateValue",
-        ${column(written)} = placed."dateWritten"
-      FROM jsonb_to_recordset(${batch}::jsonb) AS placed(
-        "id" text, "date" text, "dateValue" double precision, "dateWritten" text
-      )
+      UPDATE ${name(TABLE_NAMES[table]!)} AS stored
+      SET ${Prisma.join(set)}
+      FROM jsonb_to_recordset(${batch}::jsonb)
+        AS placed("id" text, ${Prisma.join(types)})
       WHERE stored."id" = placed."id"`;
   }
 }

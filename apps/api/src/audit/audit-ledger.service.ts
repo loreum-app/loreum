@@ -498,8 +498,10 @@ export class AuditLedgerService {
    * With lockRenames, for work that may rename a record whose references
    * are rewritten, the batch takes the project's rename lock first, so the
    * rename never waits for the lock while holding record locks, and renames
-   * in one project run one at a time. Other batches take no lock. While another
-   * change holds the world, a batch waits as transact does.
+   * in one project run one at a time. While another change holds the world, a
+   * batch waits as transact does. A batch that can change the world's calendar
+   * says so with setsCalendar, and holds the calendar alone from the start (see
+   * lockCalendar).
    *
    * Like transact, a batch that collides with concurrent work (a deadlock or
    * a serialization failure) is rolled back and run again
@@ -515,14 +517,12 @@ export class AuditLedgerService {
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
-    options: { lockRenames: boolean },
+    options: { lockRenames: boolean; setsCalendar?: boolean },
   ): Promise<{ result: T; historyEntryId: string | null }> {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
-    return this.rerun(() =>
-      this.batchAttempt(projectId, audit, work, options.lockRenames),
-    );
+    return this.rerun(() => this.batchAttempt(projectId, audit, work, options));
   }
 
   /** Runs a unit of work again after a busy world or a conflict. */
@@ -538,7 +538,10 @@ export class AuditLedgerService {
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
-    renames: boolean,
+    {
+      lockRenames: renames,
+      setsCalendar,
+    }: { lockRenames: boolean; setsCalendar?: boolean },
   ): Promise<{ result: T; historyEntryId: string | null }> {
     const touchedProjects = new Set<string>();
     const changedProjects = new Set<string>();
@@ -552,6 +555,7 @@ export class AuditLedgerService {
       entries: 0,
     };
     const result = await this.prisma.runInSharedTransaction(async (tx) => {
+      await lockCalendar(tx, projectId, setsCalendar ? "alone" : "shared");
       if (renames) await lockRenames(tx, projectId);
       const ledger = this.writer(
         tx,

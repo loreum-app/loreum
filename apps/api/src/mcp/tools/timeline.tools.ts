@@ -492,6 +492,8 @@ export function registerTimelineTools(
             "The range the relationship map's time slider opens at, in timeline positions (era years in standard calendars, values in custom ones), so outlying events don't squash it; null opens it at the whole timeline. Readers can still show everything.",
           ),
       }),
+      setsCalendar: ({ mode, calendar }) =>
+        mode !== undefined || calendar !== undefined,
     },
     async ({
       mode,

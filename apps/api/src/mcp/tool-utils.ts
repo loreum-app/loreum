@@ -294,6 +294,8 @@ export interface OperationOptions<S extends z.ZodObject<z.ZodRawShape>> {
    * characters. Other operations are for authors only.
    */
   forPlayers?: boolean;
+  /** Whether these arguments change the world's calendar; see lockCalendar. */
+  setsCalendar?: (args: z.infer<S>) => boolean;
   /**
    * Runs once for each item before the call's transaction opens, for effects
    * that a rollback doesn't undo, such as counting toward a limit: the ledger
@@ -317,6 +319,7 @@ export interface Operation {
   description: string;
   input: z.ZodObject<z.ZodRawShape>;
   references?: SourceModel;
+  setsCalendar?: (args: Record<string, unknown>) => boolean;
   beforeCall?: (
     args: Record<string, unknown>,
     earlier: Record<string, unknown>[],
@@ -565,6 +568,7 @@ export class ToolRegistrar {
       description: opts.description,
       input: opts.input,
       references: opts.references,
+      setsCalendar: opts.setsCalendar as Operation["setsCalendar"],
       beforeCall: opts.beforeCall as Operation["beforeCall"],
       run: run as Operation["run"],
       afterRefusal: opts.afterRefusal as Operation["afterRefusal"],

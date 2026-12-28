@@ -37,6 +37,11 @@ export const THROTTLE_TIERS = {
   /** Consistency check: reads every record of a world and works on them. */
   worldCheck: tier(2, 5, 15),
   /**
+   * Preview of a calendar: places every date of a world again and rolls it
+   * back, each time an author saves in the calendar editor.
+   */
+  calendarPreview: tier(1, 5, 20),
+  /**
    * Story check: reads every quest and conversation of a world and works on
    * them for a while. People run it again after each fix.
    */

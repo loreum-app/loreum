@@ -1158,6 +1158,18 @@ describe("Changing a world's calendar (integration)", () => {
       "date changes that aren't a list",
       { timelineCalendar: WITHOUT_FROSTFALL, dateChanges: "m3" },
     ],
+    [
+      "a date change that doesn't say where the dates go",
+      { timelineCalendar: WITHOUT_FROSTFALL, dateChanges: [{ from: "m3" }] },
+    ],
+    ["a mode there isn't", { timelineMode: "lunar" }],
+    ["a label that is a number", { timelineLabelSuffix: 5 }],
+    ["an end that is a text", { timelineEnd: "1200" }],
+    [
+      "a cutoff with its number as text",
+      { publicUntil: { dateValue: "1182" } },
+    ],
+    ["a map range without an end", { mapRange: { start: 1100 } }],
   ])("refuses %s", async (_what, settings) => {
     await useMonths();
 
@@ -1183,6 +1195,21 @@ describe("Changing a world's calendar (integration)", () => {
     await saving;
 
     expect((await storedDates()).Siege!.dateValue).toBe(1182.864);
+  });
+
+  it("previews a calendar while others are writing", async () => {
+    await useMonths();
+    await event("Siege", { dateWritten: "14 Frostfall 1182" });
+    const writing = await heldTransaction(prisma, (tx) =>
+      lockCalendar(tx, projectId, "shared"),
+    );
+
+    const review = await preview({ timelineCalendar: WITH_SHORT_FROSTFALL });
+    await writing.commit();
+
+    expect(review.dates.items).toMatchObject([
+      { before: "14 Frostfall 1182 AR", after: "Frostfall 1182 AR" },
+    ]);
   });
 
   it("shows the public the dates as the new calendar writes them", async () => {
