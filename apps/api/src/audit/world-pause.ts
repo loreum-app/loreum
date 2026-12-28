@@ -1,4 +1,5 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, HttpStatus } from "@nestjs/common";
+import { WORLD_BUSY } from "@loreum/types";
 import type { PrismaClient } from "../../generated/prisma/client";
 
 /*
@@ -17,7 +18,11 @@ export const WORLD_PAUSED_MESSAGE =
  */
 export function assertNotPaused(project: { restoringUntil: Date | null }) {
   if (project.restoringUntil && project.restoringUntil > new Date()) {
-    throw new ConflictException(WORLD_PAUSED_MESSAGE);
+    throw new ConflictException({
+      statusCode: HttpStatus.CONFLICT,
+      code: WORLD_BUSY,
+      message: WORLD_PAUSED_MESSAGE,
+    });
   }
 }
 

@@ -141,6 +141,11 @@ interface LivePageOptions<T> extends Omit<
   "hold" | "id" | "showsTexts"
 > {
   /**
+   * False for an authors' page without the texts that are written together,
+   * which then isn't read again for them.
+   */
+  showsTexts?: boolean;
+  /**
    * The page a player has open. Players hear only of these; without it only
    * authors' pages stay up to date.
    */
@@ -172,7 +177,8 @@ export function useLivePage<T>(options: LivePageOptions<T>): LivePage {
   const [gone, setGone] = useState(false);
   // The two overviews show names, dates, and summaries.
   const showsTexts =
-    page?.kind !== "Timeline" && page?.kind !== "Relationships";
+    options.showsTexts ??
+    (page?.kind !== "Timeline" && page?.kind !== "Relationships");
   const latest = useRef({ ...options, id, hold, showsTexts });
   useEffect(() => {
     latest.current = { ...options, id, hold, showsTexts };
@@ -314,18 +320,43 @@ export function useLoadBySlug<T extends { id: string; slug: string }>(
   /** Reads the list, when that path doesn't have it. Keep it stable. */
   readList?: () => Promise<{ id: string; slug: string }[]>,
 ): () => Promise<T> {
+  return useLoadOfRecord<T>(list, slug, itself, { readList });
+}
+
+interface Addressed {
+  id: string;
+  slug: string;
+}
+const itself = <T,>(record: T) => record;
+
+/** The same for a page that is read at a path below the record's address. */
+export function useLoadOfRecord<T>(
+  list: string,
+  slug: string,
+  /** The record that an answer is about. Keep it stable. */
+  recordOf: (answer: T) => Addressed,
+  {
+    below = "",
+    readList,
+  }: {
+    /** The path after the record's address, such as "/grid". */
+    below?: string;
+    readList?: () => Promise<Addressed[]>;
+  },
+): () => Promise<T> {
   const found = useRef<{ address: string; id: string; slug: string } | null>(
     null,
   );
   return useCallback(async () => {
     const address = `${list}/${slug}`;
     const last = found.current?.address === address ? found.current : null;
-    const record = last
-      ? await loadAtItsAddress<T>(list, last.slug, last.id, readList)
-      : await api<T>(address);
+    const answer = last
+      ? await loadAtItsAddress<T>(list, last.slug, last.id, below, readList)
+      : await api<T>(`${address}${below}`);
+    const record = recordOf(answer);
     found.current = { address, id: record.id, slug: record.slug };
-    return record;
-  }, [list, slug, readList]);
+    return answer;
+  }, [list, slug, recordOf, below, readList]);
 }
 
 /**
@@ -337,16 +368,17 @@ async function loadAtItsAddress<T>(
   list: string,
   slug: string,
   id: string,
+  below: string,
   readList = () => api<{ id: string; slug: string }[]>(list),
 ): Promise<T> {
   try {
-    return await api<T>(`${list}/${slug}`);
+    return await api<T>(`${list}/${slug}${below}`);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error;
     const records = await readList();
     const moved = records.find((record) => record.id === id);
     if (!moved || moved.slug === slug) throw error;
-    return api<T>(`${list}/${moved.slug}`);
+    return api<T>(`${list}/${moved.slug}${below}`);
   }
 }
 

@@ -47,6 +47,7 @@ import {
   ChevronRight,
   FileText,
   Globe,
+  Grid3x3,
   Lock,
   Pencil,
   PenLine,
@@ -895,6 +896,13 @@ export default function WorkDetailPage() {
       error={error ?? outline.error}
       actions={
         <>
+          <Link
+            href={`${base}/works/${work.slug}/grid`}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <Grid3x3 />
+            Story grid
+          </Link>
           <Link
             href={manuscriptHref}
             className={buttonVariants({ variant: "outline" })}

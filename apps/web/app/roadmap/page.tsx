@@ -653,7 +653,7 @@ const phases: RoadmapPhase[] = [
         title: "Story grid",
         description:
           "See scenes against characters, plotlines, or places in one grid",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Quick play controls",

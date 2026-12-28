@@ -1,4 +1,4 @@
-import { ApiError } from "@/lib/api";
+import { isRefusal } from "@/lib/refusal";
 import {
   dropLatestUndone,
   markRedone,
@@ -115,19 +115,6 @@ const GONE = "Something these changes are for no longer exists.";
 const FROM_LAST_VISIT = "Some changes from your last visit weren't saved.";
 const MAYBE_DELETED =
   "Some of what you added on your last visit isn't here. It wasn't saved, or it was deleted since. Saving it again adds it.";
-
-/**
- * Whether the API answered that it won't make the change, so that sending the
- * others is still worth it.
- */
-function isRefusal(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    ![401, 408, 429].includes(error.status)
-  );
-}
 
 export type ChangeQueue<Saved extends QueuedRecord, Change> = ReturnType<
   typeof createChangeQueue<Saved, Change>

@@ -131,6 +131,42 @@ export default function StoryboardDocsPage() {
         ]}
       />
 
+      <H2 id="grid">Story grid</H2>
+      <P>
+        Choose Story grid on a work to see its scenes in reading order against
+        its characters, plotlines, or places. A line runs through a column from
+        the first appearance to the last, and is dashed where the character,
+        plotline, or place is absent for ten scenes or more.
+      </P>
+      <List
+        items={[
+          <>
+            Order the columns by longest absence to find who disappears, or show
+            only those that appear once or never.
+          </>,
+          <>
+            Select a column to read where it first and last appears, and to go
+            to its longest absence.
+          </>,
+          <>
+            Select a cell, then click it again or press Space to add or remove
+            the character, plotline, or place in that scene. You can undo each
+            change.
+          </>,
+          <>
+            Close the chapters to compare them by how many of their scenes each
+            column is in.
+          </>,
+        ]}
+      />
+      <P>
+        In a world with quests, the quests of a chapter follow its scenes in the
+        character and place grids. A quest there has its giver, the characters
+        and places of its steps, and those who speak in its conversations. The
+        last scene a plotline appears in is followed by an absence to the end of
+        the work, so a dropped plotline is among the longest absences.
+      </P>
+
       <H2 id="manuscript">Writing the manuscript</H2>
       <P>
         Open a scene from its work to write it. The writing view gives the prose

@@ -355,6 +355,19 @@ export class StoryboardController {
   }
 
   @WorldAccess("read-all")
+  @Get("works/:slug/grid")
+  @ApiOperation({
+    summary:
+      "Get a work's scenes in reading order with their characters, plotlines, and places, for the story grid",
+  })
+  async getStoryGrid(
+    @Viewer() viewer: WorldViewer,
+    @Param("slug") slug: string,
+  ) {
+    return this.storyboardService.getStoryGrid(viewer.project.id, slug);
+  }
+
+  @WorldAccess("read-all")
   @Get("works/:slug/manuscript")
   @ApiOperation({
     summary:
@@ -559,14 +572,17 @@ export class StoryboardController {
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
     @Body() dto: UpdateSceneDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.updateScene(
+    const { scene, historyEntryId } = await this.storyboardService.updateScene(
       project.id,
       id,
       dto,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
+    return scene;
   }
 
   @WorldAccess("author")

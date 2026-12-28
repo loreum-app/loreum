@@ -5,6 +5,7 @@
 ### Features
 
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
+- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
 
 ## [0.18.0] - 2026-12-27
 
