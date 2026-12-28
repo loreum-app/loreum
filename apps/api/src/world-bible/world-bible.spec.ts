@@ -14,7 +14,7 @@ import { RECORDS_PER_PART } from "./world-bible.service";
 /*
  * What a world bible holds and who may ask for which copy. That no copy for
  * players or the public holds a secret is the canary leak test's
- * (canary-leak.spec.ts).
+ * (canary-leak-pages.spec.ts).
  */
 
 describe("World bible (integration)", () => {
