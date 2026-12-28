@@ -87,6 +87,8 @@ interface Match<N extends SearchedName> extends FoundName<N> {
 }
 
 const ACCENTS = /[\u0300-\u036f]/g;
+const isAccent = (character: string) =>
+  character >= "\u0300" && character <= "\u036f";
 const LETTER_OR_DIGIT = /[\p{L}\p{M}\p{N}]/u;
 /** The first script written without spaces, Thai, starts here. */
 const FIRST_UNSPACED = 0x0e00;
@@ -501,6 +503,28 @@ function particlesOf({ ascii, folded }: Token): string[] {
 }
 const NO_PARTICLE = [""];
 
+/**
+ * Where the particle of a word starts in the text, which can write a syllable
+ * as several letters; `length` counts the characters before it in `folded`.
+ */
+function particleStart(
+  text: string,
+  { start, end, folded }: Token,
+  length: number,
+): number {
+  const particle = folded.slice(length);
+  let at = end - particle.length;
+  // An accent isn't compared, so a word with many of them is read only a few
+  // times.
+  while (
+    at > start &&
+    (isAccent(text[at]!) || fold(text.slice(at, end)) !== particle)
+  ) {
+    at--;
+  }
+  return at;
+}
+
 /** Of two matches from one word on: the first to start, the longest, the closest. */
 const isCloser = <N extends SearchedName>(a: Match<N>, b: Match<N>) =>
   (a.start - b.start || b.end - a.end || a.rank - b.rank) < 0;
@@ -532,7 +556,7 @@ function matchEnding<N extends SearchedName>(
   let { start } = words.at(0)!;
   let end = words.at(last)!.end;
   const attached = folded.length < words.at(last)!.folded.length;
-  if (attached) end = words.at(last)!.start + folded.length;
+  if (attached) end = particleStart(text, words.at(last)!, folded.length);
   const { lead, trail } = ending;
   if (lead) {
     start -= lead.length;
@@ -647,7 +671,10 @@ function unlinkableSpans(text: string): TextSpan[] {
   const code =
     text.includes("`") || text.includes("~~~") ? codeRanges(text) : [];
   for (const [start, end] of code) spans.push({ start, end });
-  if (/^(?: {4}| {0,3}\t)/m.test(text)) spans.push(...indentedCode(text));
+  if (/^(?: {4}| {0,3}\t)/m.test(text)) {
+    // A long text can have more of them than a call takes arguments.
+    for (const span of indentedCode(text)) spans.push(span);
+  }
   if (text.includes("#")) add(HEADING);
   if (/^ {0,3}(?:=|-)/m.test(text)) add(UNDERLINED_HEADING);
   if (text.includes("]")) {
@@ -656,7 +683,7 @@ function unlinkableSpans(text: string): TextSpan[] {
     // With a definition, "[Ilsa]" alone can be a link too.
     const defined = spans.length > before;
     if (defined || text.includes("](") || text.includes("][")) {
-      spans.push(...linkSpans(text, code, defined));
+      for (const span of linkSpans(text, code, defined)) spans.push(span);
     }
     if (text.includes("[^")) add(FOOTNOTE);
     if (text.includes("\\[[")) add(ESCAPED_REFERENCE);

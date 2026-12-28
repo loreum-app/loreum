@@ -105,21 +105,21 @@ every place of that name for that record. Both can be taken back.
 They are not in the world's history: they change no record, and an entry for
 each would hide the edits that do. They are not in the project export either.
 
-## Joining feat/writing-together
+## Texts that are open for editing
 
-There, an open document takes in every committed ledger change of its record.
-This feature writes through the ledger and nowhere else, so linking needs no
-code of its own. Words that are typed but not saved yet are not in the text that
-is searched. A place whose sentence is being edited is reported as changed.
+Where authors write together, an open document takes in every committed ledger
+change of its record. This feature writes through the ledger and nowhere else,
+so linking needs no code of its own. Words that are typed but not saved yet are
+not in the text that is searched. A place whose sentence is being edited is
+reported as changed.
 
-## Joining fix/large-rename
+## Linking many records in fewer queries
 
-There, `captureAll` and `recordAll` lock, read, and record many records in a
-few queries, and a change may take 120 seconds. At the join, `linkIn` becomes
-one step for all records of a request: `captureAll`, one `readTextsOfSources`
-for each model, the texts written with `update-rows.ts`, and `recordAll`. Then
-`MAX_LINKED_RECORDS` and the page's `RECORDS_AT_ONCE` can go up together. The
-undo needs no change.
+When the ledger can lock, read, and record many records in a few queries
+(`captureAll` and `recordAll`), `linkIn` can become one step for all records of
+a request: `captureAll`, one `readTextsOfSources` for each model, the texts
+written with `update-rows.ts`, and `recordAll`. Then `MAX_LINKED_RECORDS` and
+the page's `RECORDS_AT_ONCE` can go up together. The undo needs no change.
 
 ## Speed
 
@@ -152,5 +152,5 @@ texts have 300 to 3,700 characters:
   text of the world stale, for a list that is opened now and then.
 - **A queue job for the whole world.** It would need a stored result and a
   progress view, for a wait of a few seconds.
-- **The search index of feat/workspace-search.** It isn't in this branch, and it
-  stores folded words without the positions, links, and code around them.
+- **An index for searching the workspace.** Such an index stores folded words
+  without the positions, links, and code around them.

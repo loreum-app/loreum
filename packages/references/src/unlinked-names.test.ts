@@ -244,6 +244,26 @@ test("matches a Latin name next to Japanese, and a Korean one with a particle", 
   );
 });
 
+test("ends a Korean name before its particle in a text with decomposed letters", () => {
+  const name = "지민".normalize("NFD");
+  for (const particle of ["은", "에게", "이라고"]) {
+    const text = `${name}${particle.normalize("NFD")} 갔다.`;
+    const [place] = new NameFinder(names("지민")).find(text);
+    assert.deepEqual([place?.start, place?.end], [0, name.length], particle);
+  }
+});
+
+test("reads a text with more code lines or links than a call takes arguments", () => {
+  const finder = new NameFinder(names("Ilsa Vane"));
+  for (const part of ["\n\n    Ilsa Vane", "[Ilsa Vane](a) "]) {
+    const text = `${part.repeat(200_000)}\n\nIlsa Vane`;
+    assert.deepEqual(
+      finder.find(text).map(({ start }) => start),
+      [text.length - "Ilsa Vane".length],
+    );
+  }
+});
+
 test("matches a name with punctuation of its own", () => {
   assert.deepEqual(
     places(
@@ -294,6 +314,7 @@ test("reads long hostile text in linear time", () => {
     ]) {
       finder.find("Ilsa Vane " + part.repeat(100_000) + " Ilsa Vane");
     }
+    finder.find("한솔은" + "\u0301".repeat(100_000));
   });
   assert.ok(taken < 5_000, `${taken} ms`);
 });
