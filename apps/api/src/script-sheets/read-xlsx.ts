@@ -4,8 +4,8 @@ import {
   HttpStatus,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { extname, join } from "path";
-import { Worker } from "worker_threads";
+import { join } from "path";
+import { ranOutOfMemory, startThread } from "../common/worker-thread";
 import { TOO_LARGE, type ReadOptions, type SheetRow } from "./xlsx-reader";
 
 export interface ReadJob {
@@ -119,24 +119,6 @@ function handedPlace(stop: AbortSignal): Promise<boolean> {
   });
 }
 
-const SOURCE = extname(__filename);
-const WORKER = join(__dirname, `xlsx-worker${SOURCE}`);
-
-function startWorker(job: ReadJob): Worker {
-  const options = {
-    workerData: job,
-    resourceLimits: { maxOldGenerationSizeMb: MAX_HEAP_MB },
-  };
-  return SOURCE === ".ts"
-    ? // Tests run it from its TypeScript source.
-      new Worker(
-        `require("tsx/cjs/api").register(); require(${JSON.stringify(WORKER)});`,
-        { ...options, eval: true },
-      )
-    : // The thread needs none of the API's secrets.
-      new Worker(WORKER, { ...options, env: {} });
-}
-
 /** What the thread answers, or null when it was stopped before. */
 function readInThread(
   job: ReadJob,
@@ -144,7 +126,10 @@ function readInThread(
 ): Promise<ReadResult | null> {
   if (stop.aborted) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
-    const worker = startWorker(job);
+    const worker = startThread(join(__dirname, "xlsx-worker"), {
+      heapMb: MAX_HEAP_MB,
+      workerData: job,
+    });
     const settle = (finish: () => void) => {
       stop.removeEventListener("abort", onStop);
       void worker.terminate();
@@ -153,11 +138,9 @@ function readInThread(
     const onStop = () => settle(() => resolve(null));
     stop.addEventListener("abort", onStop);
     worker.on("message", (result: ReadResult) => settle(() => resolve(result)));
-    worker.on("error", (error: NodeJS.ErrnoException) =>
+    worker.on("error", (error) =>
       settle(() =>
-        error.code === "ERR_WORKER_OUT_OF_MEMORY"
-          ? resolve({ refused: TOO_LARGE })
-          : reject(error),
+        ranOutOfMemory(error) ? resolve({ refused: TOO_LARGE }) : reject(error),
       ),
     );
     // Later than the message or the error, unless there was neither.

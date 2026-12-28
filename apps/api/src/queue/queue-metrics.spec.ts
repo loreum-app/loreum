@@ -23,6 +23,8 @@ describe("QueueMetrics.checkFailedJobs", () => {
       queue("notifications"),
       queue("search-index"),
       queue("maintenance"),
+      queue("imports"),
+      queue("import-saves"),
     );
     return { metrics, raised };
   }

@@ -49,6 +49,7 @@ import { KnowledgeModule } from "./knowledge/knowledge.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AccessChangesModule } from "./collab/access-changes";
 import { CollabModule } from "./collab/collab.module";
+import { ImportsModule } from "./imports/imports.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
 
@@ -108,6 +109,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     NotesModule,
     NotificationsModule,
     CollabModule,
+    ImportsModule,
   ],
   controllers: [AppController],
   providers: [

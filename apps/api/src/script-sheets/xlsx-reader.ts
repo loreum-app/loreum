@@ -1,5 +1,11 @@
 import { inflateRawSync } from "node:zlib";
-import { SaxesParser, type SaxesTagPlain } from "saxes";
+import {
+  columnOf,
+  parseXml as parseWorkbookXml,
+  sharedStrings,
+  unescaped,
+  type XmlHandlers,
+} from "../common/workbook-xml";
 
 /*
  * Reads the text of a sheet of an .xlsx file, which may be made to do harm:
@@ -50,14 +56,13 @@ const CELL_CHARACTERS = 50;
 export const SHEETS_SEARCHED = 20;
 /** Columns past this are ignored. */
 const MAX_COLUMNS = 60;
-/** How much XML is parsed at a time. */
-const PARSED_AT_ONCE = 512 * 1024;
 
 const NOT_A_WORKBOOK =
   "This file isn't an Excel workbook. Save the sheet as .xlsx and upload that file.";
 export const TOO_LARGE =
   "This workbook is too large once unpacked. Split the sheet and upload the parts one after another.";
 const refused = (message: string) => new WorkbookRefused(message);
+const notAWorkbook = () => refused(NOT_A_WORKBOOK);
 
 /** The rows that hold anything, of the wanted sheet. */
 export function readSheet(
@@ -66,11 +71,14 @@ export function readSheet(
 ): SheetRow[] {
   const archive = openArchive(file);
   const paths = sheetPaths(archive);
-  const shared = sharedStrings(archive.read("xl/sharedStrings.xml"));
+  const shared = sharedStrings(
+    archive.read("xl/sharedStrings.xml"),
+    notAWorkbook,
+  );
   const budget = { characters: MAX_CHARACTERS };
   const read = (path: string, firstOnly: boolean) => {
     const sheet = archive.read(path);
-    if (!sheet) throw refused(NOT_A_WORKBOOK);
+    if (!sheet) throw notAWorkbook();
     return sheetRows(sheet, shared, {
       maxRows,
       columns,
@@ -123,16 +131,16 @@ function openArchive(bytes: Uint8Array): Archive {
     let end = file.length - 22;
     const earliest = Math.max(0, file.length - MAX_END_LENGTH);
     while (end >= earliest && file.readUInt32LE(end) !== DIRECTORY_END) end--;
-    if (end < earliest) throw refused(NOT_A_WORKBOOK);
+    if (end < earliest) throw notAWorkbook();
     const count = file.readUInt16LE(end + 10);
     let at = file.readUInt32LE(end + 16);
     for (let index = 0; index < count; index += 1) {
       if (file.readUInt32LE(at) !== DIRECTORY_ENTRY) {
-        throw refused(NOT_A_WORKBOOK);
+        throw notAWorkbook();
       }
       const nameEnd = at + 46 + file.readUInt16LE(at + 28);
       const name = file.toString("utf8", at + 46, nameEnd);
-      if (parts.has(name)) throw refused(NOT_A_WORKBOOK);
+      if (parts.has(name)) throw notAWorkbook();
       parts.set(name, {
         method: file.readUInt16LE(at + 10),
         packedSize: file.readUInt32LE(at + 20),
@@ -141,13 +149,13 @@ function openArchive(bytes: Uint8Array): Archive {
       at = nameEnd + file.readUInt16LE(at + 30) + file.readUInt16LE(at + 32);
     }
   } catch {
-    throw refused(NOT_A_WORKBOOK);
+    throw notAWorkbook();
   }
 
   let left = MAX_UNPACKED_BYTES;
   const unpack = (packed: Buffer, method: number) => {
     if (method === 0) return packed;
-    if (method !== 8) throw refused(NOT_A_WORKBOOK);
+    if (method !== 8) throw notAWorkbook();
     // zlib takes no limit of 0.
     return inflateRawSync(packed, { maxOutputLength: Math.max(left, 1) });
   };
@@ -159,7 +167,7 @@ function openArchive(bytes: Uint8Array): Archive {
       try {
         const { header, packedSize, method } = part;
         if (file.readUInt32LE(header) !== LOCAL_HEADER) {
-          throw refused(NOT_A_WORKBOOK);
+          throw notAWorkbook();
         }
         const start =
           header +
@@ -181,48 +189,9 @@ function openArchive(bytes: Uint8Array): Archive {
 
 // ── The sheets ────────────────────────────────────────────────────────────
 
-interface XmlHandlers {
-  open: (name: string, attributes: Record<string, string>) => void;
-  close?: (name: string) => void;
-  text?: (text: string) => void;
-  /** Asked now and then; the rest is left unread once it is true. */
-  isDone?: () => boolean;
-}
-
-/** Tag names come without their namespace prefix. */
 function parseXml(bytes: Uint8Array | undefined, handlers: XmlHandlers) {
-  if (!bytes) throw refused(NOT_A_WORKBOOK);
-  const local = (name: string) => name.slice(name.indexOf(":") + 1);
-  const parser = new SaxesParser();
-  parser.on("error", () => {
-    throw refused(NOT_A_WORKBOOK);
-  });
-  // No spreadsheet program writes one, and entities are declared in it.
-  parser.on("doctype", () => {
-    throw refused(NOT_A_WORKBOOK);
-  });
-  parser.on("opentag", (tag: SaxesTagPlain) =>
-    handlers.open(local(tag.name), tag.attributes),
-  );
-  parser.on("closetag", (tag) => handlers.close?.(local(tag.name)));
-  parser.on("text", (text) => handlers.text?.(text));
-  parser.on("cdata", (text) => handlers.text?.(text));
-
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  for (let start = 0; start < bytes.length; start += PARSED_AT_ONCE) {
-    const end = start + PARSED_AT_ONCE;
-    let text: string;
-    try {
-      text = decoder.decode(bytes.subarray(start, end), {
-        stream: end < bytes.length,
-      });
-    } catch {
-      throw refused(NOT_A_WORKBOOK);
-    }
-    parser.write(text);
-    if (handlers.isDone?.()) return;
-  }
-  parser.close();
+  if (!bytes) throw notAWorkbook();
+  parseWorkbookXml(bytes, notAWorkbook, handlers);
 }
 
 /** The paths of the sheets, in the order the workbook shows them. */
@@ -248,33 +217,8 @@ function sheetPaths(archive: Archive): string[] {
       return target.startsWith("/") ? target.slice(1) : `xl/${target}`;
     }),
   );
-  if (!paths.size) throw refused(NOT_A_WORKBOOK);
+  if (!paths.size) throw notAWorkbook();
   return [...paths];
-}
-
-function sharedStrings(bytes: Uint8Array | undefined): string[] {
-  const strings: string[] = [];
-  // A workbook without text cells, or with inline ones only, has none.
-  if (!bytes) return strings;
-  let current = "";
-  let inText = false;
-  let phonetic = false;
-  parseXml(bytes, {
-    open: (name) => {
-      if (name === "si") current = "";
-      else if (name === "rPh") phonetic = true;
-      else if (name === "t") inText = !phonetic;
-    },
-    text: (text) => {
-      if (inText) current += text;
-    },
-    close: (name) => {
-      if (name === "si") strings.push(unescaped(current));
-      else if (name === "rPh") phonetic = false;
-      else if (name === "t") inText = false;
-    },
-  });
-  return strings;
 }
 
 function sheetRows(
@@ -391,7 +335,7 @@ function cellOf(
   switch (type) {
     case "s": {
       const text = shared[Number(value)];
-      if (text === undefined) throw refused(NOT_A_WORKBOOK);
+      if (text === undefined) throw notAWorkbook();
       return text ? { text } : null;
     }
     case "inlineStr":
@@ -403,19 +347,3 @@ function cellOf(
       return { problem: "number" };
   }
 }
-
-/** 0 for "A1". */
-function columnOf(reference: string): number {
-  let column = 0;
-  for (const letter of /^[A-Z]{1,3}/.exec(reference)?.[0] ?? "") {
-    column = column * 26 + letter.charCodeAt(0) - 64;
-  }
-  return column - 1;
-}
-
-const unescaped = (text: string) =>
-  text
-    .replace(/_x([0-9A-Fa-f]{4})_/g, (_match, hex: string) =>
-      String.fromCharCode(parseInt(hex, 16)),
-    )
-    .replace(/\r\n?/g, "\n");

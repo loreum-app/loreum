@@ -86,6 +86,7 @@ model User {
 
   notificationSettings NotificationSetting[]
   worldVisits          WorldVisit[]
+  imports              WorldImport[]
 
   @@index([email])
   @@index([lastActiveAt])
@@ -437,6 +438,9 @@ model Project {
   // Style guide
   styleGuide StyleGuide?
 
+  /// Files being brought into this world.
+  imports WorldImport[]
+
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
 
@@ -750,19 +754,19 @@ enum ReadyMadeType {
 }
 
 model ItemType {
-  id              String  @id @default(cuid())
+  id              String         @id @default(cuid())
   projectId       String
   name            String
   slug            String
-  description     String? @db.Text
+  description     String?        @db.Text
   icon            String?
   color           String?
-  fieldSchema     Json    @default("[]")
+  fieldSchema     Json           @default("[]")
   /// Whether the public wiki shows the type's sheet fields and calculated values.
-  showSheetOnWiki Boolean @default(true)
+  showSheetOnWiki Boolean        @default(true)
   /// Whether its records are characters, such as droids: they can speak in
   /// conversations, give quests, and appear on a quest's cards.
-  actsAsCharacter Boolean @default(false)
+  actsAsCharacter Boolean        @default(false)
   /// Which ready-made type it is, kept when it is renamed. The oldest type
   /// counts when several say the same.
   readyMade       ReadyMadeType?
@@ -860,16 +864,16 @@ enum RelationshipMeaning {
 }
 
 model Relationship {
-  id                   String           @id @default(cuid())
+  id                   String               @id @default(cuid())
   /// Hidden from players and the public wiki; authors see it.
-  secret               Boolean          @default(false)
+  secret               Boolean              @default(false)
   projectId            String
   sourceEntityId       String
   targetEntityId       String
   label                String
-  description          String?          @db.Text
+  description          String?              @db.Text
   metadata             Json?
-  kind                 RelationshipKind @default(general)
+  kind                 RelationshipKind     @default(general)
   /// Null for a relationship that only its labels describe.
   meaning              RelationshipMeaning?
   /// The target side's label; null for a one-way relationship.
@@ -3183,4 +3187,74 @@ model SearchFill {
   finishedAt DateTime?
 
   @@map("search_fills")
+}
+
+enum ImportState {
+  /// A job is reading the files.
+  READING
+  /// The author reviews what was found.
+  READY
+  /// A job is saving it.
+  SAVING
+  DONE
+  /// A job is taking back what was saved. Afterwards it is DONE again.
+  UNDOING
+  /// The files couldn't be read.
+  FAILED
+}
+
+/// Files that a person brings into a world, from the upload to the result.
+/// The files, their pictures, and what was read from them are private objects
+/// in storage (importObjectKeys lists them). The row is deleted together with
+/// them, never before, so the user and the world only clear their columns when
+/// they are deleted, and the import sweep does the rest.
+model WorldImport {
+  id            String      @id @default(cuid())
+  userId        String?
+  /// The world it is saved into. Null until a new world is made.
+  projectId     String?
+  /// The name for a new world; null when the import goes into an existing one.
+  newWorldName  String?
+  state         ImportState @default(READING)
+  /// An ImportSource, once the files are read.
+  source        String?
+  /// [{ name, byteSize }], in the order of the stored files.
+  files         Json
+  /// How many pictures may be stored: room is counted before they are.
+  pictureCount  Int         @default(0)
+  /// The author's ImportChoices.
+  choices       Json        @default("{}")
+  /// The choices of the last review, while the files are read again for new ones.
+  readyChoices  Json?
+  /// The ImportTables of a spreadsheet.
+  tables        Json        @default("[]")
+  /// What the author confirmed, by record, while it is being saved.
+  confirmed     Json?
+  /// The records that are saved, by their key in the proposal.
+  saved         Json        @default("{}")
+  /// A StoredResult, from the first saved part.
+  result        Json?
+  /// Records while it is being saved, and parts while it is being undone.
+  progressDone  Int         @default(0)
+  progressTotal Int         @default(0)
+  /// The run of the save or undo job that may write. A later run takes it over.
+  savingRun     String?
+  /// When that run started, and how much was done before it.
+  savingSince   DateTime?
+  savingFrom    Int         @default(0)
+  /// Why the last read, save, or undo stopped, in words for the author.
+  error         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the sweep deletes it.
+  expiresAt DateTime
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId])
+  @@index([expiresAt])
+  @@map("imports")
 }

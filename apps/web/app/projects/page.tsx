@@ -14,7 +14,7 @@ import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { LostTexts } from "@/components/co-editing/kept-texts-notice";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
-import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
+import { FileUp, Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
   const { user, loading: authLoading, refresh } = useAuth();
@@ -105,10 +105,19 @@ export default function ProjectsPage() {
           <h1>Worlds</h1>
           <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
-        <Link href="/projects/new" className={buttonVariants()}>
-          <Plus className="mr-1 h-4 w-4" />
-          New world
-        </Link>
+        <div className="flex gap-3">
+          <Link
+            href="/import"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <FileUp className="mr-1 h-4 w-4" />
+            Import
+          </Link>
+          <Link href="/projects/new" className={buttonVariants()}>
+            <Plus className="mr-1 h-4 w-4" />
+            New world
+          </Link>
+        </div>
       </div>
 
       {user && (

@@ -24,6 +24,13 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "image-sweep", data: {} },
     );
 
+    // Deletes the files of imports that nobody finished (ImportsService).
+    await this.maintenanceQueue.upsertJobScheduler(
+      "import-sweep-scheduler",
+      { pattern: "40 * * * *" }, // 40 minutes past every hour
+      { name: "import-sweep", data: {} },
+    );
+
     // Trims change history past each plan's retention for projects that have
     // not been written to (writes prune their own project as they go).
     await this.maintenanceQueue.upsertJobScheduler(

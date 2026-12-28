@@ -116,8 +116,11 @@ export class PrismaService
       get(target, prop) {
         const tx = target.shared.getStore();
         if (tx && typeof prop === "string") {
-          if (MODEL_DELEGATES.has(prop) || RAW_QUERIES.has(prop)) {
-            return (tx as unknown as Record<string, unknown>)[prop];
+          const joined = (tx as unknown as Record<string, unknown>)[prop];
+          if (MODEL_DELEGATES.has(prop)) return joined;
+          // Bound, because a raw query runs on the client that it's called on.
+          if (RAW_QUERIES.has(prop)) {
+            return (joined as (...args: unknown[]) => unknown).bind(tx);
           }
           if (prop === "$transaction") return joinTransaction(tx);
         }

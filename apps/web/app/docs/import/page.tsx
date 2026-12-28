@@ -1,0 +1,160 @@
+import { PageHeader } from "@/components/page-header";
+import {
+  Callout,
+  Code,
+  DocLink,
+  H2,
+  List,
+  P,
+  Steps,
+  Ui,
+} from "@/components/docs/prose";
+
+export const metadata = { title: "Import" };
+
+export default function ImportDocsPage() {
+  return (
+    <>
+      <PageHeader
+        eyebrow="Building your world"
+        title="Import"
+        lede="Bring in a spreadsheet, Markdown notes, or a World Anvil export. You check what Loreum made of the files before anything is saved."
+      />
+
+      <H2 id="steps">How it works</H2>
+      <Steps
+        items={[
+          <>
+            Open <DocLink href="/import">Import</DocLink>, choose your files,
+            and choose a world to add them to or name a new one. One import can
+            have 50 MB of files and 5,000 records.
+          </>,
+          <>
+            Check the review. It counts what will be created and updated, and
+            lists everything that Loreum couldn&apos;t use, with the file and
+            the row. Press a record&apos;s name to read it, rename it, or change
+            its kind.
+          </>,
+          <>
+            Press <Ui>Save</Ui>. Until then, nothing is in your world. An import
+            that you don&apos;t finish is deleted with its files after 7 days.
+          </>,
+        ]}
+      />
+      <P>
+        You need to be the world&apos;s owner or one of its authors. Loreum
+        deletes the uploaded files once the import is saved or removed.
+      </P>
+
+      <H2 id="same-name">Records with the same name</H2>
+      <P>
+        When your world has a record of the same kind and name, you choose what
+        happens: leave the new one out, update the one you have, or make another
+        with a number after its name. At first, a spreadsheet updates the record
+        and the other files leave theirs out. An update replaces the texts and
+        fields that the file has, adds its tags, other names, and pictures, and
+        keeps the rest, your secret sections included.
+      </P>
+
+      <H2 id="secrets">Secrets</H2>
+      <P>
+        What a file marks as secret is hidden in Loreum from the start. A record
+        is hidden when a property, column, tag, folder, or part of its name
+        calls it secret, private, hidden, a spoiler, or for the GM (the person
+        who runs a tabletop game), or when it is a draft or unpublished. Text
+        under a heading such as <Ui>Secrets</Ui> or <Ui>GM notes</Ui>, in a
+        comment, or in a spoiler becomes a{" "}
+        <DocLink href="/docs/members">secret section</DocLink>. When Loreum
+        can&apos;t tell, it hides, and the review lists what it hid. You can
+        change whether a record is hidden in the review, and share secrets with
+        players after the import.
+      </P>
+      <P>
+        Loreum knows the common words for this in English, German, French,
+        Spanish, Italian, and Portuguese. It can miss a mark in another language
+        or one of your own, so look through the records before you save. If you
+        aren&apos;t sure, choose <Ui>Import everything hidden</Ui> in the review
+        and open records in your world later. When the world is public or can be
+        opened by link, the review says beside <Ui>Save</Ui> how many records
+        everyone will be able to read.
+      </P>
+
+      <H2 id="spreadsheets">Spreadsheets</H2>
+      <P>
+        Use a <Code>.csv</Code> or <Code>.xlsx</Code> file whose first row holds
+        the headings. Each row becomes a record, and each sheet one kind of
+        record. Loreum matches the columns by their headings, and you can change
+        each match under <Ui>Columns</Ui>. A column that matches nothing becomes
+        a field of its own. Separate several tags or other names with commas. A
+        column of notes or comments goes into Notes, which only you and your
+        co-authors can read. In a lore article, it becomes a secret section.
+        Formulas are imported as their last result.
+      </P>
+
+      <H2 id="markdown">Markdown and Obsidian</H2>
+      <P>
+        Put your vault or notes folder in a <Code>.zip</Code> file, or choose
+        single <Code>.md</Code> files. Each note becomes a record.
+      </P>
+      <List
+        items={[
+          <>
+            A <Code>type</Code> property or a folder such as <Ui>Characters</Ui>{" "}
+            decides the kind. Other notes become lore articles. You can change a
+            whole folder at once.
+          </>,
+          <>
+            Properties become fields, <Code>aliases</Code> other names, and{" "}
+            <Code>tags</Code> tags.
+          </>,
+          <>
+            <Code>[[Links]]</Code> between the notes keep working, also when you
+            rename a record in the review.
+          </>,
+          <>
+            Pictures in the vault go to the record&apos;s gallery, or stay in an
+            article&apos;s text. Pictures from other sites become links.
+          </>,
+        ]}
+      />
+
+      <H2 id="world-anvil">World Anvil</H2>
+      <P>
+        Ask World Anvil for an export of your world, and upload the{" "}
+        <Code>.zip</Code> file it gives you. Articles become characters,
+        locations, organizations, your own types, or lore articles, depending on
+        their template. Private articles, drafts, and author&apos;s notes are
+        hidden.
+      </P>
+      <Callout title="Check the result">
+        World Anvil hasn&apos;t published a description of its export file.
+        Loreum reads it from what is publicly known about it, so compare the
+        review with your world before you save. The export doesn&apos;t contain
+        your pictures, so add those afterwards.
+      </Callout>
+
+      <H2 id="undo">Undoing an import</H2>
+      <P>
+        An import is one entry in the world&apos;s{" "}
+        <DocLink href="/docs/change-history">history</DocLink>, and one undo
+        takes it back. A large import is saved as several entries of up to 100
+        records and pictures. <Ui>Undo this import</Ui> on its page takes them
+        back from the newest to the oldest, and you can leave the page
+        meanwhile. If saving stops partway, the page says what is saved already,
+        and saving again adds the rest. How far back you can undo depends on how
+        much history your plan keeps, so the oldest entries of a very large
+        import can be out of reach. The review tells you before you save when
+        that will happen, or when the import pushes older changes out of the
+        history.
+      </P>
+
+      <H2 id="not-included">What isn&apos;t imported</H2>
+      <P>
+        Timelines, maps, and relationships aren&apos;t created from your files.
+        Text about them stays in the records. You can also{" "}
+        <DocLink href="/docs/mcp">connect an AI client</DocLink> and ask it to
+        add them.
+      </P>
+    </>
+  );
+}

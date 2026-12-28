@@ -343,6 +343,26 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, imports:** One expand-only migration, no environment variables
+  or backfills, and no maintenance window. `20270411000000_imports` adds the
+  `imports` table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270411000000_imports`
+  and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
+  `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
+  in front of `/v1/me/imports` must allow request bodies of that size. The API
+  writes an upload to `loreum-imports` in the server's temporary folder until
+  it is in the image bucket, so that folder needs a few hundred MB free. Files
+  are read in one thread of each API process, which can use 512 MB, and
+  planned in up to three, which can use 384 MB each. At worst that is about
+  1.7 GB of heap, and twice as much while two releases run during a deploy. They
+  rarely need that much, but leave the host room for it. There are two new
+  queues, `imports` and `import-saves`. Uploaded files are kept under
+  `imports/` in the image bucket until the import is saved, cancelled, or 7
+  days old. After a rollback, unfinished imports wait, and their files stay,
+  until this release runs again.
+
 - **Unreleased, unlinked names:** Expand-only, with no environment variables,
   backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
   adds a table. It gives up after waiting 5 seconds for a lock, and then changes

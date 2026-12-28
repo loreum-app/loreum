@@ -175,14 +175,23 @@ export class ProjectsService {
     private accessChanges: AccessChanges,
   ) {}
 
-  /** Without a `kind`, a world is a story. */
-  async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
+  /**
+   * Without a `kind`, a world is a story. A job that may run twice gives the
+   * new world's `id`, so that it can't make two.
+   */
+  async create(
+    userId: string,
+    dto: CreateProjectDto,
+    audit?: AuditContext,
+    id?: string,
+  ) {
     const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.planLimits.assertRoomForWorld(tx, userId);
       const created = await tx.project.create({
         data: {
+          id,
           name: dto.name,
           slug,
           description: dto.description?.trim() || null,

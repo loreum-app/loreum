@@ -387,6 +387,10 @@ describe("What players can derive (integration)", () => {
       const res = await as(player, "get", world("/history")).expect(200);
 
       expect(JSON.stringify(res.body)).not.toContain("betray");
+      // Nor how many records the rename changed.
+      expect(
+        res.body.entries.map((entry: { undoes: unknown }) => entry.undoes),
+      ).toEqual([null]);
     });
 
     it("lets the player undo their own rename and the links it rewrote", async () => {

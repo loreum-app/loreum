@@ -1,0 +1,450 @@
+import type {
+  ImportColumnUse,
+  ImportKind,
+  ImportTable,
+  ImportTableChoice,
+} from "@loreum/types";
+import { readCsv } from "../files/csv";
+import { FileRefusal } from "../files/refusal";
+import type { Sheet, SheetRow } from "../files/sheet";
+import { readWorkbook } from "../files/xlsx";
+import { proposedRecord, withoutMarks, type ProposedRecord } from "../proposal";
+import {
+  HiddenParts,
+  withoutComments,
+  withoutHiddenWords,
+} from "../text/hidden-parts";
+import {
+  isOnlyMark,
+  isStateProperty,
+  markOfName,
+  markOfProperty,
+  markOfTitle,
+  type Mark,
+} from "../text/hiding-words";
+import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
+import { oneLine } from "../text/lines";
+import {
+  extensionOf,
+  Warnings,
+  type FileProposal,
+  type InputFile,
+} from "./input";
+import { found } from "./record-limits";
+import { kindNamed, knownKind } from "./kinds";
+import { otherNamesOf, safeName } from "./names";
+import { TOO_DEEP } from "./note-text";
+
+export const SHEET_EXTENSIONS = ["csv", "tsv", "xlsx"];
+
+/** How many of a column's values the author sees when matching it. */
+const SAMPLES = 3;
+const SAMPLE_LENGTH = 80;
+
+/** Reads each sheet as one kind of record, a row for each. */
+export async function readSpreadsheets(
+  inputs: readonly InputFile[],
+  choices: Record<string, ImportTableChoice>,
+  maxRecords: number,
+): Promise<FileProposal & { tables: ImportTable[] }> {
+  const warnings = new Warnings();
+  const tables: ImportTable[] = [];
+  let records: ProposedRecord[] = [];
+  let rowsLeft = maxRecords;
+  for (const input of inputs) {
+    const sheets =
+      extensionOf(input.name) === "xlsx"
+        ? await readWorkbook(input.bytes, input.name, rowsLeft)
+        : [readCsv(input.bytes, rowsLeft)];
+    for (const sheet of sheets) {
+      const [titles, ...rows] = sheet.rows;
+      if (!titles || !rows.length) continue;
+      rowsLeft -= rows.length;
+      const id = `t${tables.length + 1}`;
+      const table = tableOf(id, input.name, sheet, choices[id] ?? {});
+      tables.push(table);
+      records = records.concat(recordsOf(table, sheet.hidden, rows, warnings));
+    }
+  }
+  if (!tables.length) {
+    throw new FileRefusal(
+      "These spreadsheets have no rows under their headings.",
+    );
+  }
+  return { tables, ...found(records, warnings) };
+}
+
+const nameOf = (table: Pick<ImportTable, "file" | "sheet">) =>
+  table.sheet === null ? table.file : `${table.file} › ${table.sheet}`;
+
+function tableOf(
+  id: string,
+  file: string,
+  sheet: Sheet,
+  choice: ImportTableChoice,
+): ImportTable {
+  const [titles, ...rows] = sheet.rows;
+  const samples = new Map<number, string[]>();
+  for (const { cells } of rows) {
+    for (const [index, cell] of cells) {
+      const known = samples.get(index) ?? [];
+      if (!("text" in cell) || known.length >= SAMPLES) continue;
+      known.push(withoutMarks(cell.text).slice(0, SAMPLE_LENGTH));
+      samples.set(index, known);
+    }
+  }
+  const indexes = [...new Set([...titles!.cells.keys(), ...samples.keys()])];
+  const used = new Set<string>();
+  const columns = indexes
+    .sort((a, b) => a - b)
+    .map((index) => {
+      const cell = titles!.cells.get(index);
+      const written =
+        cell && "text" in cell ? withoutMarks(cell.text).slice(0, 100) : "";
+      const base =
+        written.replace(/\s+/g, " ").trim() || `Column ${letters(index)}`;
+      let heading = base;
+      for (let n = 2; used.has(heading.toLowerCase()); n += 1) {
+        heading = `${base} (${n})`;
+      }
+      used.add(heading.toLowerCase());
+      return {
+        index,
+        heading,
+        samples: samples.get(index) ?? [],
+        use: guessedUse(heading, () =>
+          rows.map(({ cells }) => {
+            const cell = cells.get(index);
+            return cell && "text" in cell ? cell.text : "";
+          }),
+        ),
+      };
+    });
+  // One column holds the names: the first that says so, or the first of all.
+  const name =
+    columns.find(({ use }) => use === "name") ??
+    columns.find(({ use }) => use === "field") ??
+    columns[0]!;
+  for (const column of columns) {
+    if (column === name) column.use = "name";
+    else if (column.use === "name") column.use = "field";
+    column.use = choice.columns?.[column.index] ?? column.use;
+  }
+  return {
+    id,
+    file,
+    sheet: sheet.name,
+    rowCount: rows.length,
+    kind: choice.kind ?? kindOfTable(sheet.name, file),
+    columns,
+  };
+}
+
+function letters(index: number): string {
+  const rest = Math.floor(index / 26);
+  return (
+    (rest ? letters(rest - 1) : "") + String.fromCharCode(65 + (index % 26))
+  );
+}
+
+/** What the sheet's name, or else the file's, says that its rows are. */
+function kindOfTable(sheet: string | null, file: string): ImportKind {
+  const names = [sheet ?? "", file.replace(/\.[^.]+$/, "")];
+  for (const name of names) {
+    const known =
+      knownKind(name) ??
+      name
+        .split(/[^\p{L}]+/u)
+        .map(knownKind)
+        .find((kind) => kind !== null);
+    if (known) return known;
+  }
+  const own = names.find(
+    (name) =>
+      name &&
+      !/^(?:sheet|data|table|export|book|untitled)?[\s\d_-]*$/i.test(name),
+  );
+  return (
+    (own && kindNamed(own.replace(/[_-]+/g, " ").replace(/([^s])s$/, "$1"))) ||
+    "CHARACTER"
+  );
+}
+
+const USES: [ImportColumnUse, RegExp][] = [
+  ["name", /^(?:(?:full |character |item |place |display )?name|title)$/],
+  [
+    "otherNames",
+    /^(?:alias(?:es)?|other names?|aka|also known as|nicknames?)$/,
+  ],
+  ["tags", /^(?:tags?|labels?|keywords?)$/],
+  ["summary", /^(?:summary|short description|tagline|blurb|excerpt)$/],
+  [
+    "description",
+    /^(?:description|text|content|body|about|details|bio|biography|article)$/,
+  ],
+  ["backstory", /^(?:backstory|background|history)$/],
+  ["notes", /^(?:notes?|comments?|remarks?)$/],
+  ["category", /^category$/],
+];
+
+/** What a column fills, by its heading and, where that isn't enough, its values. */
+function guessedUse(
+  heading: string,
+  values: () => readonly string[],
+): ImportColumnUse {
+  const word = heading
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ")
+    .trim();
+  const marks = () => values().map((value) => markOfProperty(heading, value));
+  if (isStateProperty(heading)) {
+    return marks().some((mark) => mark === "hidden" || mark === "unclear")
+      ? "secret"
+      : "field";
+  }
+  // "GM" can head a mark or the GM's words.
+  if (/^(?:gm|dm)s?$/.test(word)) {
+    return values().some(
+      (value) => value.trim() && markOfProperty(heading, value) !== "unclear",
+    )
+      ? "secret"
+      : "secrets";
+  }
+  if (markOfProperty(heading, "yes") !== null) return "secret";
+  if (markOfName(heading) !== null) return "secrets";
+  return USES.find(([, pattern]) => pattern.test(word))?.[0] ?? "field";
+}
+
+function recordsOf(
+  table: ImportTable,
+  hidden: boolean,
+  rows: readonly SheetRow[],
+  warnings: Warnings,
+): ProposedRecord[] {
+  const group = nameOf(table);
+  const names = [table.sheet ?? "", table.file.replace(/\.[^.]+$/, "")];
+  return rows.flatMap((row): ProposedRecord[] => {
+    const key = `${table.id}r${row.number}`;
+    const draft = draftOf(table, row, {
+      error: (heading) =>
+        warnings.add(
+          group,
+          `The column "${heading}" holds an error in this row, so it was left empty.`,
+          row.number,
+        ),
+      unclear: (what) => warnings.hidUnclear(what, group, key, row.number),
+    });
+    const given = draft.names.join(" ");
+    for (const [what, name, mark] of [
+      ...names.map((name) => ["name", name, markOfName(name)] as const),
+      ["name", given.slice(0, 80), markOfTitle(given)] as const,
+      ...draft.tags.map((tag) => ["tag", tag, markOfName(tag)] as const),
+      [
+        "category",
+        draft.category ?? "",
+        markOfName(draft.category ?? ""),
+      ] as const,
+    ]) {
+      if (mark !== null) draft.secret = true;
+      if (mark === "unclear") {
+        warnings.hidUnclear(`The ${what} "${name}"`, group, key, row.number);
+      }
+    }
+    const name = safeName(given);
+    if (!name) {
+      warnings.add(
+        group,
+        "This row has no name, so it was left out.",
+        row.number,
+      );
+      return [];
+    }
+    if (name !== given.replace(/\s+/g, " ").trim()) {
+      warnings.add(
+        group,
+        `Its name was changed to "${name}", because names can't be that long or hold those characters.`,
+        row.number,
+      );
+    }
+    const texts = cleanTexts(draft.texts);
+    if (texts.isTooDeep) {
+      warnings.hidUnclear(TOO_DEEP, group, key, row.number);
+    }
+    return [
+      proposedRecord({
+        key,
+        kind: table.kind,
+        name,
+        group,
+        place: { file: group, row: row.number },
+        secret: hidden || draft.secret,
+        summary: oneLine(texts.texts.summary),
+        text: texts.texts.description,
+        backstory: texts.texts.backstory,
+        notes: texts.texts.notes,
+        secrets: texts.texts.secrets,
+        sections: texts.sections,
+        otherNames: otherNamesOf(name, draft.otherNames),
+        tags: [...new Set(draft.tags)].filter((tag) => !isOnlyMark(tag)),
+        fields: draft.fields,
+        category: draft.category,
+      }),
+    ];
+  });
+}
+
+type TextUse = "summary" | "description" | "backstory" | "notes" | "secrets";
+
+function draftOf(
+  table: ImportTable,
+  { cells }: SheetRow,
+  tell: {
+    error: (heading: string) => void;
+    unclear: (what: string) => void;
+  },
+) {
+  const draft = {
+    names: [] as string[],
+    otherNames: [] as string[],
+    tags: [] as string[],
+    fields: [] as ProposedRecord["fields"],
+    category: null as string | null,
+    secret: false,
+    texts: {
+      summary: "",
+      description: "",
+      backstory: "",
+      notes: "",
+      secrets: "",
+    },
+  };
+  const labelled = (heading: string, words: string) =>
+    `**${heading}**\n\n${words}`;
+  const addSecret = (words: string) => {
+    draft.texts.secrets = joined(draft.texts.secrets, words);
+  };
+  const hasManySecrets =
+    table.columns.filter(({ use }) => use === "secrets").length > 1;
+  for (const { index, heading, use } of table.columns) {
+    const cell = cells.get(index);
+    if (use === "ignore") continue;
+    if (use === "secret") {
+      if (cell && !("text" in cell)) {
+        tell.error(heading);
+        // An error can't say that the row is open.
+        draft.secret = true;
+        continue;
+      }
+      const value = cell ? withoutMarks(cell.text) : "";
+      const mark = markOfCell(heading, value);
+      if (mark === null) {
+        if (value) draft.fields.push({ label: heading, value });
+      } else if (mark !== "open") {
+        draft.secret = true;
+        if (mark === "unclear") {
+          tell.unclear(`The column "${heading}"`);
+          // What isn't only a mark can be the secret itself.
+          if (value) addSecret(labelled(heading, value));
+        }
+      }
+      continue;
+    }
+    if (!cell) continue;
+    if (!("text" in cell)) {
+      tell.error(heading);
+      continue;
+    }
+    const written = withoutMarks(cell.text);
+    if (use === "secrets") {
+      addSecret(hasManySecrets ? labelled(heading, written) : written);
+      continue;
+    }
+    const isText = use in draft.texts;
+    const value = isText
+      ? written
+      : withoutComments(written, (comment) => {
+          if (comment.trim()) addSecret(labelled(heading, comment.trim()));
+          return "";
+        });
+    if (!value.trim()) continue;
+    switch (use) {
+      case "name":
+        draft.names.push(value);
+        break;
+      case "otherNames":
+        draft.otherNames = draft.otherNames.concat(value.split(/[,;\n]/));
+        break;
+      case "tags":
+        draft.tags = draft.tags.concat(
+          value
+            .split(/[,;\n]/)
+            .map((tag) => tag.trim().replace(/^#/, ""))
+            .filter(Boolean),
+        );
+        break;
+      case "category":
+        draft.category ??= value.replace(/\s+/g, " ").slice(0, 100).trim();
+        break;
+      case "field":
+        draft.fields.push({ label: heading, value });
+        break;
+      default:
+        draft.texts[use] = joined(draft.texts[use], value);
+    }
+  }
+  return draft;
+}
+
+const joined = (...texts: string[]) => texts.filter(Boolean).join("\n\n");
+
+/**
+ * What a cell says about its row in a column that the author or Loreum took
+ * for a mark. Null for a fact in a column such as "Status".
+ */
+function markOfCell(heading: string, value: string): Mark | null {
+  const mark = markOfProperty(heading, value);
+  if (mark !== null || isStateProperty(heading)) return mark;
+  return markOfProperty("secret", value);
+}
+
+/** The texts without HTML. What a comment hides becomes a section of the description. */
+function cleanTexts(texts: Record<TextUse, string>) {
+  const sections: ProposedRecord["sections"] = [];
+  let isTooDeep = false;
+  const clean = Object.fromEntries(
+    Object.entries(texts).map(([use, source]) => {
+      if (!/<|\|\||%%/.test(source)) return [use, source];
+      const hidden = new HiddenParts();
+      const code = keepCode(source);
+      const words = withoutHiddenWords(code.text, (inner) =>
+        hidden.hide(inner),
+      );
+      const html = htmlToMarkdown(words, {
+        comment: (words) => hidden.hide(words),
+        picture: (_source, caption) => caption,
+      });
+      isTooDeep ||= html.isTooDeep;
+      const settled = hidden.settle(html.text);
+      sections.push(
+        ...settled.sections.map(({ id, body }) => ({
+          id,
+          body: code.restore(body),
+        })),
+      );
+      const open = settled.sections.reduce(
+        (text, { id }) => text.replace(marker(id), ""),
+        settled.text,
+      );
+      return [use, code.restore(open).trim()];
+    }),
+  ) as Record<TextUse, string>;
+  clean.description = [
+    clean.description,
+    ...sections.map(({ id }) => marker(id)),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { texts: clean, sections, isTooDeep };
+}
+
+const marker = (id: string) => `<!-- loreum:section ${id} -->`;

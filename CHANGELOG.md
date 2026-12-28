@@ -11,10 +11,13 @@
 - A character's species can link to a species record.
 - Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
 - The game data export includes what needs what and what is strong against what.
+- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+- Before an undo in the history, Loreum says how many records it takes back.
 
 ### Fixes
 
 - Two names that differ only by an underscore or a percent sign no longer count as the same name.
+- Links that look like outlined buttons show their border in the light theme.
 
 ## [0.18.0] - 2026-12-27
 

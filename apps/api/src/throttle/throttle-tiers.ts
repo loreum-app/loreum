@@ -50,6 +50,8 @@ export const THROTTLE_TIERS = {
   unlinkedNames: tier(4, 20, 60),
   /** Names without a link in every text of a world. */
   unlinkedNamesOfWorld: tier(2, 8, 20),
+  /** Uploading files to import: up to 50 MB, and a job that reads them. */
+  importUpload: tier(1, 3, 10),
   /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register

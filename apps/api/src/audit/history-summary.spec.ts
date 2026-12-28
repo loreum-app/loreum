@@ -120,6 +120,40 @@ describe("Change history summaries (integration)", () => {
     ]);
   });
 
+  it("says how many records one undo of an entry takes back", async () => {
+    const ostin = await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Brother Ostin",
+    }).expect(201);
+    for (const name of ["Vell", "Tam"]) {
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name,
+        description: "Knows [[Brother Ostin]].",
+      }).expect(201);
+    }
+    await call("patch", `/entities/${ostin.body.slug}`, {
+      name: "Father Ostin",
+    }).expect(200);
+
+    const { body } = await call("get", "/history").expect(200);
+    const undoesOf = (name: string, operation: string) =>
+      body.entries
+        .filter(
+          (e: { operation: string; record: { name: string } }) =>
+            e.record.name === name && e.operation === operation,
+        )
+        .map((e: { undoes: number }) => e.undoes);
+
+    // The rename rewrote the link in two other records.
+    expect(undoesOf("Father Ostin", "UPDATE")).toEqual([3]);
+    expect(undoesOf("Vell", "UPDATE")).toEqual([1]);
+    expect(undoesOf("Vell", "CREATE")).toEqual([1]);
+    const opener = body.entries.find((e: { undoes: number }) => e.undoes === 3);
+    const one = await call("get", `/history/${opener.id}`).expect(200);
+    expect(one.body.undoes).toBe(3);
+  });
+
   it("describes a single entry fetched by id", async () => {
     const ostin = await call("post", "/entities", {
       type: "CHARACTER",

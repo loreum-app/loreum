@@ -38,6 +38,7 @@ const entry: HistoryEntry = {
   targetId: "tides",
   operationId: null,
   batch: false,
+  undoes: 1,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,

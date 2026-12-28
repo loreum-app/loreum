@@ -13,16 +13,17 @@ export interface HistoryQuery {
   offset: number;
 }
 
-/** What an API from before 0.17.0 doesn't send. */
-type AddedFields = "contributors" | "lastChangedAt" | "restorableTexts";
+/** What an API from before 0.17.0, or for `undoes` before 0.19.0, doesn't send. */
+type AddedFields =
+  "contributors" | "lastChangedAt" | "restorableTexts" | "undoes";
 type StoredEntry = Omit<HistoryEntry, AddedFields> &
   Partial<Pick<HistoryEntry, AddedFields>>;
 
 /**
  * One page of a world's history, newest first. During a deploy or after a
- * rollback the page can be newer than the API, so the fields 0.17.0 added are
- * filled in: such an entry was written by one person at one time, and the API
- * can't restore its texts.
+ * rollback the page can be newer than the API, so the fields it lacks are
+ * filled in: such an entry was written by one person at one time, the API
+ * can't restore its texts, and how many records its undo takes back is unknown.
  */
 export async function fetchHistory(
   projectSlug: string,
@@ -44,6 +45,7 @@ export async function fetchHistory(
       contributors: entry.contributors ?? (entry.person ? [entry.person] : []),
       lastChangedAt: entry.lastChangedAt ?? null,
       restorableTexts: entry.restorableTexts ?? [],
+      undoes: entry.undoes ?? null,
     })),
     total,
   };

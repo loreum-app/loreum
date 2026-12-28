@@ -32,6 +32,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         contributors: [dana],
         lastChangedAt: null,
         restorableTexts: [],
+        undoes: null,
       },
       {
         id: "two",
@@ -39,6 +40,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         contributors: [],
         lastChangedAt: null,
         restorableTexts: [],
+        undoes: null,
       },
     ],
     total: 2,
@@ -54,6 +56,7 @@ it("asks for one record's page and keeps what the API says of each entry", async
         contributors: [dana, { id: "ravi", name: "Ravi" }],
         lastChangedAt: "2026-12-01T16:10:00.000Z",
         restorableTexts: [{ field: "content", label: "Content" }],
+        undoes: null,
       },
     ],
     total: 1,
