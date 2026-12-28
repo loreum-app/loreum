@@ -46,6 +46,7 @@ import { entityTypeLabel } from "@/lib/entity-label";
 import { namePeriod } from "@/lib/entity-names";
 import { sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
+import { duringSliderTime } from "@/lib/story-steps";
 import { formatEraBound } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
 import { EntityPortrait } from "./entity-portrait";
@@ -111,8 +112,9 @@ function FocusDetails({
 }: DetailCardProps & { focus: GalaxyEntity; scene: SceneTheme }) {
   const { year } = state;
   const { calendar } = model.payload;
-  const status = statusLine(focus, year, calendar);
-  const age = lifeLine(focus, year, calendar);
+  const step = galaxySteps(model).small;
+  const status = statusLine(focus, year, calendar, step);
+  const age = lifeLine(focus, year, calendar, step);
   const identity = [focus.gender, focus.pronouns]
     .filter((part) => part !== null && part !== "")
     .join(" · ");
@@ -389,7 +391,7 @@ function Connections({
         id={headingId}
         meta={
           rows.length > 0 && model.range
-            ? `${active} of ${rows.length} active in ${formatEraBound(year, model.payload.calendar)}`
+            ? `${active} of ${rows.length} active ${duringSliderTime(year, galaxySteps(model).small, model.payload.calendar)}`
             : null
         }
       >
@@ -544,13 +546,12 @@ function FocusEvents({
   const headingId = useId();
   const events = model.eventsOf.get(focus.id) ?? [];
   if (events.length === 0) return null;
-  // An event counts as now when the slider is within half a step of it.
+  const { calendar } = model.payload;
   const nowIds = new Set(
-    eventsAt(events, year, galaxySteps(model).small / 2).map(
+    eventsAt(events, year, galaxySteps(model).small, calendar).map(
       (event) => event.id,
     ),
   );
-  const { calendar } = model.payload;
 
   return (
     <section aria-labelledby={headingId} className="space-y-1">
@@ -573,7 +574,7 @@ function FocusEvents({
               onClick={() => dispatch({ type: "setYear", year: event.start })}
             >
               <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                {formatEraBound(event.start, calendar)}
+                {formatEraBound(event.start, calendar, event.startWritten)}
               </span>{" "}
               <span className="min-w-0 flex-1">{event.name}</span>
             </button>

@@ -9,7 +9,6 @@ import { promoteAfterDelete } from "../storyboard/scene-lists";
 import {
   QUEST_REF_TARGET,
   SPECIES_FIELD_KEY,
-  type EntityLife,
   type FormerSlug,
   type RelabelInput,
 } from "@loreum/types";
@@ -67,7 +66,7 @@ import {
   relationshipEntityIds,
   type RelationshipCoreRow,
 } from "../relationships/relationship-view";
-import { loadEntityLives } from "./entity-life";
+import { loadEntityLives, type DatedLife } from "./entity-life";
 import { createSections, saveSections } from "../sections/section-writes";
 import {
   withAuthorSections,
@@ -107,10 +106,10 @@ import {
   entityStatusesInclude,
   loadStatusCalendar,
   prepareStatuses,
-  StatusCalendar,
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
+import { eventReference, type StatusCalendar } from "../timeline/era-calendar";
 import {
   characterFields,
   charactersOfSpecies,
@@ -180,7 +179,13 @@ const hubInclude = {
   timelineEventEntities: {
     include: {
       timelineEvent: {
-        select: { id: true, name: true, date: true, significance: true },
+        select: {
+          id: true,
+          name: true,
+          date: true,
+          dateWritten: true,
+          significance: true,
+        },
       },
     },
   },
@@ -216,7 +221,7 @@ function hubRelationship(
     createdAt: Date;
   },
   calendar: StatusCalendar,
-  lives: ReadonlyMap<string, EntityLife>,
+  lives: ReadonlyMap<string, DatedLife>,
 ) {
   return {
     ...relationshipCore(row, calendar, lives),
@@ -237,7 +242,7 @@ function hubRelationship(
 function toHub(
   entity: HubRow & { sections?: AuthorSection[] },
   calendar: StatusCalendar,
-  lives: ReadonlyMap<string, EntityLife>,
+  lives: ReadonlyMap<string, DatedLife>,
   formerSlugs: FormerSlug[],
 ) {
   return {
@@ -251,6 +256,10 @@ function toHub(
       sourceEntity: row.sourceEntity,
     })),
     formerSlugs,
+    timelineEventEntities: entity.timelineEventEntities.map((link) => ({
+      ...link,
+      timelineEvent: eventReference(link.timelineEvent),
+    })),
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -1575,6 +1584,7 @@ export class EntitiesService {
     const names =
       nameInputs !== undefined
         ? await prepareNames(tx, projectId, mainName, nameInputs, {
+            stored: entity.names,
             keepAsStored: patchedNames?.untouched,
           })
         : undefined;

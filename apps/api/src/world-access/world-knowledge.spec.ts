@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
+import type { StatusCalendar } from "../timeline/era-calendar";
 import { isActive, storyMoment } from "./world-knowledge";
+
+/** The real-world calendar. */
+const standard: StatusCalendar = {
+  mode: "standard",
+  labels: {
+    prefix: null,
+    suffix: null,
+    beforeZeroPrefix: null,
+    beforeZeroSuffix: null,
+    zeroSide: "after",
+  },
+  months: null,
+};
 
 const event = (id: string, date: string) => ({
   set: true,
@@ -8,16 +22,21 @@ const event = (id: string, date: string) => ({
     name: id,
     date,
     dateValue: null,
+    dateWritten: null,
     endDate: null,
     endDateValue: null,
+    endDateWritten: null,
   },
   date: null,
   dateValue: null,
+  dateWritten: null,
 });
-const at = (id: string, date: string) =>
-  storyMoment(event(id, date), "standard");
+const at = (id: string, date: string) => storyMoment(event(id, date), standard);
 const kept = (date: string) =>
-  storyMoment({ set: true, event: null, date, dateValue: null }, "standard");
+  storyMoment(
+    { set: true, event: null, date, dateValue: null, dateWritten: null },
+    standard,
+  );
 
 describe("When a reveal has started", () => {
   it("has started without a moment of its own or a players' present", () => {
@@ -48,8 +67,14 @@ describe("When a reveal has started", () => {
 
   it("never starts when either moment was set and its event is lost", () => {
     const lost = storyMoment(
-      { set: true, event: null, date: null, dateValue: null },
-      "standard",
+      {
+        set: true,
+        event: null,
+        date: null,
+        dateValue: null,
+        dateWritten: null,
+      },
+      standard,
     );
 
     expect(isActive(lost, null)).toBe(false);

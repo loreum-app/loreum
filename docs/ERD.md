@@ -12,14 +12,14 @@ Complete data model for the Loreum platform. Models are grouped into six domains
 
 Six model groups and their cross-group connections:
 
-| Group                | Models                                                                                                                                                                   | Purpose                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                                             | Identity, authentication, billing                           |
-| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                                                     | The core world objects and how they connect                 |
-| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, UnlinkedNameDismissal, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
-| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                                                    | Narrative planning and story structure                      |
-| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                                            | Teams, history, review, audit                               |
-| **Platform**         | Notification                                                                                                                                                             | System events and alerts                                    |
+| Group                | Models                                                                                                                                                  | Purpose                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                            | Identity, authentication, billing                           |
+| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                                    | The core world objects and how they connect                 |
+| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, UnlinkedNameDismissal, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
+| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                                   | Narrative planning and story structure                      |
+| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                           | Teams, history, review, audit                               |
+| **Platform**         | Notification                                                                                                                                            | System events and alerts                                    |
 
 _\* = Planned model (not yet in schema)_
 
@@ -269,6 +269,9 @@ A worldbuilding project. The top-level container for all world data.
 | `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                                  |
 | `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                                     |
 | `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY"                |
+| `timelineCalendar`         | Json?           | Custom calendars: months, leap rules, week, seasons, and moons; null counts in plain numbers    |
+| `publicUntilWritten`       | String?         | The story cutoff as its author wrote it; see TimelineEvent                                      |
+| `playersNowWritten`        | String?         | The players' present as its author wrote it                                                     |
 | `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden                   |
 | `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called                           |
 | `playersSeePartySheets`    | Boolean         | `true` default. Tabletop games: players see the whole sheet of each other's characters          |
@@ -586,29 +589,31 @@ A named time period within a project's timeline. Renders as a colored background
 
 A point or span on the timeline. Can be linked to entities with roles.
 
-| Field             | Type           | Notes                                                                                     |
-| ----------------- | -------------- | ----------------------------------------------------------------------------------------- |
-| `id`              | String (cuid)  | PK                                                                                        |
-| `projectId`       | String         | FK -> Project                                                                             |
-| `name`            | String         |                                                                                           |
-| `description`     | String? (Text) |                                                                                           |
-| `date`            | String         | Human-readable label ("19 BBY", "March 1945")                                             |
-| `dateValue`       | Float?         | Numeric value for positioning on Gantt                                                    |
-| `endDate`         | String?        | End label (for duration events)                                                           |
-| `endDateValue`    | Float?         | End numeric value                                                                         |
-| `sortOrder`       | Int            | Orders events that start at the same place                                                |
-| `periodStart`     | String?        |                                                                                           |
-| `periodEnd`       | String?        |                                                                                           |
-| `significance`    | String         | `"moderate"` default. minor, moderate, major, critical                                    |
-| `eraId`           | String?        | FK -> Era (nullable, SetNull on delete)                                                   |
-| `locationId`      | String?        | FK -> Entity (SetNull on delete): where the event is set; for a journey, where it arrives |
-| `travelledFromId` | String?        | FK -> Entity (SetNull on delete): makes the event a journey that leaves from there        |
-| `createdAt`       | DateTime       |                                                                                           |
+| Field             | Type           | Notes                                                                                                   |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
+| `id`              | String (cuid)  | PK                                                                                                      |
+| `projectId`       | String         | FK -> Project                                                                                           |
+| `name`            | String         |                                                                                                         |
+| `description`     | String? (Text) |                                                                                                         |
+| `date`            | String         | Human-readable label ("19 BBY", "March 1945")                                                           |
+| `dateValue`       | Float?         | Numeric value for positioning on Gantt                                                                  |
+| `endDate`         | String?        | End label (for duration events)                                                                         |
+| `endDateValue`    | Float?         | End numeric value                                                                                       |
+| `dateWritten`     | String?        | The date as its author wrote it, "1182/m11/14" or "2040-03"; null for a plain number or a full ISO date |
+| `endDateWritten`  | String?        | The end as its author wrote it                                                                          |
+| `sortOrder`       | Int            | Orders events that start at the same place                                                              |
+| `periodStart`     | String?        |                                                                                                         |
+| `periodEnd`       | String?        |                                                                                                         |
+| `significance`    | String         | `"moderate"` default. minor, moderate, major, critical                                                  |
+| `eraId`           | String?        | FK -> Era (nullable, SetNull on delete)                                                                 |
+| `locationId`      | String?        | FK -> Entity (SetNull on delete): where the event is set; for a journey, where it arrives               |
+| `travelledFromId` | String?        | FK -> Entity (SetNull on delete): makes the event a journey that leaves from there                      |
+| `createdAt`       | DateTime       |                                                                                                         |
 
 **Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`, `[locationId]`, `[travelledFromId]`
 **Relations:** Era?, TimelineEventEntity[], Scene[], PlotPoint[]
 
-**Design rationale:** `date`/`endDate` are human-readable strings; `dateValue`/`endDateValue` are numeric floats for Gantt positioning. This dual representation supports both display ("19 BBY") and computation (grid column placement).
+**Design rationale:** `date`/`endDate` are human-readable strings; `dateValue`/`endDateValue` are numeric floats for Gantt positioning. This dual representation supports both display ("19 BBY") and computation (grid column placement). `dateWritten` counts only while its first day is at the stored `dateValue` (or ISO `date`), so a release that moves a date without knowing the column can't leave a wrong one. Eras, other names, status changes, relationships, region shapes, and knowledge grants have the same nullable columns next to their dates.
 
 ---
 
@@ -628,41 +633,22 @@ Join table: TimelineEvent <-> Entity with a narrative role.
 
 Support for multiple timelines per project (parallel dimensions, alternate histories).
 
-| Field              | Type          | Notes                                   |
-| ------------------ | ------------- | --------------------------------------- |
-| `id`               | String (cuid) | PK                                      |
-| `projectId`        | String        | FK -> Project                           |
-| `name`             | String        | e.g. "Main Timeline", "Mirror Universe" |
-| `slug`             | String        |                                         |
-| `calendarSystemId` | String?       | FK -> CalendarSystem                    |
-| `mode`             | String        | `"standard"` or `"custom"`              |
-| `start`            | Float?        | Range start                             |
-| `end`              | Float?        | Range end                               |
-| `labelPrefix`      | String?       |                                         |
-| `labelSuffix`      | String?       |                                         |
-| `sortOrder`        | Int           |                                         |
-| `createdAt`        | DateTime      |                                         |
-| `updatedAt`        | DateTime      |                                         |
+| Field         | Type          | Notes                                   |
+| ------------- | ------------- | --------------------------------------- |
+| `id`          | String (cuid) | PK                                      |
+| `projectId`   | String        | FK -> Project                           |
+| `name`        | String        | e.g. "Main Timeline", "Mirror Universe" |
+| `slug`        | String        |                                         |
+| `mode`        | String        | `"standard"` or `"custom"`              |
+| `start`       | Float?        | Range start                             |
+| `end`         | Float?        | Range end                               |
+| `labelPrefix` | String?       |                                         |
+| `labelSuffix` | String?       |                                         |
+| `sortOrder`   | Int           |                                         |
+| `createdAt`   | DateTime      |                                         |
+| `updatedAt`   | DateTime      |                                         |
 
 **Design rationale:** Currently timeline config lives directly on Project (single timeline). This model extracts it so a project can have many timelines. TimelineEvent and Era would gain a `timelineId` FK. Migration path: create a "Main Timeline" row for each existing project and move the config fields over.
-
----
-
-### CalendarSystem - Planned
-
-Custom calendar definition for fantasy/sci-fi worlds.
-
-| Field           | Type          | Notes                                              |
-| --------------- | ------------- | -------------------------------------------------- |
-| `id`            | String (cuid) | PK                                                 |
-| `projectId`     | String        | FK -> Project                                      |
-| `name`          | String        | e.g. "Reckoning of the Shire", "Imperial Standard" |
-| `months`        | Json          | Array of `{name, days}`                            |
-| `daysPerWeek`   | Int           |                                                    |
-| `yearZeroLabel` | String?       | What year zero is called                           |
-| `createdAt`     | DateTime      |                                                    |
-
-**Design rationale:** Enables the Gantt chart to render non-Gregorian calendars. Dates within a custom calendar store as `{year, month, day}` and are converted to a linear float for positioning.
 
 ---
 
@@ -1338,7 +1324,7 @@ How the current schema evolves to the full schema.
 
 ### Phase 3 - Multiple Timelines
 
-- Add `Timeline` and `CalendarSystem` models
+- Add a `Timeline` model
 - Add `timelineId` FK to TimelineEvent and Era
 - Create "Main Timeline" for each existing project, migrate config fields from Project to Timeline
 - Remove timeline fields from Project

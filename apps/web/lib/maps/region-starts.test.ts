@@ -43,8 +43,10 @@ describe("the start for a change at the slider", () => {
         eventId: "near",
         eventName: "Event near",
         eventDate: "",
+        eventDateWritten: null,
         date: null,
         dateValue: null,
+        dateWritten: null,
         needsEvent: false,
       },
     });

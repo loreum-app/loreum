@@ -446,6 +446,7 @@ function startInput(
 ): EntityNameBoundInput | null {
   if (start === null) return null;
   if (start.eventId !== null) return { eventId: start.eventId };
+  if (start.dateWritten !== null) return { dateWritten: start.dateWritten };
   return start.dateValue !== null
     ? { dateValue: start.dateValue }
     : { date: start.date };

@@ -5,6 +5,9 @@ import type { Era, RecordKnowledgeChange } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
+import { unreadableDateMessage } from "@/components/calendar-date-field";
+import { WorldDateInput } from "@/components/calendar/world-date-input";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import { WhoKnows } from "@/components/knowledge/who-knows";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import {
@@ -29,6 +32,9 @@ export interface EraFormValues extends KnowledgeDraft {
   color: string;
   start: string;
   end: string;
+  /** The bounds as written, in a world with months; empty for plain numbers. */
+  startWritten: string;
+  endWritten: string;
   description: string;
 }
 
@@ -37,6 +43,8 @@ export interface EraRequest {
   color: string;
   startDate: number;
   endDate: number;
+  startWritten?: string | null;
+  endWritten?: string | null;
   description: string;
   secret: boolean;
   knowledge?: RecordKnowledgeChange;
@@ -49,30 +57,45 @@ export function eraFormValues(era?: Era): EraFormValues {
     color: era?.color ?? ERA_COLORS[0]!,
     start: era ? String(era.startDate) : "",
     end: era ? String(era.endDate) : "",
+    startWritten: era?.startWritten ?? "",
+    endWritten: era?.endWritten ?? "",
     description: era?.description ?? "",
     secret: era?.secret ?? false,
     grants: null,
   };
 }
 
+type EraSide = "start" | "end";
+export type UnreadableBounds = { [Side in EraSide]?: boolean };
+
 export function useEraForm(era?: Era) {
   const [values, setValues] = useState(() => eraFormValues(era));
   const set = (patch: Partial<EraFormValues>) =>
     setValues((prev) => ({ ...prev, ...patch }));
-  return { values, set };
+  // The bounds whose field holds text that is not a date.
+  const [unreadable, setUnreadable] = useState<UnreadableBounds>({});
+  return { values, set, unreadable, setUnreadable };
 }
 
 /**
  * Checks the form and builds the API request body, or returns the problem
- * to show the user.
+ * to show the user. `unreadable` names the bounds whose text is not a date.
  */
 export function eraRequest(
   values: EraFormValues,
+  config: TimelineConfig,
+  unreadable: UnreadableBounds = {},
 ): { body: EraRequest } | { error: string } {
   const name = values.name.trim();
   if (!name) return { error: "Give the era a name." };
   if (name.length > 100) {
     return { error: "Keep the name to 100 characters or fewer." };
+  }
+  const calendar = chartCalendar(config);
+  for (const side of ["start", "end"] as const) {
+    if (calendar.months && unreadable[side]) {
+      return { error: unreadableDateMessage(side, calendar) };
+    }
   }
   const startDate = Number(values.start);
   const endDate = Number(values.end);
@@ -90,6 +113,10 @@ export function eraRequest(
       color: values.color,
       startDate,
       endDate,
+      ...(calendar.months && {
+        startWritten: values.startWritten || null,
+        endWritten: values.endWritten || null,
+      }),
       description: values.description.trim(),
       secret: values.secret,
       ...knowledgeToSave(values.grants),
@@ -107,6 +134,7 @@ export function EraFormFields({
   eraId,
   values,
   onChange,
+  onUnreadableChange,
   config,
 }: {
   idPrefix: string;
@@ -115,8 +143,10 @@ export function EraFormFields({
   eraId: string | null;
   values: EraFormValues;
   onChange: (patch: Partial<EraFormValues>) => void;
+  onUnreadableChange: (unreadable: UnreadableBounds) => void;
   config: TimelineConfig;
 }) {
+  const calendar = chartCalendar(config);
   const standard = timelineMode(config) === "standard";
   const unit = standard ? "year" : "value";
   const preview = (raw: string) =>
@@ -142,22 +172,50 @@ export function EraFormFields({
         {(["start", "end"] as const).map((bound) => (
           <div key={bound} className="min-w-0 space-y-2">
             <Label htmlFor={`${idPrefix}-${bound}`}>
-              {bound === "start" ? "Start" : "End"} {unit}
+              {bound === "start" ? "Start" : "End"}
+              {!calendar.months && ` ${unit}`}
             </Label>
-            <Input
-              id={`${idPrefix}-${bound}`}
-              type="number"
-              step="any"
-              inputMode="decimal"
-              value={values[bound]}
-              onChange={(e) => onChange({ [bound]: e.target.value })}
-              placeholder={
-                bound === "start"
-                  ? String(config.timelineStart ?? (standard ? 2040 : 0))
-                  : String(config.timelineEnd ?? (standard ? 2071 : 100))
-              }
-            />
-            {preview(values[bound]) && (
+            {calendar.months ? (
+              <WorldDateInput
+                id={`${idPrefix}-${bound}`}
+                value={
+                  values[bound].trim() === ""
+                    ? null
+                    : {
+                        value: Number(values[bound]),
+                        written: values[`${bound}Written`] || null,
+                      }
+                }
+                calendar={calendar}
+                openAt={
+                  bound === "start" ? config.timelineStart : config.timelineEnd
+                }
+                onChange={(date) =>
+                  onChange({
+                    [bound]: date ? String(date.value) : "",
+                    [`${bound}Written`]: date?.written ?? "",
+                  })
+                }
+                onUnreadableChange={(isUnreadable) =>
+                  onUnreadableChange({ [bound]: isUnreadable })
+                }
+              />
+            ) : (
+              <Input
+                id={`${idPrefix}-${bound}`}
+                type="number"
+                step="any"
+                inputMode="decimal"
+                value={values[bound]}
+                onChange={(e) => onChange({ [bound]: e.target.value })}
+                placeholder={
+                  bound === "start"
+                    ? String(config.timelineStart ?? (standard ? 2040 : 0))
+                    : String(config.timelineEnd ?? (standard ? 2071 : 100))
+                }
+              />
+            )}
+            {!calendar.months && preview(values[bound]) && (
               <p className="font-mono text-xs text-muted-foreground">
                 {preview(values[bound])}
               </p>
@@ -169,6 +227,13 @@ export function EraFormFields({
         <p className="text-xs text-muted-foreground">
           A year stands for January 1 of that year, so an era that ends in 2071
           ends as 2071 begins.
+        </p>
+      )}
+
+      {calendar.months && (
+        <p className="text-xs text-muted-foreground">
+          A month or a year stands for its first day, so an era that ends in
+          1182 ends as 1182 begins.
         </p>
       )}
 

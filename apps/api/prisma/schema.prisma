@@ -343,11 +343,17 @@ model Project {
   /// Custom calendars only: which side of zero the value 0 is labeled on when
   /// before-zero labels are set, "before" ("0 BBY") or "after" ("0 ABY").
   timelineZeroSide         String  @default("after")
+  /// Custom calendars only: the world's months, weeks, seasons, and moons, as
+  /// a WorldCalendar of packages/references. Null counts in plain numbers.
+  /// Dates are then written with it (see TimelineEvent.dateWritten).
+  timelineCalendar         Json?
   /// The public wiki shows the story up to this point and leaves out what is
   /// dated after it: publicUntilDate (ISO) in standard-calendar worlds,
   /// publicUntilValue in custom-calendar ones. Both null show everything.
   publicUntilDate          String?
   publicUntilValue         Float?
+  /// See TimelineEvent.dateWritten.
+  publicUntilWritten       String?
   /// Entities the story cutoff hides (whose life starts after it), kept so
   /// the worlds directory can count and sort by the public number. Refreshed
   /// after every committed change to the world.
@@ -369,6 +375,8 @@ model Project {
   playersNowEventId        String?
   playersNowDate           String?
   playersNowValue          Float?
+  /// See TimelineEvent.dateWritten.
+  playersNowWritten        String?
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.
@@ -586,6 +594,9 @@ model EntityName {
   endEventId           String?
   endDate              String?
   endDateValue         Float?
+  /// See TimelineEvent.dateWritten.
+  startDateWritten     String?
+  endDateWritten       String?
   /// The event a bound was linked to until that event was deleted. Undoing
   /// the delete links the bound again while it still has this marker; the
   /// marker is cleared when the author moves the bound or links it to an
@@ -630,6 +641,8 @@ model EntityStatus {
   eventId         String?
   date            String?
   dateValue       Float?
+  /// See TimelineEvent.dateWritten.
+  dateWritten     String?
   /// The event this change was at until that event was deleted; undoing the
   /// delete links it again while it is set. Cleared when the change gets an
   /// event. Not a foreign key: the event is gone while it is set.
@@ -907,6 +920,9 @@ model Relationship {
   endEventId           String?
   endDate              String?
   endDateValue         Float?
+  /// See TimelineEvent.dateWritten.
+  startDateWritten     String?
+  endDateWritten       String?
   /// See EntityName.startDetachedEventId.
   startDetachedEventId String?
   endDetachedEventId   String?
@@ -935,17 +951,20 @@ model Relationship {
 // ── Timeline ──
 
 model Era {
-  id          String  @id @default(cuid())
+  id           String  @id @default(cuid())
   /// Hidden from players and the public wiki; authors see it.
-  secret      Boolean @default(false)
-  projectId   String
-  name        String
-  slug        String
-  description String? @db.Text
-  color       String?
-  startDate   Float
-  endDate     Float
-  sortOrder   Int     @default(0)
+  secret       Boolean @default(false)
+  projectId    String
+  name         String
+  slug         String
+  description  String? @db.Text
+  color        String?
+  startDate    Float
+  endDate      Float
+  /// See TimelineEvent.dateWritten; compared with startDate and endDate.
+  startWritten String?
+  endWritten   String?
+  sortOrder    Int     @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -975,6 +994,13 @@ model TimelineEvent {
   dateValue       Float?
   endDate         String?
   endDateValue    Float?
+  /// The dates as their author wrote them, when they name a month, a season,
+  /// a year, or a day of the world's calendar: "1182/m11/14", or "2040-03" in
+  /// a standard one. It counts only while its first day is where dateValue
+  /// says (`date` in a standard calendar), since 0.19 moves a date without
+  /// changing it. Null for plain numbers and full ISO dates.
+  dateWritten     String?
+  endDateWritten  String?
   sortOrder       Int
   periodStart     String?
   periodEnd       String?
@@ -1792,6 +1818,8 @@ model MapRegionShape {
   startEventId         String?
   startDate            String?
   startDateValue       Float?
+  /// See TimelineEvent.dateWritten.
+  startDateWritten     String?
   startDetachedEventId String?
 
   region     MapRegion      @relation(fields: [projectId, mapId, regionId], references: [projectId, mapId, id], onDelete: Cascade)
@@ -2739,6 +2767,8 @@ model KnowledgeGrant {
   fromEventId         String?
   fromDate            String?
   fromDateValue       Float?
+  /// See TimelineEvent.dateWritten.
+  fromDateWritten     String?
   /// See EntityName.startDetachedEventId.
   fromDetachedEventId String?
 

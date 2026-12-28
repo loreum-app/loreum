@@ -8,6 +8,7 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { ExpectedValues } from "../../audit/expected-values";
+import { MAX_WRITTEN_DATE } from "../requested-date";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   RecordKnowledge,
@@ -40,10 +41,31 @@ export class UpdateEraDto {
   @IsNumber()
   startDate?: number;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description:
+      "What was written as the start: a year, a month, or a day of the world's calendar. The era starts on its first day. null clears it.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  startWritten?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()
   endDate?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description: "What was written as the end, like startWritten",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  endWritten?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -13,8 +13,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }

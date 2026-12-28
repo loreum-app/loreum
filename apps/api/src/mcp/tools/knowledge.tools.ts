@@ -12,7 +12,13 @@ import { MAX_GRANTS } from "../../knowledge/knowledge-writes";
 import { KnowledgeService } from "../../knowledge/knowledge.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { PrismaService } from "../../prisma/prisma.service";
-import { ToolRegistrar, idArg, mcpViewer, slugArg } from "../tool-utils";
+import {
+  ToolRegistrar,
+  idArg,
+  mcpViewer,
+  slugArg,
+  writtenDateArg,
+} from "../tool-utils";
 import { WorldAccessService } from "../../world-access/world-access.service";
 
 const recipientShape = {
@@ -38,6 +44,7 @@ const momentShape = {
     .describe(
       "In place of an event: ISO YYYY-MM-DD in standard-calendar worlds, the numeric position as text in custom-calendar worlds",
     ),
+  dateWritten: writtenDateArg("In place of an event or date: the date"),
 };
 
 const kindArg = (kinds: readonly KnowledgeKind[]) =>
@@ -156,7 +163,11 @@ export function registerKnowledgeTools(
       }),
     },
     async ({ kind, target, secret, reveal = [], hide = [] }) => {
-      if (reveal.some(({ from }) => from?.eventId && from.date)) {
+      if (
+        reveal.some(
+          ({ from }) => from?.eventId && (from.date || from.dateWritten),
+        )
+      ) {
         throw new BadRequestException("from is either an eventId or a date.");
       }
       await mcpViewer(deps.worldAccess, ctx, "author");
@@ -204,16 +215,20 @@ export function registerKnowledgeTools(
         clear: z.literal(true).optional(),
       }),
     },
-    async ({ eventId, date, clear }) => {
+    async ({ eventId, date, dateWritten, clear }) => {
       await mcpViewer(deps.worldAccess, ctx, "author");
-      if ([eventId, date, clear].filter((v) => v !== undefined).length !== 1) {
+      const written = dateWritten ?? undefined;
+      if (
+        [eventId, date, written, clear].filter((v) => v !== undefined)
+          .length !== 1
+      ) {
         throw new BadRequestException(
-          "Send one of eventId, date, or clear: true.",
+          "Send one of eventId, date, dateWritten, or clear: true.",
         );
       }
       const { playersNow } = await deps.knowledge.setPlayersNow(
         ctx.projectId,
-        clear ? { eventId: null } : { eventId, date },
+        clear ? { eventId: null } : { eventId, date, dateWritten: written },
         auditContextFromMcp(ctx),
       );
       return playersNow;

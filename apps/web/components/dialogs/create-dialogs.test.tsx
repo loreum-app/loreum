@@ -575,7 +575,7 @@ describe("creating a timeline event", () => {
       vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST"),
     ).toBe(false);
     expect(within(form).getByRole("alert")).toHaveTextContent(
-      "The end date isn't a date. Type a date like 2 March 1492.",
+      "The end date isn't a date. Type a date like 2 March 1492, March 1492, or 1492.",
     );
     expect(end).toHaveFocus();
   });

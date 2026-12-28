@@ -29,9 +29,11 @@ type RowBounds = Pick<
   | "startEvent"
   | "startDate"
   | "startDateValue"
+  | "startDateWritten"
   | "endEvent"
   | "endDate"
   | "endDateValue"
+  | "endDateWritten"
 >;
 
 /** Looks for mistakes in a world's data. Only reads. */
@@ -178,7 +180,14 @@ export class WorldCheckService {
       this.prisma.era.findMany({
         where: { projectId },
         orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, startDate: true, endDate: true },
+        select: {
+          id: true,
+          name: true,
+          startDate: true,
+          startWritten: true,
+          endDate: true,
+          endWritten: true,
+        },
       }),
       this.prisma.scene.findMany({
         where: { projectId, timelineEventId: { not: null } },
@@ -242,7 +251,7 @@ export class WorldCheckService {
           names: names.map((row) => ({ name: row.name, ...boundsOf(row) })),
         }),
       ),
-      events: sortChronologically(events, calendar.mode),
+      events: sortChronologically(events, calendar),
       scenes: scenes.map(
         ({ title, sequenceNumber, timelineEventId, characters, ...scene }) => ({
           ...scene,
@@ -265,11 +274,13 @@ function boundsOf(row: RowBounds) {
       event: row.startEvent,
       date: row.startDate,
       dateValue: row.startDateValue,
+      dateWritten: row.startDateWritten,
     },
     end: {
       event: row.endEvent,
       date: row.endDate,
       dateValue: row.endDateValue,
+      dateWritten: row.endDateWritten,
     },
   };
 }

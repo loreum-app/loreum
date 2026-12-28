@@ -1,0 +1,6957 @@
+{
+  "public": {
+    "": {
+      "status": 200,
+      "body": {
+        "id": "id-1",
+        "name": "Saltmere",
+        "slug": "saltmere",
+        "description": null,
+        "visibility": "PUBLIC",
+        "theme": "loreum",
+        "credit": null,
+        "types": [
+          {
+            "type": "CHARACTER",
+            "label": "Characters",
+            "itemTypeSlug": null,
+            "color": null,
+            "count": 2
+          },
+          {
+            "type": "LOCATION",
+            "label": "Locations",
+            "itemTypeSlug": null,
+            "color": null,
+            "count": 2
+          },
+          {
+            "type": "ORGANIZATION",
+            "label": "Organizations",
+            "itemTypeSlug": null,
+            "color": null,
+            "count": 1
+          }
+        ],
+        "counts": {
+          "lore": 1,
+          "events": 11,
+          "eras": 3,
+          "relationships": 2,
+          "plotlines": 0,
+          "works": 0,
+          "maps": 1
+        },
+        "publicUntil": "1182.9 AR",
+        "calendar": {
+          "mode": "custom",
+          "prefix": null,
+          "suffix": " AR",
+          "beforeZeroPrefix": null,
+          "beforeZeroSuffix": " BR",
+          "zeroSide": "after",
+          "start": -500,
+          "end": 1182.857534
+        }
+      }
+    },
+    "/search-index": {
+      "status": 200,
+      "body": [
+        {
+          "kind": "entity",
+          "id": "id-2",
+          "slug": "ford",
+          "title": "Ford",
+          "entityType": "LOCATION",
+          "label": null,
+          "otherNames": [],
+          "summary": null,
+          "imageUrl": null,
+          "imageCrop": null
+        },
+        {
+          "kind": "entity",
+          "id": "id-3",
+          "slug": "harbor",
+          "title": "Harbor",
+          "entityType": "LOCATION",
+          "label": null,
+          "otherNames": [],
+          "summary": null,
+          "imageUrl": null,
+          "imageCrop": null
+        },
+        {
+          "kind": "entity",
+          "id": "id-4",
+          "slug": "orrin",
+          "title": "Orrin",
+          "entityType": "CHARACTER",
+          "label": null,
+          "otherNames": ["Old Orrin"],
+          "summary": null,
+          "imageUrl": null,
+          "imageCrop": null
+        },
+        {
+          "kind": "entity",
+          "id": "id-5",
+          "slug": "salt-guild",
+          "title": "Salt Guild",
+          "entityType": "ORGANIZATION",
+          "label": null,
+          "otherNames": [],
+          "summary": null,
+          "imageUrl": null,
+          "imageCrop": null
+        },
+        {
+          "kind": "entity",
+          "id": "id-6",
+          "slug": "warden-mira",
+          "title": "Warden Mira",
+          "entityType": "CHARACTER",
+          "label": null,
+          "otherNames": ["Captain Mira", "Warden Mira"],
+          "summary": null,
+          "imageUrl": null,
+          "imageCrop": null
+        },
+        {
+          "kind": "lore",
+          "id": "id-7",
+          "slug": "the-siege",
+          "title": "The Siege",
+          "label": null,
+          "summary": "[[Mira]] held the [[Harbor]]."
+        },
+        {
+          "kind": "event",
+          "id": "id-8",
+          "title": "First Songs",
+          "label": "Long ago",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-9",
+          "title": "Last Day Before",
+          "label": "written -0.01",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-10",
+          "title": "Founding",
+          "label": "written 0",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-11",
+          "title": "Mira's Birth",
+          "label": "written 1164",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-12",
+          "title": "Truce",
+          "label": "written 1182.5",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-13",
+          "title": "Edge of the Story",
+          "label": "written 1182.857534",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-14",
+          "title": "Hunger",
+          "label": "written 1181",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-15",
+          "title": "Siege",
+          "label": "written 1182",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-16",
+          "title": "Muster",
+          "label": "written 1182.456164",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-17",
+          "title": "Drowning",
+          "label": "written -19",
+          "summary": null
+        },
+        {
+          "kind": "event",
+          "id": "id-18",
+          "title": "Road to the Ford",
+          "label": "1182.6 AR",
+          "summary": null
+        }
+      ]
+    },
+    "/timeline": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-17",
+          "name": "Drowning",
+          "description": null,
+          "date": "written -19",
+          "dateValue": -19,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [
+            {
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": null,
+                "age": null,
+                "imageCrop": null
+              }
+            },
+            {
+              "entity": {
+                "id": "id-4",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": null,
+                "age": {
+                  "kind": "character",
+                  "years": 0,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            }
+          ],
+          "loreArticles": [],
+          "statusChanges": [
+            {
+              "id": "id-19",
+              "status": "Born",
+              "entity": {
+                "id": "id-4",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-9",
+          "name": "Last Day Before",
+          "description": null,
+          "date": "written -0.01",
+          "dateValue": -0.01,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": []
+        },
+        {
+          "id": "id-10",
+          "name": "Founding",
+          "description": null,
+          "date": "written 0",
+          "dateValue": 0,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": []
+        },
+        {
+          "id": "id-11",
+          "name": "Mira's Birth",
+          "description": null,
+          "date": "written 1164",
+          "dateValue": 1164,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": [
+            {
+              "id": "id-20",
+              "status": "Born",
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-14",
+          "name": "Hunger",
+          "description": null,
+          "date": "written 1181",
+          "dateValue": 1181,
+          "periodStart": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": [],
+          "endDate": null,
+          "endDateValue": null,
+          "periodEnd": null
+        },
+        {
+          "id": "id-15",
+          "name": "Siege",
+          "description": null,
+          "date": "written 1182",
+          "dateValue": 1182,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [
+            {
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": "Captain Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            },
+            {
+              "entity": {
+                "id": "id-4",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": "Old Orrin",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            }
+          ],
+          "loreArticles": [
+            {
+              "id": "id-7",
+              "title": "The Siege",
+              "slug": "the-siege"
+            }
+          ],
+          "statusChanges": [
+            {
+              "id": "id-21",
+              "status": "Wounded",
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-16",
+          "name": "Muster",
+          "description": null,
+          "date": "written 1182.456164",
+          "dateValue": 1182.456164,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [
+            {
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            },
+            {
+              "entity": {
+                "id": "id-4",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": "Old Orrin",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            }
+          ],
+          "loreArticles": [],
+          "statusChanges": []
+        },
+        {
+          "id": "id-12",
+          "name": "Truce",
+          "description": null,
+          "date": "written 1182.5",
+          "dateValue": 1182.5,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": [
+            {
+              "id": "id-22",
+              "status": "Deceased",
+              "entity": {
+                "id": "id-4",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-18",
+          "name": "Road to the Ford",
+          "description": null,
+          "date": "1182.6 AR",
+          "dateValue": 1182.6,
+          "endDate": null,
+          "endDateValue": 1182.7,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 2,
+          "era": null,
+          "entities": [
+            {
+              "entity": {
+                "id": "id-6",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "summary": null,
+                "imageUrl": null,
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                },
+                "imageCrop": null
+              }
+            }
+          ],
+          "loreArticles": [],
+          "statusChanges": []
+        },
+        {
+          "id": "id-13",
+          "name": "Edge of the Story",
+          "description": null,
+          "date": "written 1182.857534",
+          "dateValue": 1182.857534,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": []
+        },
+        {
+          "id": "id-8",
+          "name": "First Songs",
+          "description": null,
+          "date": "Long ago",
+          "dateValue": null,
+          "endDate": null,
+          "endDateValue": null,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "sortOrder": 1,
+          "era": null,
+          "entities": [],
+          "loreArticles": [],
+          "statusChanges": []
+        }
+      ]
+    },
+    "/eras": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-23",
+          "name": "Before the Reckoning",
+          "slug": "before-the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": -500,
+          "endDate": 0,
+          "sortOrder": 0,
+          "loreArticles": []
+        },
+        {
+          "id": "id-24",
+          "name": "The Reckoning",
+          "slug": "the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": 0,
+          "endDate": 1182.5,
+          "sortOrder": 0,
+          "loreArticles": []
+        },
+        {
+          "id": "id-25",
+          "name": "The Long Truce",
+          "slug": "the-long-truce",
+          "description": null,
+          "color": null,
+          "startDate": 1182.5,
+          "sortOrder": 0,
+          "loreArticles": [],
+          "endDate": null
+        }
+      ]
+    },
+    "/entities": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-2",
+          "name": "Ford",
+          "slug": "ford",
+          "type": "LOCATION",
+          "summary": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "region": null,
+            "condition": null
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-3",
+          "name": "Harbor",
+          "slug": "harbor",
+          "type": "LOCATION",
+          "summary": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "region": null,
+            "condition": null
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-4",
+          "name": "Orrin",
+          "slug": "orrin",
+          "type": "CHARACTER",
+          "summary": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "species": null,
+            "role": null
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "name": "Old Orrin"
+            }
+          ],
+          "imageCrop": null
+        },
+        {
+          "id": "id-5",
+          "name": "Salt Guild",
+          "slug": "salt-guild",
+          "type": "ORGANIZATION",
+          "summary": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": null,
+          "organization": {
+            "territory": null
+          },
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-6",
+          "name": "Warden Mira",
+          "slug": "warden-mira",
+          "type": "CHARACTER",
+          "summary": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "species": null,
+            "role": null
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "name": "Captain Mira"
+            },
+            {
+              "name": "Warden Mira"
+            }
+          ],
+          "imageCrop": null
+        }
+      ]
+    },
+    "/entities/warden-mira": {
+      "status": 200,
+      "body": {
+        "id": "id-6",
+        "name": "Warden Mira",
+        "slug": "warden-mira",
+        "type": "CHARACTER",
+        "summary": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "species": null,
+          "age": null,
+          "gender": null,
+          "pronouns": null,
+          "role": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "entityTags": [],
+        "description": null,
+        "backstory": null,
+        "notes": null,
+        "timelineEventEntities": [
+          {
+            "timelineEvent": {
+              "id": "id-15",
+              "name": "Siege",
+              "date": "written 1182",
+              "dateValue": 1182,
+              "significance": "moderate",
+              "era": null
+            }
+          },
+          {
+            "timelineEvent": {
+              "id": "id-16",
+              "name": "Muster",
+              "date": "written 1182.456164",
+              "dateValue": 1182.456164,
+              "significance": "moderate",
+              "era": null
+            }
+          },
+          {
+            "timelineEvent": {
+              "id": "id-17",
+              "name": "Drowning",
+              "date": "written -19",
+              "dateValue": -19,
+              "significance": "moderate",
+              "era": null
+            }
+          },
+          {
+            "timelineEvent": {
+              "id": "id-18",
+              "name": "Road to the Ford",
+              "date": "1182.6 AR",
+              "dateValue": 1182.6,
+              "significance": "moderate",
+              "era": null
+            }
+          }
+        ],
+        "loreArticleEntities": [],
+        "sceneCharacters": [],
+        "locationScenes": [],
+        "plotPointEntities": [],
+        "asOf": {
+          "date": "1182.9 AR",
+          "displayName": "Warden Mira",
+          "age": {
+            "kind": "character",
+            "years": 18,
+            "ended": false,
+            "endDate": null
+          }
+        },
+        "sourceRelationships": [
+          {
+            "id": "id-26",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "targetEntity": {
+              "id": "id-4",
+              "name": "Orrin",
+              "slug": "orrin",
+              "type": "CHARACTER",
+              "summary": null,
+              "imageUrl": null,
+              "imageCrop": null
+            }
+          }
+        ],
+        "targetRelationships": [
+          {
+            "id": "id-27",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntity": {
+              "id": "id-4",
+              "name": "Orrin",
+              "slug": "orrin",
+              "type": "CHARACTER",
+              "summary": null,
+              "imageUrl": null,
+              "imageCrop": null
+            }
+          }
+        ],
+        "names": [
+          {
+            "id": "id-28",
+            "name": "Captain Mira",
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1180 AR",
+              "dateValue": 1180
+            },
+            "end": {
+              "eventId": "id-16",
+              "eventName": "Muster",
+              "eventDate": "written 1182.456164",
+              "date": null,
+              "dateValue": null
+            }
+          },
+          {
+            "id": "id-29",
+            "name": "Warden Mira",
+            "start": {
+              "eventId": "id-16",
+              "eventName": "Muster",
+              "eventDate": "written 1182.456164",
+              "date": null,
+              "dateValue": null
+            },
+            "end": null
+          }
+        ],
+        "statuses": [
+          {
+            "id": "id-20",
+            "status": "Born",
+            "eventId": "id-11",
+            "eventName": "Mira's Birth",
+            "eventDate": "1164 AR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-21",
+            "status": "Wounded",
+            "eventId": "id-15",
+            "eventName": "Siege",
+            "eventDate": "1182 AR",
+            "needsEvent": false
+          }
+        ],
+        "gallery": [],
+        "fieldSchema": [],
+        "fieldEntities": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/old-orrin": {
+      "status": 200,
+      "body": {
+        "id": "id-4",
+        "name": "Orrin",
+        "slug": "orrin",
+        "type": "CHARACTER",
+        "summary": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "species": null,
+          "age": null,
+          "gender": null,
+          "pronouns": null,
+          "role": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "entityTags": [],
+        "description": null,
+        "backstory": null,
+        "notes": null,
+        "timelineEventEntities": [
+          {
+            "timelineEvent": {
+              "id": "id-15",
+              "name": "Siege",
+              "date": "written 1182",
+              "dateValue": 1182,
+              "significance": "moderate",
+              "era": null
+            }
+          },
+          {
+            "timelineEvent": {
+              "id": "id-16",
+              "name": "Muster",
+              "date": "written 1182.456164",
+              "dateValue": 1182.456164,
+              "significance": "moderate",
+              "era": null
+            }
+          },
+          {
+            "timelineEvent": {
+              "id": "id-17",
+              "name": "Drowning",
+              "date": "written -19",
+              "dateValue": -19,
+              "significance": "moderate",
+              "era": null
+            }
+          }
+        ],
+        "loreArticleEntities": [],
+        "sceneCharacters": [],
+        "locationScenes": [],
+        "plotPointEntities": [],
+        "asOf": {
+          "date": "1182.9 AR",
+          "displayName": null,
+          "age": {
+            "kind": "character",
+            "years": 1201,
+            "ended": true,
+            "endDate": "1182.5 AR"
+          }
+        },
+        "sourceRelationships": [
+          {
+            "id": "id-27",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "targetEntity": {
+              "id": "id-6",
+              "name": "Warden Mira",
+              "slug": "warden-mira",
+              "type": "CHARACTER",
+              "summary": null,
+              "imageUrl": null,
+              "imageCrop": null
+            }
+          }
+        ],
+        "targetRelationships": [
+          {
+            "id": "id-26",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntity": {
+              "id": "id-6",
+              "name": "Warden Mira",
+              "slug": "warden-mira",
+              "type": "CHARACTER",
+              "summary": null,
+              "imageUrl": null,
+              "imageCrop": null
+            }
+          }
+        ],
+        "names": [
+          {
+            "id": "id-30",
+            "name": "Old Orrin",
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "0.5 BR",
+              "dateValue": -0.5
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.5 AR",
+              "dateValue": 1182.5
+            }
+          }
+        ],
+        "statuses": [
+          {
+            "id": "id-19",
+            "status": "Born",
+            "eventId": "id-17",
+            "eventName": "Drowning",
+            "eventDate": "19 BR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-22",
+            "status": "Deceased",
+            "eventId": "id-12",
+            "eventName": "Truce",
+            "eventDate": "1182.5 AR",
+            "needsEvent": false
+          }
+        ],
+        "gallery": [],
+        "fieldSchema": [],
+        "fieldEntities": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/later-child": {
+      "status": 404,
+      "body": null
+    },
+    "/relationships": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-27",
+          "kind": "general",
+          "label": "Rival of",
+          "targetLabel": "Rival of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "start": {
+            "eventId": "id-15",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "end": null,
+          "period": {
+            "start": 1182,
+            "end": null
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 1201,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 18,
+            "ended": false,
+            "endDate": null
+          },
+          "sourceEntity": {
+            "id": "id-4",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER",
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null
+          },
+          "targetEntity": {
+            "id": "id-6",
+            "name": "Warden Mira",
+            "slug": "warden-mira",
+            "type": "CHARACTER",
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null
+          }
+        },
+        {
+          "id": "id-26",
+          "kind": "general",
+          "label": "Ward of",
+          "targetLabel": "Ward of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "start": {
+            "eventId": null,
+            "eventName": null,
+            "eventDate": null,
+            "date": "1170.5 AR",
+            "dateValue": 1170.5,
+            "needsEvent": false
+          },
+          "end": {
+            "eventId": "id-15",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "period": {
+            "start": 1170.5,
+            "end": 1182
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 6,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 1189,
+            "ended": false,
+            "endDate": null
+          },
+          "sourceEntity": {
+            "id": "id-6",
+            "name": "Warden Mira",
+            "slug": "warden-mira",
+            "type": "CHARACTER",
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null
+          },
+          "targetEntity": {
+            "id": "id-4",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER",
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null
+          }
+        }
+      ]
+    },
+    "/lore": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-7",
+          "title": "The Siege",
+          "slug": "the-siege",
+          "categoryId": null,
+          "parentArticleId": null,
+          "parentArticle": null,
+          "loreArticleTags": [],
+          "_count": {
+            "entities": 0
+          },
+          "category": null,
+          "excerpt": "[[Mira]] held the [[Harbor]]."
+        }
+      ]
+    },
+    "/galaxy": {
+      "status": 200,
+      "body": {
+        "world": {
+          "name": "Saltmere",
+          "slug": "saltmere",
+          "description": null
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1182.857534,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1182.857534
+        },
+        "entities": [
+          {
+            "id": "id-2",
+            "slug": "ford",
+            "name": "Ford",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-3",
+            "slug": "harbor",
+            "name": "Harbor",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-4",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Old Orrin"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": -19,
+              "end": 1182.5,
+              "endDate": "1182.5 AR",
+              "deaths": [
+                {
+                  "at": 1182.5,
+                  "date": "1182.5 AR",
+                  "until": null
+                }
+              ]
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": -19
+              },
+              {
+                "status": "Deceased",
+                "position": 1182.5
+              }
+            ]
+          },
+          {
+            "id": "id-5",
+            "slug": "salt-guild",
+            "name": "Salt Guild",
+            "type": "ORGANIZATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-6",
+            "slug": "warden-mira",
+            "name": "Warden Mira",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Captain Mira", "Warden Mira"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": 1164,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": 1164
+              },
+              {
+                "status": "Wounded",
+                "position": 1182
+              }
+            ]
+          }
+        ],
+        "relationships": [
+          {
+            "id": "id-27",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-6"
+          },
+          {
+            "id": "id-26",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-15",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-6",
+            "targetEntityId": "id-4"
+          }
+        ],
+        "events": [
+          {
+            "id": "id-17",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-6", "id-4"]
+          },
+          {
+            "id": "id-9",
+            "name": "Last Day Before",
+            "start": -0.01,
+            "end": -0.01,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-10",
+            "name": "Founding",
+            "start": 0,
+            "end": 0,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-11",
+            "name": "Mira's Birth",
+            "start": 1164,
+            "end": 1164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-6"]
+          },
+          {
+            "id": "id-14",
+            "name": "Hunger",
+            "start": 1181,
+            "end": 1182.857534,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-15",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-6", "id-4"]
+          },
+          {
+            "id": "id-16",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-6", "id-4"]
+          },
+          {
+            "id": "id-12",
+            "name": "Truce",
+            "start": 1182.5,
+            "end": 1182.5,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-18",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-6"]
+          },
+          {
+            "id": "id-13",
+            "name": "Edge of the Story",
+            "start": 1182.857534,
+            "end": 1182.857534,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          }
+        ],
+        "eras": [
+          {
+            "id": "id-23",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-24",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-25",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1182.857534
+          }
+        ]
+      }
+    },
+    "/maps/coast": {
+      "status": 200,
+      "body": {
+        "map": {
+          "id": "id-31",
+          "slug": "coast",
+          "name": "Coast",
+          "imageId": null,
+          "width": 3,
+          "height": 2,
+          "distanceAcross": null,
+          "distanceUnit": null,
+          "location": null,
+          "pinCount": 2
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1182.857534,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1182.857534
+        },
+        "eras": [
+          {
+            "id": "id-23",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-24",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-25",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1182.857534
+          }
+        ],
+        "layers": [],
+        "pins": [
+          {
+            "entityId": "id-2",
+            "name": "Ford",
+            "slug": "ford",
+            "x": 0.8,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          },
+          {
+            "entityId": "id-3",
+            "name": "Harbor",
+            "slug": "harbor",
+            "x": 0.2,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "id-32",
+            "fromEntityId": "id-3",
+            "toEntityId": "id-2",
+            "name": null,
+            "waypoints": [],
+            "eventId": "id-18",
+            "layerId": null
+          }
+        ],
+        "regions": [
+          {
+            "id": "id-33",
+            "name": "Salt Realm",
+            "color": "red",
+            "layerId": null,
+            "entity": null,
+            "shapes": [
+              {
+                "id": "id-34",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  }
+                ],
+                "start": null,
+                "at": null
+              },
+              {
+                "id": "id-35",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  },
+                  {
+                    "x": 0.1,
+                    "y": 0.3
+                  }
+                ],
+                "start": {
+                  "eventId": null,
+                  "eventName": null,
+                  "eventDate": null,
+                  "date": "1182.5 AR",
+                  "dateValue": 1182.5,
+                  "needsEvent": false
+                },
+                "at": 1182.5
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "id": "id-17",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-6"]
+          },
+          {
+            "id": "id-15",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-6"]
+          },
+          {
+            "id": "id-16",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-6"]
+          },
+          {
+            "id": "id-18",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-2",
+            "fromLocationId": "id-3",
+            "entityIds": ["id-6"]
+          }
+        ],
+        "scenes": [],
+        "visits": [
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-17"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-6",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-17"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-15"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-6",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-15"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-16"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-6",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-16"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-6",
+            "locationId": "id-3",
+            "at": 1182.6,
+            "source": {
+              "kind": "event",
+              "id": "id-18"
+            },
+            "journey": {
+              "toLocationId": "id-2",
+              "arrives": 1182.7
+            }
+          },
+          {
+            "entityId": "id-6",
+            "locationId": "id-2",
+            "at": 1182.7,
+            "source": {
+              "kind": "event",
+              "id": "id-18"
+            },
+            "journey": null
+          }
+        ],
+        "travelers": [
+          {
+            "id": "id-4",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "deaths": [
+              {
+                "at": 1182.5,
+                "until": null
+              }
+            ]
+          },
+          {
+            "id": "id-6",
+            "slug": "warden-mira",
+            "name": "Warden Mira",
+            "type": "CHARACTER",
+            "deaths": []
+          }
+        ],
+        "locations": [
+          {
+            "id": "id-2",
+            "name": "Ford",
+            "slug": "ford"
+          },
+          {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          }
+        ]
+      }
+    }
+  },
+  "player": {
+    "/timeline": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-1",
+          "projectId": "id-2",
+          "name": "Drowning",
+          "description": null,
+          "date": "written -19",
+          "dateValue": -19,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-1",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "displayName": null,
+                "age": null
+              }
+            },
+            {
+              "timelineEventId": "id-1",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": null,
+                "age": {
+                  "kind": "character",
+                  "years": 0,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-6",
+              "status": "Born",
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-7",
+          "projectId": "id-2",
+          "name": "Last Day Before",
+          "description": null,
+          "date": "written -0.01",
+          "dateValue": -0.01,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-8",
+          "projectId": "id-2",
+          "name": "Founding",
+          "description": null,
+          "date": "written 0",
+          "dateValue": 0,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-9",
+          "projectId": "id-2",
+          "name": "Mira's Birth",
+          "description": null,
+          "date": "written 1164",
+          "dateValue": 1164,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-10",
+              "status": "Born",
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-11",
+          "projectId": "id-2",
+          "name": "Known Raid",
+          "description": null,
+          "date": "written 1175",
+          "dateValue": 1175,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-12",
+          "projectId": "id-2",
+          "name": "Always Known Raid",
+          "description": null,
+          "date": "written 1178",
+          "dateValue": 1178,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-13",
+          "projectId": "id-2",
+          "name": "Hunger",
+          "description": null,
+          "date": "written 1181",
+          "dateValue": 1181,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-14",
+          "projectId": "id-2",
+          "name": "Siege",
+          "description": null,
+          "date": "written 1182",
+          "dateValue": 1182,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [
+            {
+              "id": "id-15",
+              "title": "The Siege",
+              "slug": "the-siege"
+            }
+          ],
+          "entities": [
+            {
+              "timelineEventId": "id-14",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "displayName": "Captain Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            },
+            {
+              "timelineEventId": "id-14",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": "Old Orrin",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-16",
+              "status": "Wounded",
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-17",
+          "projectId": "id-2",
+          "name": "Muster",
+          "description": null,
+          "date": "written 1182.456164",
+          "dateValue": 1182.456164,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-17",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            },
+            {
+              "timelineEventId": "id-17",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": "Old Orrin",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-18",
+          "projectId": "id-2",
+          "name": "Truce",
+          "description": null,
+          "date": "written 1182.5",
+          "dateValue": 1182.5,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-19",
+              "status": "Deceased",
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ]
+        },
+        {
+          "id": "id-20",
+          "projectId": "id-2",
+          "name": "Road to the Ford",
+          "description": null,
+          "date": "1182.6 AR",
+          "dateValue": 1182.6,
+          "endDate": null,
+          "endDateValue": 1182.7,
+          "sortOrder": 2,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-21",
+          "travelledFromId": "id-3",
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-20",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Warden Mira",
+                "slug": "warden-mira",
+                "type": "CHARACTER",
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-21",
+            "name": "Ford",
+            "slug": "ford"
+          },
+          "travelledFrom": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "statusChanges": []
+        },
+        {
+          "id": "id-22",
+          "projectId": "id-2",
+          "name": "Edge of the Story",
+          "description": null,
+          "date": "written 1182.857534",
+          "dateValue": 1182.857534,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        },
+        {
+          "id": "id-23",
+          "projectId": "id-2",
+          "name": "First Songs",
+          "description": null,
+          "date": "Long ago",
+          "dateValue": null,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": []
+        }
+      ]
+    },
+    "/timeline/eras": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-24",
+          "projectId": "id-2",
+          "name": "Before the Reckoning",
+          "slug": "before-the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": -500,
+          "endDate": 0,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        },
+        {
+          "id": "id-25",
+          "projectId": "id-2",
+          "name": "The Long Truce",
+          "slug": "the-long-truce",
+          "description": null,
+          "color": null,
+          "startDate": 1182.5,
+          "endDate": null,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        },
+        {
+          "id": "id-26",
+          "projectId": "id-2",
+          "name": "The Reckoning",
+          "slug": "the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": 0,
+          "endDate": 1182.5,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        }
+      ]
+    },
+    "/entities": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-21",
+          "projectId": "id-2",
+          "type": "LOCATION",
+          "name": "Ford",
+          "slug": "ford",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "entityId": "id-21",
+            "mapId": null,
+            "x": null,
+            "y": null,
+            "region": null,
+            "condition": null,
+            "waypoint": false,
+            "customFields": {}
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-3",
+          "projectId": "id-2",
+          "type": "LOCATION",
+          "name": "Harbor",
+          "slug": "harbor",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "entityId": "id-3",
+            "mapId": null,
+            "x": null,
+            "y": null,
+            "region": null,
+            "condition": null,
+            "waypoint": false,
+            "customFields": {}
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-27",
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Hidden Heir",
+          "slug": "hidden-heir",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-27",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-5",
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Orrin",
+          "slug": "orrin",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-5",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "id": "id-28",
+              "name": "Old Orrin",
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "0.5 BR",
+                "dateValue": -0.5
+              },
+              "end": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1182.5 AR",
+                "dateValue": 1182.5
+              }
+            }
+          ],
+          "statuses": [
+            {
+              "id": "id-6",
+              "status": "Born",
+              "eventId": "id-1",
+              "eventName": "Drowning",
+              "eventDate": "19 BR",
+              "needsEvent": false
+            },
+            {
+              "id": "id-19",
+              "status": "Deceased",
+              "eventId": "id-18",
+              "eventName": "Truce",
+              "eventDate": "1182.5 AR",
+              "needsEvent": false
+            }
+          ],
+          "imageCrop": null
+        },
+        {
+          "id": "id-29",
+          "projectId": "id-2",
+          "type": "ORGANIZATION",
+          "name": "Salt Guild",
+          "slug": "salt-guild",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": null,
+          "organization": {
+            "entityId": "id-29",
+            "parentOrgId": null,
+            "ideology": null,
+            "territory": null,
+            "status": null,
+            "customFields": {}
+          },
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-4",
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Warden Mira",
+          "slug": "warden-mira",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-4",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "id": "id-30",
+              "name": "Captain Mira",
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1180 AR",
+                "dateValue": 1180
+              },
+              "end": {
+                "eventId": "id-17",
+                "eventName": "Muster",
+                "eventDate": "written 1182.456164",
+                "date": null,
+                "dateValue": null
+              }
+            },
+            {
+              "id": "id-31",
+              "name": "Warden Mira",
+              "start": {
+                "eventId": "id-17",
+                "eventName": "Muster",
+                "eventDate": "written 1182.456164",
+                "date": null,
+                "dateValue": null
+              },
+              "end": null
+            }
+          ],
+          "statuses": [
+            {
+              "id": "id-10",
+              "status": "Born",
+              "eventId": "id-9",
+              "eventName": "Mira's Birth",
+              "eventDate": "1164 AR",
+              "needsEvent": false
+            },
+            {
+              "id": "id-16",
+              "status": "Wounded",
+              "eventId": "id-14",
+              "eventName": "Siege",
+              "eventDate": "1182 AR",
+              "needsEvent": false
+            }
+          ],
+          "imageCrop": null
+        }
+      ]
+    },
+    "/entities/mira": {
+      "status": 404,
+      "body": null
+    },
+    "/entities/orrin": {
+      "status": 200,
+      "body": {
+        "id": "id-5",
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Orrin",
+        "slug": "orrin",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-5",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [
+          {
+            "id": "id-32",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": "id-14",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4",
+            "metadata": null,
+            "targetEntity": {
+              "id": "id-4",
+              "name": "Warden Mira",
+              "slug": "warden-mira",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "targetRelationships": [
+          {
+            "id": "id-33",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-14",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-5",
+            "metadata": null,
+            "sourceEntity": {
+              "id": "id-4",
+              "name": "Warden Mira",
+              "slug": "warden-mira",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "timelineEventEntities": [
+          {
+            "timelineEventId": "id-14",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-14",
+              "name": "Siege",
+              "date": "written 1182",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-17",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-17",
+              "name": "Muster",
+              "date": "written 1182.456164",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-1",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-1",
+              "name": "Drowning",
+              "date": "written -19",
+              "significance": "moderate"
+            }
+          }
+        ],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [
+          {
+            "id": "id-28",
+            "name": "Old Orrin",
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "0.5 BR",
+              "dateValue": -0.5
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.5 AR",
+              "dateValue": 1182.5
+            }
+          }
+        ],
+        "statuses": [
+          {
+            "id": "id-6",
+            "status": "Born",
+            "eventId": "id-1",
+            "eventName": "Drowning",
+            "eventDate": "19 BR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-19",
+            "status": "Deceased",
+            "eventId": "id-18",
+            "eventName": "Truce",
+            "eventDate": "1182.5 AR",
+            "needsEvent": false
+          }
+        ],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/hidden-heir": {
+      "status": 200,
+      "body": {
+        "id": "id-27",
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Hidden Heir",
+        "slug": "hidden-heir",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-27",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [],
+        "targetRelationships": [],
+        "timelineEventEntities": [],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [],
+        "statuses": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/unmet-heir": {
+      "status": 404,
+      "body": null
+    },
+    "/entities/later-child": {
+      "status": 404,
+      "body": null
+    },
+    "/relationships": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-32",
+          "kind": "general",
+          "label": "Rival of",
+          "targetLabel": "Rival of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "start": {
+            "eventId": "id-14",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "end": null,
+          "period": {
+            "start": 1182,
+            "end": null
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 1201,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 18,
+            "ended": false,
+            "endDate": null
+          },
+          "projectId": "id-2",
+          "sourceEntityId": "id-5",
+          "targetEntityId": "id-4",
+          "metadata": null,
+          "sourceEntity": {
+            "id": "id-5",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER"
+          },
+          "targetEntity": {
+            "id": "id-4",
+            "name": "Warden Mira",
+            "slug": "warden-mira",
+            "type": "CHARACTER"
+          }
+        },
+        {
+          "id": "id-33",
+          "kind": "general",
+          "label": "Ward of",
+          "targetLabel": "Ward of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "start": {
+            "eventId": null,
+            "eventName": null,
+            "eventDate": null,
+            "date": "1170.5 AR",
+            "dateValue": 1170.5,
+            "needsEvent": false
+          },
+          "end": {
+            "eventId": "id-14",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "period": {
+            "start": 1170.5,
+            "end": 1182
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 6,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 1189,
+            "ended": false,
+            "endDate": null
+          },
+          "projectId": "id-2",
+          "sourceEntityId": "id-4",
+          "targetEntityId": "id-5",
+          "metadata": null,
+          "sourceEntity": {
+            "id": "id-4",
+            "name": "Warden Mira",
+            "slug": "warden-mira",
+            "type": "CHARACTER"
+          },
+          "targetEntity": {
+            "id": "id-5",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER"
+          }
+        }
+      ]
+    },
+    "/lore": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-15",
+          "title": "The Siege",
+          "slug": "the-siege",
+          "categoryId": null,
+          "category": null,
+          "parentArticleId": null,
+          "parentArticle": null
+        }
+      ]
+    },
+    "/galaxy": {
+      "status": 200,
+      "body": {
+        "world": {
+          "name": "Saltmere",
+          "slug": "saltmere",
+          "description": null
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1182.857534,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1182.857534
+        },
+        "entities": [
+          {
+            "id": "id-21",
+            "slug": "ford",
+            "name": "Ford",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-3",
+            "slug": "harbor",
+            "name": "Harbor",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-27",
+            "slug": "hidden-heir",
+            "name": "Hidden Heir",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-5",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Old Orrin"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": -19,
+              "end": 1182.5,
+              "endDate": "1182.5 AR",
+              "deaths": [
+                {
+                  "at": 1182.5,
+                  "date": "1182.5 AR",
+                  "until": null
+                }
+              ]
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": -19
+              },
+              {
+                "status": "Deceased",
+                "position": 1182.5
+              }
+            ]
+          },
+          {
+            "id": "id-29",
+            "slug": "salt-guild",
+            "name": "Salt Guild",
+            "type": "ORGANIZATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-4",
+            "slug": "warden-mira",
+            "name": "Warden Mira",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Captain Mira", "Warden Mira"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": 1164,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": 1164
+              },
+              {
+                "status": "Wounded",
+                "position": 1182
+              }
+            ]
+          }
+        ],
+        "relationships": [
+          {
+            "id": "id-32",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": "id-14",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4"
+          },
+          {
+            "id": "id-33",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-14",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-5"
+          }
+        ],
+        "events": [
+          {
+            "id": "id-1",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-7",
+            "name": "Last Day Before",
+            "start": -0.01,
+            "end": -0.01,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-8",
+            "name": "Founding",
+            "start": 0,
+            "end": 0,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-9",
+            "name": "Mira's Birth",
+            "start": 1164,
+            "end": 1164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-11",
+            "name": "Known Raid",
+            "start": 1175,
+            "end": 1175,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-12",
+            "name": "Always Known Raid",
+            "start": 1178,
+            "end": 1178,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-13",
+            "name": "Hunger",
+            "start": 1181,
+            "end": 1182.857534,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-14",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-17",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-18",
+            "name": "Truce",
+            "start": 1182.5,
+            "end": 1182.5,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-5"]
+          },
+          {
+            "id": "id-20",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-22",
+            "name": "Edge of the Story",
+            "start": 1182.857534,
+            "end": 1182.857534,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          }
+        ],
+        "eras": [
+          {
+            "id": "id-24",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-26",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-25",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1182.857534
+          }
+        ]
+      }
+    },
+    "/maps/coast": {
+      "status": 200,
+      "body": {
+        "map": {
+          "id": "id-34",
+          "slug": "coast",
+          "name": "Coast",
+          "imageId": null,
+          "width": 3,
+          "height": 2,
+          "distanceAcross": null,
+          "distanceUnit": null,
+          "location": null,
+          "pinCount": 2
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1182.857534,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1182.857534
+        },
+        "eras": [
+          {
+            "id": "id-24",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-26",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-25",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1182.857534
+          }
+        ],
+        "layers": [],
+        "pins": [
+          {
+            "entityId": "id-21",
+            "name": "Ford",
+            "slug": "ford",
+            "x": 0.8,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          },
+          {
+            "entityId": "id-3",
+            "name": "Harbor",
+            "slug": "harbor",
+            "x": 0.2,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "id-35",
+            "fromEntityId": "id-3",
+            "toEntityId": "id-21",
+            "name": null,
+            "waypoints": [],
+            "eventId": "id-20",
+            "layerId": null
+          }
+        ],
+        "regions": [
+          {
+            "id": "id-36",
+            "name": "Salt Realm",
+            "color": "red",
+            "layerId": null,
+            "entity": null,
+            "shapes": [
+              {
+                "id": "id-37",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  }
+                ],
+                "start": null,
+                "at": null
+              },
+              {
+                "id": "id-38",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  },
+                  {
+                    "x": 0.1,
+                    "y": 0.3
+                  }
+                ],
+                "start": {
+                  "eventId": null,
+                  "eventName": null,
+                  "eventDate": null,
+                  "date": "1182.5 AR",
+                  "dateValue": 1182.5,
+                  "needsEvent": false
+                },
+                "at": 1182.5
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "id": "id-1",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-5", "id-4"]
+          },
+          {
+            "id": "id-14",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-5", "id-4"]
+          },
+          {
+            "id": "id-17",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-5", "id-4"]
+          },
+          {
+            "id": "id-20",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-21",
+            "fromLocationId": "id-3",
+            "entityIds": ["id-4"]
+          }
+        ],
+        "scenes": [],
+        "visits": [
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-1"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-1"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-14"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-14"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-17"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-17"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.6,
+            "source": {
+              "kind": "event",
+              "id": "id-20"
+            },
+            "journey": {
+              "toLocationId": "id-21",
+              "arrives": 1182.7
+            }
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-21",
+            "at": 1182.7,
+            "source": {
+              "kind": "event",
+              "id": "id-20"
+            },
+            "journey": null
+          }
+        ],
+        "travelers": [
+          {
+            "id": "id-5",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "deaths": [
+              {
+                "at": 1182.5,
+                "until": null
+              }
+            ]
+          },
+          {
+            "id": "id-4",
+            "slug": "warden-mira",
+            "name": "Warden Mira",
+            "type": "CHARACTER",
+            "deaths": []
+          }
+        ],
+        "locations": [
+          {
+            "id": "id-21",
+            "name": "Ford",
+            "slug": "ford"
+          },
+          {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          }
+        ]
+      }
+    }
+  },
+  "author": {
+    "/timeline": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-1",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Drowning",
+          "description": null,
+          "date": "written -19",
+          "dateValue": -19,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-1",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER",
+                "displayName": null,
+                "age": null
+              }
+            },
+            {
+              "timelineEventId": "id-1",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": null,
+                "age": {
+                  "kind": "character",
+                  "years": 0,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-6",
+              "status": "Born",
+              "secret": false,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-7",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Last Day Before",
+          "description": null,
+          "date": "written -0.01",
+          "dateValue": -0.01,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-8",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Founding",
+          "description": null,
+          "date": "written 0",
+          "dateValue": 0,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-9",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Mira's Birth",
+          "description": null,
+          "date": "written 1164",
+          "dateValue": 1164,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-10",
+              "status": "Born",
+              "secret": false,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-11",
+          "secret": true,
+          "projectId": "id-2",
+          "name": "Known Raid",
+          "description": null,
+          "date": "written 1175",
+          "dateValue": 1175,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-12",
+          "secret": true,
+          "projectId": "id-2",
+          "name": "Raid Learned Later",
+          "description": null,
+          "date": "written 1176",
+          "dateValue": 1176,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-13",
+          "secret": true,
+          "projectId": "id-2",
+          "name": "Unshared Raid",
+          "description": null,
+          "date": "written 1177",
+          "dateValue": 1177,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-14",
+          "secret": true,
+          "projectId": "id-2",
+          "name": "Always Known Raid",
+          "description": null,
+          "date": "written 1178",
+          "dateValue": 1178,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-15",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Hunger",
+          "description": null,
+          "date": "written 1181",
+          "dateValue": 1181,
+          "endDate": "x",
+          "endDateValue": 1183.25,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-16",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Siege",
+          "description": null,
+          "date": "written 1182",
+          "dateValue": 1182,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [
+            {
+              "id": "id-17",
+              "title": "The Siege",
+              "slug": "the-siege"
+            }
+          ],
+          "entities": [
+            {
+              "timelineEventId": "id-16",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER",
+                "displayName": "Captain Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            },
+            {
+              "timelineEventId": "id-16",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": "The Hooded One",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-18",
+              "status": "Wounded",
+              "secret": false,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-19",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Muster",
+          "description": null,
+          "date": "written 1182.456164",
+          "dateValue": 1182.456164,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-19",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER",
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            },
+            {
+              "timelineEventId": "id-19",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": "The Hooded One",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-20",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Truce",
+          "description": null,
+          "date": "written 1182.5",
+          "dateValue": 1182.5,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-21",
+              "status": "Deceased",
+              "secret": false,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-22",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Road to the Ford",
+          "description": null,
+          "date": "1182.6 AR",
+          "dateValue": 1182.6,
+          "endDate": null,
+          "endDateValue": 1182.7,
+          "sortOrder": 2,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-23",
+          "travelledFromId": "id-3",
+          "loreArticles": [],
+          "entities": [
+            {
+              "timelineEventId": "id-22",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER",
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-23",
+            "name": "Ford",
+            "slug": "ford"
+          },
+          "travelledFrom": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-24",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Edge of the Story",
+          "description": null,
+          "date": "written 1182.857534",
+          "dateValue": 1182.857534,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        },
+        {
+          "id": "id-25",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Ashfall",
+          "description": null,
+          "date": "written 1182.9",
+          "dateValue": 1182.9,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": "id-3",
+          "travelledFromId": null,
+          "loreArticles": [
+            {
+              "id": "id-26",
+              "title": "The Ash",
+              "slug": "the-ash"
+            }
+          ],
+          "entities": [
+            {
+              "timelineEventId": "id-25",
+              "entityId": "id-4",
+              "role": null,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER",
+                "displayName": "Warden Mira",
+                "age": {
+                  "kind": "character",
+                  "years": 18,
+                  "ended": false,
+                  "endDate": null
+                }
+              }
+            },
+            {
+              "timelineEventId": "id-25",
+              "entityId": "id-5",
+              "role": null,
+              "entity": {
+                "id": "id-5",
+                "name": "Orrin",
+                "slug": "orrin",
+                "type": "CHARACTER",
+                "displayName": "The Hooded One",
+                "age": {
+                  "kind": "character",
+                  "years": 1201,
+                  "ended": true,
+                  "endDate": "1182.5 AR"
+                }
+              }
+            }
+          ],
+          "era": null,
+          "location": {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          },
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-27",
+              "status": "Born",
+              "secret": false,
+              "entity": {
+                "id": "id-28",
+                "name": "Later Child",
+                "slug": "later-child",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-29",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Next Year",
+          "description": null,
+          "date": "written 1183",
+          "dateValue": 1183,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [
+            {
+              "id": "id-30",
+              "status": "Deceased",
+              "secret": false,
+              "entity": {
+                "id": "id-4",
+                "name": "Mira",
+                "slug": "mira",
+                "type": "CHARACTER"
+              }
+            }
+          ],
+          "sections": []
+        },
+        {
+          "id": "id-31",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "First Songs",
+          "description": null,
+          "date": "Long ago",
+          "dateValue": null,
+          "endDate": null,
+          "endDateValue": null,
+          "sortOrder": 1,
+          "periodStart": null,
+          "periodEnd": null,
+          "significance": "moderate",
+          "eraId": null,
+          "locationId": null,
+          "travelledFromId": null,
+          "loreArticles": [],
+          "entities": [],
+          "era": null,
+          "location": null,
+          "travelledFrom": null,
+          "statusChanges": [],
+          "sections": []
+        }
+      ]
+    },
+    "/timeline/eras": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-32",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "Before the Reckoning",
+          "slug": "before-the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": -500,
+          "endDate": 0,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        },
+        {
+          "id": "id-33",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "The Long Truce",
+          "slug": "the-long-truce",
+          "description": null,
+          "color": null,
+          "startDate": 1182.5,
+          "endDate": 1250,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        },
+        {
+          "id": "id-34",
+          "secret": false,
+          "projectId": "id-2",
+          "name": "The Reckoning",
+          "slug": "the-reckoning",
+          "description": null,
+          "color": null,
+          "startDate": 0,
+          "endDate": 1182.5,
+          "sortOrder": 0,
+          "_count": {
+            "timelineEvents": 0
+          },
+          "loreArticles": []
+        }
+      ]
+    },
+    "/entities": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-23",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "LOCATION",
+          "name": "Ford",
+          "slug": "ford",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "entityId": "id-23",
+            "mapId": null,
+            "x": null,
+            "y": null,
+            "region": null,
+            "condition": null,
+            "waypoint": false,
+            "customFields": {}
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-3",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "LOCATION",
+          "name": "Harbor",
+          "slug": "harbor",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": {
+            "entityId": "id-3",
+            "mapId": null,
+            "x": null,
+            "y": null,
+            "region": null,
+            "condition": null,
+            "waypoint": false,
+            "customFields": {}
+          },
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-35",
+          "secret": true,
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Hidden Heir",
+          "slug": "hidden-heir",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-35",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "voiceNotes": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-28",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Later Child",
+          "slug": "later-child",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-28",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "voiceNotes": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [
+            {
+              "id": "id-27",
+              "status": "Born",
+              "secret": false,
+              "eventId": "id-25",
+              "eventName": "Ashfall",
+              "eventDate": "1182.9 AR",
+              "needsEvent": false
+            }
+          ],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-4",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Mira",
+          "slug": "mira",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-4",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "voiceNotes": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "id": "id-36",
+              "name": "Captain Mira",
+              "secret": false,
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1180 AR",
+                "dateValue": 1180
+              },
+              "end": {
+                "eventId": "id-19",
+                "eventName": "Muster",
+                "eventDate": "written 1182.456164",
+                "date": null,
+                "dateValue": null
+              }
+            },
+            {
+              "id": "id-37",
+              "name": "Warden Mira",
+              "secret": false,
+              "start": {
+                "eventId": "id-19",
+                "eventName": "Muster",
+                "eventDate": "written 1182.456164",
+                "date": null,
+                "dateValue": null
+              },
+              "end": null
+            },
+            {
+              "id": "id-38",
+              "name": "Queen Mira",
+              "secret": false,
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1183 AR",
+                "dateValue": 1183
+              },
+              "end": null
+            }
+          ],
+          "statuses": [
+            {
+              "id": "id-10",
+              "status": "Born",
+              "secret": false,
+              "eventId": "id-9",
+              "eventName": "Mira's Birth",
+              "eventDate": "1164 AR",
+              "needsEvent": false
+            },
+            {
+              "id": "id-18",
+              "status": "Wounded",
+              "secret": false,
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "1182 AR",
+              "needsEvent": false
+            },
+            {
+              "id": "id-30",
+              "status": "Deceased",
+              "secret": false,
+              "eventId": "id-29",
+              "eventName": "Next Year",
+              "eventDate": "1183 AR",
+              "needsEvent": false
+            }
+          ],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-5",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Orrin",
+          "slug": "orrin",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-5",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "voiceNotes": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [
+            {
+              "id": "id-39",
+              "name": "Old Orrin",
+              "secret": false,
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "0.5 BR",
+                "dateValue": -0.5
+              },
+              "end": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1182.5 AR",
+                "dateValue": 1182.5
+              }
+            },
+            {
+              "id": "id-40",
+              "name": "The Hooded One",
+              "secret": true,
+              "start": {
+                "eventId": null,
+                "eventName": null,
+                "eventDate": null,
+                "date": "1182 AR",
+                "dateValue": 1182
+              },
+              "end": null
+            }
+          ],
+          "statuses": [
+            {
+              "id": "id-6",
+              "status": "Born",
+              "secret": false,
+              "eventId": "id-1",
+              "eventName": "Drowning",
+              "eventDate": "19 BR",
+              "needsEvent": false
+            },
+            {
+              "id": "id-21",
+              "status": "Deceased",
+              "secret": false,
+              "eventId": "id-20",
+              "eventName": "Truce",
+              "eventDate": "1182.5 AR",
+              "needsEvent": false
+            }
+          ],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-41",
+          "secret": false,
+          "projectId": "id-2",
+          "type": "ORGANIZATION",
+          "name": "Salt Guild",
+          "slug": "salt-guild",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": null,
+          "location": null,
+          "organization": {
+            "entityId": "id-41",
+            "parentOrgId": null,
+            "ideology": null,
+            "territory": null,
+            "status": null,
+            "customFields": {}
+          },
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "sections": [],
+          "imageCrop": null
+        },
+        {
+          "id": "id-42",
+          "secret": true,
+          "projectId": "id-2",
+          "type": "CHARACTER",
+          "name": "Unmet Heir",
+          "slug": "unmet-heir",
+          "summary": null,
+          "description": null,
+          "backstory": null,
+          "secrets": null,
+          "notes": null,
+          "imageUrl": null,
+          "kind": null,
+          "character": {
+            "entityId": "id-42",
+            "status": null,
+            "species": null,
+            "age": null,
+            "role": null,
+            "voiceNotes": null,
+            "gender": null,
+            "pronouns": null,
+            "customFields": {}
+          },
+          "location": null,
+          "organization": null,
+          "item": null,
+          "entityTags": [],
+          "names": [],
+          "statuses": [],
+          "sections": [],
+          "imageCrop": null
+        }
+      ]
+    },
+    "/entities/mira": {
+      "status": 200,
+      "body": {
+        "id": "id-4",
+        "secret": false,
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Mira",
+        "slug": "mira",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "secrets": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-4",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "voiceNotes": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [
+          {
+            "id": "id-43",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-5",
+            "metadata": null,
+            "targetEntity": {
+              "id": "id-5",
+              "name": "Orrin",
+              "slug": "orrin",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "targetRelationships": [
+          {
+            "id": "id-44",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1200 AR",
+              "dateValue": 1200,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1182,
+              "end": 1200
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4",
+            "metadata": null,
+            "sourceEntity": {
+              "id": "id-5",
+              "name": "Orrin",
+              "slug": "orrin",
+              "type": "CHARACTER"
+            }
+          },
+          {
+            "id": "id-45",
+            "kind": "general",
+            "label": "Enemy of",
+            "targetLabel": "Enemy of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.9 AR",
+              "dateValue": 1182.9,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182.9,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": true,
+              "endDate": "1182.5 AR"
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4",
+            "metadata": null,
+            "sourceEntity": {
+              "id": "id-5",
+              "name": "Orrin",
+              "slug": "orrin",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "timelineEventEntities": [
+          {
+            "timelineEventId": "id-16",
+            "entityId": "id-4",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-16",
+              "name": "Siege",
+              "date": "written 1182",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-19",
+            "entityId": "id-4",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-19",
+              "name": "Muster",
+              "date": "written 1182.456164",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-25",
+            "entityId": "id-4",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-25",
+              "name": "Ashfall",
+              "date": "written 1182.9",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-1",
+            "entityId": "id-4",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-1",
+              "name": "Drowning",
+              "date": "written -19",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-22",
+            "entityId": "id-4",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-22",
+              "name": "Road to the Ford",
+              "date": "1182.6 AR",
+              "significance": "moderate"
+            }
+          }
+        ],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [
+          {
+            "id": "id-36",
+            "name": "Captain Mira",
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1180 AR",
+              "dateValue": 1180
+            },
+            "end": {
+              "eventId": "id-19",
+              "eventName": "Muster",
+              "eventDate": "written 1182.456164",
+              "date": null,
+              "dateValue": null
+            }
+          },
+          {
+            "id": "id-37",
+            "name": "Warden Mira",
+            "secret": false,
+            "start": {
+              "eventId": "id-19",
+              "eventName": "Muster",
+              "eventDate": "written 1182.456164",
+              "date": null,
+              "dateValue": null
+            },
+            "end": null
+          },
+          {
+            "id": "id-38",
+            "name": "Queen Mira",
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1183 AR",
+              "dateValue": 1183
+            },
+            "end": null
+          }
+        ],
+        "statuses": [
+          {
+            "id": "id-10",
+            "status": "Born",
+            "secret": false,
+            "eventId": "id-9",
+            "eventName": "Mira's Birth",
+            "eventDate": "1164 AR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-18",
+            "status": "Wounded",
+            "secret": false,
+            "eventId": "id-16",
+            "eventName": "Siege",
+            "eventDate": "1182 AR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-30",
+            "status": "Deceased",
+            "secret": false,
+            "eventId": "id-29",
+            "eventName": "Next Year",
+            "eventDate": "1183 AR",
+            "needsEvent": false
+          }
+        ],
+        "sections": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/orrin": {
+      "status": 200,
+      "body": {
+        "id": "id-5",
+        "secret": false,
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Orrin",
+        "slug": "orrin",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "secrets": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-5",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "voiceNotes": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [
+          {
+            "id": "id-44",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1200 AR",
+              "dateValue": 1200,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1182,
+              "end": 1200
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4",
+            "metadata": null,
+            "targetEntity": {
+              "id": "id-4",
+              "name": "Mira",
+              "slug": "mira",
+              "type": "CHARACTER"
+            }
+          },
+          {
+            "id": "id-45",
+            "kind": "general",
+            "label": "Enemy of",
+            "targetLabel": "Enemy of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.9 AR",
+              "dateValue": 1182.9,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182.9,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": true,
+              "endDate": "1182.5 AR"
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4",
+            "metadata": null,
+            "targetEntity": {
+              "id": "id-4",
+              "name": "Mira",
+              "slug": "mira",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "targetRelationships": [
+          {
+            "id": "id-43",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "projectId": "id-2",
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-5",
+            "metadata": null,
+            "sourceEntity": {
+              "id": "id-4",
+              "name": "Mira",
+              "slug": "mira",
+              "type": "CHARACTER"
+            }
+          }
+        ],
+        "timelineEventEntities": [
+          {
+            "timelineEventId": "id-16",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-16",
+              "name": "Siege",
+              "date": "written 1182",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-19",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-19",
+              "name": "Muster",
+              "date": "written 1182.456164",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-25",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-25",
+              "name": "Ashfall",
+              "date": "written 1182.9",
+              "significance": "moderate"
+            }
+          },
+          {
+            "timelineEventId": "id-1",
+            "entityId": "id-5",
+            "role": null,
+            "timelineEvent": {
+              "id": "id-1",
+              "name": "Drowning",
+              "date": "written -19",
+              "significance": "moderate"
+            }
+          }
+        ],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [
+          {
+            "id": "id-39",
+            "name": "Old Orrin",
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "0.5 BR",
+              "dateValue": -0.5
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.5 AR",
+              "dateValue": 1182.5
+            }
+          },
+          {
+            "id": "id-40",
+            "name": "The Hooded One",
+            "secret": true,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182 AR",
+              "dateValue": 1182
+            },
+            "end": null
+          }
+        ],
+        "statuses": [
+          {
+            "id": "id-6",
+            "status": "Born",
+            "secret": false,
+            "eventId": "id-1",
+            "eventName": "Drowning",
+            "eventDate": "19 BR",
+            "needsEvent": false
+          },
+          {
+            "id": "id-21",
+            "status": "Deceased",
+            "secret": false,
+            "eventId": "id-20",
+            "eventName": "Truce",
+            "eventDate": "1182.5 AR",
+            "needsEvent": false
+          }
+        ],
+        "sections": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/hidden-heir": {
+      "status": 200,
+      "body": {
+        "id": "id-35",
+        "secret": true,
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Hidden Heir",
+        "slug": "hidden-heir",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "secrets": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-35",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "voiceNotes": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [],
+        "targetRelationships": [],
+        "timelineEventEntities": [],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [],
+        "statuses": [],
+        "sections": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/unmet-heir": {
+      "status": 200,
+      "body": {
+        "id": "id-42",
+        "secret": true,
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Unmet Heir",
+        "slug": "unmet-heir",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "secrets": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-42",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "voiceNotes": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [],
+        "targetRelationships": [],
+        "timelineEventEntities": [],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [],
+        "statuses": [],
+        "sections": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/entities/later-child": {
+      "status": 200,
+      "body": {
+        "id": "id-28",
+        "secret": false,
+        "projectId": "id-2",
+        "type": "CHARACTER",
+        "name": "Later Child",
+        "slug": "later-child",
+        "summary": null,
+        "description": null,
+        "backstory": null,
+        "secrets": null,
+        "notes": null,
+        "imageUrl": null,
+        "kind": null,
+        "character": {
+          "entityId": "id-28",
+          "status": null,
+          "species": null,
+          "age": null,
+          "role": null,
+          "voiceNotes": null,
+          "gender": null,
+          "pronouns": null,
+          "customFields": {}
+        },
+        "location": null,
+        "organization": null,
+        "item": null,
+        "sourceRelationships": [],
+        "targetRelationships": [],
+        "timelineEventEntities": [],
+        "loreArticleEntities": [],
+        "entityTags": [],
+        "gallery": [],
+        "names": [],
+        "statuses": [
+          {
+            "id": "id-27",
+            "status": "Born",
+            "secret": false,
+            "eventId": "id-25",
+            "eventName": "Ashfall",
+            "eventDate": "1182.9 AR",
+            "needsEvent": false
+          }
+        ],
+        "sections": [],
+        "formerSlugs": [],
+        "calculated": {},
+        "imageCrop": null
+      }
+    },
+    "/relationships": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-45",
+          "kind": "general",
+          "label": "Enemy of",
+          "targetLabel": "Enemy of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "secret": false,
+          "start": {
+            "eventId": null,
+            "eventName": null,
+            "eventDate": null,
+            "date": "1182.9 AR",
+            "dateValue": 1182.9,
+            "needsEvent": false
+          },
+          "end": null,
+          "period": {
+            "start": 1182.9,
+            "end": null
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 1201,
+            "ended": true,
+            "endDate": "1182.5 AR"
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 18,
+            "ended": false,
+            "endDate": null
+          },
+          "projectId": "id-2",
+          "sourceEntityId": "id-5",
+          "targetEntityId": "id-4",
+          "metadata": null,
+          "sourceEntity": {
+            "id": "id-5",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER"
+          },
+          "targetEntity": {
+            "id": "id-4",
+            "name": "Mira",
+            "slug": "mira",
+            "type": "CHARACTER"
+          }
+        },
+        {
+          "id": "id-44",
+          "kind": "general",
+          "label": "Rival of",
+          "targetLabel": "Rival of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "secret": false,
+          "start": {
+            "eventId": "id-16",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "end": {
+            "eventId": null,
+            "eventName": null,
+            "eventDate": null,
+            "date": "1200 AR",
+            "dateValue": 1200,
+            "needsEvent": false
+          },
+          "period": {
+            "start": 1182,
+            "end": 1200
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 1201,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 18,
+            "ended": false,
+            "endDate": null
+          },
+          "projectId": "id-2",
+          "sourceEntityId": "id-5",
+          "targetEntityId": "id-4",
+          "metadata": null,
+          "sourceEntity": {
+            "id": "id-5",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER"
+          },
+          "targetEntity": {
+            "id": "id-4",
+            "name": "Mira",
+            "slug": "mira",
+            "type": "CHARACTER"
+          }
+        },
+        {
+          "id": "id-43",
+          "kind": "general",
+          "label": "Ward of",
+          "targetLabel": "Ward of, seen from there",
+          "bidirectional": false,
+          "description": null,
+          "secret": false,
+          "start": {
+            "eventId": null,
+            "eventName": null,
+            "eventDate": null,
+            "date": "1170.5 AR",
+            "dateValue": 1170.5,
+            "needsEvent": false
+          },
+          "end": {
+            "eventId": "id-16",
+            "eventName": "Siege",
+            "eventDate": "written 1182",
+            "date": null,
+            "dateValue": null,
+            "needsEvent": false
+          },
+          "period": {
+            "start": 1170.5,
+            "end": 1182
+          },
+          "sourceAge": {
+            "kind": "character",
+            "years": 6,
+            "ended": false,
+            "endDate": null
+          },
+          "targetAge": {
+            "kind": "character",
+            "years": 1189,
+            "ended": false,
+            "endDate": null
+          },
+          "projectId": "id-2",
+          "sourceEntityId": "id-4",
+          "targetEntityId": "id-5",
+          "metadata": null,
+          "sourceEntity": {
+            "id": "id-4",
+            "name": "Mira",
+            "slug": "mira",
+            "type": "CHARACTER"
+          },
+          "targetEntity": {
+            "id": "id-5",
+            "name": "Orrin",
+            "slug": "orrin",
+            "type": "CHARACTER"
+          }
+        }
+      ]
+    },
+    "/lore": {
+      "status": 200,
+      "body": [
+        {
+          "id": "id-26",
+          "secret": false,
+          "title": "The Ash",
+          "slug": "the-ash",
+          "categoryId": null,
+          "category": null,
+          "parentArticleId": null,
+          "parentArticle": null
+        },
+        {
+          "id": "id-17",
+          "secret": false,
+          "title": "The Siege",
+          "slug": "the-siege",
+          "categoryId": null,
+          "category": null,
+          "parentArticleId": null,
+          "parentArticle": null
+        }
+      ]
+    },
+    "/galaxy": {
+      "status": 200,
+      "body": {
+        "world": {
+          "name": "Saltmere",
+          "slug": "saltmere",
+          "description": null
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1300,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1300
+        },
+        "entities": [
+          {
+            "id": "id-23",
+            "slug": "ford",
+            "name": "Ford",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-3",
+            "slug": "harbor",
+            "name": "Harbor",
+            "type": "LOCATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-35",
+            "slug": "hidden-heir",
+            "name": "Hidden Heir",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-28",
+            "slug": "later-child",
+            "name": "Later Child",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": 1182.9,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": 1182.9
+              }
+            ]
+          },
+          {
+            "id": "id-4",
+            "slug": "mira",
+            "name": "Mira",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Captain Mira", "Warden Mira", "Queen Mira"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": 1164,
+              "end": 1183,
+              "endDate": "1183 AR",
+              "deaths": [
+                {
+                  "at": 1183,
+                  "date": "1183 AR",
+                  "until": null
+                }
+              ]
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": 1164
+              },
+              {
+                "status": "Wounded",
+                "position": 1182
+              },
+              {
+                "status": "Deceased",
+                "position": 1183
+              }
+            ]
+          },
+          {
+            "id": "id-5",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": ["Old Orrin", "The Hooded One"],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": -19,
+              "end": 1182.5,
+              "endDate": "1182.5 AR",
+              "deaths": [
+                {
+                  "at": 1182.5,
+                  "date": "1182.5 AR",
+                  "until": null
+                }
+              ]
+            },
+            "statuses": [
+              {
+                "status": "Born",
+                "position": -19
+              },
+              {
+                "status": "Deceased",
+                "position": 1182.5
+              }
+            ]
+          },
+          {
+            "id": "id-41",
+            "slug": "salt-guild",
+            "name": "Salt Guild",
+            "type": "ORGANIZATION",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          },
+          {
+            "id": "id-42",
+            "slug": "unmet-heir",
+            "name": "Unmet Heir",
+            "type": "CHARACTER",
+            "itemType": null,
+            "summary": null,
+            "imageUrl": null,
+            "imageCrop": null,
+            "tags": [],
+            "otherNames": [],
+            "gender": null,
+            "pronouns": null,
+            "life": {
+              "start": null,
+              "end": null,
+              "endDate": null,
+              "deaths": []
+            },
+            "statuses": []
+          }
+        ],
+        "relationships": [
+          {
+            "id": "id-45",
+            "kind": "general",
+            "label": "Enemy of",
+            "targetLabel": "Enemy of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1182.9 AR",
+              "dateValue": 1182.9,
+              "needsEvent": false
+            },
+            "end": null,
+            "period": {
+              "start": 1182.9,
+              "end": null
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": true,
+              "endDate": "1182.5 AR"
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4"
+          },
+          {
+            "id": "id-44",
+            "kind": "general",
+            "label": "Rival of",
+            "targetLabel": "Rival of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1200 AR",
+              "dateValue": 1200,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1182,
+              "end": 1200
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 1201,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 18,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-5",
+            "targetEntityId": "id-4"
+          },
+          {
+            "id": "id-43",
+            "kind": "general",
+            "label": "Ward of",
+            "targetLabel": "Ward of, seen from there",
+            "bidirectional": false,
+            "description": null,
+            "secret": false,
+            "start": {
+              "eventId": null,
+              "eventName": null,
+              "eventDate": null,
+              "date": "1170.5 AR",
+              "dateValue": 1170.5,
+              "needsEvent": false
+            },
+            "end": {
+              "eventId": "id-16",
+              "eventName": "Siege",
+              "eventDate": "written 1182",
+              "date": null,
+              "dateValue": null,
+              "needsEvent": false
+            },
+            "period": {
+              "start": 1170.5,
+              "end": 1182
+            },
+            "sourceAge": {
+              "kind": "character",
+              "years": 6,
+              "ended": false,
+              "endDate": null
+            },
+            "targetAge": {
+              "kind": "character",
+              "years": 1189,
+              "ended": false,
+              "endDate": null
+            },
+            "sourceEntityId": "id-4",
+            "targetEntityId": "id-5"
+          }
+        ],
+        "events": [
+          {
+            "id": "id-1",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-7",
+            "name": "Last Day Before",
+            "start": -0.01,
+            "end": -0.01,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-8",
+            "name": "Founding",
+            "start": 0,
+            "end": 0,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-9",
+            "name": "Mira's Birth",
+            "start": 1164,
+            "end": 1164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-11",
+            "name": "Known Raid",
+            "start": 1175,
+            "end": 1175,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-12",
+            "name": "Raid Learned Later",
+            "start": 1176,
+            "end": 1176,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-13",
+            "name": "Unshared Raid",
+            "start": 1177,
+            "end": 1177,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-14",
+            "name": "Always Known Raid",
+            "start": 1178,
+            "end": 1178,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-15",
+            "name": "Hunger",
+            "start": 1181,
+            "end": 1183.25,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-16",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-19",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-20",
+            "name": "Truce",
+            "start": 1182.5,
+            "end": 1182.5,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-5"]
+          },
+          {
+            "id": "id-22",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-24",
+            "name": "Edge of the Story",
+            "start": 1182.857534,
+            "end": 1182.857534,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": []
+          },
+          {
+            "id": "id-25",
+            "name": "Ashfall",
+            "start": 1182.9,
+            "end": 1182.9,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4", "id-5", "id-28"]
+          },
+          {
+            "id": "id-29",
+            "name": "Next Year",
+            "start": 1183,
+            "end": 1183,
+            "significance": "moderate",
+            "eraId": null,
+            "entityIds": ["id-4"]
+          }
+        ],
+        "eras": [
+          {
+            "id": "id-32",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-34",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-33",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1250
+          }
+        ]
+      }
+    },
+    "/maps/coast": {
+      "status": 200,
+      "body": {
+        "map": {
+          "id": "id-46",
+          "slug": "coast",
+          "name": "Coast",
+          "imageId": null,
+          "width": 3,
+          "height": 2,
+          "distanceAcross": null,
+          "distanceUnit": null,
+          "location": null,
+          "pinCount": 2
+        },
+        "calendar": {
+          "timelineMode": "custom",
+          "timelineStart": -500,
+          "timelineEnd": 1300,
+          "timelineLabelPrefix": null,
+          "timelineLabelSuffix": " AR",
+          "timelineBeforeZeroPrefix": null,
+          "timelineBeforeZeroSuffix": " BR",
+          "timelineZeroSide": "after",
+          "mapRange": null
+        },
+        "range": {
+          "start": -500,
+          "end": 1300
+        },
+        "eras": [
+          {
+            "id": "id-32",
+            "slug": "before-the-reckoning",
+            "name": "Before the Reckoning",
+            "color": null,
+            "start": -500,
+            "end": 0
+          },
+          {
+            "id": "id-34",
+            "slug": "the-reckoning",
+            "name": "The Reckoning",
+            "color": null,
+            "start": 0,
+            "end": 1182.5
+          },
+          {
+            "id": "id-33",
+            "slug": "the-long-truce",
+            "name": "The Long Truce",
+            "color": null,
+            "start": 1182.5,
+            "end": 1250
+          }
+        ],
+        "layers": [],
+        "pins": [
+          {
+            "entityId": "id-23",
+            "name": "Ford",
+            "slug": "ford",
+            "x": 0.8,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          },
+          {
+            "entityId": "id-3",
+            "name": "Harbor",
+            "slug": "harbor",
+            "x": 0.2,
+            "y": 0.5,
+            "waypoint": false,
+            "layerId": null,
+            "maps": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "id-47",
+            "fromEntityId": "id-3",
+            "toEntityId": "id-23",
+            "name": null,
+            "waypoints": [],
+            "eventId": "id-22",
+            "layerId": null
+          }
+        ],
+        "regions": [
+          {
+            "id": "id-48",
+            "name": "Salt Realm",
+            "color": "red",
+            "layerId": null,
+            "entity": null,
+            "shapes": [
+              {
+                "id": "id-49",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  }
+                ],
+                "start": null,
+                "at": null
+              },
+              {
+                "id": "id-50",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  },
+                  {
+                    "x": 0.1,
+                    "y": 0.3
+                  }
+                ],
+                "start": {
+                  "eventId": null,
+                  "eventName": null,
+                  "eventDate": null,
+                  "date": "1182.5 AR",
+                  "dateValue": 1182.5,
+                  "needsEvent": false
+                },
+                "at": 1182.5
+              },
+              {
+                "id": "id-51",
+                "points": [
+                  {
+                    "x": 0.1,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.1
+                  },
+                  {
+                    "x": 0.2,
+                    "y": 0.2
+                  },
+                  {
+                    "x": 0.1,
+                    "y": 0.9
+                  }
+                ],
+                "start": {
+                  "eventId": "id-29",
+                  "eventName": "Next Year",
+                  "eventDate": "written 1183",
+                  "date": null,
+                  "dateValue": null,
+                  "needsEvent": false
+                },
+                "at": 1183
+              }
+            ],
+            "shapesVersion": "GI4SyYPRlC7n13EmB8sEnLD4ikaIFrJdfx3S4i0daY8"
+          }
+        ],
+        "events": [
+          {
+            "id": "id-1",
+            "name": "Drowning",
+            "start": -19,
+            "end": -19,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-16",
+            "name": "Siege",
+            "start": 1182,
+            "end": 1182,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-19",
+            "name": "Muster",
+            "start": 1182.456164,
+            "end": 1182.456164,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-5"]
+          },
+          {
+            "id": "id-22",
+            "name": "Road to the Ford",
+            "start": 1182.6,
+            "end": 1182.7,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-23",
+            "fromLocationId": "id-3",
+            "entityIds": ["id-4"]
+          },
+          {
+            "id": "id-25",
+            "name": "Ashfall",
+            "start": 1182.9,
+            "end": 1182.9,
+            "significance": "moderate",
+            "eraId": null,
+            "locationId": "id-3",
+            "fromLocationId": null,
+            "entityIds": ["id-4", "id-5"]
+          }
+        ],
+        "scenes": [],
+        "visits": [
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-1"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": -19,
+            "source": {
+              "kind": "event",
+              "id": "id-1"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-16"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": 1182,
+            "source": {
+              "kind": "event",
+              "id": "id-16"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-19"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": 1182.456164,
+            "source": {
+              "kind": "event",
+              "id": "id-19"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.6,
+            "source": {
+              "kind": "event",
+              "id": "id-22"
+            },
+            "journey": {
+              "toLocationId": "id-23",
+              "arrives": 1182.7
+            }
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-23",
+            "at": 1182.7,
+            "source": {
+              "kind": "event",
+              "id": "id-22"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-4",
+            "locationId": "id-3",
+            "at": 1182.9,
+            "source": {
+              "kind": "event",
+              "id": "id-25"
+            },
+            "journey": null
+          },
+          {
+            "entityId": "id-5",
+            "locationId": "id-3",
+            "at": 1182.9,
+            "source": {
+              "kind": "event",
+              "id": "id-25"
+            },
+            "journey": null
+          }
+        ],
+        "travelers": [
+          {
+            "id": "id-4",
+            "slug": "mira",
+            "name": "Mira",
+            "type": "CHARACTER",
+            "deaths": [
+              {
+                "at": 1183,
+                "until": null
+              }
+            ]
+          },
+          {
+            "id": "id-5",
+            "slug": "orrin",
+            "name": "Orrin",
+            "type": "CHARACTER",
+            "deaths": [
+              {
+                "at": 1182.5,
+                "until": null
+              }
+            ]
+          }
+        ],
+        "locations": [
+          {
+            "id": "id-23",
+            "name": "Ford",
+            "slug": "ford"
+          },
+          {
+            "id": "id-3",
+            "name": "Harbor",
+            "slug": "harbor"
+          }
+        ]
+      }
+    },
+    "/timeline-config": {
+      "status": 200,
+      "body": {
+        "timelineMode": "custom",
+        "timelineStart": -500,
+        "timelineEnd": 1300,
+        "timelineLabelPrefix": null,
+        "timelineLabelSuffix": " AR",
+        "timelineBeforeZeroPrefix": null,
+        "timelineBeforeZeroSuffix": " BR",
+        "timelineZeroSide": "after",
+        "publicUntilDate": null,
+        "publicUntilValue": 1182.857534,
+        "mapRangeStart": null,
+        "mapRangeEnd": null
+      }
+    },
+    "/timeline/Siege/deletion-impact": {
+      "status": 200,
+      "body": {
+        "mapRegions": [],
+        "relationships": [],
+        "names": [],
+        "statuses": [],
+        "loreArticles": [],
+        "scenes": [],
+        "plotPoints": []
+      }
+    },
+    "/knowledge/event/Known Raid": {
+      "status": 200,
+      "body": {
+        "secret": true,
+        "grants": [
+          {
+            "id": "id-52",
+            "audience": "ALL_PLAYERS",
+            "character": null,
+            "member": null,
+            "from": {
+              "eventId": null,
+              "label": "1182 AR",
+              "date": "1182"
+            },
+            "active": true,
+            "note": null
+          }
+        ]
+      }
+    }
+  }
+}

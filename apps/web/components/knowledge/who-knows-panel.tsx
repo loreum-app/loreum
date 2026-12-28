@@ -288,6 +288,7 @@ function Grants({
                             eventId: event.id,
                             label: event.name,
                             date: event.date,
+                            dateWritten: event.dateWritten ?? null,
                           }
                         : null,
                       active: undefined,

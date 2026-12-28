@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import * as Y from "yjs";
 import { COLLAB_FRAGMENT, COLLAB_SCHEMA_VERSION } from "@loreum/types";
+import { STANDARD_CALENDAR } from "@loreum/references";
 import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
@@ -1471,6 +1472,122 @@ describe("Project export (integration)", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("sends every dated record once the world's calendar changed, and only then", async () => {
+      const config = "/v1/projects/yavin-world/timeline-config";
+      const saveConfig = (body: object) =>
+        request(app.getHttpServer())
+          .put(config)
+          .set("Cookie", owner.cookie)
+          .set("x-csrf-token", owner.csrfToken)
+          .send(body)
+          .expect(200);
+      const month = (id: string, name: string, days: number) => ({
+        id,
+        kind: "month",
+        name,
+        days,
+        inWeek: true,
+      });
+      const calendar = (thaw: number) => ({
+        version: 1,
+        nextId: 20,
+        parts: [month("m13", "Thaw", thaw), month("m14", "Frostfall", 30)],
+        leap: [],
+        week: null,
+        seasons: [],
+        moons: [],
+      });
+      const { calendarVersion } = (
+        await saveConfig({
+          timelineMode: "custom",
+          timelineCalendar: calendar(30),
+        })
+      ).body;
+      const siege = (
+        await send("post", "/v1/projects/yavin-world/timeline", {
+          name: "The siege",
+          dateWritten: "1182/m14/1",
+        }).expect(201)
+      ).body;
+      // Exports repeat what changed since the oldest transaction still running
+      // on the database server began, which other test runs can hold back.
+      await prisma.ledgerEntry.updateMany({ data: { xactId: 1n } });
+      const full = await exportOf("yavin-world").expect(200);
+      const changesSince = async (since: string) =>
+        (await exportOf("yavin-world").query({ since }).expect(200)).body;
+
+      await saveConfig({ timelineLabelSuffix: " AR" });
+      expect((await changesSince(full.body.cursor)).timelineEvents).toEqual([]);
+
+      await saveConfig({ timelineCalendar: calendar(10), calendarVersion });
+      const changes = await changesSince(full.body.cursor);
+      // Ten of forty days have passed, where it was thirty of sixty.
+      expect(
+        changes.timelineEvents.find(
+          (event: { id: string }) => event.id === siege.id,
+        ),
+      ).toMatchObject({ dateWritten: "1182/m14/1", dateValue: 1182.25 });
+      expect(changes.tags).toEqual([]);
+    });
+
+    it("sends every dated record once an undo brings the standard calendar back", async () => {
+      const world = "/v1/projects/yavin-world";
+      const create = async (path: string, body: object) =>
+        (await send("post", `${world}${path}`, body).expect(201)).body;
+      const date = { date: "2040-03-05" };
+      const siege = await create("/timeline", { name: "Siege", ...date });
+      const ambush = await create("/timeline", { name: "Ambush", ...date });
+      const mira = await create("/entities", {
+        type: "CHARACTER",
+        name: "Mira",
+        names: [{ name: "Captain Mira", start: date }],
+      });
+      const orrin = await create("/entities", {
+        type: "CHARACTER",
+        name: "Orrin",
+        statuses: [{ status: "Wounded", eventId: ambush.id }],
+      });
+      // A status keeps the date of an event that was deleted.
+      await send("delete", `${world}/timeline/${ambush.id}`).expect(204);
+      const alliance = await create("/relationships", {
+        sourceEntitySlug: mira.slug,
+        targetEntitySlug: orrin.slug,
+        label: "Ally of",
+        targetLabel: "Ally of",
+        start: date,
+      });
+      await request(app.getHttpServer())
+        .put(`${world}/timeline-config`)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .send({ timelineMode: "custom", timelineCalendar: STANDARD_CALENDAR })
+        .expect(200);
+      // As above, so that only the undo is newer than the full export.
+      await prisma.ledgerEntry.updateMany({ data: { xactId: 1n } });
+      const full = await exportOf("yavin-world").expect(200);
+      const { entries } = (
+        await request(app.getHttpServer())
+          .get(`${world}/history`)
+          .set("Cookie", owner.cookie)
+          .expect(200)
+      ).body;
+      await send("post", `${world}/history/${entries[0].id}/undo`, {}).expect(
+        200,
+      );
+
+      const changes = (
+        await exportOf("yavin-world")
+          .query({ since: full.body.cursor })
+          .expect(200)
+      ).body;
+
+      expect(ids(changes.timelineEvents)).toContain(siege.id);
+      expect(ids(changes.entities)).toEqual(
+        expect.arrayContaining([mira.id, orrin.id]),
+      );
+      expect(ids(changes.relationships)).toContain(alliance.id);
     });
 
     it("answers the documented backup loop with 304 and a renewed cursor while nothing changes, then 200 with the change", async () => {

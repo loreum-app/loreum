@@ -1,27 +1,40 @@
 import { createHash } from "node:crypto";
 import {
   ageBetween,
+  certainlyOverlap,
+  dayAtPosition,
+  endsBeforeStart,
   LABEL_PAIRS,
   lifeLabelKind,
-  periodsOverlap,
+  pointAt,
   referenceKey,
   reverseFamily,
   sameLabel,
+  spanOf,
+  yearsBetween,
   type LabelPair,
-  type Period,
+  type Moment,
+  type WorldCalendar,
 } from "@loreum/references";
 import type {
   ReferenceSourceModel,
   RelationshipFamily,
   WorldProblemKind,
 } from "@loreum/types";
+import { inTimelineOrder } from "../entities/entity-statuses";
 import {
-  dateLabel,
-  inTimelineOrder,
+  dateMoment,
+  dateText,
+  endOf,
+  eraBoundMoment,
+  eventMoments,
+  standardSpan,
+  startOf,
+  type EventDates,
   type StatusCalendar,
-} from "../entities/entity-statuses";
-import { eventExtent, type EventDates } from "../timeline/era-calendar";
-import { boundPosition } from "../timeline/period-bounds";
+  type StoredDate,
+} from "../timeline/era-calendar";
+import { boundMoment, type PeriodMoments } from "../timeline/period-bounds";
 
 /*
  * Checks of a world's data. A false alarm costs more than a
@@ -47,10 +60,8 @@ export interface CheckedEvent extends EventDates {
 
 type BoundEvent = EventDates & { id: string; name: string };
 
-interface CheckedBound {
+interface CheckedBound extends StoredDate {
   event: BoundEvent | null;
-  date: string | null;
-  dateValue: number | null;
 }
 
 export interface CheckedEntity {
@@ -63,14 +74,11 @@ export interface CheckedEntity {
   age: string | null;
   region: string | null;
   names: readonly { name: string; start: CheckedBound; end: CheckedBound }[];
-  statuses: readonly {
+  statuses: readonly (CheckedBound & {
     status: string;
     position: number;
     secret: boolean;
-    date: string | null;
-    dateValue: number | null;
-    event: BoundEvent | null;
-  }[];
+  })[];
 }
 
 export interface CheckedRelationship {
@@ -99,7 +107,9 @@ export interface CheckedWorld {
     id: string;
     name: string;
     startDate: number;
+    startWritten: string | null;
     endDate: number;
+    endWritten: string | null;
   }[];
   /** Scenes set at an event, with their cast. */
   scenes: readonly {
@@ -138,11 +148,29 @@ interface Span {
 const REST_OF_YEAR = 1 - 1e-6;
 
 /**
- * The latest a position can mean. A whole number is a year, or 1 January in a
- * standard calendar, which people also write for "some time that year".
+ * The latest a date can mean. A whole number is a year, or 1 January in a
+ * standard calendar, which people also write for "some time that year". A date
+ * in a world's own months says how exact it is.
  */
-function latest(position: number): number {
-  return Number.isInteger(position) ? position + REST_OF_YEAR : position;
+function latest({ last, written }: Moment, { mode }: StatusCalendar): number {
+  const isExact = mode === "custom" && written !== null;
+  return Number.isInteger(last) && !isExact ? last + REST_OF_YEAR : last;
+}
+
+/** The most whole years between two positions in a world's own months. */
+function yearsInMonths(
+  months: WorldCalendar,
+  from: number,
+  to: number,
+): number {
+  const dayAt = (position: number): Moment => {
+    const day = dayAtPosition(months, position);
+    return {
+      ...pointAt(position),
+      written: day && { precision: "day", ...day },
+    };
+  };
+  return yearsBetween(months, dayAt(from), dayAt(to)).years;
 }
 
 /**
@@ -227,17 +255,21 @@ class WorldRules {
     });
   }
 
-  private get mode() {
-    return this.world.calendar.mode;
-  }
-
   private spanOf(dates: EventDates): Span | null {
-    const extent = eventExtent(dates, this.mode);
-    return extent && { start: extent.start, end: latest(extent.end) };
+    const moments = eventMoments(dates, this.world.calendar);
+    return (
+      moments && { start: moments.start.first, end: this.latest(moments.end) }
+    );
   }
 
-  private when({ date, dateValue }: Omit<CheckedBound, "event">): string {
-    return dateLabel(date, dateValue, this.world.calendar) ?? "";
+  private latest(moment: Moment): number {
+    return latest(moment, this.world.calendar);
+  }
+
+  private when({ date, dateValue, dateWritten }: StoredDate): string {
+    return (
+      dateText({ date, dateValue, dateWritten }, this.world.calendar) ?? ""
+    );
   }
 
   private titled(event: { name: string } & EventDates): string {
@@ -257,15 +289,18 @@ class WorldRules {
    */
   private lifeOf(entity: CheckedEntity): Life | null {
     const changes = [];
-    for (const row of inTimelineOrder(entity.statuses, this.mode)) {
+    const rows = inTimelineOrder(entity.statuses, this.world.calendar);
+    for (const row of rows) {
       const kind = lifeLabelKind(row.status);
       if (!kind) continue;
       const span = this.spanOf(
         row.event ?? {
           date: row.date ?? "",
           dateValue: row.dateValue,
+          dateWritten: row.dateWritten,
           endDate: null,
           endDateValue: null,
+          endDateWritten: null,
         },
       );
       if (!span) return null;
@@ -273,11 +308,14 @@ class WorldRules {
     }
     const life: Life = { birth: null, deaths: [], bornAfterDeath: null };
     const isSaidBorn = (status: string) => referenceKey(status) !== "alive";
-    // At one position a start with nothing before it is the birth.
+    // At one position a start with nothing before it is the birth. So is a
+    // birth on a day of the month that the death is in.
     if (
       changes[0]?.kind === "end" &&
       changes[1]?.kind === "start" &&
-      changes[0].span.start === changes[1].span.start
+      (changes[0].span.start === changes[1].span.start ||
+        (referenceKey(changes[1].row.status) === "born" &&
+          changes[1].span.start <= changes[0].span.end))
     ) {
       changes.splice(0, 2, changes[1], changes[0]);
     }
@@ -396,30 +434,16 @@ class WorldRules {
 
   private checkOrder(): void {
     for (const event of this.world.events) {
-      const start = eventExtent(
-        { ...event, endDate: null, endDateValue: null },
-        this.mode,
-      )?.start;
-      const end = eventExtent(
-        {
-          date: event.endDate ?? "",
-          dateValue: event.endDateValue,
-          endDate: null,
-          endDateValue: null,
-        },
-        this.mode,
-      )?.start;
-      if (start === undefined || end === undefined || end >= start) continue;
-      const until = this.when({
-        date: event.endDate,
-        dateValue: event.endDateValue,
-      });
+      const start = dateMoment(startOf(event), this.world.calendar);
+      const end = dateMoment(endOf(event), this.world.calendar);
+      if (!start || !end || !endsBeforeStart(start, end)) continue;
+      const until = this.when(endOf(event));
       this.add(
         "ends-before-start",
         true,
         `“${event.name}” ends (${until}) before it starts (${this.when(event)}).`,
         [{ model: "TimelineEvent", id: event.id }],
-        [event.id, start, end],
+        [event.id, start.first, end.last],
       );
     }
     for (const era of this.world.eras) {
@@ -475,25 +499,42 @@ class WorldRules {
     facts: string[],
   ): void {
     const period = this.periodOf(start, end);
-    if (!period || period.start === null || period.end === null) return;
-    if (period.end >= period.start) return;
+    if (!period?.start || !period.end) return;
+    if (!endsBeforeStart(period.start, period.end)) return;
     this.add(
       "ends-before-start",
       true,
       `${subject} ends before it starts.`,
       records,
-      [...facts, period.start, period.end],
+      [...facts, period.start.first, period.end.last],
     );
   }
 
   /** Null when an end can't be placed on the timeline. */
-  private periodOf(start: CheckedBound, end: CheckedBound): Period | null {
+  private periodOf(
+    start: CheckedBound,
+    end: CheckedBound,
+  ): PeriodMoments | null {
     const at = (bound: CheckedBound, side: "start" | "end") =>
-      boundPosition({ ...bound, detachedEventId: null }, side, this.mode);
+      boundMoment(
+        { ...bound, detachedEventId: null },
+        side,
+        this.world.calendar,
+      );
     const [from, to] = [at(start, "start"), at(end, "end")];
     return from === undefined || to === undefined
       ? null
       : { start: from, end: to };
+  }
+
+  /** The last day an era can mean: the end of the month it ends in. */
+  private endOfEra(era: CheckedWorld["eras"][number]): number {
+    const { calendar } = this.world;
+    const end = eraBoundMoment(era.endDate, era.endWritten, calendar);
+    if (!end.written) return this.latest(end);
+    return calendar.months
+      ? spanOf(calendar.months, end.written).last
+      : standardSpan(end.written).last;
   }
 
   private checkEras(): void {
@@ -503,7 +544,7 @@ class WorldRules {
       const span = this.spanOf(event);
       if (!era || !span || era.endDate < era.startDate) continue;
       const isInside =
-        span.end >= era.startDate && span.start <= latest(era.endDate);
+        span.end >= era.startDate && span.start <= this.endOfEra(era);
       if (isInside) continue;
       this.add(
         "outside-era",
@@ -527,7 +568,10 @@ class WorldRules {
       const death = life?.deaths.at(-1);
       if (!age || !life?.birth || !death || death.until !== null) continue;
       const { birth } = life;
-      const lived = ageBetween(birth.span.start, death.span.end, this.mode);
+      const { mode, months } = this.world.calendar;
+      const lived = months
+        ? yearsInMonths(months, birth.span.start, death.span.end)
+        : ageBetween(birth.span.start, death.span.end, mode);
       // The birthday in the last year can be on either side of the death.
       if (Number(age) <= lived + 1) continue;
       this.add(
@@ -564,15 +608,18 @@ class WorldRules {
 
   private checkPlaces(): void {
     const isOnePlace = this.placeGroups();
-    const byCharacter = new Map<string, { event: CheckedEvent; at: Span }[]>();
+    const byCharacter = new Map<string, Visit[]>();
     for (const event of this.world.events) {
-      const at = eventExtent(event, this.mode);
-      if (!at || event.locationId === null) continue;
+      const moments = eventMoments(event, this.world.calendar);
+      if (!moments || event.locationId === null) continue;
+      const { start, end } = moments;
+      const at = { start: start.first, end: end.last };
       for (const { entityId } of event.entities) {
         if (this.entities.get(entityId)?.type !== "CHARACTER") continue;
         const visits = byCharacter.get(entityId);
-        if (visits) visits.push({ event, at });
-        else byCharacter.set(entityId, [{ event, at }]);
+        const visit = { event, at, latestStart: this.latest(start), end };
+        if (visits) visits.push(visit);
+        else byCharacter.set(entityId, [visit]);
       }
     }
     for (const [entityId, visits] of byCharacter) {
@@ -581,7 +628,7 @@ class WorldRules {
       for (const [index, first] of journeys.entries()) {
         const next = journeys[index + 1];
         // Both ends as unfavorable to a clash as their dates allow.
-        if (next && latest(next.at.start) < first.at.end) {
+        if (next && next.latestStart < first.end.first) {
           // The second can be a stage of the first.
           const isNested = next.at.end <= first.at.end;
           this.addClash(entityId, first, next, !isNested);
@@ -608,8 +655,8 @@ class WorldRules {
 
   private addClash(
     entityId: string,
-    first: { event: CheckedEvent; at: Span },
-    second: { event: CheckedEvent; at: Span },
+    first: Visit,
+    second: Visit,
     likely: boolean,
   ): void {
     const areJourneys = first.event.travelledFromId !== null;
@@ -717,7 +764,7 @@ class WorldRules {
 
   private areAtOnce(a: CheckedRelationship, b: CheckedRelationship): boolean {
     const [x, y] = [a, b].map(({ start, end }) => this.periodOf(start, end));
-    return !!x && !!y && periodsOverlap(x, y);
+    return !!x && !!y && certainlyOverlap(x, y);
   }
 
   private addDisagreement(one: Told, two: Told, likely: boolean): void {
@@ -744,19 +791,22 @@ class WorldRules {
     { pair }: Role,
   ): void {
     if (FAMILY.has(pair) || pair === HALF_SIBLING) return;
-    const from = this.periodOf(start, end)?.start ?? null;
-    if (from === null) return;
+    const from = this.periodOf(start, end)?.start;
+    if (!from) return;
     const { sourceEntityId: source, targetEntityId: target } = ends;
     for (const entityId of [source, target]) {
       if (this.entities.get(entityId)?.type !== "CHARACTER") continue;
-      const death = this.deathBefore(entityId, { start: from, end: from });
+      const death = this.deathBefore(entityId, {
+        start: from.first,
+        end: from.last,
+      });
       if (!death) continue;
       this.add(
         "relationships",
         false,
         `“${this.nameOf(source)}: ${label} ${this.nameOf(target)}” starts after ${this.nameOf(entityId)} died at ${death.label}.`,
         [source, target].map((ref) => ({ model: "Entity", id: ref })),
-        [id, entityId, from, death.span.end],
+        [id, entityId, from.first, death.span.end],
       );
       return;
     }
@@ -765,13 +815,13 @@ class WorldRules {
   // ── Names ───────────────────────────────────────────────────────────────
 
   private checkNames(): void {
-    const always: Period = { start: null, end: null };
+    const always: PeriodMoments = { start: null, end: null };
     const uses = new Map<string, NameUse[]>();
     const use = (
       group: string,
       name: string,
       ref: RecordRef,
-      period: Period | null,
+      period: PeriodMoments | null,
       { from = null, until = null }: Partial<NameUse> = {},
     ) => {
       if (!period) return;
@@ -798,7 +848,8 @@ class WorldRules {
     }
     for (const event of this.world.events) {
       // The same feast can be held every year.
-      const at = eventExtent(event, this.mode)?.start ?? event.date;
+      const moments = eventMoments(event, this.world.calendar);
+      const at = moments?.start.first ?? event.date;
       const ref = { model: "TimelineEvent" as const, id: event.id };
       use(`event ${at}`, event.name, ref, always);
     }
@@ -808,7 +859,7 @@ class WorldRules {
           (two) =>
             one !== two &&
             !isHandedOver(one, two) &&
-            periodsOverlap(one.period, two.period),
+            certainlyOverlap(one.period, two.period),
         ),
       );
       if (shared.length < 2) continue;
@@ -823,11 +874,20 @@ class WorldRules {
   }
 }
 
+/** An event that a character is at. */
+interface Visit {
+  event: CheckedEvent;
+  at: Span;
+  /** The latest it can start. */
+  latestStart: number;
+  end: Moment;
+}
+
 /** A name that a record goes by for a time. */
 interface NameUse {
   name: string;
   ref: RecordRef;
-  period: Period;
+  period: PeriodMoments;
   /** The events it starts and ends at. */
   from: string | null;
   until: string | null;

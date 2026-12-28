@@ -50,6 +50,7 @@ import { useMapDisplay, type MapDisplay } from "@/lib/maps/display";
 import { shapeAt } from "@/lib/maps/region-shapes";
 import { rangeForShapes } from "@/lib/maps/region-starts";
 import { formatMapTime } from "@/lib/maps/time";
+import { sliderTime } from "@/lib/story-steps";
 import { MapCanvas, type RouteDraft, type Tracing } from "./map-canvas";
 import {
   JourneyForm,
@@ -411,7 +412,11 @@ export function MapViewer({
     ? editing.locations.filter((place) => !pinnedIds.has(place.id))
     : [];
   const calendar = view.calendar;
-  const time = (value: number) => formatMapTime(value, calendar);
+  const time = (value: number, written?: string) =>
+    formatMapTime(value, calendar, written);
+  const now = calendar.timelineCalendar
+    ? sliderTime(at, model.steps.small, calendar)
+    : time(at);
 
   const toggleFollow = (id: string) =>
     setFollowed((ids) =>
@@ -696,12 +701,12 @@ export function MapViewer({
               item.kind === "event"
                 ? {
                     key: item.event.id,
-                    when: time(item.at),
+                    when: time(item.at, item.event.startWritten),
                     name: item.event.name,
                   }
                 : {
                     key: item.scene.id,
-                    when: time(item.at),
+                    when: time(item.at, item.scene.atWritten),
                     name: `${item.scene.title} (${item.scene.work.title})`,
                   },
             )}
@@ -742,20 +747,20 @@ export function MapViewer({
 
       <section aria-label="Near this time" className="space-y-2">
         <h2 className="text-sm font-semibold">
-          {range ? `Around ${time(at)}` : "Events"}
+          {range ? `Around ${now}` : "Events"}
         </h2>
         <StoryList
           items={[
             ...events.map((event) => ({
               key: event.id,
-              when: time(event.start),
+              when: time(event.start, event.startWritten),
               name: event.name,
               place: model.pinsById.get(event.locationId)?.name,
               onSelect: () => selectPin(event.locationId),
             })),
             ...scenes.map((scene) => ({
               key: scene.id,
-              when: time(scene.at),
+              when: time(scene.at, scene.atWritten),
               name: `${scene.title} (${scene.work.title})`,
               place: model.pinsById.get(scene.locationId)?.name,
               onSelect: () => selectPin(scene.locationId),
@@ -779,7 +784,7 @@ export function MapViewer({
                 .sort((a, b) => a.localeCompare(b));
               return {
                 key: journey.id,
-                when: `${time(journey.start)} to ${time(journey.end)}`,
+                when: `${time(journey.start, journey.startWritten)} to ${time(journey.end, journey.endWritten)}`,
                 name: journey.name,
                 place: `from ${from ?? "?"}${length ? `, ${length}` : ""}`,
                 people: travelers.join(", "),

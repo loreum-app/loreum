@@ -17,6 +17,7 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { TEST_CALENDAR } from "../test/invented-calendar";
 import { TestMcpClient } from "../test/mcp-client";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { PrismaService } from "../prisma/prisma.service";
@@ -839,6 +840,7 @@ describe("MCP image and gallery tools (integration)", () => {
         labelPrefix: "Year ",
         labelSuffix: " AE",
         zeroSide: "after",
+        calendarVersion: expect.any(String),
         dateGuide,
       });
 
@@ -864,6 +866,7 @@ describe("MCP image and gallery tools (integration)", () => {
         labelSuffix: " ABY",
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
+        calendarVersion: expect.any(String),
         dateGuide:
           'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for -35 to 36; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"). Year 0 has two sides: 0 is "0 BBY" and 0.01 is "0 ABY". Give an event 0.01 to place it in "0 ABY".',
       });
@@ -886,6 +889,7 @@ describe("MCP image and gallery tools (integration)", () => {
         end: 2100,
         zeroSide: "after",
         mapRange: { start: 2050, end: 2070 },
+        calendarVersion: expect.any(String),
         dateGuide:
           'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 2000 to 2100; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "2000". Eras: startDate and endDate are numbers on the same scale.',
       });
@@ -957,8 +961,109 @@ describe("MCP image and gallery tools (integration)", () => {
         start: 0,
         end: 900,
         zeroSide: "after",
+        calendarVersion: expect.any(String),
         dateGuide:
           'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 0 to 900; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
+      });
+    });
+
+    describe("with months of its own", () => {
+      /** First a calendar without months, so that the ids of the months are free. */
+      const useMonths = async () => {
+        await rw.run("update_timeline_config", {
+          mode: "custom",
+          labelSuffix: " AR",
+        });
+        return rw.run<{ calendarVersion: string }>("update_timeline_config", {
+          calendar: TEST_CALENDAR,
+        });
+      };
+      const shorterThaw = (days: number) => ({
+        ...TEST_CALENDAR,
+        parts: TEST_CALENDAR.parts.map((part) =>
+          part.id === "m1" ? { ...part, days } : part,
+        ),
+      });
+
+      it("keeps a calendar that someone else saved after the assistant read it", async () => {
+        const { calendarVersion } = (await useMonths()).data;
+        await rw.run("update_timeline_config", {
+          calendar: shorterThaw(35),
+          calendarVersion,
+        });
+
+        const refused = await rw.run("update_timeline_config", {
+          calendar: shorterThaw(25),
+          calendarVersion,
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.text).toContain("Someone else changed");
+        const project = await ro.run<{ timeline: object }>("get_project");
+        expect(project.data.timeline).toMatchObject({
+          calendar: withoutNulls(shorterThaw(35)),
+        });
+      });
+
+      it("tells the assistant how to write dates, and takes a month without a day", async () => {
+        const res = await useMonths();
+
+        expect(res.ok, res.text).toBe(true);
+        expect(res.data).toEqual({
+          mode: "custom",
+          labelSuffix: " AR",
+          zeroSide: "after",
+          calendar: withoutNulls(TEST_CALENDAR),
+          calendarVersion: expect.any(String),
+          dateGuide:
+            'This world has a calendar of its own. Write dates as text in dateWritten (and endDateWritten for spans), only as exact as they are known: "1 Thaw 1182", "Thaw 1182", "Summer 1182", or "1182". Never make up a day or a month. The year in order: Thaw (40 days), Harvest (30 days), Frostfall (30 days). Seasons, named by the year they begin in: Summer, Winter. Dates are shown as "1 Thaw 1182 AR". In what you read, dateValue is the position in years. Eras: startWritten and endWritten take the same text.',
+        });
+        const project = await ro.run<{ timeline: unknown }>("get_project");
+        expect(project.data.timeline).toEqual(res.data);
+
+        const event = await rw.run("create_timeline_event", {
+          name: "Siege",
+          dateWritten: "Frostfall 1182",
+        });
+        expect(event.data).toMatchObject({
+          date: "Frostfall 1182 AR",
+          dateValue: 1182.7,
+          dateWritten: "1182/m3",
+        });
+      });
+
+      it("answers a change that shortens dates with its review, and saves it once the review is accepted", async () => {
+        const { calendarVersion } = (await useMonths()).data;
+        await rw.run("create_timeline_event", {
+          name: "Siege",
+          dateWritten: "14 Frostfall 1182",
+        });
+        const calendar = {
+          ...TEST_CALENDAR,
+          parts: TEST_CALENDAR.parts.map((part) =>
+            part.id === "m3" ? { ...part, days: 10 } : part,
+          ),
+        };
+
+        const refused = await rw.run("update_timeline_config", {
+          calendar,
+          calendarVersion,
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.text).toContain("14 Frostfall 1182 AR");
+        const review = JSON.parse(refused.text.split("Review: ")[1]!);
+        expect(review.dates.items).toMatchObject([
+          { before: "14 Frostfall 1182 AR", after: "Frostfall 1182 AR" },
+        ]);
+
+        const saved = await rw.run("update_timeline_config", {
+          calendar,
+          calendarVersion,
+          acceptedPreview: review.digest,
+        });
+        expect(saved.ok, saved.text).toBe(true);
+        expect(saved.data).toMatchObject({ calendar: withoutNulls(calendar) });
       });
     });
 
@@ -1004,3 +1109,10 @@ describe("MCP image and gallery tools (integration)", () => {
     });
   });
 });
+
+/** A value as tool results give it, which leave out null fields. */
+function withoutNulls<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_key, field: unknown) => field ?? undefined),
+  ) as T;
+}

@@ -25,7 +25,7 @@ const MARKER_SIZE: Record<ChartEvent["significance"], string> = {
 
 /**
  * One event on the chart: a diamond for a point or a bar for a span, with
- * its name and dates. The chart reads `data-event-id` and `data-handle` from
+ * its name and dates. A bar fades out where the event's dates are uncertain. The chart reads `data-event-id` and `data-handle` from
  * pointer targets: the body moves the event, and a span's edges change its
  * start or end. A selected point shows an end handle that drags it into a
  * span.
@@ -41,6 +41,11 @@ export function ChartEventItem({
   onOpen,
 }: ChartEventItemProps) {
   const isSpan = event.placement.end !== null;
+  const isBar = isSpan || box.barWidth > 0;
+  const fade =
+    box.fadeStart || box.fadeEnd
+      ? `linear-gradient(to right, transparent, black ${box.fadeStart}px, black calc(100% - ${box.fadeEnd}px), transparent)`
+      : undefined;
   const filled =
     event.significance === "major" || event.significance === "critical";
   const label = (
@@ -79,13 +84,13 @@ export function ChartEventItem({
         dimmed && "opacity-25",
       )}
       style={{
-        left: isSpan ? box.barX : box.barX - 7,
+        left: isBar ? box.barX : box.barX - 7,
         top: top + 4,
         color,
-        paddingLeft: isSpan && box.labelInside ? 10 : undefined,
+        paddingLeft: isBar && box.labelInside ? 10 : undefined,
       }}
     >
-      {isSpan ? (
+      {isBar ? (
         <>
           <span
             aria-hidden
@@ -96,13 +101,25 @@ export function ChartEventItem({
             style={{
               width: box.barWidth,
               backgroundColor: `color-mix(in oklch, ${color} 20%, var(--card))`,
+              maskImage: fade,
             }}
           />
           {!box.labelInside && (
             <span aria-hidden style={{ width: box.barWidth + 1 }} />
           )}
           {label}
-          {editable && (
+          {editable && !isSpan && selected && (
+            <span
+              data-handle="end"
+              aria-hidden
+              title="Drag right to make a span"
+              className="absolute top-0 h-full w-2.5 cursor-ew-resize"
+              style={{ left: box.barWidth - 6 }}
+            >
+              <EdgeGrip visible />
+            </span>
+          )}
+          {editable && isSpan && (
             <>
               <span
                 data-handle="start"

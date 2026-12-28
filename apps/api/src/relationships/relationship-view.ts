@@ -1,23 +1,26 @@
-import { sameLabel, type Period } from "@loreum/references";
+import { sameLabel } from "@loreum/references";
 import type { Visibility } from "../world-access/visibility";
 import type {
-  EntityLife,
   Relationship,
   RelationshipCore,
   RelationshipMeaning,
 } from "@loreum/types";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import { ageAt, loadEntityLives } from "../entities/entity-life";
 import {
-  loadStatusCalendar,
-  type StatusCalendar,
-} from "../entities/entity-statuses";
+  ageAt,
+  loadEntityLives,
+  type DatedLife,
+} from "../entities/entity-life";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import type { StatusCalendar } from "../timeline/era-calendar";
 import {
   boundEventSelect,
-  boundPosition,
+  boundMoment,
   boundView,
+  periodPositions,
   type BoundSide,
+  type PeriodMoments,
   type StoredBound,
 } from "../timeline/period-bounds";
 
@@ -54,9 +57,11 @@ export const relationshipCoreSelect = {
   targetEntityId: true,
   startDate: true,
   startDateValue: true,
+  startDateWritten: true,
   startDetachedEventId: true,
   endDate: true,
   endDateValue: true,
+  endDateWritten: true,
   endDetachedEventId: true,
   startEvent: { select: boundEventSelect },
   endEvent: { select: boundEventSelect },
@@ -68,10 +73,12 @@ type BoundColumns = Pick<
   | "startEvent"
   | "startDate"
   | "startDateValue"
+  | "startDateWritten"
   | "startDetachedEventId"
   | "endEvent"
   | "endDate"
   | "endDateValue"
+  | "endDateWritten"
   | "endDetachedEventId"
 >;
 
@@ -89,12 +96,14 @@ function storedBound(row: BoundColumns, side: BoundSide): StoredBound {
         event: row.startEvent,
         date: row.startDate,
         dateValue: row.startDateValue,
+        dateWritten: row.startDateWritten,
         detachedEventId: row.startDetachedEventId,
       }
     : {
         event: row.endEvent,
         date: row.endDate,
         dateValue: row.endDateValue,
+        dateWritten: row.endDateWritten,
         detachedEventId: row.endDetachedEventId,
       };
 }
@@ -114,16 +123,16 @@ function endView(
 }
 
 /**
- * Where a stored relationship starts and ends on the timeline. An end that is
+ * When a stored relationship starts and ends. An end that is
  * open, or that can't be placed in the world's calendar, is null.
  */
 export function relationshipPeriod(
   row: BoundColumns,
-  mode: StatusCalendar["mode"],
-): Period {
+  calendar: StatusCalendar,
+): PeriodMoments {
   return {
-    start: boundPosition(storedBound(row, "start"), "start", mode) ?? null,
-    end: boundPosition(storedBound(row, "end"), "end", mode) ?? null,
+    start: boundMoment(storedBound(row, "start"), "start", calendar) ?? null,
+    end: boundMoment(storedBound(row, "end"), "end", calendar) ?? null,
   };
 }
 
@@ -144,11 +153,11 @@ export function isTwoWay(label: string, targetLabel: string | null): boolean {
 export function relationshipCore(
   row: RelationshipCoreRow,
   calendar: StatusCalendar,
-  lives: ReadonlyMap<string, EntityLife>,
+  lives: ReadonlyMap<string, DatedLife>,
 ): RelationshipCore {
-  const period = relationshipPeriod(row, calendar.mode);
+  const period = relationshipPeriod(row, calendar);
   const ageOf = (entityId: string, type: EntityType) =>
-    ageAt(lives.get(entityId), type, period.start, calendar.mode);
+    ageAt(lives.get(entityId), type, period.start, calendar);
   return {
     id: row.id,
     kind: row.kind,
@@ -161,7 +170,7 @@ export function relationshipCore(
     secret: row.secret,
     start: endView(row, "start", calendar),
     end: endView(row, "end", calendar),
-    period,
+    period: periodPositions(period),
     sourceAge: ageOf(row.sourceEntityId, row.sourceEntity.type),
     targetAge: ageOf(row.targetEntityId, row.targetEntity.type),
   };
@@ -171,7 +180,7 @@ export function relationshipCore(
 export function relationshipView(
   row: RelationshipRow,
   calendar: StatusCalendar,
-  lives: ReadonlyMap<string, EntityLife>,
+  lives: ReadonlyMap<string, DatedLife>,
 ): Relationship {
   return {
     ...relationshipCore(row, calendar, lives),

@@ -476,6 +476,9 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -528,6 +531,9 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "before",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -587,6 +593,9 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });
@@ -605,6 +614,9 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -633,6 +645,9 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });

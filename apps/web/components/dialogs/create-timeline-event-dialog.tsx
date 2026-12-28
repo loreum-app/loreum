@@ -20,7 +20,6 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
-import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -33,10 +32,14 @@ import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ApiError } from "@/lib/api";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
+  EventDateInput,
+  eventDateText,
+} from "@/components/calendar/event-date-input";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { monthsOf, type DateCalendar, type WorldDate } from "@/lib/world-dates";
+import {
   customDateLabel,
   formatEraRange,
-  formatIsoDate,
-  isoDateToPickerValue,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
 
@@ -47,6 +50,8 @@ interface CreateTimelineEventDialogProps {
   onCreated: (event: TimelineEvent) => void;
   /** Starting name, e.g. text typed into a picker. Read on mount only. */
   initialName?: string;
+  /** Starting date, e.g. a day chosen in the month view. Read on mount only. */
+  initialDate?: { date: WorldDate; calendar: DateCalendar };
 }
 
 export function CreateTimelineEventDialog({
@@ -55,12 +60,20 @@ export function CreateTimelineEventDialog({
   projectSlug,
   onCreated,
   initialName,
+  initialDate,
 }: CreateTimelineEventDialogProps) {
   const [name, setName] = useState(initialName ?? "");
-  const [date, setDate] = useState("");
+  const [opened] = useState(() =>
+    initialDate
+      ? eventDateText(initialDate.date, initialDate.calendar)
+      : { date: "", dateValue: "", dateWritten: "" },
+  );
+  const [date, setDate] = useState(opened.date);
   const [endDate, setEndDate] = useState("");
-  const [dateValue, setDateValue] = useState("");
+  const [dateValue, setDateValue] = useState(opened.dateValue);
   const [endDateValue, setEndDateValue] = useState("");
+  const [dateWritten, setDateWritten] = useState(opened.dateWritten);
+  const [endDateWritten, setEndDateWritten] = useState("");
   const [description, setDescription] = useState(EMPTY_SECTIONED_TEXT);
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
@@ -92,10 +105,12 @@ export function CreateTimelineEventDialog({
 
   const reset = () => {
     setName(initialName ?? "");
-    setDate("");
+    setDate(opened.date);
     setEndDate("");
-    setDateValue("");
+    setDateValue(opened.dateValue);
     setEndDateValue("");
+    setDateWritten(opened.dateWritten);
+    setEndDateWritten("");
     setDescription(EMPTY_SECTIONED_TEXT);
     setSignificance("moderate");
     setEraSlug("");
@@ -106,9 +121,10 @@ export function CreateTimelineEventDialog({
   };
   const dirty =
     name !== (initialName ?? "") ||
-    date !== "" ||
+    date !== opened.date ||
     endDate !== "" ||
-    dateValue !== "" ||
+    dateValue !== opened.dateValue ||
+    dateWritten !== opened.dateWritten ||
     endDateValue !== "" ||
     unreadable.start ||
     unreadable.end ||
@@ -151,15 +167,17 @@ export function CreateTimelineEventDialog({
     if (matchingEra) setEraSlug(matchingEra.slug);
   }, [dateValue, eras, eraSlug]);
 
-  const isStandard = config?.timelineMode === "standard";
+  const calendar = config && chartCalendar(config);
+  // Null in a custom calendar that counts in plain numbers.
+  const months = calendar && monthsOf(calendar) ? calendar : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isStandard && (unreadable.start || unreadable.end)) {
+    if (months && (unreadable.start || unreadable.end)) {
       // The field keeps its last date while its text is not one; saving that
       // date would drop what the author typed.
       const field = unreadable.start ? "start" : "end";
-      setError(unreadableDateMessage(`${field} date`));
+      setError(unreadableDateMessage(`${field} date`, months));
       document
         .getElementById(field === "start" ? "te-date" : "te-end-date")
         ?.focus();
@@ -184,6 +202,8 @@ export function CreateTimelineEventDialog({
             dateValue: numericDate,
             endDate: endDate.trim() || undefined,
             endDateValue: numericEndDate,
+            dateWritten: dateWritten || undefined,
+            endDateWritten: endDateWritten || undefined,
             description: description.text.trim() || undefined,
             ...sectionsToCreate({ description }),
             significance,
@@ -236,22 +256,23 @@ export function CreateTimelineEventDialog({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              {isStandard ? (
+              {months ? (
                 <>
                   <div className="min-w-0 space-y-2">
                     <Label htmlFor="te-date">Start date</Label>
-                    <DatePicker
+                    <EventDateInput
                       id="te-date"
-                      value={isoDateToPickerValue(date)}
-                      onChange={(d) =>
-                        setDate(d ? formatIsoDate(d.getTime()) : "")
-                      }
+                      value={{ date, dateValue, dateWritten }}
+                      calendar={months}
+                      onChange={(next) => {
+                        setDate(next.date);
+                        setDateValue(next.dateValue);
+                        setDateWritten(next.dateWritten);
+                      }}
                       onUnreadableChange={(start) =>
                         setUnreadable((current) => ({ ...current, start }))
                       }
-                      className="w-full"
-                      minYear={config?.timelineStart ?? undefined}
-                      maxYear={config?.timelineEnd ?? undefined}
+                      openAtYear={config?.timelineStart}
                     />
                   </div>
                   <div className="min-w-0 space-y-2">
@@ -261,19 +282,24 @@ export function CreateTimelineEventDialog({
                         (optional)
                       </span>
                     </Label>
-                    <DatePicker
+                    <EventDateInput
                       id="te-end-date"
-                      value={isoDateToPickerValue(endDate)}
-                      onChange={(d) =>
-                        setEndDate(d ? formatIsoDate(d.getTime()) : "")
-                      }
+                      value={{
+                        date: endDate,
+                        dateValue: endDateValue,
+                        dateWritten: endDateWritten,
+                      }}
+                      calendar={months}
+                      onChange={(next) => {
+                        setEndDate(next.date);
+                        setEndDateValue(next.dateValue);
+                        setEndDateWritten(next.dateWritten);
+                      }}
                       onUnreadableChange={(end) =>
                         setUnreadable((current) => ({ ...current, end }))
                       }
-                      className="w-full"
                       placeholder="Single point"
-                      minYear={config?.timelineStart ?? undefined}
-                      maxYear={config?.timelineEnd ?? undefined}
+                      openAtYear={config?.timelineStart}
                     />
                   </div>
                 </>
@@ -349,7 +375,7 @@ export function CreateTimelineEventDialog({
                 // odd number of fields before it, so it takes a full row.
                 <div
                   className={
-                    isStandard
+                    months
                       ? "min-w-0 space-y-2"
                       : "min-w-0 space-y-2 sm:col-span-2"
                   }

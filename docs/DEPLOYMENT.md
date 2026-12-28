@@ -348,6 +348,27 @@ newer one added a column to. While the older release is live after a rollback,
 such an undo fails and changes nothing. It works again once the newer release
 is live.
 
+- **Unreleased, invented calendars:** An expand-only migration and no maintenance
+  window. `20270420000000_invented_calendars` adds nullable columns to
+  `projects`, `eras`, `timeline_events`, `entity_names`, `entity_statuses`,
+  `relationships`, `map_region_shapes`, and `knowledge_grants`, without
+  rewriting a table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270420000000_invented_calendars`
+  and then the migrations again.
+
+  The release before it ignores the columns, so after a rollback it shows a
+  month or a day of an invented calendar as a number, such as 1182.9. A date
+  that is moved there stays a number until an author writes it again. It can't
+  undo a change to a calendar, or to a date that was written as a month, a
+  season, a year, or a day of an invented calendar; this release can.
+
+  While the release before it serves the same database, it can show readers a
+  record dated only by year or month that the story cutoff hides in this one. The
+  blue/green switch moves all traffic at once, so this can happen only after a
+  rollback. Before one, move the cutoff of each such world to before that date.
+
 - **Unreleased, family tree:** Expand only, and no maintenance window.
   `20270415000000_relationship_family` adds `family` to `relationships`, empty
   in every row. It gives up after waiting 5 seconds for a lock, and then changes

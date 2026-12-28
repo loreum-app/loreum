@@ -50,8 +50,10 @@ export function familyOf(
             eventId: null,
             eventName: null,
             eventDate: null,
+            eventDateWritten: null,
             date: "1230",
             dateValue: null,
+            dateWritten: null,
             needsEvent: false,
           }
         : null,

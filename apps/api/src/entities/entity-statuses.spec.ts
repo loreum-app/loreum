@@ -23,6 +23,7 @@ function change(
     eventId: event.id,
     eventName: event.name,
     eventDate: event.date,
+    eventDateWritten: null,
     needsEvent: false,
   };
 }
@@ -400,6 +401,7 @@ describe("Entity status changes (integration)", () => {
       eventId: null,
       eventName: null,
       eventDate: "0023-03-01",
+      eventDateWritten: null,
       needsEvent: true,
     };
 
@@ -593,6 +595,7 @@ describe("Entity status changes (integration)", () => {
       eventId: null,
       eventName: null,
       eventDate: "0023-03-01",
+      eventDateWritten: null,
       needsEvent: true,
     };
 
@@ -755,6 +758,7 @@ describe("Entity status changes (integration)", () => {
           eventId: birth.id,
           eventName: "Birth",
           eventDate: "0001-01-01",
+          eventDateWritten: null,
           needsEvent: false,
         },
         {
@@ -763,6 +767,7 @@ describe("Entity status changes (integration)", () => {
           eventId: endor.id,
           eventName: "Battle of Endor",
           eventDate: "0023-03-01",
+          eventDateWritten: null,
           needsEvent: false,
         },
       ]);

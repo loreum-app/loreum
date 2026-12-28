@@ -70,7 +70,9 @@ export function buildMapModel(
   // overlaps the timeline; otherwise all of it.
   const opening =
     withinTimeline(view.calendar.mapRange, view.range) ?? view.range;
-  const steps = opening ? sliderSteps(opening) : { small: 1, large: 5 };
+  const steps = opening
+    ? sliderSteps(opening, view.calendar.timelineCalendar)
+    : { small: 1, large: 5 };
   const range = opening && endOnAStep(opening, steps.small);
   return {
     view,

@@ -7,7 +7,7 @@ import { WORLD_KIND_RULES } from "@loreum/types";
 import type { Project, WorldMember } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
-import { timelineMode } from "../timeline/era-calendar";
+import { statusCalendarOf } from "../timeline/era-calendar";
 import { boundEventSelect } from "../timeline/period-bounds";
 import { storyMoment, type StoryMoment } from "./world-knowledge";
 import { Visibility, type PlayerSheetSettings } from "./visibility";
@@ -309,8 +309,8 @@ export class WorldAccessService {
     });
     if (!event) throw new NotFoundException("Event not found in this world");
     return storyMoment(
-      { set: true, event, date: null, dateValue: null },
-      timelineMode(project.timelineMode),
+      { set: true, event, date: null, dateValue: null, dateWritten: null },
+      statusCalendarOf(project),
     )!;
   }
 

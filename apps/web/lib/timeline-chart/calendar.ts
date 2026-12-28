@@ -1,17 +1,26 @@
 import type { Era, TimelineEvent } from "@loreum/types";
 import {
-  customDateLabel,
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
-  roundCustomValue,
-  shiftLocalDate,
   timelineMode,
-  type CalendarLabelConfig,
   type TimelineConfig,
-  type TimelineMode,
   type ZeroSide,
 } from "@/lib/timeline-dates";
+import {
+  dateAt,
+  dateLabel,
+  dayAt,
+  daysBetween,
+  lastPosition,
+  shiftedDate,
+  unitFor,
+  unitsInYear,
+  writtenDate,
+  type DateCalendar,
+  type DateUnit,
+  type WorldDate,
+} from "@/lib/world-dates";
 
 export type { ZeroSide };
 
@@ -22,10 +31,7 @@ export type { ZeroSide };
  * between that line and stored event and era data.
  */
 
-export interface ChartCalendar {
-  mode: TimelineMode;
-  labels: CalendarLabelConfig;
-}
+export type ChartCalendar = DateCalendar;
 
 export function chartCalendar(config: TimelineConfig): ChartCalendar {
   return {
@@ -37,6 +43,7 @@ export function chartCalendar(config: TimelineConfig): ChartCalendar {
       timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
       timelineZeroSide: config.timelineZeroSide,
     },
+    months: config.timelineCalendar ?? null,
   };
 }
 
@@ -44,12 +51,87 @@ export function chartCalendar(config: TimelineConfig): ChartCalendar {
 export interface Placement {
   start: number;
   end: number | null;
+  /** What the author wrote, for a date that names a month, a season, or a year. */
+  startWritten?: string | null;
+  endWritten?: string | null;
+}
+
+export function startDateOf(placement: Placement): WorldDate {
+  return { value: placement.start, written: placement.startWritten ?? null };
+}
+
+export function endDateOf(placement: Placement): WorldDate | null {
+  return placement.end === null
+    ? null
+    : { value: placement.end, written: placement.endWritten ?? null };
+}
+
+/** A placement from its two dates; a date that is a plain position adds nothing. */
+export function placementOf(
+  start: WorldDate,
+  end: WorldDate | null,
+): Placement {
+  return {
+    start: start.value,
+    end: end?.value ?? null,
+    ...(start.written && { startWritten: start.written }),
+    ...(end?.written && { endWritten: end.written }),
+  };
 }
 
 /** A span from start to end; a span of no length is a point. */
-function normalized(start: number, end: number | null): Placement {
-  if (end === null || end === start) return { start, end: null };
-  return { start: Math.min(start, end), end: Math.max(start, end) };
+function normalized(start: WorldDate, end: WorldDate | null): Placement {
+  if (end === null) return placementOf(start, null);
+  if (end.value === start.value && end.written === start.written) {
+    return placementOf(start, null);
+  }
+  // "1182 to Harvest 1182" starts and ends in one place, and is still a span.
+  if (end.value === start.value && !(start.written && end.written)) {
+    return placementOf(start, null);
+  }
+  return end.value < start.value
+    ? placementOf(end, start)
+    : placementOf(start, end);
+}
+
+/** Where a placement ends, to the last day its dates can mean. */
+export function placementEnd(
+  placement: Placement,
+  calendar: ChartCalendar,
+): number {
+  const last = lastPosition(startDateOf(placement), calendar);
+  const end = endDateOf(placement);
+  return end ? Math.max(last, lastPosition(end, calendar)) : last;
+}
+
+/** How far each end of a placement is certain, for dates less exact than a day. */
+export interface Fade {
+  /** Where the last day that the start can mean ends. */
+  startsBy: number;
+  /** Where the first day that the end can mean starts. */
+  endsFrom: number;
+  /** Where the last day that the placement can reach ends. */
+  end: number;
+}
+
+/** Null when every date of the placement is exact or a plain number. */
+export function placementFade(
+  placement: Placement,
+  calendar: ChartCalendar,
+): Fade | null {
+  const start = startDateOf(placement);
+  const end = endDateOf(placement);
+  const inexact = (date: WorldDate | null) =>
+    !!date && lastPosition(date, calendar) > date.value;
+  if (!inexact(start) && !inexact(end)) return null;
+  const day = unitWidth("day", calendar);
+  const reach = (date: WorldDate) =>
+    inexact(date) ? lastPosition(date, calendar) + day : date.value;
+  return {
+    startsBy: reach(start),
+    endsFrom: end ? end.value : start.value,
+    end: Math.max(reach(start), end ? reach(end) : -Infinity),
+  };
 }
 
 /**
@@ -58,64 +140,90 @@ function normalized(start: number, end: number | null): Placement {
  * without a value).
  */
 export function eventPlacement(
-  event: Pick<TimelineEvent, "date" | "endDate" | "dateValue" | "endDateValue">,
+  event: Pick<
+    TimelineEvent,
+    | "date"
+    | "endDate"
+    | "dateValue"
+    | "endDateValue"
+    | "dateWritten"
+    | "endDateWritten"
+  >,
   calendar: ChartCalendar,
 ): Placement | null {
-  if (calendar.mode === "custom") {
-    if (event.dateValue == null) return null;
-    return normalized(event.dateValue, event.endDateValue ?? null);
-  }
-  const start = parseIsoDate(event.date);
+  const at = (value: number | null, written?: string | null) =>
+    value === null ? null : { value, written: written ?? null };
+  const [start, end] =
+    calendar.mode === "custom"
+      ? [event.dateValue ?? null, event.endDateValue ?? null]
+      : [
+          parseIsoDate(event.date),
+          event.endDate ? parseIsoDate(event.endDate) : null,
+        ];
   if (start === null) return null;
-  const end = event.endDate ? parseIsoDate(event.endDate) : null;
-  return normalized(start, end);
+  return normalized(
+    at(start, event.dateWritten)!,
+    at(end, event.endDateWritten),
+  );
 }
 
 /** A chart position as a date label: "Mar 5, 2040", or "19 BBY" in a custom calendar. */
 export function formatPosition(value: number, calendar: ChartCalendar): string {
-  if (calendar.mode === "custom")
-    return customDateLabel(value, calendar.labels);
-  return new Date(value).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return dateLabel({ value, written: null }, calendar);
 }
 
 export function formatPlacement(
   placement: Placement,
   calendar: ChartCalendar,
 ): string {
-  const start = formatPosition(placement.start, calendar);
-  return placement.end === null
-    ? start
-    : `${start} to ${formatPosition(placement.end, calendar)}`;
+  const start = dateLabel(startDateOf(placement), calendar);
+  const end = endDateOf(placement);
+  return end ? `${start} to ${dateLabel(end, calendar)}` : start;
 }
 
 export type EventDatesPatch = Pick<TimelineEvent, "date" | "endDate"> &
-  Partial<Pick<TimelineEvent, "dateValue" | "endDateValue">>;
+  Partial<
+    Pick<
+      TimelineEvent,
+      "dateValue" | "endDateValue" | "dateWritten" | "endDateWritten"
+    >
+  >;
 
 /**
  * The API fields that store a placement. A point clears the end. Custom
  * calendars store values and write the date labels from them; standard
- * calendars store ISO dates and leave the values alone.
+ * calendars store ISO dates and leave the values alone. What was written is
+ * sent in worlds with months, and in standard ones when either date gives only
+ * a month or a year. `before` is the placement that this one replaces.
  */
 export function placementPatch(
   placement: Placement,
   calendar: ChartCalendar,
+  before?: Placement | null,
 ): EventDatesPatch {
-  const { start, end } = placement;
+  const start = startDateOf(placement);
+  const end = endDateOf(placement);
   if (calendar.mode === "custom") {
     return {
-      date: customDateLabel(start, calendar.labels),
-      dateValue: start,
-      endDate: end === null ? null : customDateLabel(end, calendar.labels),
-      endDateValue: end,
+      date: dateLabel(start, calendar),
+      dateValue: start.value,
+      endDate: end && dateLabel(end, calendar),
+      endDateValue: end?.value ?? null,
+      ...(calendar.months && {
+        dateWritten: start.written,
+        endDateWritten: end?.written ?? null,
+      }),
     };
   }
   return {
-    date: formatIsoDate(start),
-    endDate: end === null ? null : formatIsoDate(end),
+    date: formatIsoDate(start.value),
+    endDate: end && formatIsoDate(end.value),
+    ...((start.written || before?.startWritten) && {
+      dateWritten: start.written,
+    }),
+    ...((end?.written || before?.endWritten) && {
+      endDateWritten: end?.written ?? null,
+    }),
   };
 }
 
@@ -148,8 +256,8 @@ export function eraRange(
 /**
  * An era's bounds grown to contain its events, as the API grows them when an
  * event is saved outside its era (era-calendar.ts, expandEraToContain): to
- * whole years in standard mode and exactly in custom mode. The chart uses it
- * to show the growth while an event is dragged.
+ * whole years for standard and written dates, and exactly for plain numbers.
+ * The chart uses it to show the growth while an event is dragged.
  */
 export function stretchedEraRange(
   era: Pick<Era, "startDate" | "endDate">,
@@ -159,10 +267,17 @@ export function stretchedEraRange(
   let start = era.startDate;
   let end = era.endDate;
   for (const placement of placements) {
-    const last = placement.end ?? placement.start;
+    const last = placementEnd(placement, calendar);
     if (calendar.mode === "custom") {
-      start = Math.min(start, placement.start);
-      end = Math.max(end, last);
+      if (placement.start < start) {
+        start = placement.startWritten
+          ? Math.floor(placement.start)
+          : placement.start;
+      }
+      if (last > end) {
+        const written = placement.endWritten ?? placement.startWritten;
+        end = written ? Math.ceil(last) : last;
+      }
     } else {
       const first = valueToEraYear(placement.start);
       const final = valueToEraYear(last);
@@ -174,18 +289,31 @@ export function stretchedEraRange(
 }
 
 /**
- * How finely a drag moves a date. Custom calendars move by whole values, or
- * tenths for finer steps. Standard calendars move by whole calendar units, so
- * a date keeps its day of the month.
+ * How finely a drag moves a date. Plain numbers move by whole values, or
+ * tenths for finer steps. Calendars with months move by whole calendar units,
+ * so a date keeps its day of the month.
  */
-export type SnapUnit = "whole" | "tenth" | "year" | "month" | "day";
+export type SnapUnit = "whole" | "tenth" | DateUnit;
+
+/** Whether a drag moves by years, months, and days. */
+function hasUnits(calendar: ChartCalendar): boolean {
+  return calendar.mode === "standard" || !!calendar.months;
+}
+
+/** The width of a unit on the chart, on average. */
+function unitWidth(unit: DateUnit, calendar?: ChartCalendar): number {
+  if (calendar?.mode === "custom" && calendar.months) {
+    return 1 / unitsInYear(unit, calendar.months);
+  }
+  return unit === "year" ? YEAR_MS : unit === "month" ? MONTH_MS : DAY_MS;
+}
 
 const DAY_MS = 86_400_000;
 const YEAR_MS = DAY_MS * 365.2425;
 const MONTH_MS = YEAR_MS / 12;
 
 /**
- * The unit a drag snaps to. Standard calendars use years while the chart
+ * The unit a drag snaps to. Calendars with months use years while the chart
  * shows more than three years, months down to three months, and days below
  * that. `finer` (the Alt key) takes the next smaller unit.
  */
@@ -194,11 +322,11 @@ export function snapUnit(
   visibleSpan: number,
   finer: boolean,
 ): SnapUnit {
-  if (calendar.mode === "custom") return finer ? "tenth" : "whole";
+  if (!hasUnits(calendar)) return finer ? "tenth" : "whole";
   const unit: SnapUnit =
-    visibleSpan > YEAR_MS * 3
+    visibleSpan > unitWidth("year", calendar) * 3
       ? "year"
-      : visibleSpan > MONTH_MS * 3
+      : visibleSpan > unitWidth("month", calendar) * 3
         ? "month"
         : "day";
   if (!finer) return unit;
@@ -211,68 +339,65 @@ function roundTenths(value: number): number {
 
 /**
  * A dragged distance (chart units) as an amount of snap units: whole years,
- * months, or days in standard mode, and whole values or tenths in custom
- * mode. Never -0, so a drag back to its start reads as no move.
+ * months, or days in a calendar with months, and whole values or tenths on a
+ * plain number line. Never -0, so a drag back to its start reads as no move.
+ * Without a calendar the units are the standard one's.
  */
-export function snapAmount(distance: number, unit: SnapUnit): number {
+export function snapAmount(
+  distance: number,
+  unit: SnapUnit,
+  calendar?: ChartCalendar,
+): number {
   const amount =
     unit === "whole"
       ? Math.round(distance)
       : unit === "tenth"
         ? roundTenths(distance)
-        : Math.round(
-            distance /
-              (unit === "year"
-                ? YEAR_MS
-                : unit === "month"
-                  ? MONTH_MS
-                  : DAY_MS),
-          );
+        : Math.round(distance / unitWidth(unit, calendar));
   return amount || 0;
 }
 
 /**
- * Moves a position by a dragged distance, rounded to whole snap units. In
- * standard mode the date moves by calendar units (see shiftLocalDate), so
+ * Moves a date by a dragged distance, rounded to whole snap units, or to the
+ * smallest unit the date names when that is larger, so a month stays a month.
  * 31 January moved by a month is the end of February.
  */
-export function shiftPosition(
-  value: number,
+export function shiftDate(
+  date: WorldDate,
   distance: number,
   unit: SnapUnit,
-): number {
-  const amount = snapAmount(distance, unit);
-  switch (unit) {
-    case "whole":
-      // A fractional value can pick up noise (0.57 + 1 is 1.5699999999999998).
-      return roundCustomValue(value + amount);
-    case "tenth":
-      return roundTenths(value + amount);
-    default:
-      return shiftLocalDate(value, amount, unit);
+  calendar: ChartCalendar,
+): WorldDate {
+  if (unit === "tenth") {
+    const amount = snapAmount(distance, unit);
+    return { value: roundTenths(date.value + amount), written: null };
   }
+  const own = unit === "whole" ? "year" : unitFor(date, unit, calendar);
+  const amount =
+    unit === "whole"
+      ? snapAmount(distance, unit)
+      : snapAmount(distance, own, calendar);
+  return shiftedDate(date, amount, own, calendar) ?? date;
 }
 
 /**
- * The position a click at `value` stands for: the nearest whole value (or
- * tenth) in custom mode, and the start of the year, month, or day under the
- * pointer in standard mode.
+ * The date a click at `value` stands for: the nearest whole value (or tenth)
+ * on a plain number line, and the year, month, or day under the pointer in a
+ * calendar with months. A standard calendar gives the first day of the unit.
  */
-export function snapPosition(value: number, unit: SnapUnit): number {
+export function snapDate(
+  value: number,
+  unit: SnapUnit,
+  calendar: ChartCalendar,
+): WorldDate {
   switch (unit) {
     case "whole":
-      return Math.round(value);
+      return { value: Math.round(value), written: null };
     case "tenth":
-      return roundTenths(value);
+      return { value: roundTenths(value), written: null };
     default: {
-      const date = new Date(value);
-      const year = date.getFullYear();
-      const month = unit === "year" ? 0 : date.getMonth();
-      const day = unit === "day" ? date.getDate() : 1;
-      const snapped = new Date(0);
-      snapped.setFullYear(year, month, day);
-      snapped.setHours(0, 0, 0, 0);
-      return snapped.getTime();
+      const date = dateAt(value, unit, calendar);
+      return calendar.mode === "standard" ? { ...date, written: null } : date;
     }
   }
 }
@@ -286,13 +411,10 @@ export function withKind(
   kind: "point" | "span",
   calendar: ChartCalendar,
 ): Placement {
-  if (kind === "point") return { start: placement.start, end: null };
+  const start = startDateOf(placement);
+  if (kind === "point") return placementOf(start, null);
   if (placement.end !== null) return placement;
-  const end =
-    calendar.mode === "custom"
-      ? placement.start + 1
-      : shiftLocalDate(placement.start, 1, "year");
-  return { start: placement.start, end };
+  return placementOf(start, shiftedDate(start, 1, "year", calendar) ?? start);
 }
 
 function plural(count: number, unit: string): string {
@@ -313,7 +435,8 @@ function monthsBetween(startMs: number, endMs: number): number {
  * How long a span lasts, e.g. "Lasts 4 years"; null for a point. Custom
  * calendars count their values as years. Standard calendars use days below
  * two months, months below two years (or whole years), and years after that,
- * to one decimal place.
+ * to one decimal place. A world's own calendar uses days within a year when
+ * both dates give the day, and months when both give the month.
  */
 export function durationLabel(
   placement: Placement,
@@ -322,7 +445,9 @@ export function durationLabel(
   const { start, end } = placement;
   if (end === null) return null;
   if (calendar.mode === "custom") {
-    return `Lasts ${plural(roundTenths(end - start), "year")}`;
+    const short =
+      Math.abs(end - start) < 1 && shortDuration(placement, calendar);
+    return `Lasts ${short || plural(roundTenths(end - start), "year")}`;
   }
   const days = Math.round((end - start) / DAY_MS);
   const months = monthsBetween(start, end);
@@ -330,6 +455,34 @@ export function durationLabel(
   if (months % 12 === 0) return `Lasts ${plural(months / 12, "year")}`;
   if (months < 24) return `Lasts ${plural(months, "month")}`;
   return `Lasts ${plural(roundTenths(months / 12), "year")}`;
+}
+
+/** A length under a year in days or months, as exactly as the dates give it. */
+function shortDuration(
+  placement: Placement,
+  calendar: ChartCalendar,
+): string | null {
+  const { months } = calendar;
+  const start = writtenDate(startDateOf(placement), calendar);
+  const end = writtenDate(endDateOf(placement)!, calendar);
+  if (!months || !start || !end) return null;
+  if (start.precision === "day" && end.precision === "day") {
+    return plural(
+      daysBetween(placement.start, placement.end!, calendar)!,
+      "day",
+    );
+  }
+  if (!("partId" in start) || !("partId" in end)) return null;
+  const place = (value: number) => {
+    const day = dayAt(value, calendar)!;
+    const own = months.parts.filter(({ kind }) => kind === "month");
+    const index = own.findIndex(({ id }) => id === day.partId);
+    return index === -1 ? null : day.year * own.length + index;
+  };
+  const [from, to] = [place(placement.start), place(placement.end!)];
+  return from === null || to === null || from === to
+    ? null
+    : plural(to - from, "month");
 }
 
 /** A custom-calendar value as people write it: a count of years and a side of zero. */

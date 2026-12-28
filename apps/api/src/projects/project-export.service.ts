@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
 import type { Response } from "express";
 import type { FullExportAllowance, ManuscriptDownload } from "@loreum/types";
-import { Prisma } from "../../generated/prisma/client";
+import { Prisma, type LedgerEntry } from "../../generated/prisma/client";
 import type {
   LedgerModel,
   PointerRestore,
@@ -694,6 +694,76 @@ function snapshotRows(stored: unknown): {
   return { rows, pointers };
 }
 
+/**
+ * The world's calendar before a change to the world. A field that the change
+ * left alone is in the entry's view (see StoredRestore.fromView), and entries
+ * from before worlds had calendars have it in neither.
+ */
+function calendarBefore({
+  beforeData,
+  restoreData,
+}: Pick<LedgerEntry, "beforeData" | "restoreData">): unknown {
+  const [row] =
+    snapshotRows(restoreData).rows.find(
+      ([table]) => table === "project",
+    )?.[1] ?? [];
+  const view = beforeData as SnapshotRow | null;
+  return row?.timelineCalendar ?? view?.timelineCalendar ?? null;
+}
+
+/** The rows with one of these dates, as a label, a number, or in words. */
+const holdingDate = (...dates: string[]) => ({
+  OR: dates.flatMap((date) =>
+    [date, `${date}Value`, `${date}Written`].map((column) => ({
+      [column]: { not: null },
+    })),
+  ),
+});
+
+/**
+ * The records with a date, by their section. In a standard calendar a date has
+ * no number. Every event has a date, and grants are left out, as every export
+ * sends all of them.
+ */
+async function datedRecords(
+  tx: Tx,
+  projectId: string,
+): Promise<[section: string, ids: string[]][]> {
+  const period = holdingDate("startDate", "endDate");
+  const select = { id: true } as const;
+  const [events, eras, relationships, entities, maps] = await Promise.all([
+    tx.timelineEvent.findMany({ where: { projectId }, select }),
+    tx.era.findMany({ where: { projectId }, select }),
+    tx.relationship.findMany({ where: { projectId, ...period }, select }),
+    tx.entity.findMany({
+      where: {
+        projectId,
+        OR: [
+          { names: { some: period } },
+          { statuses: { some: holdingDate("date") } },
+        ],
+      },
+      select,
+    }),
+    tx.map.findMany({
+      where: {
+        projectId,
+        regions: {
+          some: { shapes: { some: holdingDate("startDate") } },
+        },
+      },
+      select,
+    }),
+  ]);
+  return Object.entries({
+    timelineEvents: events,
+    eras,
+    relationships,
+    entities,
+    maps,
+  }).map(([section, rows]) => [section, rows.map(({ id }) => id)]);
+}
+
 /** The records that hold rows known only by their own ids. */
 async function holderIdsOf(
   tx: Tx,
@@ -1315,6 +1385,7 @@ export class ProjectExportService {
       select: {
         targetModel: true,
         targetId: true,
+        beforeData: true,
         restoreData: true,
         undoOfEntryId: true,
       },
@@ -1445,6 +1516,10 @@ export class ProjectExportService {
         points.map((p) => p.id),
       );
     }
+    // A changed calendar has one entry and gives every date a new position.
+    if (await this.calendarChanged(tx, projectId, entries)) {
+      for (const [key, ids] of await datedRecords(tx, projectId)) add(key, ids);
+    }
     if (categoriesReordered) {
       const categories = await tx.loreCategory.findMany({
         where: { projectId },
@@ -1456,6 +1531,30 @@ export class ProjectExportService {
       );
     }
     return changed;
+  }
+
+  /**
+   * Whether an entry changed the world's months: whether the calendar before
+   * any of them differs from the one the world has now.
+   */
+  private async calendarChanged(
+    tx: Tx,
+    projectId: string,
+    entries: readonly Pick<
+      LedgerEntry,
+      "targetModel" | "beforeData" | "restoreData"
+    >[],
+  ): Promise<boolean> {
+    const ofProject = entries.filter((e) => e.targetModel === "Project");
+    if (ofProject.length === 0) return false;
+    const { timelineCalendar } = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { timelineCalendar: true },
+    });
+    const now = JSON.stringify(timelineCalendar ?? null);
+    return ofProject.some(
+      (entry) => JSON.stringify(calendarBefore(entry)) !== now,
+    );
   }
 
   /**

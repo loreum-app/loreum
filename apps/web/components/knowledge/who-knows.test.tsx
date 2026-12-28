@@ -185,7 +185,12 @@ describe("WhoKnows", () => {
       grants: [
         {
           ...KAEL,
-          from: { eventId: null, label: "a deleted event", date: null },
+          from: {
+            eventId: null,
+            label: "a deleted event",
+            date: null,
+            dateWritten: null,
+          },
           active: false,
         },
       ],

@@ -6,6 +6,7 @@ import type {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { SECTION_LIMITS } from "@loreum/types";
+import { MAX_WRITTEN_DATE } from "../timeline/requested-date";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { WorldAccessService } from "../world-access/world-access.service";
 import { readerNotFound, Visibility } from "../world-access/visibility";
@@ -696,6 +697,18 @@ export const limitArg = (def: number, max = 200) =>
     .optional()
     .describe(`Max results to return (default ${def}, max ${max})`);
 
+/** A date as people write it, for worlds with months and for inexact dates. */
+export const writtenDateArg = (what: string) =>
+  z
+    .string()
+    .min(1)
+    .max(MAX_WRITTEN_DATE)
+    .nullable()
+    .optional()
+    .describe(
+      `${what} as text, only as exact as it is known: "14 Frostfall 1182", "Frostfall 1182", "Winter 1182", or "1182" in a world with months of its own, and "2071-03" or "2071" in a standard calendar. Decides over the other date fields. See get_project → timeline.dateGuide.`,
+    );
+
 /**
  * One end of a period, as an event or a date. `holder` finishes the sentence
  * "Start of the period ...", such as "the name holds for".
@@ -720,8 +733,9 @@ export const periodBound = (side: "start" | "end", holder: string) =>
         .number()
         .optional()
         .describe(
-          "Numeric position; custom-calendar worlds only, required there",
+          "Numeric position; custom-calendar worlds only, required there without dateWritten",
         ),
+      dateWritten: writtenDateArg("The date"),
     })
     .nullable()
     .optional()

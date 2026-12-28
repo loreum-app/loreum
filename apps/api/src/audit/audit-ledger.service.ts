@@ -1,3 +1,13 @@
+import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
+import {
+  brokenPeriods,
+  newlyBroken,
+  placeDatesAgain,
+  type RewrittenDate,
+} from "../timeline/calendar-dates";
+import { placesDatesAgain } from "../timeline/calendar-change";
+import { lockCalendar } from "../timeline/calendar-lock";
+import { DATE_LABELS, emptyDatesOfRemoved } from "./written-dates";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   PURGE_IMAGE_CACHE_EVENT,
@@ -144,6 +154,7 @@ import {
   type StoredRestore,
   stopSharing,
   Table,
+  type TableRows,
   shareWorld,
   Tx,
   withUnshared,
@@ -224,6 +235,16 @@ export interface LedgerRecordInput {
      * in the audit context is always credited.
      */
     contributorUserIds: readonly string[];
+  };
+  /**
+   * A change of the world's calendar: the dates it changed for good, which
+   * undoing it puts back, how many of them its author was told of, and every
+   * row it wrote as it was.
+   */
+  calendarDates?: {
+    forUndo: readonly RewrittenDate[];
+    shortened: number;
+    replaced: TableRows;
   };
   /**
    * What the restore of an older version left shared with nobody, by grantKey.
@@ -638,6 +659,7 @@ export class AuditLedgerService {
     // to a read-only world before it commits.
     const assertWritable = async (projectId: string) => {
       if (writableProjects.has(projectId)) return;
+      await lockCalendar(tx, projectId, "shared");
       await this.entitlements.assertProjectWritable(tx, projectId);
       writableProjects.add(projectId);
     };
@@ -714,7 +736,9 @@ export class AuditLedgerService {
           tx,
           refs.map((ref) => refOf(projectId, ref)),
         );
-        if (before) await captureEntitiesDeletedWith(tx, before, entityIds);
+        if (before) {
+          await captureEntitiesDeletedWith(tx, projectId, before, entityIds);
+        }
       },
       record: async (input) => {
         await assertWritable(input.projectId);
@@ -1682,6 +1706,15 @@ export class AuditLedgerService {
         select: { operationId: true },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
+      // Undoing a change to the world's settings can change its calendar.
+      const changesWorld = await tx.ledgerEntry.count({
+        where: {
+          projectId,
+          targetModel: "Project",
+          OR: [{ id: entryId }, { operationId: entryId }],
+        },
+      });
+      await lockCalendar(tx, projectId, changesWorld ? "alone" : "shared");
       // Undoing a rename changes names and rewrites text like a rename does,
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
@@ -1786,7 +1819,7 @@ export class AuditLedgerService {
         actor,
         plan.unshared,
       );
-      notices.push(...undone.notShared);
+      notices.push(...undone.notices);
       if (plan.unshared.size) {
         // Those of the undone records are gone already; these are of the
         // records at the ends of a relationship.
@@ -2347,6 +2380,7 @@ function restoreDataFor(
   before: RecordSnapshot | null,
   beforeView: Record<string, unknown> | null,
   after: RecordSnapshot | null,
+  calendarDates: readonly RewrittenDate[] = [],
   unshared?: ReadonlySet<string>,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
@@ -2357,11 +2391,10 @@ function restoreDataFor(
       expectedRows: after?.rows ?? {},
     } as unknown as Prisma.InputJsonValue;
   }
-  const stored = storedBefore(
-    before,
-    beforeView,
-    operation === "UPDATE" ? after : null,
-  );
+  const stored: StoredRestore = {
+    ...storedBefore(before, beforeView, operation === "UPDATE" ? after : null),
+    ...(calendarDates.length && { calendarDates: [...calendarDates] }),
+  };
   return (unshared?.size
     ? withUnshared(stored, unshared)
     : stored) as unknown as Prisma.InputJsonValue;
@@ -2399,6 +2432,9 @@ function entryData(
   const { after } = input;
   const before = input.before ?? null;
   const [beforeView, afterView] = updateViews(before, after);
+  if (afterView && input.calendarDates?.shortened) {
+    afterView.timelineDatesShortened = input.calendarDates.shortened;
+  }
   return {
     projectId: input.projectId,
     operationId: input.operationId ?? null,
@@ -2412,9 +2448,13 @@ function entryData(
       before,
       beforeView,
       after,
+      input.calendarDates?.forUndo,
       input.unshared,
     ),
-    ...rowsOfChange(input.operation, before, after),
+    ...alsoReplaced(
+      rowsOfChange(input.operation, before, after),
+      input.calendarDates?.replaced ?? {},
+    ),
     reversible:
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null),
@@ -2948,14 +2988,14 @@ async function reverseEntries(
       const reversed = await reverseTextChanges(tx, alike, actor, plan);
       next += reversed;
       if (reversed < alike.length || alike.length === 0) {
-        const { notShared } = await reverseEntry(
+        const undone = await reverseEntry(
           tx,
           ledger,
           entries[next]!,
           actor,
           plan.unshared,
         );
-        notices.push(...notShared);
+        notices.push(...undone.notices);
         next += 1;
       }
     }
@@ -3073,7 +3113,9 @@ function undoneRows(
     {
       ...(before && { record: storedBefore(before, beforeView, after) }),
       rows: mergeColumns(
-        (after ? null : before?.linkedRows) ?? {},
+        (after
+          ? before && emptyDatesOfRemoved(before.rows, after.rows)
+          : before?.linkedRows) ?? {},
         others.rows ?? {},
       ),
       added: mergeColumns(
@@ -3125,7 +3167,7 @@ async function reverseEntry(
   }
 
   const restore = restoreOf(entry);
-  let notShared: string[] = [];
+  let notices: string[] = [];
   let others: Pick<ReplacedRows, "rows" | "added"> | undefined;
   switch (entry.operation) {
     case "CREATE":
@@ -3140,10 +3182,15 @@ async function reverseEntry(
         }
         await restoreUpdated(tx, ledger, entry, restore!, unshared);
         await recordUndoneRename(tx, entry, current);
+        if (entry.targetModel === "Project") {
+          const dates = await restoreCalendarDates(tx, entry, current);
+          notices = dates.notices;
+          others = { rows: dates.replaced };
+        }
       }
       break;
     case "DELETE":
-      ({ notices: notShared, ...others } = await restoreDeleted(
+      ({ notices, ...others } = await restoreDeleted(
         tx,
         ledger,
         entry,
@@ -3200,7 +3247,71 @@ async function reverseEntry(
     },
     omit: ENTRY_OMIT,
   });
-  return { entry: undone, notShared, replaced, rows };
+  return { entry: undone, notices, replaced, rows };
+}
+
+/**
+ * Places the world's dates in the calendar an undo brought back. Dates that
+ * the undone change shortened, and that no one changed since, are as before
+ * it. Refuses to leave a period that ends before it starts, or memberships of
+ * one character in one organization that overlap. The notices say which dates
+ * of the calendar that is gone lost a part, and `replaced` holds the rows as
+ * they were.
+ */
+async function restoreCalendarDates(
+  tx: Tx,
+  entry: EntryRow,
+  current: RecordSnapshot | null,
+): Promise<{ notices: string[]; replaced: TableRows }> {
+  const { projectId } = entry;
+  const was = current?.rows.project?.[0];
+  if (!was) return { notices: [], replaced: {} };
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: calendarSelect,
+  });
+  const from = statusCalendarOf(was as typeof project);
+  const to = statusCalendarOf(project);
+  if (!placesDatesAgain(from, to)) return { notices: [], replaced: {} };
+
+  const brokenBefore = await brokenPeriods(tx, projectId, from);
+  const stored = entry.restoreData as unknown as StoredRestore | null;
+  const { rewritten, replaced } = await placeDatesAgain(
+    tx,
+    projectId,
+    { from, to, moves: new Map() },
+    stored?.calendarDates,
+  );
+  const { endsBeforeStart: turned, overlaps } = newlyBroken(
+    brokenBefore,
+    await brokenPeriods(tx, projectId, to),
+  );
+  if (turned.length) {
+    const [periods, start, them] =
+      turned.length === 1
+        ? ["a period", "it starts", "that period"]
+        : [`${turned.length} periods`, "they start", "those periods"];
+    throw new ConflictException(
+      `This change can't be undone: with the earlier calendar, ${periods} would end before ${start}. Change the dates of ${them} first.`,
+    );
+  }
+  if (overlaps.length) {
+    throw new ConflictException(
+      "This change can't be undone: with the earlier calendar, memberships of the same character and organization would overlap. Change their dates first.",
+    );
+  }
+  if (!rewritten.length) return { notices: [], replaced };
+  const items = rewritten
+    .slice(0, 5)
+    .map(({ before, after }) => `"${before}" is now "${after}"`)
+    .join(", ");
+  const more = rewritten.length > 5 ? `, and ${rewritten.length - 5} more` : "";
+  return {
+    notices: [
+      `Some dates used days or months that the earlier calendar doesn't have: ${items}${more}.`,
+    ],
+    replaced,
+  };
 }
 
 /**
@@ -3350,10 +3461,10 @@ async function assertRestoredMembershipsDontOverlap(
   memberships: Record<string, unknown>[],
 ): Promise<void> {
   if (!memberships.length) return;
-  const { mode } = await loadStatusCalendar(tx, projectId);
+  const calendar = await loadStatusCalendar(tx, projectId);
   const all = memberships.map((row) => String(row.id)).sort();
   for (const ids of inBatches(all)) {
-    await assertMembershipsDontOverlap(tx, projectId, ids, mode);
+    await assertMembershipsDontOverlap(tx, projectId, ids, calendar);
   }
 }
 
@@ -3361,7 +3472,7 @@ async function assertMembershipsDontOverlap(
   tx: Tx,
   projectId: string,
   ids: string[],
-  mode: Awaited<ReturnType<typeof loadStatusCalendar>>["mode"],
+  calendar: Awaited<ReturnType<typeof loadStatusCalendar>>,
 ): Promise<void> {
   const restored = await tx.relationship.findMany({
     where: { id: { in: ids }, kind: "membership" },
@@ -3386,9 +3497,9 @@ async function assertMembershipsDontOverlap(
   for (const membership of restored) {
     const overlapping = firstOverlapping(
       ofPair.get(pairOf(membership)) ?? [],
-      relationshipPeriod(membership, mode),
+      relationshipPeriod(membership, calendar),
       membership.id,
-      mode,
+      calendar,
     );
     if (overlapping) {
       throw new ConflictException(
@@ -3595,7 +3706,11 @@ async function assertKindsStillDefined(
  * credit, needs admin rights to change and therefore to undo.
  */
 const AUTHOR_PROJECT_FIELD = /^(timeline|publicUntil|mapRange|playersNow)/;
-const BOOKKEEPING_PROJECT_FIELDS = new Set(["updatedAt", "hiddenRecordCount"]);
+const BOOKKEEPING_PROJECT_FIELDS = new Set([
+  "updatedAt",
+  "hiddenRecordCount",
+  DATE_LABELS,
+]);
 
 /**
  * Refuses an undo, by someone without admin rights, that would put back a

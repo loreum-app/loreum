@@ -27,7 +27,12 @@ const POISON: CharacterKnowledgeItem = {
     entityType: null,
     itemTypeSlug: null,
   },
-  from: { eventId: "feast", label: "The Feast", date: "Year 12" },
+  from: {
+    eventId: "feast",
+    label: "The Feast",
+    date: "Year 12",
+    dateWritten: null,
+  },
   active: true,
   note: "Saw the vial",
 };

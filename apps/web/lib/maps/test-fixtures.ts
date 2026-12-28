@@ -66,6 +66,7 @@ export function mapFixture(): MapView {
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
       timelineZeroSide: "after",
+      timelineCalendar: null,
       mapRange: null,
     },
     range: { start: -19, end: 3 },

@@ -160,6 +160,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Links names an author picked from a list in the web app; an AI app writes [[links]] with the text it edits.",
   "PUT projects/:slug/references/unlinked/dismissals":
     "Remembers what an author said no to in that list; MCP doesn't show it.",
+  "POST projects/:slug/timeline-config/calendar-preview":
+    "Saves nothing. update_timeline_config answers with the same review when a change needs one.",
   "PUT projects/:projectSlug/members/:memberId/preview":
     "Starts a picture preview in the author's browser; MCP has no browser.",
   "DELETE projects/:projectSlug/members/preview":

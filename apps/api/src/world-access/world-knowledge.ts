@@ -1,9 +1,15 @@
 import type { KnowledgeAudience } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import { timelineMode, type TimelineMode } from "../timeline/era-calendar";
+import { mayBeAfter, type Moment } from "@loreum/references";
+import {
+  calendarSelect,
+  statusCalendarOf,
+  type StatusCalendar,
+  type StoredDate,
+} from "../timeline/era-calendar";
 import {
   boundEventSelect,
-  boundPosition,
+  boundMoment,
   type BoundEvent,
 } from "../timeline/period-bounds";
 
@@ -19,18 +25,16 @@ import {
 export interface StoryMoment {
   eventId: string | null;
   /** Its start on the timeline; undefined when the calendar can't place it. */
-  position: number | undefined;
+  at: Moment | undefined;
   /** It was set to an event that was deleted without leaving its date. */
   lost: boolean;
 }
 
 /** A grant's `from` or a world's players' present, as stored. */
-export interface StoredMoment {
+export interface StoredMoment extends StoredDate {
   /** False when none was set. True without the rest when its event is lost. */
   set: boolean;
   event: BoundEvent | null;
-  date: string | null;
-  dateValue: number | null;
 }
 
 /**
@@ -39,24 +43,26 @@ export interface StoredMoment {
  */
 export function storyMoment(
   stored: StoredMoment,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
 ): StoryMoment | null {
   if (!stored.set) return null;
-  const position = boundPosition(
+  const at = boundMoment(
     { ...stored, detachedEventId: null },
     "start",
-    mode,
+    calendar,
   );
   return {
     eventId: stored.event?.id ?? null,
-    position: position ?? undefined,
-    lost: position === null,
+    at: at ?? undefined,
+    lost: at === null,
   };
 }
 
 /**
  * Whether a grant that holds from `from` is active at the players' present:
- * always without either, and otherwise when it doesn't start after it. Two
+ * always without either, and otherwise when it doesn't start after it. A
+ * start that may be later, because it gives only a month or a year, counts as
+ * later (see mayBeAfter). Two
  * moments that can't be compared leave the grant inactive. A lost start is
  * never reached, and a lost players' present reaches no start, so losing an
  * event never shows a secret.
@@ -70,9 +76,9 @@ export function isActive(
   if (!playersNow) return true;
   if (from.eventId !== null && from.eventId === playersNow.eventId) return true;
   return (
-    from.position !== undefined &&
-    playersNow.position !== undefined &&
-    from.position <= playersNow.position
+    from.at !== undefined &&
+    playersNow.at !== undefined &&
+    !mayBeAfter(from.at, playersNow.at)
   );
 }
 
@@ -105,10 +111,11 @@ export interface WorldKnowledge {
 
 /** The project columns the players' present is read from. */
 export const playersNowSelect = {
-  timelineMode: true,
+  ...calendarSelect,
   playersNowSet: true,
   playersNowDate: true,
   playersNowValue: true,
+  playersNowWritten: true,
   playersNowEvent: { select: boundEventSelect },
 } as const;
 
@@ -116,6 +123,7 @@ interface PlayersNowRow {
   playersNowSet: boolean;
   playersNowDate: string | null;
   playersNowValue: number | null;
+  playersNowWritten: string | null;
   playersNowEvent: BoundEvent | null;
 }
 
@@ -124,15 +132,13 @@ export const storedPlayersNow = (project: PlayersNowRow): StoredMoment => ({
   event: project.playersNowEvent,
   date: project.playersNowDate,
   dateValue: project.playersNowValue,
+  dateWritten: project.playersNowWritten,
 });
 
 export function playersNowOf(
-  project: PlayersNowRow & { timelineMode: string },
+  project: PlayersNowRow & Parameters<typeof statusCalendarOf>[0],
 ): StoryMoment | null {
-  return storyMoment(
-    storedPlayersNow(project),
-    timelineMode(project.timelineMode),
-  );
+  return storyMoment(storedPlayersNow(project), statusCalendarOf(project));
 }
 
 /** A grant's start as stored. */
@@ -141,11 +147,13 @@ export const fromOf = (row: {
   fromEvent: BoundEvent | null;
   fromDate: string | null;
   fromDateValue: number | null;
+  fromDateWritten: string | null;
 }): StoredMoment => ({
   set: row.fromSet,
   event: row.fromEvent,
   date: row.fromDate,
   dateValue: row.fromDateValue,
+  dateWritten: row.fromDateWritten,
 });
 
 export async function loadWorldKnowledge(
@@ -175,11 +183,12 @@ export async function loadWorldKnowledge(
         fromSet: true,
         fromDate: true,
         fromDateValue: true,
+        fromDateWritten: true,
         fromEvent: { select: boundEventSelect },
       },
     }),
   ]);
-  const mode = timelineMode(project.timelineMode);
+  const calendar = statusCalendarOf(project);
   return {
     playersNow: playersNowOf(project),
     grants: rows.flatMap((row) => {
@@ -192,7 +201,7 @@ export async function loadWorldKnowledge(
           audience: row.audience,
           characterId: row.characterId,
           memberId: row.memberId,
-          from: storyMoment(fromOf(row), mode),
+          from: storyMoment(fromOf(row), calendar),
         },
       ];
     }),

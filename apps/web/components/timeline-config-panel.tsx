@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import {
   clearDraft,
@@ -10,6 +11,12 @@ import {
   useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import {
+  CalendarDateField,
+  type DateDraft,
+} from "@/components/calendar-date-field";
+import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import { monthsOf } from "@/lib/world-dates";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { Button } from "@loreum/ui/button";
@@ -44,6 +51,8 @@ interface ConfigFields {
   zeroSide: ZeroSide;
   /** The wiki's cutoff: an ISO date, or a number in a custom calendar. */
   publicUntil: string;
+  /** What was written as the cutoff, when it isn't a full date or a number. */
+  publicUntilWritten: string;
   /** The relationship map's opening range, as typed; both empty for none. */
   mapFrom: string;
   mapTo: string;
@@ -65,6 +74,7 @@ function fieldsFrom(config: TimelineConfig): ConfigFields {
           ? String(config.publicUntilValue)
           : ""
         : (config.publicUntilDate ?? ""),
+    publicUntilWritten: config.publicUntilWritten ?? "",
     mapFrom: config.mapRangeStart != null ? String(config.mapRangeStart) : "",
     mapTo: config.mapRangeEnd != null ? String(config.mapRangeEnd) : "",
   };
@@ -86,8 +96,9 @@ function mapRangeOf(
 }
 
 /** The settings the fields save; labels apply only to a custom timeline. */
-function configRequest(fields: ConfigFields) {
+function configRequest(fields: ConfigFields, savedWritten?: string | null) {
   const custom = fields.mode === "custom";
+  const cutoffDate = (fields.publicUntil ?? "").trim();
   return {
     timelineMode: fields.mode,
     timelineStart: fields.start ? parseFloat(fields.start) : null,
@@ -98,11 +109,17 @@ function configRequest(fields: ConfigFields) {
     timelineBeforeZeroSuffix: custom ? fields.beforeZeroSuffix || null : null,
     timelineZeroSide: custom ? fields.zeroSide : "after",
     // A draft kept before this field existed has none.
-    publicUntil: !(fields.publicUntil ?? "").trim()
+    publicUntil: !cutoffDate
       ? null
-      : custom
-        ? { dateValue: parseFloat(fields.publicUntil) }
-        : { date: (fields.publicUntil ?? "").trim() },
+      : fields.publicUntilWritten
+        ? { dateWritten: fields.publicUntilWritten }
+        : custom
+          ? { dateValue: parseFloat(cutoffDate) }
+          : // The API keeps a stored "2040-03" when it is sent 2040-03-01 as
+            // the date, so a full date that replaces one says so.
+            savedWritten
+            ? { dateWritten: cutoffDate }
+            : { date: cutoffDate },
     mapRange: mapRangeOf(fields) ?? null,
   };
 }
@@ -128,6 +145,7 @@ export function TimelineConfigPanel({
 }: TimelineConfigPanelProps) {
   const isConfigured =
     timelineMode(config) === "standard" ||
+    Boolean(config.timelineCalendar) ||
     (config.timelineStart != null && config.timelineEnd != null);
 
   // A read-only world shows only the summary line, without Settings, and
@@ -167,9 +185,12 @@ export function TimelineConfigPanel({
     beforeZeroSuffix,
     zeroSide,
     publicUntil,
+    publicUntilWritten,
     mapFrom,
     mapTo,
   } = fields;
+  // Set while the cutoff's field holds text that is not a date.
+  const [cutoffUnreadable, setCutoffUnreadable] = useState(false);
   const set = (patch: Partial<ConfigFields>) =>
     setFields((current) => ({ ...current, ...patch }));
 
@@ -178,6 +199,7 @@ export function TimelineConfigPanel({
   const reset = () => {
     clearDraft(storageKey);
     setFields(fieldsFrom(config));
+    setCutoffUnreadable(false);
     setError(null);
   };
   useStoredDraft(storageKey, fields, expanded && dirty);
@@ -194,6 +216,29 @@ export function TimelineConfigPanel({
     timelineBeforeZeroSuffix: beforeZeroSuffix || null,
     timelineZeroSide: zeroSide,
   };
+  const calendar: ChartCalendar = {
+    mode,
+    labels: draftLabels,
+    months: mode === "custom" ? config.timelineCalendar : null,
+  };
+  const cutoff: DateDraft = {
+    text: publicUntil ?? "",
+    side: "after",
+    ...(publicUntilWritten && { written: publicUntilWritten }),
+    ...(cutoffUnreadable && { unreadable: true as const }),
+  };
+  const hasMonths = Boolean(config.timelineCalendar);
+  /** The cutoff belongs to one kind of calendar, so it isn't kept in another. */
+  const setMode = (next: ConfigFields["mode"]) => {
+    if (next === mode) return;
+    const saved = fieldsFrom(config);
+    setCutoffUnreadable(false);
+    set({
+      mode: next,
+      publicUntil: next === saved.mode ? saved.publicUntil : "",
+      publicUntilWritten: next === saved.mode ? saved.publicUntilWritten : "",
+    });
+  };
   const hasBeforeZeroLabels = Boolean(beforeZeroPrefix || beforeZeroSuffix);
   const zeroSides: Record<ZeroSide, string> = {
     before: `Before zero (${customDateLabel(0, { ...draftLabels, timelineZeroSide: "before" }).trim()})`,
@@ -208,7 +253,9 @@ export function TimelineConfigPanel({
         `/projects/${projectSlug}/timeline-config`,
         {
           method: "PUT",
-          body: JSON.stringify(configRequest(fields)),
+          body: JSON.stringify(
+            configRequest(fields, config.publicUntilWritten),
+          ),
         },
       );
       clearDraft(storageKey);
@@ -238,7 +285,9 @@ export function TimelineConfigPanel({
         <p className="eyebrow text-muted-foreground">
           {timelineMode(config) === "standard"
             ? "Standard calendar"
-            : "Custom calendar"}
+            : config.timelineCalendar
+              ? "Calendar with its own months"
+              : "Custom calendar"}
           {range && <span className="ml-2 normal-case">{range}</span>}
         </p>
         {!readOnly && (
@@ -259,7 +308,8 @@ export function TimelineConfigPanel({
           size="sm"
           variant={mode === "standard" ? "secondary" : "outline"}
           aria-pressed={mode === "standard"}
-          onClick={() => set({ mode: "standard" })}
+          disabled={hasMonths}
+          onClick={() => setMode("standard")}
         >
           Standard calendar
         </Button>
@@ -267,7 +317,7 @@ export function TimelineConfigPanel({
           size="sm"
           variant={mode === "custom" ? "secondary" : "outline"}
           aria-pressed={mode === "custom"}
-          onClick={() => set({ mode: "custom" })}
+          onClick={() => setMode("custom")}
         >
           Custom timeline
         </Button>
@@ -427,18 +477,54 @@ export function TimelineConfigPanel({
       )}
 
       <div className="space-y-1">
-        <Label htmlFor="tl-public-until" className="text-xs">
-          Public wiki shows the story up to
-        </Label>
-        <Input
-          id="tl-public-until"
-          type={mode === "custom" ? "number" : "date"}
-          step="any"
-          value={publicUntil ?? ""}
-          onChange={(e) => set({ publicUntil: e.target.value })}
-          className="w-44 text-sm"
-          aria-describedby="tl-public-until-hint"
-        />
+        <p className="text-xs font-medium">Months, weeks, and moons</p>
+        <p className="text-xs text-muted-foreground">
+          {hasMonths
+            ? "This world has a calendar of its own, with dates written in its months."
+            : "Give your world months, weekdays, seasons, and moons of its own, and write dates in them."}{" "}
+          {hasMonths && "To use the standard calendar, remove this one first. "}
+          <Link
+            href={`/projects/${projectSlug}/timeline/calendar`}
+            className="font-medium text-foreground underline decoration-signal/60 underline-offset-[3px]"
+          >
+            {hasMonths ? "Change the calendar" : "Make a calendar"}
+          </Link>
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        {monthsOf(calendar) ? (
+          <div className="max-w-64">
+            <CalendarDateField
+              id="tl-public-until"
+              label="Public wiki shows the story up to"
+              draft={cutoff}
+              calendar={calendar}
+              onChange={(draft) => {
+                setCutoffUnreadable(draft.unreadable === true);
+                set({
+                  publicUntil: draft.text,
+                  publicUntilWritten: draft.written ?? "",
+                });
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <Label htmlFor="tl-public-until" className="text-xs">
+              Public wiki shows the story up to
+            </Label>
+            <Input
+              id="tl-public-until"
+              type="number"
+              step="any"
+              value={publicUntil ?? ""}
+              onChange={(e) => set({ publicUntil: e.target.value })}
+              className="w-44 text-sm"
+              aria-describedby="tl-public-until-hint"
+            />
+          </>
+        )}
         <p id="tl-public-until-hint" className="text-xs text-muted-foreground">
           Leave empty to show everything. With a date, the public wiki leaves
           out events, status changes, names, relationships, and characters born
@@ -448,6 +534,7 @@ export function TimelineConfigPanel({
           see everything. Text you write is shown as written, so a page that
           names a later event still names it.
           {mode === "custom" &&
+          !hasMonths &&
           publicUntil &&
           !Number.isNaN(parseFloat(publicUntil))
             ? ` The wiki will show the story up to ${customDateLabel(parseFloat(publicUntil), draftLabels)}.`
@@ -509,7 +596,8 @@ export function TimelineConfigPanel({
           onClick={handleSave}
           disabled={
             saving ||
-            (mode === "custom" && (!start || !end)) ||
+            cutoffUnreadable ||
+            (mode === "custom" && !hasMonths && (!start || !end)) ||
             mapRangeOf({ mapFrom, mapTo }) === undefined
           }
         >

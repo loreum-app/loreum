@@ -551,6 +551,7 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "after",
+        timelineCalendar: null,
         start: null,
         end: null,
       });
@@ -575,6 +576,7 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
+        timelineCalendar: null,
         start: null,
         end: null,
       });
@@ -600,6 +602,7 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "after",
+        timelineCalendar: null,
         start: -32,
         end: 35,
       });

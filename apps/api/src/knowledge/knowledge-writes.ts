@@ -8,10 +8,8 @@ import {
 } from "@loreum/types";
 import { Prisma, type KnowledgeAudience } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import {
-  loadStatusCalendar,
-  type StatusCalendar,
-} from "../entities/entity-statuses";
+import { calendarForWrite } from "../entities/entity-statuses";
+import type { StatusCalendar } from "../timeline/era-calendar";
 import { displayName } from "../members/member-abilities";
 import {
   boundEventSelect,
@@ -110,7 +108,7 @@ export async function writeKnowledge(
   let changed = deleted.length > 0;
   if (!set.length) return changed;
 
-  const calendar = await loadStatusCalendar(tx, projectId);
+  const calendar = await calendarForWrite(tx, projectId);
   const events = await loadBoundEvents(
     tx,
     projectId,
@@ -265,6 +263,7 @@ interface FromColumns {
   fromEventId: string | null;
   fromDate: string | null;
   fromDateValue: number | null;
+  fromDateWritten: string | null;
   fromDetachedEventId: string | null;
 }
 
@@ -273,6 +272,7 @@ const FROM_START: FromColumns = {
   fromEventId: null,
   fromDate: null,
   fromDateValue: null,
+  fromDateWritten: null,
   fromDetachedEventId: null,
 };
 
@@ -300,24 +300,28 @@ function fromColumns(
   if (!from) return FROM_START;
   const eventId = from.eventId ?? null;
   const date = from.date?.trim() || null;
+  const dateWritten = from.dateWritten?.trim() || null;
   if (before) {
     const stored = momentView(fromOf(before), calendar);
     if (
       stored &&
       stored.eventId === eventId &&
-      (eventId !== null || stored.date === date)
+      (eventId !== null ||
+        (stored.date === date &&
+          (dateWritten === null || stored.dateWritten === dateWritten)))
     ) {
       return {
         fromSet: before.fromSet,
         fromEventId: before.fromEventId,
         fromDate: before.fromDate,
         fromDateValue: before.fromDateValue,
+        fromDateWritten: before.fromDateWritten,
         fromDetachedEventId: before.fromDetachedEventId,
       };
     }
   }
   const subject = `what ${who === "All players" ? "all players know" : `${who} knows`}`;
-  if (eventId === null && date === null) {
+  if (eventId === null && date === null && dateWritten === null) {
     throw new BadRequestException(
       `Choose an event or a date for the start of ${subject}, or leave out "from" when it was known from the start.`,
     );
@@ -325,28 +329,30 @@ function fromColumns(
   const bound = checkBound(
     // An event is sent with its own date, which only tells the client.
     boundInput(
-      eventId === null ? { date } : { eventId },
+      eventId === null ? { date, dateWritten } : { eventId },
       `The start of ${subject}`,
       calendar,
     ),
     "start",
     subject,
-    calendar.mode,
-    calendar.labels,
+    calendar,
     events,
+    before ? fromOf(before) : null,
   );
   const after = {
     eventId: bound?.eventId ?? null,
     date: bound?.date ?? null,
     dateValue: bound?.dateValue ?? null,
+    dateWritten: bound?.dateWritten ?? null,
   };
   return {
     fromSet: true,
     fromEventId: after.eventId,
     fromDate: after.date,
     fromDateValue: after.dateValue,
+    fromDateWritten: after.dateWritten,
     fromDetachedEventId: keptDetachment(
-      calendar.mode,
+      calendar,
       before && {
         marker: before.fromDetachedEventId,
         eventId: before.fromEventId,
@@ -360,13 +366,23 @@ function fromColumns(
 
 /** A request's event or date as checkBound takes it. */
 export function boundInput(
-  { eventId, date }: { eventId?: string | null; date?: string | null },
+  {
+    eventId,
+    date,
+    dateWritten,
+  }: {
+    eventId?: string | null;
+    date?: string | null;
+    dateWritten?: string | null;
+  },
   which: string,
   calendar: StatusCalendar,
 ) {
+  if (dateWritten != null) return { eventId, dateWritten };
   if (date == null || calendar.mode !== "custom") return { eventId, date };
   const dateValue = date.trim() === "" ? NaN : Number(date);
   if (!Number.isFinite(dateValue)) {
+    if (calendar.months) return { dateWritten: date };
     throw new BadRequestException(
       `${which} needs a number as its date, because this world uses a custom calendar.`,
     );

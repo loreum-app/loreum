@@ -10,6 +10,7 @@ import {
   type Tx,
   withStoredDefaults,
 } from "./record-snapshot";
+import { emptyDatesOfRemoved } from "./written-dates";
 
 /*
  * Which rows a history entry changed, and what they were before it. An undo
@@ -23,7 +24,15 @@ import {
  * that records another table or column raises this, and says in reversedRows how
  * an entry without it is read.
  */
-export const ROWS_VERSION = 1;
+export const ROWS_VERSION = 2;
+
+/**
+ * Entries of 0.19 have version 1. They lack a relationship's family, a world's
+ * own months, and dates as they were written, which were empty then: a deleted
+ * row is read with none, and an updated one keeps what it has. The number of
+ * such a date was recorded, and a written date counts only beside its number.
+ */
+const OLDEST_READ_VERSION = 1;
 
 /** What ledger_entries.replacedRows holds besides restoreData. */
 export interface ReplacedRows {
@@ -78,7 +87,10 @@ export function rowsOfChange(
       return after ? complete({ added: addedKeys(null, after) }) : INCOMPLETE;
     case "UPDATE":
       return before && after
-        ? complete({ added: addedKeys(before, after) })
+        ? complete({
+            rows: emptyDatesOfRemoved(before.rows, after.rows),
+            added: addedKeys(before, after),
+          })
         : INCOMPLETE;
     case "DELETE":
       return before ? complete({ rows: before.linkedRows }) : INCOMPLETE;
@@ -135,7 +147,9 @@ export function hasAllRows(
   entry: Pick<EntryWithRows, "rowsVersion" | "rowsXactId" | "xactId">,
 ): boolean {
   return (
-    entry.rowsVersion === ROWS_VERSION &&
+    entry.rowsVersion !== null &&
+    entry.rowsVersion >= OLDEST_READ_VERSION &&
+    entry.rowsVersion <= ROWS_VERSION &&
     entry.xactId !== null &&
     entry.rowsXactId === entry.xactId
   );

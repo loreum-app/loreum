@@ -9,14 +9,12 @@ import type { FamilyPerson, FamilyTie, FamilyTreePayload } from "@loreum/types";
 import type { Project } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
-import { lifeOf } from "../entities/entity-life";
+import { lifeOf, lifeView } from "../entities/entity-life";
 import {
-  dateLabel,
   entityStatusesInclude,
-  statusCalendarOf,
-  statusPosition,
+  statusDate,
+  statusMoment,
   type EntityStatusRow,
-  type StatusCalendar,
 } from "../entities/entity-statuses";
 import { secretRowsWhere } from "../entities/shown-secrets";
 import { hides, showAsOf, shownRelationships } from "../projects/story-cutoff";
@@ -25,6 +23,11 @@ import {
   relationshipCoreSelect,
   relationshipEntityIds,
 } from "../relationships/relationship-view";
+import {
+  dateText,
+  statusCalendarOf,
+  type StatusCalendar,
+} from "../timeline/era-calendar";
 import type { Visibility } from "../world-access/visibility";
 
 /** When a person's life starts and ends, as the world writes dates. */
@@ -33,17 +36,17 @@ function lifeDates(
   calendar: StatusCalendar,
 ): Pick<FamilyPerson, "born" | "died" | "bornAt"> {
   const life = lifeOf(statuses, calendar);
+  const { start, endDate } = lifeView(life);
   const birth = statuses.find(
     (row) =>
-      life.start !== null &&
+      start !== null &&
       lifeLabelKind(row.status) === "start" &&
-      statusPosition(row, calendar.mode) === life.start,
+      statusMoment(row, calendar)?.first === start,
   );
-  const { date, dateValue } = birth?.event ?? birth ?? {};
   return {
-    born: dateLabel(date ?? null, dateValue ?? null, calendar),
-    died: life.endDate,
-    bornAt: life.start,
+    born: birth ? dateText(statusDate(birth), calendar) : null,
+    died: endDate,
+    bornAt: start,
   };
 }
 

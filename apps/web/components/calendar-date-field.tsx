@@ -1,6 +1,5 @@
 "use client";
 
-import { DatePicker, TYPED_DATE_EXAMPLE } from "@loreum/ui/date-picker";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import {
@@ -20,6 +19,13 @@ import {
   type ZeroSide,
 } from "@/lib/timeline-chart/calendar";
 import { formatIsoDate, parseIsoDate } from "@/lib/timeline-dates";
+import {
+  dateExample,
+  monthsOf,
+  type DateCalendar,
+  type WorldDate,
+} from "@/lib/world-dates";
+import { WorldDateInput } from "./calendar/world-date-input";
 
 /*
  * One date in the world's calendar, as the timeline event card, other names,
@@ -29,16 +35,22 @@ import { formatIsoDate, parseIsoDate } from "@/lib/timeline-dates";
  */
 
 /**
- * One date as the form shows it: an ISO date in a standard calendar, or the
- * typed number in a custom one. With before-zero labels the number is a
+ * One date as the form holds it: an ISO date in a standard calendar, or the
+ * typed number in a custom one. In a custom calendar with months the number is
+ * where the date is, and the author types it in words. With before-zero labels the number is a
  * distance from zero and `side` says which side; otherwise `side` is unused.
  */
 export interface DateDraft {
   text: string;
   side: ZeroSide;
   /**
-   * Set while a standard calendar's field holds typed text that is not a
-   * date. The text then still holds the last date the field read, and the
+   * What the author wrote, when it names a month, a season, a year, or a day
+   * of the world's own months (see WorldDate).
+   */
+  written?: string | null;
+  /**
+   * Set while the field of a calendar with months holds typed text that is not
+   * a date. The text then still holds the last date the field read, and the
    * draft has no value, so a form can't save it.
    */
   unreadable?: true;
@@ -48,14 +60,24 @@ export interface DateDraft {
  * What a form says when it can't save because a date field holds text that
  * is not a date, naming the field: "The end date isn't a date. ..."
  */
-export function unreadableDateMessage(field: string): string {
-  return `The ${field} isn't a date. ${TYPED_DATE_EXAMPLE}.`;
+export function unreadableDateMessage(
+  field: string,
+  calendar: DateCalendar,
+): string {
+  return `The ${field} isn't a date. Type a date like ${dateExample(calendar)}.`;
 }
 
-/** A position on the chart as the date field shows it. */
-export function dateDraftOf(value: number, calendar: ChartCalendar): DateDraft {
-  if (calendar.mode === "standard") {
-    return { text: formatIsoDate(value), side: "after" };
+/** A date on the chart as the date field holds it. */
+export function dateDraftOf(
+  { value, written }: WorldDate,
+  calendar: ChartCalendar,
+): DateDraft {
+  if (monthsOf(calendar)) {
+    return {
+      text: calendar.mode === "standard" ? formatIsoDate(value) : String(value),
+      side: "after",
+      ...(written && { written }),
+    };
   }
   if (hasBeforeZeroLabels(calendar)) {
     const { magnitude, side } = toSidedValue(value, calendar);
@@ -64,16 +86,21 @@ export function dateDraftOf(value: number, calendar: ChartCalendar): DateDraft {
   return { text: String(value), side: "after" };
 }
 
-/** The chart value a date draft stands for, or null when it is not a date. */
-export function dateDraftValue(
+/** The date a draft stands for, or null when it is not one. */
+export function draftDate(
   draft: DateDraft,
   calendar: ChartCalendar,
-): number | null {
-  if (calendar.mode === "standard") {
-    return draft.unreadable ? null : parseIsoDate(draft.text);
-  }
+): WorldDate | null {
+  const value = draftValue(draft, calendar);
+  return value === null ? null : { value, written: draft.written ?? null };
+}
+
+function draftValue(draft: DateDraft, calendar: ChartCalendar): number | null {
+  if (monthsOf(calendar) && draft.unreadable) return null;
+  if (calendar.mode === "standard") return parseIsoDate(draft.text);
   const parsed = Number(draft.text);
   if (draft.text.trim() === "" || !Number.isFinite(parsed)) return null;
+  if (calendar.months) return parsed;
   if (!hasBeforeZeroLabels(calendar)) return parsed;
   return parsed < 0
     ? null
@@ -83,7 +110,8 @@ export function dateDraftValue(
 /**
  * One date. A custom calendar with before-zero labels takes a distance from
  * zero and a side ("22" and "BBY"); other custom calendars take the signed
- * number, shown with its label. A standard calendar uses a date picker.
+ * number, shown with its label. In a calendar with months the author types the
+ * date in words or picks it from a month.
  */
 export function CalendarDateField({
   id,
@@ -102,38 +130,31 @@ export function CalendarDateField({
   calendar: ChartCalendar;
   onChange: (draft: DateDraft) => void;
 }) {
-  const value = dateDraftValue(draft, calendar);
+  const value = draftValue(draft, calendar);
 
-  if (calendar.mode === "standard") {
+  if (monthsOf(calendar)) {
     // The last date the field read, which it keeps while its text is not one.
-    const shown = parseIsoDate(draft.text);
-    const year =
-      shown === null ? new Date().getFullYear() : new Date(shown).getFullYear();
+    const read = draftDate({ ...draft, unreadable: undefined }, calendar);
     return (
       <div className="min-w-0 space-y-1">
         <Label htmlFor={id} className={hideLabel ? "sr-only" : "text-xs"}>
           {label}
         </Label>
-        <DatePicker
+        <WorldDateInput
           id={id}
-          value={shown === null ? undefined : new Date(shown)}
+          value={read}
+          calendar={calendar}
           onChange={(date) =>
-            onChange({
-              text: date ? formatIsoDate(date.getTime()) : "",
-              side: draft.side,
-            })
+            onChange(
+              date ? dateDraftOf(date, calendar) : { text: "", side: "after" },
+            )
           }
           onUnreadableChange={(unreadable) => {
             if (unreadable === Boolean(draft.unreadable)) return;
-            onChange(
-              unreadable
-                ? { ...draft, unreadable: true }
-                : { text: draft.text, side: draft.side },
-            );
+            const { unreadable: _, ...kept } = draft;
+            onChange(unreadable ? { ...kept, unreadable: true } : kept);
           }}
           className="h-8 w-full text-xs"
-          minYear={Math.min(year - 200, 1900)}
-          maxYear={Math.max(year + 200, 3000)}
         />
       </div>
     );

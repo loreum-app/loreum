@@ -1,16 +1,17 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { RecordJourneyResponse } from "@loreum/types";
+import { endsBeforeStart } from "@loreum/references";
+import type {
+  CreateTimelineEventRequest,
+  RecordJourneyResponse,
+} from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { TimelineService } from "../timeline/timeline.service";
-import {
-  calendarLabels,
-  customDateLabel,
-  parseIsoDate,
-  timelineMode,
-} from "../timeline/era-calendar";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import { dateMoment, storedDateLabel } from "../timeline/era-calendar";
+import { requestedEventDate } from "../timeline/requested-date";
 import { resolveEntitySlug } from "../common/utils/resolve-slugs";
 import { MapsService } from "./maps.service";
 import { RecordJourneyDto } from "./dto/record-journey.dto";
@@ -91,6 +92,8 @@ export class JourneysService {
             endDate: dto.endDate,
             dateValue: dto.dateValue,
             endDateValue: dto.endDateValue,
+            dateWritten: dto.dateWritten,
+            endDateWritten: dto.endDateWritten,
             entitySlugs: dto.travelerSlugs,
             locationSlug: destination.slug,
             travelledFromSlug: dto.fromSlug,
@@ -145,44 +148,45 @@ export class JourneysService {
   private async arrivalDate(
     projectId: string,
     dto: RecordJourneyDto,
-  ): Promise<{ date: string; dateValue?: number }> {
-    const project = await this.prisma.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: {
-        timelineMode: true,
-        timelineLabelPrefix: true,
-        timelineLabelSuffix: true,
-        timelineBeforeZeroPrefix: true,
-        timelineBeforeZeroSuffix: true,
-        timelineZeroSide: true,
+  ): Promise<
+    Pick<CreateTimelineEventRequest, "date" | "dateValue" | "dateWritten">
+  > {
+    const calendar = await loadStatusCalendar(this.prisma, projectId);
+    const leaves = requestedEventDate(
+      dto,
+      null,
+      calendar,
+      "The day the journey leaves",
+    );
+    const arrives = requestedEventDate(
+      {
+        date: dto.endDate,
+        dateValue: dto.endDateValue,
+        dateWritten: dto.endDateWritten,
       },
-    });
-    const custom = timelineMode(project.timelineMode) === "custom";
-    let leaves: number | null;
-    let arrives: number | null;
-    if (custom) {
-      leaves = dto.dateValue ?? null;
-      arrives = dto.endDateValue ?? null;
-    } else {
-      leaves = parseIsoDate(dto.date);
-      arrives = dto.endDate ? parseIsoDate(dto.endDate) : null;
-    }
-    if (leaves === null || arrives === null) {
+      null,
+      calendar,
+      "The day the journey arrives",
+    );
+    const start = leaves && dateMoment(leaves, calendar);
+    const end = arrives && dateMoment(arrives, calendar);
+    if (!start || !end) {
       throw new BadRequestException(
         "A journey needs the dates it leaves and arrives in the world's calendar: date and endDate as ISO dates in a standard calendar, dateValue and endDateValue in a custom one.",
       );
     }
-    if (arrives < leaves) {
+    if (endsBeforeStart(start, end)) {
       throw new BadRequestException(
         "A journey arrives no earlier than it leaves.",
       );
     }
-    return custom
-      ? {
-          date: customDateLabel(arrives, calendarLabels(project)),
-          dateValue: arrives,
-        }
-      : { date: dto.endDate! };
+    return {
+      date: storedDateLabel(arrives, calendar)!,
+      ...(arrives.dateValue !== null && { dateValue: arrives.dateValue }),
+      ...(arrives.dateWritten !== null && {
+        dateWritten: arrives.dateWritten,
+      }),
+    };
   }
 
   private async existingLocation(projectId: string, slug: string) {

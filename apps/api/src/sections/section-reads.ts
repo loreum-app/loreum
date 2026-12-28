@@ -1,6 +1,6 @@
 import { Prisma, type KnowledgeAudience } from "../../generated/prisma/client";
 import type { BoundEvent } from "../timeline/period-bounds";
-import { timelineMode } from "../timeline/era-calendar";
+import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
 import {
   fromOf,
   playersNowOf,
@@ -52,13 +52,26 @@ interface GrantedSectionRow extends ReadableSection {
   fromSet: boolean;
   fromDate: string | null;
   fromDateValue: number | null;
+  fromDateWritten: string | null;
   fromEvent: BoundEvent | null;
   timelineMode: string;
+  timelineLabelPrefix: string | null;
+  timelineLabelSuffix: string | null;
+  timelineBeforeZeroPrefix: string | null;
+  timelineBeforeZeroSuffix: string | null;
+  timelineZeroSide: string;
+  timelineCalendar: unknown;
   playersNowSet: boolean;
   playersNowDate: string | null;
   playersNowValue: number | null;
+  playersNowWritten: string | null;
   playersNowEvent: BoundEvent | null;
 }
+
+/** The columns of calendarSelect, of the projects row `p`. */
+const PROJECT_CALENDAR = Prisma.join(
+  Object.keys(calendarSelect).map((column) => Prisma.raw(`p."${column}"`)),
+);
 
 /** An event as BoundEvent, or null, from the joined row with this alias. */
 const boundEventJson = (alias: "started" | "now") => {
@@ -66,7 +79,9 @@ const boundEventJson = (alias: "started" | "now") => {
   return Prisma.sql`CASE WHEN ${event}."id" IS NOT NULL THEN jsonb_build_object(
     'id', ${event}."id", 'name', ${event}."name",
     'date', ${event}."date", 'dateValue', ${event}."dateValue",
-    'endDate', ${event}."endDate", 'endDateValue', ${event}."endDateValue"
+    'dateWritten', ${event}."dateWritten",
+    'endDate', ${event}."endDate", 'endDateValue', ${event}."endDateValue",
+    'endDateWritten', ${event}."endDateWritten"
   ) END`;
 };
 
@@ -98,9 +113,10 @@ export async function readableSections(
     SELECT s."id", s."field", s."body",
       COALESCE(s."entityId", s."loreArticleId", s."timelineEventId") AS "recordId",
       g."audience"::text AS "audience", g."characterId", g."memberId",
-      g."fromSet", g."fromDate", g."fromDateValue",
+      g."fromSet", g."fromDate", g."fromDateValue", g."fromDateWritten",
       ${boundEventJson("started")} AS "fromEvent",
-      p."timelineMode", p."playersNowSet", p."playersNowDate", p."playersNowValue",
+      ${PROJECT_CALENDAR},
+      p."playersNowSet", p."playersNowDate", p."playersNowValue", p."playersNowWritten",
       ${boundEventJson("now")} AS "playersNowEvent"
     FROM "text_sections" s
     JOIN "knowledge_grants" g ON g."sectionId" = s."id"
@@ -112,7 +128,7 @@ export async function readableSections(
       AND s."id" IN (${Prisma.join([...ids])}) ${mentions}`;
   const [first] = rows;
   if (!first) return [];
-  const mode = timelineMode(first.timelineMode);
+  const calendar = statusCalendarOf(first);
   const shown = revealedTo(
     {
       playersNow: playersNowOf(first),
@@ -121,7 +137,7 @@ export async function readableSections(
         audience: row.audience,
         characterId: row.characterId,
         memberId: row.memberId,
-        from: storyMoment(fromOf(row), mode),
+        from: storyMoment(fromOf(row), calendar),
       })),
     },
     reader,

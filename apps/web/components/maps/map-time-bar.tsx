@@ -7,6 +7,7 @@ import { Slider } from "@loreum/ui/slider";
 import type { GalaxyCalendar, GalaxyEra, MapEvent } from "@loreum/types";
 import { eraAt } from "@/lib/galaxy/time";
 import { formatMapTime } from "@/lib/maps/time";
+import { movedTo, sliderTime, steppedTime } from "@/lib/story-steps";
 import { cn } from "@/lib/utils";
 
 /** How long playing takes to cross the whole range, in seconds. */
@@ -79,10 +80,19 @@ export function MapTimeBar({
 
   const step = (direction: 1 | -1) => {
     if (!range) return;
-    onAt(
-      Math.min(range.end, Math.max(range.start, at + direction * steps.small)),
-    );
+    const next =
+      steppedTime(
+        at,
+        direction,
+        { step: steps.small, large: false },
+        calendar,
+      ) ?? at + direction * steps.small;
+    onAt(Math.min(range.end, Math.max(range.start, next)));
   };
+  const timeText = (value: number) =>
+    calendar.timelineCalendar
+      ? sliderTime(value, steps.small, calendar)
+      : formatMapTime(value, calendar);
 
   const era = range ? eraAt(eras, at) : null;
   const shownEras = range
@@ -132,11 +142,17 @@ export function MapTimeBar({
       </div>
       {/* One line each, so the bar keeps its height while the date changes;
           a taller bar would shrink the map and make it refit at every step. */}
-      <div className="w-40 shrink-0">
+      <div className="w-44 shrink-0">
         {range ? (
           <>
-            <p className="truncate font-display text-xl leading-none font-semibold whitespace-nowrap tabular-nums">
-              {formatMapTime(at, calendar)}
+            <p
+              title={timeText(at)}
+              className={cn(
+                "h-5 truncate font-display leading-5 font-semibold tabular-nums",
+                timeText(at).length > 12 ? "text-sm" : "text-xl",
+              )}
+            >
+              {timeText(at)}
             </p>
             <p className="mt-1 truncate text-xs text-muted-foreground">
               {era ? era.name : "Between eras"}
@@ -173,13 +189,15 @@ export function MapTimeBar({
           step={steps.small}
           largeStep={steps.large}
           disabled={range === null}
-          onValueChange={(value) => {
-            if (typeof value === "number") onAt(value);
+          onValueChange={(value, { event }) => {
+            if (typeof value !== "number" || !range) return;
+            const key = event instanceof KeyboardEvent ? event.key : null;
+            const next = movedTo(value, at, key, steps.small, calendar);
+            onAt(Math.min(range.end, Math.max(range.start, next)));
           }}
           thumbProps={{
             "aria-label": "Story time",
-            getAriaValueText: (_formatted, value) =>
-              formatMapTime(value, calendar),
+            getAriaValueText: (_formatted, value) => timeText(value),
           }}
           className="absolute inset-x-0 top-3 py-1.5"
         />

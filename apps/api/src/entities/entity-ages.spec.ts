@@ -31,8 +31,10 @@ function eventBound(event: Event) {
     eventId: event.id,
     eventName: event.name,
     eventDate: event.date,
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
     needsEvent: false,
   };
 }

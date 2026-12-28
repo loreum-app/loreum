@@ -408,18 +408,25 @@ const EVENT_BOUND = {
   start: [
     "startEventId",
     "startDetachedEventId",
+    "startDateWritten",
     "startDate",
     "startDateValue",
   ],
-  end: ["endEventId", "endDetachedEventId", "endDate", "endDateValue"],
-  at: ["eventId", "detachedEventId", "date", "dateValue"],
+  end: [
+    "endEventId",
+    "endDetachedEventId",
+    "endDateWritten",
+    "endDate",
+    "endDateValue",
+  ],
+  at: ["eventId", "detachedEventId", "dateWritten", "date", "dateValue"],
 } as const;
 type Bound = keyof typeof EVENT_BOUND;
 
 /** What identifies the moment: an event keeps its id after it was deleted. */
 function boundOf(row: Row, bound: Bound): unknown {
-  const [event, detached, date, dateValue] = EVENT_BOUND[bound];
-  return row[event] ?? row[detached] ?? row[date] ?? row[dateValue] ?? null;
+  const column = EVENT_BOUND[bound].find((name) => row[name] != null);
+  return column === undefined ? null : row[column];
 }
 
 function rowWords(

@@ -1,20 +1,46 @@
 import { shownTagWhere } from "../tags/tags.service";
-import { statusCalendarOf } from "../entities/entity-statuses";
 import { momentView } from "../knowledge/moment-view";
 import { storedPlayersNow } from "../world-access/world-knowledge";
 import { boundEventSelect } from "../timeline/period-bounds";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import {
+  checkCalendar,
+  STANDARD_CALENDAR,
+  writtenLabel,
+  type WorldCalendar,
+} from "@loreum/references";
+import type { CalendarDateChange, CalendarReview } from "@loreum/types";
+import { Prisma } from "../../generated/prisma/client";
+import type { Tx } from "../audit/record-snapshot";
+import { calendarMoves, placesDatesAgain } from "../timeline/calendar-change";
+import {
+  brokenPeriods,
+  newlyBroken,
+  placeDatesAgain,
+  type PlacedDates,
+} from "../timeline/calendar-dates";
+import { lockCalendar } from "../timeline/calendar-lock";
+import {
+  calendarReview,
+  loadReaderView,
+  readerChanges,
+} from "../timeline/calendar-review";
+import type { RequestedDate } from "../timeline/requested-date";
 import { calendarUpTo, cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  AuditLedgerService,
+  type LedgerWriter,
+} from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { WorldViewer } from "../world-access/world-viewer";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -38,9 +64,14 @@ import {
   calendarLabels,
   customDateLabel,
   isZeroSide,
+  statusCalendarOf,
+  storedCalendar,
+  timelineMode,
   YEAR_ZERO_OFFSET,
   type CalendarLabels,
+  type StatusCalendar,
 } from "../timeline/era-calendar";
+import { calendarVersion } from "../timeline/calendar-version";
 
 /**
  * Deleting a world removes everything in it. Postgres checks each record's
@@ -58,8 +89,10 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineBeforeZeroPrefix: true,
   timelineBeforeZeroSuffix: true,
   timelineZeroSide: true,
+  timelineCalendar: true,
   publicUntilDate: true,
   publicUntilValue: true,
+  publicUntilWritten: true,
   mapRangeStart: true,
   mapRangeEnd: true,
 } as const;
@@ -129,7 +162,10 @@ export function timelineDateGuide(project: {
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
   timelineZeroSide: string;
+  timelineCalendar: unknown;
 }): string {
+  const { months, labels: yearLabels } = statusCalendarOf(project);
+  if (months) return monthsDateGuide(months, yearLabels);
   if (project.timelineMode === "custom") {
     const range =
       project.timelineStart != null && project.timelineEnd != null
@@ -155,8 +191,34 @@ export function timelineDateGuide(project: {
       : "";
   return (
     "Standard (real-world) calendar. Timeline events: set date (and endDate for spans) to an ISO date, YYYY-MM-DD; " +
-    "leave dateValue and endDateValue unset. Eras: startDate and endDate are calendar years, e.g. 2071." +
+    'leave dateValue and endDateValue unset. When only the month or the year is known, set dateWritten (and endDateWritten) instead, e.g. "2071-03" or "2071"; never make up a day. ' +
+    "Eras: startDate and endDate are calendar years, e.g. 2071." +
     range
+  );
+}
+
+/** The date guide of a world with months of its own. */
+function monthsDateGuide(months: WorldCalendar, labels: CalendarLabels) {
+  const { parts, seasons } = months;
+  const month = parts.find(({ kind, days }) => kind === "month" && days > 0)!;
+  const inOrder = parts
+    .map(
+      ({ name, days, kind }) =>
+        `${name} (${days} ${days === 1 ? "day" : "days"}${kind === "outside" ? ", outside the months" : ""})`,
+    )
+    .join(", ");
+  const example = { precision: "part", year: 1182, partId: month.id } as const;
+  const day = { ...example, precision: "day", day: 1 } as const;
+  const season = seasons[0] ? `, "${seasons[0].name} 1182"` : "";
+  return (
+    `This world has a calendar of its own. Write dates as text in dateWritten (and endDateWritten for spans), only as exact as they are known: "1 ${month.name} 1182", "${month.name} 1182"${season}, or "1182". Never make up a day or a month. ` +
+    `The year in order: ${inOrder}. ` +
+    (seasons.length
+      ? `Seasons, named by the year they begin in: ${seasons.map(({ name }) => name).join(", ")}. `
+      : "") +
+    `Dates are shown as "${writtenLabel(months, day, labels)}". ` +
+    "In what you read, dateValue is the position in years. " +
+    "Eras: startWritten and endWritten take the same text."
   );
 }
 
@@ -287,6 +349,8 @@ export class ProjectsService {
         beforeZeroSuffix: project.timelineBeforeZeroSuffix,
         zeroSide: project.timelineZeroSide,
         publicUntil: cutoffLabel(project),
+        calendar: statusCalendarOf(project).months,
+        calendarVersion: calendarVersion(project),
         mapRange: storedMapRange(calendar),
         ...(reader.audience === "author" && {
           playersNow: momentView(
@@ -503,31 +567,94 @@ export class ProjectsService {
     await this.planLimits.reconcile(project.ownerId);
   }
 
+  /**
+   * Saves the world's calendar settings. A change of its months places every
+   * date in the new calendar. When that shortens dates or changes what readers
+   * see, it is refused with its review, unless `acceptedPreview` is that
+   * review's digest. Periods that would end before they start, and
+   * memberships that would overlap, always refuse it. So does a calendar made
+   * from another one than the world has now.
+   */
   async saveTimelineConfig(
     { project }: WorldViewer,
-    /** Omitted fields keep their value; null clears one. */
-    config: {
-      timelineMode?: string;
-      timelineStart?: number | null;
-      timelineEnd?: number | null;
-      timelineLabelPrefix?: string | null;
-      timelineLabelSuffix?: string | null;
-      timelineBeforeZeroPrefix?: string | null;
-      timelineBeforeZeroSuffix?: string | null;
-      /** "before" or "after"; anything else is refused. */
-      timelineZeroSide?: string;
-      /**
-       * The date up to which the public wiki shows the story (see
-       * story-cutoff.ts); null shows everything.
-       */
-      publicUntil?: { date?: string | null; dateValue?: number | null } | null;
-      /**
-       * The range the relationship map's time slider opens at; null opens
-       * it at the whole timeline.
-       */
-      mapRange?: { start: number; end: number } | null;
-    },
+    config: TimelineConfigInput,
     audit?: AuditContext,
+  ) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const saved = await this.changeTimeline(tx, ledger, project.id, config);
+      const { review } = saved;
+      if (review?.endsBeforeStart.total) {
+        throw calendarConflict(
+          "periods_end_before_start",
+          "The calendar wasn't changed, because some periods would end before they start. Change their dates first.",
+          review,
+        );
+      }
+      if (review?.overlaps.total) {
+        throw calendarConflict(
+          "memberships_overlap",
+          "The calendar wasn't changed, because some memberships of the same character and organization would overlap. Change their dates first.",
+          review,
+        );
+      }
+      if (review?.digest && review.digest !== config.acceptedPreview) {
+        throw calendarConflict(
+          "calendar_review_needed",
+          "The calendar wasn't changed, because the change shortens dates or changes what readers see. Send the digest of the review as acceptedPreview to accept it.",
+          review,
+        );
+      }
+      await ledger.record({
+        projectId: project.id,
+        operation: "UPDATE",
+        model: "Project",
+        targetId: project.id,
+        before: saved.before,
+        calendarDates: {
+          forUndo: saved.placed.forUndo,
+          shortened: saved.placed.rewritten.length,
+          replaced: saved.placed.replaced,
+        },
+      });
+      return {
+        ...saved.updated,
+        calendarVersion: calendarVersion(saved.updated),
+      };
+    });
+  }
+
+  /**
+   * What saving these settings would do to the world's dates and readers. The
+   * change is made in a transaction that is then rolled back, so the review
+   * can't differ from what a save does.
+   */
+  async previewCalendar(
+    { project }: WorldViewer,
+    config: TimelineConfigInput,
+  ): Promise<CalendarReview> {
+    try {
+      await this.auditLedger.transact(undefined, async (tx, ledger) => {
+        const { review } = await this.changeTimeline(
+          tx,
+          ledger,
+          project.id,
+          config,
+        );
+        throw new PreviewDone(review ?? NOTHING_TO_REVIEW);
+      });
+    } catch (err) {
+      if (err instanceof PreviewDone) return err.review;
+      throw err;
+    }
+    throw new Error("A calendar preview ended without its review.");
+  }
+
+  /** Changes the settings and, with new months, the world's dates. */
+  private async changeTimeline(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    config: TimelineConfigInput,
   ) {
     if (
       config.timelineZeroSide !== undefined &&
@@ -538,41 +665,72 @@ export class ProjectsService {
       );
     }
     const mapRange = checkedMapRange(config.mapRange);
+    const maySetCalendar =
+      config.timelineCalendar !== undefined ||
+      config.timelineMode !== undefined;
+    await lockCalendar(tx, projectId, maySetCalendar ? "alone" : "shared");
+    const before = await ledger.capture(
+      projectId,
+      "Project",
+      projectId,
+      "update",
+    );
+    const project = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+    });
+    checkCalendarVersion(project, config);
+    const calendar = checkedCalendar(project, config);
+    const settings = {
+      ...(config.timelineMode !== undefined && {
+        timelineMode: config.timelineMode,
+      }),
+      timelineLabelPrefix: config.timelineLabelPrefix,
+      timelineLabelSuffix: config.timelineLabelSuffix,
+      timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
+      timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
+      timelineZeroSide: config.timelineZeroSide,
+    };
+    const next = {
+      ...project,
+      ...Object.fromEntries(
+        Object.entries(settings).filter(([, value]) => value !== undefined),
+      ),
+      ...(calendar !== undefined && { timelineCalendar: calendar }),
+    };
     // Checked against the calendar the world has after this change.
     const cutoff =
       config.publicUntil === undefined
         ? undefined
-        : prepareCutoff(
-            {
-              ...project,
-              ...(config.timelineMode !== undefined && {
-                timelineMode: config.timelineMode,
-              }),
-            },
-            config.publicUntil ?? {},
-          );
+        : prepareCutoff(next, config.publicUntil ?? {});
+    const from = statusCalendarOf(project);
+    const to = statusCalendarOf(next);
+    const isPlacedAgain = placesDatesAgain(from, to);
+    const moves = checkedMoves(
+      from,
+      to,
+      checkedDateChanges(config.dateChanges),
+    );
+    const [periodsBefore, readersBefore] = isPlacedAgain
+      ? [
+          await brokenPeriods(tx, projectId, from),
+          await loadReaderView(tx, projectId),
+        ]
+      : [null, null];
 
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(
-        project.id,
-        "Project",
-        project.id,
-        "update",
-      );
-      const updated = await tx.project.update({
-        where: { id: project.id },
+    const save = () =>
+      tx.project.update({
+        where: { id: projectId },
         data: {
           ...cutoff,
-          ...(config.timelineMode !== undefined && {
-            timelineMode: config.timelineMode,
+          ...settings,
+          ...(calendar !== undefined && {
+            timelineCalendar:
+              calendar === null
+                ? Prisma.DbNull
+                : (calendar as unknown as Prisma.InputJsonObject),
           }),
           timelineStart: config.timelineStart,
           timelineEnd: config.timelineEnd,
-          timelineLabelPrefix: config.timelineLabelPrefix,
-          timelineLabelSuffix: config.timelineLabelSuffix,
-          timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
-          timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
-          timelineZeroSide: config.timelineZeroSide,
           ...(mapRange !== undefined && {
             mapRangeStart: mapRange?.start ?? null,
             mapRangeEnd: mapRange?.end ?? null,
@@ -580,16 +738,32 @@ export class ProjectsService {
         },
         select: TIMELINE_CONFIG_SELECT,
       });
-      await ledger.record({
-        projectId: project.id,
-        operation: "UPDATE",
-        model: "Project",
-        targetId: project.id,
-        before,
-      });
+    if (!periodsBefore) {
+      const placed: PlacedDates = {
+        rewritten: [],
+        forUndo: [],
+        replaced: {},
+      };
+      return { before, updated: await save(), placed, review: null };
+    }
 
-      return updated;
+    // The cutoff this request sets is written in the new calendar already, so
+    // the world's dates are placed before it is saved.
+    const placed = await placeDatesAgain(tx, projectId, { from, to, moves });
+    const updated = await save();
+    const review = await calendarReview(tx, projectId, to, {
+      rewritten: placed.rewritten,
+      broken: newlyBroken(
+        periodsBefore,
+        await brokenPeriods(tx, projectId, to),
+      ),
+      readers: readerChanges(
+        readersBefore,
+        await loadReaderView(tx, projectId),
+      ),
+      countsPlainNumbers: from.mode === "custom" && from.months === null,
     });
+    return { before, updated, placed, review };
   }
 
   /**
@@ -635,6 +809,185 @@ export class ProjectsService {
       };
     });
   }
+}
+
+/** Settings of a world's timeline as sent. Omitted fields keep their value; null clears one. */
+export interface TimelineConfigInput {
+  timelineMode?: string;
+  timelineStart?: number | null;
+  timelineEnd?: number | null;
+  timelineLabelPrefix?: string | null;
+  timelineLabelSuffix?: string | null;
+  timelineBeforeZeroPrefix?: string | null;
+  timelineBeforeZeroSuffix?: string | null;
+  /** "before" or "after"; anything else is refused. */
+  timelineZeroSide?: string;
+  /**
+   * The months, weeks, seasons, and moons of a custom calendar (WorldCalendar
+   * in @loreum/references), checked here. Null goes back to plain numbers.
+   */
+  timelineCalendar?: unknown;
+  /**
+   * The version (see calendarVersion) of the calendar that timelineCalendar
+   * was made from. Needed to replace or remove a calendar.
+   */
+  calendarVersion?: string;
+  /** What happens to the dates of months that timelineCalendar removes. */
+  dateChanges?: unknown;
+  /** The digest of the review that the author accepted. */
+  acceptedPreview?: string;
+  /**
+   * The date up to which the public wiki shows the story (see
+   * story-cutoff.ts); null shows everything.
+   */
+  publicUntil?: RequestedDate | null;
+  /**
+   * The range the relationship map's time slider opens at; null opens
+   * it at the whole timeline.
+   */
+  mapRange?: { start: number; end: number } | null;
+}
+
+/** Carries a preview's review out of the transaction that it rolls back. */
+class PreviewDone extends Error {
+  constructor(readonly review: CalendarReview) {
+    super("The calendar preview is done.");
+  }
+}
+
+const NOTHING_TO_REVIEW: CalendarReview = {
+  digest: null,
+  dates: { total: 0, items: [] },
+  endsBeforeStart: { total: 0, items: [] },
+  overlaps: { total: 0, items: [] },
+  readers: { total: 0, items: [] },
+  plainDates: { total: 0, items: [] },
+};
+
+function calendarConflict(
+  error: string,
+  message: string,
+  review: CalendarReview,
+): ConflictException {
+  return new ConflictException({ statusCode: 409, error, message, review });
+}
+
+/** Refuses a calendar that was made from another one than the world has now. */
+function checkCalendarVersion(
+  project: { timelineMode: string; timelineCalendar: unknown },
+  config: TimelineConfigInput,
+): void {
+  if (config.timelineCalendar === undefined) return;
+  if (config.calendarVersion === undefined) {
+    if (project.timelineCalendar === null) return;
+    throw new BadRequestException(
+      "To replace or remove this world's calendar, send the calendarVersion you read with it.",
+    );
+  }
+  if (config.calendarVersion !== calendarVersion(project)) {
+    throw new ConflictException({
+      statusCode: 409,
+      error: "calendar_changed",
+      message:
+        "Someone else changed this world's calendar since you read it, so nothing was saved. Read it again and make your change to the new one.",
+    });
+  }
+}
+
+/**
+ * The calendar to store, or undefined to keep the stored one. An id is never
+ * given to a second month, because dates name months by id.
+ */
+function checkedCalendar(
+  project: { timelineMode: string; timelineCalendar: unknown },
+  config: TimelineConfigInput,
+): WorldCalendar | null | undefined {
+  const mode = timelineMode(config.timelineMode ?? project.timelineMode);
+  const sent = config.timelineCalendar;
+  if (mode === "standard") {
+    if (project.timelineCalendar !== null) {
+      throw new ConflictException(
+        "This world has a calendar of its own. Remove it first, by saving timelineCalendar as null, and then switch to the standard calendar.",
+      );
+    }
+    if (sent != null) {
+      throw new BadRequestException(
+        'A calendar with its own months needs timelineMode "custom".',
+      );
+    }
+    return undefined;
+  }
+  if (sent == null) return sent;
+  const { calendar, problems } = checkCalendar(sent);
+  if (!calendar) throw new BadRequestException(problems);
+  const former =
+    timelineMode(project.timelineMode) === "standard"
+      ? STANDARD_CALENDAR
+      : storedCalendar(project.timelineCalendar);
+  if (former) {
+    const known = new Set(calendarIds(former));
+    const reused = calendarIds(calendar).some(
+      (id) => !known.has(id) && Number(id.slice(1)) < former.nextId,
+    );
+    if (reused || calendar.nextId < former.nextId) {
+      throw new BadRequestException(
+        `New months, seasons, and moons need ids from ${former.nextId} on, and nextId can't go down, because dates may still name the ones that were removed.`,
+      );
+    }
+  }
+  return calendar;
+}
+
+const calendarIds = ({ parts, seasons, moons }: WorldCalendar) =>
+  [...parts, ...seasons, ...moons].map(({ id }) => id);
+
+/** The REST body isn't typed by a DTO, so shapes are checked. */
+function checkedDateChanges(sent: unknown): CalendarDateChange[] {
+  if (sent == null) return [];
+  const isChange = (value: unknown): value is CalendarDateChange =>
+    typeof value === "object" &&
+    value !== null &&
+    "from" in value &&
+    typeof value.from === "string" &&
+    "to" in value &&
+    (value.to === null || typeof value.to === "string");
+  if (!Array.isArray(sent) || !sent.every(isChange)) {
+    throw new BadRequestException(
+      "dateChanges must be a list of objects with the id of a removed month as from, and a month's id or null as to.",
+    );
+  }
+  return sent;
+}
+
+/** Where the dates of removed months go, by the id of the removed month. */
+function checkedMoves(
+  from: StatusCalendar,
+  to: StatusCalendar,
+  changes: readonly CalendarDateChange[],
+): ReadonlyMap<string, string> {
+  const former = from.mode === "standard" ? STANDARD_CALENDAR : from.months;
+  const has = (months: WorldCalendar | null, id: unknown) =>
+    months?.parts.some((part) => part.id === id) ?? false;
+  const seen = new Set<string>();
+  for (const change of changes) {
+    if (!has(former, change.from) || has(to.months, change.from)) {
+      throw new BadRequestException(
+        `dateChanges: "${change.from}" isn't a month that this change removes.`,
+      );
+    }
+    if (change.to !== null && !has(to.months, change.to)) {
+      throw new BadRequestException(
+        `dateChanges: "${change.to}" isn't a month of the new calendar.`,
+      );
+    }
+    if (seen.has(change.from)) {
+      throw new BadRequestException(
+        `dateChanges names "${change.from}" twice.`,
+      );
+    }
+    seen.add(change.from);
+  }
+  return calendarMoves(changes);
 }
 
 /**

@@ -14,7 +14,14 @@ import {
 } from "@loreum/types";
 import type { Prisma } from "../../../generated/prisma/client";
 import { RELATIONSHIP_FAMILY } from "../../audit/describe-entry";
-import { dateLabel, statusCalendarOf } from "../../entities/entity-statuses";
+import {
+  dateText,
+  endOf,
+  eraBoundText,
+  startOf,
+  statusCalendarOf,
+  type StoredDate,
+} from "../../timeline/era-calendar";
 import {
   fieldsForKind,
   linkedIds,
@@ -314,12 +321,7 @@ export async function writeMarkdown(
           const prose = (value: string | null) =>
             shown(value, row.textSections);
           const aliases = row.names.map((name) => {
-            const from = moment(
-              name.startEvent,
-              name.startDate,
-              name.startDateValue,
-            );
-            const to = moment(name.endEvent, name.endDate, name.endDateValue);
+            const { from, to } = periodText(name);
             const notes = [
               from && `from ${from}`,
               to && `until ${to}`,
@@ -328,7 +330,7 @@ export async function writeMarkdown(
             return `- ${oneLine(name.name)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
           });
           const statuses = row.statuses.map((status) => {
-            const at = moment(status.event, status.date, status.dateValue);
+            const at = moment(status.event, status);
             const notes = [at, status.secret && "secret"].filter(Boolean);
             return `- ${oneLine(status.status)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
           });
@@ -380,10 +382,33 @@ export async function writeMarkdown(
   /** When something happens: its event's name, or its date. */
   function moment(
     event: { name: string } | null,
-    date: string | null,
-    value: number | null,
+    date: StoredDate,
   ): string | null {
-    return event ? oneLine(event.name) : dateLabel(date, value, calendar);
+    return event ? oneLine(event.name) : dateText(date, calendar);
+  }
+
+  function periodText(row: {
+    startEvent: { name: string } | null;
+    startDate: string | null;
+    startDateValue: number | null;
+    startDateWritten: string | null;
+    endEvent: { name: string } | null;
+    endDate: string | null;
+    endDateValue: number | null;
+    endDateWritten: string | null;
+  }) {
+    return {
+      from: moment(row.startEvent, {
+        date: row.startDate,
+        dateValue: row.startDateValue,
+        dateWritten: row.startDateWritten,
+      }),
+      to: moment(row.endEvent, {
+        date: row.endDate,
+        dateValue: row.endDateValue,
+        dateWritten: row.endDateWritten,
+      }),
+    };
   }
 
   async function writeRelationships() {
@@ -405,12 +430,7 @@ export async function writeMarkdown(
       await out.write(
         batch
           .map((row) => {
-            const from = moment(
-              row.startEvent,
-              row.startDate,
-              row.startDateValue,
-            );
-            const to = moment(row.endEvent, row.endDate, row.endDateValue);
+            const { from, to } = periodText(row);
             const notes = [
               row.targetLabel && `the other way: ${oneLine(row.targetLabel)}`,
               from && `from ${from}`,
@@ -458,6 +478,12 @@ export async function writeMarkdown(
         `${markdown(
           `## Era: ${oneLine(era.name)}`,
           era.secret && "**Secret**",
+          facts([
+            [
+              "Dates",
+              `${eraBoundText(era.startDate, era.startWritten, calendar)} to ${eraBoundText(era.endDate, era.endWritten, calendar)}`,
+            ],
+          ]),
           shown(era.description),
         )}\n`,
       );
@@ -474,8 +500,8 @@ export async function writeMarkdown(
         include: eventInclude,
       });
       for (const event of batch) {
-        const start = dateLabel(event.date, event.dateValue, calendar);
-        const end = dateLabel(event.endDate, event.endDateValue, calendar);
+        const start = dateText(startOf(event), calendar);
+        const end = dateText(endOf(event), calendar);
         await out.write(
           `${markdown(
             `## ${oneLine(event.name)}`,

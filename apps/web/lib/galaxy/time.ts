@@ -3,13 +3,12 @@ import {
   ageKind,
   ageText,
   lifeLabelKind,
+  type WorldCalendar,
 } from "@loreum/references";
 import type { GalaxyEntity, GalaxyEra, GalaxyEvent } from "@loreum/types";
-import {
-  formatEraBound,
-  timelineMode,
-  type TimelineConfig,
-} from "@/lib/timeline-dates";
+import { duringSliderTime, nowOnSlider, sliderTime } from "@/lib/story-steps";
+import { timelineMode, type TimelineConfig } from "@/lib/timeline-dates";
+import { unitsInYear } from "@/lib/world-dates";
 
 const NOT_YET = {
   CHARACTER: "Not yet born",
@@ -30,6 +29,7 @@ export function lifeLine(
   entity: GalaxyEntity,
   at: number,
   calendar: TimelineConfig,
+  step = 1,
 ): string | null {
   const age = ageAtPosition(
     entity.life,
@@ -39,10 +39,11 @@ export function lifeLine(
   );
   if (age === null) return null;
   const text = capitalized(ageText(age));
+  const now = duringSliderTime(at, step, calendar);
   if (age.kind === "character") {
-    return age.ended ? text : `${text} in ${formatEraBound(at, calendar)}`;
+    return age.ended ? text : `${text} ${now}`;
   }
-  if (!age.ended) return `${text}, in ${formatEraBound(at, calendar)}`;
+  if (!age.ended) return `${text}, ${now}`;
   return age.endDate ? `${text}, in ${age.endDate}` : text;
 }
 
@@ -55,10 +56,10 @@ export function statusLine(
   entity: GalaxyEntity,
   at: number,
   calendar: TimelineConfig,
+  step = 1,
 ): string | null {
-  const moment = formatEraBound(at, calendar);
   if (entity.life.start !== null && entity.life.start > at) {
-    return `${NOT_YET[entity.type]} in ${moment}`;
+    return `${NOT_YET[entity.type]} ${duringSliderTime(at, step, calendar)}`;
   }
   const reached = entity.statuses.filter(
     (s) =>
@@ -68,7 +69,9 @@ export function statusLine(
       ),
   );
   const latest = reached[reached.length - 1];
-  return latest ? `${latest.status} by ${moment}` : null;
+  return latest
+    ? `${latest.status} by ${sliderTime(at, step, calendar)}`
+    : null;
 }
 
 /**
@@ -87,23 +90,39 @@ export function eraAt(
   );
 }
 
-/** The events whose span comes within `tolerance` of the slider year. */
+/** The events that are on at the slider's time, to one of its steps. */
 export function eventsAt(
   events: readonly GalaxyEvent[],
   at: number,
-  tolerance: number,
+  step: number,
+  calendar: TimelineConfig,
 ): GalaxyEvent[] {
+  const now = nowOnSlider(at, step, calendar);
   return events.filter(
-    (event) => event.start - tolerance <= at && at <= event.end + tolerance,
+    (event) => event.start <= now.to && now.from <= event.end,
   );
 }
 
-/** Slider steps: the largest of 1, 2, or 5 times a power of ten not above a fortieth of the span. */
-export function sliderSteps(range: { start: number; end: number }): {
+/**
+ * Slider steps: the largest of 1, 2, or 5 times a power of ten not above a
+ * fortieth of the span. In a world with months of its own, a step below a year
+ * is a month or a day, as a share of a year; see lib/story-steps.
+ */
+export function sliderSteps(
+  range: { start: number; end: number },
+  months: WorldCalendar | null = null,
+): {
   small: number;
   large: number;
 } {
   const target = (range.end - range.start) / 40;
+  if (months && target < 1) {
+    const month = 1 / unitsInYear("month", months);
+    const day = 1 / unitsInYear("day", months);
+    return target >= month / 2
+      ? { small: month, large: 1 }
+      : { small: day, large: month };
+  }
   if (!(target >= 1e-6)) return { small: 1, large: 5 };
   const exponent = Math.floor(Math.log10(target));
   // Math.log10 can round up at an exact power of ten, so the next lower power is a fallback.

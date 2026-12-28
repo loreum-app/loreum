@@ -1,3 +1,4 @@
+import type { WorldCalendar } from "@loreum/references";
 import type { EntityType } from "../entity-types";
 import type { ImageCrop } from "../images";
 import type {
@@ -16,6 +17,8 @@ export interface GalaxyCalendar {
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
   timelineZeroSide: "before" | "after";
+  /** The world's own months, weeks, seasons, and moons; null for none. */
+  timelineCalendar: WorldCalendar | null;
   /**
    * The range the time slider opens at, set by the world's owner; null opens
    * it at the whole timeline. A reader's own choice overrides it.
@@ -58,6 +61,13 @@ export interface GalaxyEvent {
   name: string;
   start: number;
   end: number;
+  /**
+   * What the author wrote as its first and last date, when that names a
+   * month, a season, a year, or a day of the world's own calendar. Absent
+   * otherwise.
+   */
+  startWritten?: string;
+  endWritten?: string;
   significance: Significance;
   eraId: string | null;
   entityIds: string[];

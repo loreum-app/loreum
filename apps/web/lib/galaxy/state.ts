@@ -7,6 +7,7 @@ import {
 import { GALAXY_DEFAULT_DEPTH, type GalaxyDepth } from "./depth";
 import type { FocusArrangement } from "./layout";
 import type { GalaxyModel } from "./model";
+import { steppedTime } from "@/lib/story-steps";
 import { sliderSteps } from "./time";
 
 /** The whole timeline range plays in this many seconds. */
@@ -116,13 +117,33 @@ export function galaxySteps(model: GalaxyModel): {
   small: number;
   large: number;
 } {
-  return model.range ? sliderSteps(model.range) : { small: 1, large: 5 };
+  return model.range
+    ? sliderSteps(model.range, model.payload.calendar.timelineCalendar)
+    : { small: 1, large: 5 };
 }
 
 /** The year limited to the model's range; 0 in a world with no timeline. */
 export function clampYear(model: GalaxyModel, year: number): number {
   if (!model.range) return 0;
   return Math.min(model.range.end, Math.max(model.range.start, year));
+}
+
+/** The slider's next stop, in the given direction. */
+function nextStop(
+  model: GalaxyModel,
+  year: number,
+  direction: -1 | 1,
+  large: boolean,
+): number {
+  const steps = galaxySteps(model);
+  return (
+    steppedTime(
+      year,
+      direction,
+      { step: steps.small, large },
+      model.payload.calendar,
+    ) ?? nextStep(year, large ? steps.large : steps.small, direction)
+  );
 }
 
 /** The next multiple of `size` past the year, in the given direction. */
@@ -242,9 +263,8 @@ function tick(
       (elapsed - beats * REDUCED_MOTION_BEAT_SECONDS).toPrecision(12),
     );
     year = state.year;
-    const { small } = galaxySteps(model);
     for (let i = 0; i < beats && year < model.range.end; i += 1) {
-      year = nextStep(year, small, 1);
+      year = nextStop(model, year, 1, false);
     }
   } else {
     const span = model.range.end - model.range.start;
@@ -363,15 +383,12 @@ export function galaxyReducer(
         };
       case "setYear":
         return setYear(model, state, action.year);
-      case "step": {
-        const steps = galaxySteps(model);
-        const size = action.large ? steps.large : steps.small;
+      case "step":
         return setYear(
           model,
           state,
-          nextStep(state.year, size, action.direction),
+          nextStop(model, state.year, action.direction, action.large),
         );
-      }
       case "togglePlay": {
         if (!model.range) return state;
         if (state.playing) return { ...state, playing: false, playBeat: 0 };

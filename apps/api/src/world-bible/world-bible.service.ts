@@ -16,7 +16,7 @@ import {
   MAX_RESOLVE,
   ReferencesService,
 } from "../references/references.service";
-import { timelineMode } from "../timeline/era-calendar";
+import { statusCalendarOf } from "../timeline/era-calendar";
 import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { WorldAccessService } from "../world-access/world-access.service";
 import {
@@ -89,7 +89,7 @@ export class WorldBibleService {
     );
     const pictures = options.pictures ?? "main";
     const all = await loadOutline(this.prisma, project.id, reader, {
-      mode: timelineMode(project.timelineMode),
+      calendar: statusCalendarOf(project),
       hasQuests:
         this.config.quests.enabled && WORLD_KIND_RULES[project.kind].hasQuests,
     });
