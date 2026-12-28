@@ -245,7 +245,7 @@ export class ImportSaver {
             throw named(error, record);
           }
         }
-        const entry = await this.entryId();
+        const entry = await this.entryId(projectId);
         for (const [key, record] of Object.entries(made)) {
           saved[key] = { ...record, entry };
         }
@@ -278,10 +278,11 @@ export class ImportSaver {
   }
 
   /** The history entry that this batch's changes are recorded under. */
-  private async entryId(): Promise<string> {
+  private async entryId(projectId: string): Promise<string> {
     const [entry] = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "ledger_entries"
-      WHERE "xactId" = pg_current_xact_id()::text::bigint
+      WHERE "projectId" = ${projectId}
+        AND "xactId" = pg_current_xact_id()::text::bigint
       ORDER BY "sequence" LIMIT 1`;
     return entry!.id;
   }

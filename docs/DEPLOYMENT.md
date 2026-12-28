@@ -361,7 +361,8 @@ note and needs a maintenance window.
   queues, `imports` and `import-saves`. Uploaded files are kept under
   `imports/` in the image bucket until the import is saved, cancelled, or 7
   days old. After a rollback, unfinished imports wait, and their files stay,
-  until this release runs again.
+  until this release runs again. Meanwhile 0.18.0 logs "Unknown maintenance job:
+  import-sweep" every hour, which does no harm.
 
 - **Unreleased, unlinked names:** Expand-only, with no environment variables,
   backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
@@ -382,7 +383,9 @@ note and needs a maintenance window.
   While the previous release still serves requests, and after a rollback to it,
   it can't undo a delete or a change of a relationship or a custom type that
   this release saved: the undo fails and changes nothing. A relationship or type
-  that it deletes and brings back itself loses the new value. It shows a
+  that it deletes and brings back itself loses the new value. So do the
+  relationships of an entity that it deletes and brings back: they lose their
+  meaning, such as "needs" or "strong against". It shows a
   character's species record in their fields, and not beside their role.
 
 - **Unreleased, voice scripts and translations:** Expand only, and no

@@ -247,6 +247,12 @@ export interface LedgerWriter {
    */
   projectChanged(projectId: string): void;
   /**
+   * Says that this transaction writes entries of a world directly, as an undo
+   * does. Those of any other world are left out of what follows the commit,
+   * such as the notice to open pages. record and recordAll say it themselves.
+   */
+  writesEntriesOf(projectId: string): void;
+  /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
    * same record runs either entirely before or entirely after this write.
@@ -428,7 +434,7 @@ export class AuditLedgerService {
             ),
           );
           madePrivate = await projectsMadePrivate(tx, changedProjects);
-          written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+          written = await entriesWrittenIn(tx, touchedProjects);
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
@@ -523,7 +529,7 @@ export class AuditLedgerService {
       const done = await this.batches.run({ tx, ledger }, work);
       await this.assertFitsHistory(tx, projectId, operation.entries);
       madePrivate = await projectsMadePrivate(tx, changedProjects);
-      written = await entriesWrittenIn(tx, await currentTransactionId(tx));
+      written = await entriesWrittenIn(tx, touchedProjects);
       hiding = await this.picturesItHides(tx, written);
       reveals = await this.recordsItReveals(tx, written, hiding, audit);
       return done;
@@ -637,6 +643,9 @@ export class AuditLedgerService {
       enabled: audit !== undefined,
       projectChanged: (projectId) => {
         changedProjects.add(projectId);
+      },
+      writesEntriesOf: (projectId) => {
+        touchedProjects.add(projectId);
       },
       capture: async (projectId, model, targetId, purpose, options) => {
         await assertWritable(projectId);
@@ -1616,6 +1625,7 @@ export class AuditLedgerService {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
       // An undo writes its entries directly, not through the ledger writer.
+      ledger.writesEntriesOf(projectId);
       await this.entitlements.assertProjectWritable(tx, projectId);
       const found = await tx.ledgerEntry.findFirst({
         where: {
@@ -3644,10 +3654,15 @@ interface HidingFound {
   changed: Set<string>;
 }
 
-/** The history entries a transaction has written so far. */
-function entriesWrittenIn(tx: Tx, xactId: bigint) {
+/** The history entries a transaction has written so far, all in `projectIds`. */
+async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
+  if (!projectIds.size) return [];
   return tx.ledgerEntry.findMany({
-    where: { xactId },
+    // By project first, so the (projectId, xactId) index serves it.
+    where: {
+      projectId: { in: [...projectIds] },
+      xactId: await currentTransactionId(tx),
+    },
     select: {
       projectId: true,
       targetModel: true,

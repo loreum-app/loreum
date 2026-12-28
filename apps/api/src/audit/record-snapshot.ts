@@ -1711,6 +1711,10 @@ export async function lockRecords(
  * and knows from the start that there are more than batchSizes.lock, calls it
  * first. Two that each lock some records and then the world would wait for
  * each other, and one would be rolled back.
+ *
+ * The transaction can still share the world afterwards, also while another one
+ * waits for it: Postgres 18 and later give the lock to a session that holds a
+ * stronger one. Postgres 16 refuses it then, which would be a false WorldBusy.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
