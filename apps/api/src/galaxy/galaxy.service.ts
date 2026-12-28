@@ -1,7 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import {
   hides,
+  bandEndUpTo,
   mapRangeUpTo,
+  settingUpTo,
   showAsOf,
   shownRelationships,
 } from "../projects/story-cutoff";
@@ -249,8 +251,9 @@ export class GalaxyService {
       if (!extent) return [];
       // An event running past the cutoff shows as running up to it.
       const { startWritten, endWritten } = extentWritten(row, calendar);
-      const running = !!cutoff && extent.end > cutoff.at;
-      if (running) extent.end = cutoff.at;
+      const open = !!cutoff?.openEvents.has(row.id);
+      const running = !!cutoff && (open || extent.end > cutoff.at);
+      if (cutoff) extent.end = bandEndUpTo(extent.end, open, cutoff);
       const entityIds = new Set(
         [...row.entities, ...row.statusChanges]
           .map((link) => link.entityId)
@@ -280,12 +283,15 @@ export class GalaxyService {
         color: row.color,
         start: row.startDate,
         // An era running past the cutoff shows as running up to it.
-        end: cutoff ? Math.min(row.endDate, cutoff.at) : row.endDate,
+        end: cutoff
+          ? bandEndUpTo(row.endDate, cutoff.openEras.has(row.id), cutoff)
+          : row.endDate,
       }));
 
+    const timelineEnd = settingUpTo(project.timelineEnd, cutoff);
     const positions: number[] = [];
     if (project.timelineStart !== null) positions.push(project.timelineStart);
-    if (project.timelineEnd !== null) positions.push(project.timelineEnd);
+    if (timelineEnd !== null) positions.push(timelineEnd);
     for (const era of eras) positions.push(era.start, era.end);
     for (const event of events) positions.push(event.start, event.end);
     for (const { period } of relationships) {
@@ -308,17 +314,14 @@ export class GalaxyService {
         timelineMode: calendar.mode,
         timelineStart: project.timelineStart,
         // Public maps stop at the wiki's cutoff, if any.
-        timelineEnd:
-          cutoff && project.timelineEnd !== null
-            ? Math.min(project.timelineEnd, cutoff.at)
-            : project.timelineEnd,
+        timelineEnd,
         timelineLabelPrefix: project.timelineLabelPrefix,
         timelineLabelSuffix: project.timelineLabelSuffix,
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
         timelineCalendar: calendar.months,
-        mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
+        mapRange: mapRangeUpTo(storedMapRange(project), cutoff),
       },
       range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
       // By the name each entity goes by at the cutoff, on a public map.

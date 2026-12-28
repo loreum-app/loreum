@@ -59,6 +59,8 @@ export interface StoryCutoff {
   mode: CalendarMode;
   /** Whether a stored date is, or may be, after the cutoff. */
   hidesDate: (date: StoredDate) => boolean;
+  /** Whether a plain position, such as a calendar setting, is after it. */
+  hidesPosition: (position: number) => boolean;
   /** The cutoff as the world writes dates, for display. */
   label: string;
   events: Set<string>;
@@ -181,16 +183,6 @@ export function prepareCutoff(
   CutoffColumns,
   "publicUntilDate" | "publicUntilValue" | "publicUntilWritten"
 > {
-  // The REST body is not typed by a DTO, so the shapes are checked here.
-  if (input.date != null && typeof input.date !== "string") {
-    throw new BadRequestException("publicUntil.date must be a string.");
-  }
-  if (input.dateValue != null && typeof input.dateValue !== "number") {
-    throw new BadRequestException("publicUntil.dateValue must be a number.");
-  }
-  if (input.dateWritten != null && typeof input.dateWritten !== "string") {
-    throw new BadRequestException("publicUntil.dateWritten must be a string.");
-  }
   const calendar = statusCalendarOf(project);
   const isStandard = calendar.mode === "standard";
   // A custom calendar without months takes the number alone.
@@ -227,11 +219,43 @@ export function prepareCutoff(
  */
 export function mapRangeUpTo(
   range: { start: number; end: number } | null,
-  cutoff: number | null,
+  cutoff: SettingCutoff | null,
 ): { start: number; end: number } | null {
-  if (!range || cutoff === null) return range;
-  if (range.start >= cutoff) return null;
-  return { start: range.start, end: Math.min(range.end, cutoff) };
+  if (!range || !cutoff) return range;
+  if (range.start >= cutoff.at || cutoff.hidesPosition(range.start)) {
+    return null;
+  }
+  return { start: range.start, end: settingUpTo(range.end, cutoff) };
+}
+
+type SettingCutoff = Pick<StoryCutoff, "at" | "hidesPosition">;
+
+/**
+ * A position from the calendar settings as readers see it: the cutoff's own
+ * when it is later. Settings are plain numbers, and one inside the month or
+ * year the cutoff is written as counts as later.
+ */
+export function settingUpTo<P extends number | null>(
+  position: P,
+  cutoff: SettingCutoff | null,
+): P | number {
+  return position !== null && cutoff?.hidesPosition(position)
+    ? cutoff.at
+    : position;
+}
+
+/**
+ * Where the band of a shown event or era ends for readers. `open` says that
+ * the cutoff hides its end (openEvents, openEras): the position alone doesn't
+ * tell, since a plain number inside the month or year the cutoff is written
+ * as is hidden too.
+ */
+export function bandEndUpTo(
+  end: number,
+  open: boolean,
+  cutoff: Pick<StoryCutoff, "at">,
+): number {
+  return open ? cutoff.at : Math.min(end, cutoff.at);
 }
 
 /** A world's calendar settings that say how far its story runs. */
@@ -254,15 +278,15 @@ export function reachUpTo({ at, mode }: Pick<StoryCutoff, "at" | "mode">) {
 /** The calendar settings as readers with this cutoff see them. */
 export function calendarUpTo(
   { timelineEnd, mapRangeStart, mapRangeEnd }: CalendarReach,
-  cutoff: Pick<StoryCutoff, "at" | "mode">,
+  cutoff: Pick<StoryCutoff, "at" | "mode" | "hidesPosition">,
 ): CalendarReach {
   const mapRange =
     mapRangeStart !== null && mapRangeEnd !== null
-      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, cutoff.at)
+      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, cutoff)
       : null;
   return {
     timelineEnd:
-      timelineEnd === null || timelineEnd <= cutoff.at
+      timelineEnd === null || !cutoff.hidesPosition(timelineEnd)
         ? timelineEnd
         : reachUpTo(cutoff),
     mapRangeStart: mapRange?.start ?? null,
@@ -330,6 +354,7 @@ export async function loadStoryCutoff(
     at: limit.last,
     mode: calendar.mode,
     hidesDate: (date) => isAfter(dateMoment(date, calendar)),
+    hidesPosition: (position) => isAfter(pointAt(position)),
     label: cutoffLabel(project) ?? "",
     events: new Set(
       events

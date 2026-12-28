@@ -21,7 +21,9 @@ import { secretRowsWhere } from "../entities/shown-secrets";
 import {
   hides,
   inShownNameOrder,
+  bandEndUpTo,
   mapRangeUpTo,
+  settingUpTo,
   shownName,
 } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
@@ -243,11 +245,11 @@ export class MapViewService {
       }
       // An event running past the cutoff shows as running up to it, and a
       // journey's arrival after the cutoff isn't told (see map-positions).
-      const endsAfterCutoff = !!cutoff?.openEvents.has(row.id);
+      const open = !!cutoff?.openEvents.has(row.id);
       const { startWritten, endWritten } = extentWritten(row, calendar);
-      const running = !!cutoff && extent.end > cutoff.at;
-      if (running) extent.end = cutoff.at;
-      const arrives = endsAfterCutoff ? null : extent.end;
+      const running = !!cutoff && (open || extent.end > cutoff.at);
+      if (cutoff) extent.end = bandEndUpTo(extent.end, open, cutoff);
+      const arrives = open ? null : extent.end;
       const entityIds = linkedIds(row.entities);
       visits.push(
         ...eventVisits(
@@ -268,7 +270,7 @@ export class MapViewService {
           start: extent.start,
           end: extent.end,
           ...(startWritten && { startWritten }),
-          ...(endWritten && !running && !endsAfterCutoff && { endWritten }),
+          ...(endWritten && !running && { endWritten }),
           significance: significanceOf(row.id, row.significance),
           eraId: row.eraId,
           locationId: row.locationId,
@@ -411,12 +413,15 @@ export class MapViewService {
         name: row.name,
         color: row.color,
         start: row.startDate,
-        end: cutoff ? Math.min(row.endDate, cutoff.at) : row.endDate,
+        end: cutoff
+          ? bandEndUpTo(row.endDate, cutoff.openEras.has(row.id), cutoff)
+          : row.endDate,
       }));
 
+    const timelineEnd = settingUpTo(project.timelineEnd, cutoff);
     const positions: number[] = [];
     if (project.timelineStart !== null) positions.push(project.timelineStart);
-    if (project.timelineEnd !== null) positions.push(project.timelineEnd);
+    if (timelineEnd !== null) positions.push(timelineEnd);
     for (const era of eras) positions.push(era.start, era.end);
     for (const event of events) positions.push(event.start, event.end);
     for (const scene of scenes) positions.push(scene.at);
@@ -430,17 +435,14 @@ export class MapViewService {
       calendar: {
         timelineMode: calendar.mode,
         timelineStart: project.timelineStart,
-        timelineEnd:
-          cutoff && project.timelineEnd !== null
-            ? Math.min(project.timelineEnd, cutoff.at)
-            : project.timelineEnd,
+        timelineEnd,
         timelineLabelPrefix: project.timelineLabelPrefix,
         timelineLabelSuffix: project.timelineLabelSuffix,
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
         timelineCalendar: calendar.months,
-        mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
+        mapRange: mapRangeUpTo(storedMapRange(project), cutoff),
       },
       // The public slider stops at the cutoff.
       range:

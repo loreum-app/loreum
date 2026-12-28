@@ -553,6 +553,7 @@ function hiddenFor(
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
     mode: cutoff?.mode ?? "standard",
     hidesDate: cutoff?.hidesDate ?? (() => false),
+    hidesPosition: cutoff?.hidesPosition ?? (() => false),
     label: cutoff?.label ?? "",
     events,
     eras: union(cutoff?.eras ?? [], secret.eras),

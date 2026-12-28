@@ -5,6 +5,7 @@ import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
   openEventEnd,
+  settingUpTo,
   showAsOf,
   shownRelationships,
   cutoffMoment,
@@ -487,10 +488,7 @@ export class PublicWikiService {
         start: project.timelineStart,
         // The range stops at the cutoff, so it doesn't show how far the
         // story runs.
-        end:
-          cutoff && project.timelineEnd !== null
-            ? Math.min(project.timelineEnd, cutoff.at)
-            : project.timelineEnd,
+        end: settingUpTo(project.timelineEnd, cutoff),
       },
     };
   }
