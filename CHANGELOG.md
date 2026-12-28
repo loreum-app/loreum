@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.18.0] - 2026-12-27
+## [0.18.0] - 2026-12-28
 
 Search a whole world, check its story, and take it with you as documents or game data.
 
