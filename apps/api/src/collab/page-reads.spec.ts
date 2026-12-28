@@ -88,6 +88,33 @@ describe("Reading players' pages after changes", () => {
     expect(reads).toEqual(["reach kael"]);
   });
 
+  it("reads the storyboard's pages for the texts they show", async () => {
+    playerOpens("reach", { kind: "Storyboard", id: null });
+    playerOpens("reach", { kind: "Work", id: "tides" });
+    playerOpens("reach", { kind: "Plotline", id: "crossing" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const readFor = async (model: string, id: string) => {
+      reads = [];
+      updates.worldChanged("reach", [{ model, id }]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      return reads;
+    };
+
+    expect({
+      scene: await readFor("Scene", "sail"),
+      work: await readFor("Work", "tides"),
+      otherWork: await readFor("Work", "logbook"),
+      plotline: await readFor("Plotline", "crossing"),
+      entity: await readFor("Entity", "kael"),
+    }).toEqual({
+      scene: ["reach tides"],
+      work: ["reach Storyboard", "reach tides"],
+      otherWork: ["reach Storyboard"],
+      plotline: ["reach Storyboard", "reach crossing"],
+      entity: [],
+    });
+  });
+
   it("tells an author's page whose texts were saved, unless something else changed too", async () => {
     const room = { projectId: "reach", readerId: "ravi", page: null };
     updates.joined("reach/ravi", room, false);

@@ -214,6 +214,15 @@ export class MapViewService {
         .map((entity) => entity.id)
         .filter(shownEntity);
 
+    // A player reads of the story what the public does, so a place, character,
+    // or event revealed to them shows on the map, but not as part of a scene.
+    const publicCutoff =
+      reader.audience === "player" && reader.readsStoryboard
+        ? (await Visibility.load(this.prisma, projectId, PUBLIC_READER)).hidden
+        : null;
+    const inStory = (kind: "entities" | "events", id: string) =>
+      !hides(publicCutoff, kind, id);
+
     const visits: MapVisitView[] = [];
     const events: MapEvent[] = sortChronologically(
       eventRows.filter((row) => !hides(cutoff, "events", row.id)),
@@ -273,10 +282,24 @@ export class MapViewService {
       .filter((row) => !hides(cutoff, "scenes", row.id))
       .flatMap((row) => {
         const event = row.timelineEvent;
-        if (!event || hides(cutoff, "events", event.id)) return [];
+        if (
+          !event ||
+          hides(cutoff, "events", event.id) ||
+          !inStory("events", event.id)
+        ) {
+          return [];
+        }
         const extent = eventExtent(event, mode);
-        if (!extent || !shownEntity(row.locationId)) return [];
-        const entityIds = linkedIds(row.characters);
+        if (
+          !extent ||
+          !shownEntity(row.locationId) ||
+          !inStory("entities", row.locationId)
+        ) {
+          return [];
+        }
+        const entityIds = linkedIds(row.characters).filter((id) =>
+          inStory("entities", id),
+        );
         visits.push(
           ...sceneVisits(
             { id: row.id, locationId: row.locationId },

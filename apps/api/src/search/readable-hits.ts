@@ -52,29 +52,32 @@ export async function readableHits(
     (hit) => isOpen(hit, visibility) && inOpenRecord(hit),
   );
   const from = (source: string) => open.filter((hit) => hit.source === source);
-  const [customFields, sections, onMaps, tags, notes] = await Promise.all([
-    customFieldRule(
-      db,
-      projectId,
-      open.filter((hit) => hit.field.startsWith(CUSTOM_FIELD)),
-      visibility,
-    ),
-    sectionRule(db, from("text_sections"), visibility),
-    mapRule(
-      db,
-      projectId,
-      open.filter((hit) => ON_A_MAP.has(hit.source)),
-      visibility,
-    ),
-    tagRule(db, projectId, from("tags"), visibility),
-    noteRule(db, projectId, from("member_notes"), viewer),
-  ]);
+  const [customFields, sections, onMaps, tags, notes, prose] =
+    await Promise.all([
+      customFieldRule(
+        db,
+        projectId,
+        open.filter((hit) => hit.field.startsWith(CUSTOM_FIELD)),
+        visibility,
+      ),
+      sectionRule(db, from("text_sections"), visibility),
+      mapRule(
+        db,
+        projectId,
+        open.filter((hit) => ON_A_MAP.has(hit.source)),
+        visibility,
+      ),
+      tagRule(db, projectId, from("tags"), visibility),
+      noteRule(db, projectId, from("member_notes"), viewer),
+      proseRule(db, projectId, open.filter(isSceneProse), visibility),
+    ]);
   return open.filter((hit) => {
     if (hit.field.startsWith(CUSTOM_FIELD)) return customFields(hit);
     if (hit.source === "text_sections") return sections(hit);
     if (ON_A_MAP.has(hit.source)) return onMaps(hit);
     if (hit.source === "tags") return tags(hit);
     if (hit.source === "member_notes") return notes(hit);
+    if (isSceneProse(hit)) return prose(hit);
     return true;
   });
 }
@@ -348,6 +351,44 @@ async function noteRule(
     select: { id: true },
   });
   return among(shown);
+}
+
+/** Whether a row of the index holds the written text of a scene. */
+export const isSceneProse = (row: { source: string; field: string }) =>
+  row.source === "scenes" && row.field === "content";
+
+/** Which of these scenes belong to a work that publishes its manuscript. */
+export async function publishedScenes(
+  db: Tx,
+  projectId: string,
+  sceneIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (!sceneIds.length) return new Set();
+  const scenes = await db.scene.findMany({
+    where: {
+      projectId,
+      id: { in: [...new Set(sceneIds)] },
+      chapter: { work: { publishManuscript: true } },
+    },
+    select: { id: true },
+  });
+  return new Set(scenes.map((scene) => scene.id));
+}
+
+/** Scenes' texts: everyone but the authors reads only published ones. */
+async function proseRule(
+  db: Tx,
+  projectId: string,
+  hits: readonly SearchHit[],
+  reader: Visibility,
+): Promise<Rule> {
+  if (!reader.restricted) return all;
+  const published = await publishedScenes(
+    db,
+    projectId,
+    hits.map((hit) => hit.recordId),
+  );
+  return (hit) => published.has(hit.recordId);
 }
 
 const idIn = (hits: readonly SearchHit[]): { id: Prisma.StringFilter } => ({

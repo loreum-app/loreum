@@ -33,6 +33,7 @@ function world(name: string, readOnlySince: string | null): Project {
     kind: "STORY",
     playersSeePartySheets: true,
     playersSeeNpcSheets: false,
+    playersSeeStoryboard: false,
     creditKind: "NONE",
     creditName: null,
     creditUrl: null,

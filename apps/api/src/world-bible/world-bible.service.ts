@@ -22,9 +22,12 @@ import { WorldAccessService } from "../world-access/world-access.service";
 import {
   contentsOfOutline,
   loadOutline,
+  type BibleRecordKind,
   type OutlineChapter,
 } from "./bible-outline";
 import { BibleRecords } from "./bible-records";
+
+const STORY_KINDS: ReadonlySet<BibleRecordKind> = new Set(["plotline", "work"]);
 
 /*
  * The world as one document to print. The reader's Visibility decides what
@@ -97,12 +100,18 @@ export class WorldBibleService {
     const parts = Math.max(1, Math.ceil(total / size));
     const part = Math.min(options.part ?? 1, parts);
 
+    // Players read the story as the public does: what was revealed to one of
+    // them is in their bible, and not as part of a scene or plot point.
+    const storyReader =
+      reader.audience === "player" && reader.readsStoryboard
+        ? await Visibility.load(this.prisma, project.id, PUBLIC_READER)
+        : reader;
     const chapters: WorldBibleChapter[] = [];
     for (const chapter of slice(outline, (part - 1) * size, part * size)) {
       chapters.push({
         title: chapter.title,
         records: await this.records.load(project, chapter, {
-          reader,
+          reader: STORY_KINDS.has(chapter.kind) ? storyReader : reader,
           pictures,
           without,
         }),

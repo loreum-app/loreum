@@ -13,7 +13,12 @@ import { secretRowsWhere } from "../entities/shown-secrets";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import type { WorldViewer } from "../world-access/world-viewer";
-import { readableHits, type SearchReader } from "./readable-hits";
+import {
+  isSceneProse,
+  publishedScenes,
+  readableHits,
+  type SearchReader,
+} from "./readable-hits";
 import {
   findHits,
   findSimilarNames,
@@ -264,7 +269,7 @@ export class SearchService {
     const words = query.words.map((word) => word.text);
     const [summaries, texts] = await Promise.all([
       this.summaries(projectId, page, visibility),
-      this.texts(projectId, page),
+      this.texts(projectId, page, visibility),
     ]);
     return page.flatMap((match): SearchResult[] => {
       const summary = summaries.get(match.recordId);
@@ -313,6 +318,7 @@ export class SearchService {
   private async texts(
     projectId: string,
     page: readonly Match[],
+    reader: Visibility,
   ): Promise<Map<string, string>> {
     const quoted = page.flatMap(({ text }) => text ?? []);
     const named = page.filter((match) => !match.text).map((m) => m.recordId);
@@ -330,7 +336,7 @@ export class SearchService {
             select: { recordId: true, text: true },
           })
         : [],
-      this.openings(projectId, named),
+      this.openings(projectId, named, reader),
     ]);
     return new Map([
       ...openings,
@@ -341,22 +347,35 @@ export class SearchService {
   private async openings(
     projectId: string,
     recordIds: readonly string[],
+    reader: Visibility,
   ): Promise<[string, string][]> {
     if (!recordIds.length) return [];
     const rows = await this.prisma.searchEntry.findMany({
       where: {
         projectId,
-        // A record's own row, whose open text everyone who sees it reads.
+        // A record's own row, whose open text everyone who sees it reads,
+        // except a scene's written text (see below).
         source: { in: [...MAIN_SOURCES] },
         partId: { in: [...recordIds] },
         field: { in: [...OPENING_FIELDS] },
         chunk: 0,
         authorsOnly: false,
       },
-      select: { recordId: true, field: true, text: true },
+      select: { recordId: true, source: true, field: true, text: true },
     });
+    const published = reader.restricted
+      ? await publishedScenes(
+          this.prisma,
+          projectId,
+          rows.filter(isSceneProse).map((row) => row.recordId),
+        )
+      : null;
     // The first field in OPENING_FIELDS is set last, so it stays.
     return rows
+      .filter(
+        (row) =>
+          !published || !isSceneProse(row) || published.has(row.recordId),
+      )
       .sort(
         (a, b) =>
           OPENING_FIELDS.indexOf(b.field) - OPENING_FIELDS.indexOf(a.field),
@@ -394,6 +413,7 @@ export class SearchService {
       this.openings(
         projectId,
         page.map((record) => record.recordId),
+        reader,
       ),
     ]);
     const texts = new Map(openings);

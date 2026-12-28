@@ -10,6 +10,7 @@
 - You can download quests, conversations, and character and item sheets as game data for a game engine.
 - You can download a world as Markdown files.
 - You can download a work, or chosen chapters of it, as a Word document or an EPUB.
+- You can let a world's players or readers see its storyboard, without secrets, notes, or drafts.
 - Free generators for names, characters, places, organizations, items, creatures, and quests, with no account needed.
 - A world bible to print or save as a PDF, for authors, players, or the public.
 - A Consistency page that lists dates, ages, names, relationships, and links that don't fit together.

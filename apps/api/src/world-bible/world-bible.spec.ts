@@ -292,6 +292,63 @@ describe("World bible (integration)", () => {
     ]);
   });
 
+  it("prints the story for players only while they may open it, and then as the public reads it", async () => {
+    const spy = await add("/entities", {
+      type: "CHARACTER",
+      name: "Tam Reed",
+      secret: true,
+    });
+    await add("/entities", { type: "CHARACTER", name: "Orla Venn" });
+    const work = await add("/storyboard/works", {
+      title: "Tides",
+      chronologicalOrder: 1,
+      releaseOrder: 1,
+    });
+    const chapter = await add(`/storyboard/works/${work.slug}/chapters`, {
+      title: "Departure",
+      sequenceNumber: 1,
+      notes: "Cut this chapter.",
+    });
+    await add("/storyboard/scenes", {
+      chapterId: chapter.id,
+      sequenceNumber: 1,
+      title: "Setting sail",
+      description: "They leave the harbor.",
+      content: "An unpublished draft.",
+      characterSlugs: ["orla-venn", "tam-reed"],
+    });
+    const player: Member = await people.join(owner, slug, "PLAYER", "Tobin");
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: spy.id, memberId: player.memberId },
+    });
+
+    expect(names(await bible("", player))).toEqual([
+      ["Characters", ["Orla Venn", "Tam Reed"]],
+    ]);
+
+    await people
+      .as(owner, "patch", `/v1/projects/${slug}`)
+      .send({ playersSeeStoryboard: true })
+      .expect(200);
+
+    const own = await bible("", player);
+    expect(names(own)).toEqual([
+      ["Characters", ["Orla Venn", "Tam Reed"]],
+      ["Works", ["Tides"]],
+    ]);
+    const story = (from: WorldBible) =>
+      from.chapters.find(({ title }) => title === "Works");
+    expect(story(own)).toEqual(story(await bible("?audience=public")));
+    expect(JSON.stringify(story(own))).toContain("Orla Venn");
+    expect(JSON.stringify(story(own))).not.toMatch(
+      /Tam Reed|Cut this chapter|unpublished draft/,
+    );
+    expect(names(await bible("?audience=players"))).toEqual([
+      ["Characters", ["Orla Venn"]],
+      ["Works", ["Tides"]],
+    ]);
+  });
+
   it("leaves out the contents and details an author turns off, and still offers them", async () => {
     await add("/entities", {
       type: "CHARACTER",

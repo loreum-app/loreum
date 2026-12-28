@@ -136,21 +136,21 @@ A world has one owner and, while `COLLABORATION_ENABLED` is on, members who join
 
 Each world route requires one of these levels:
 
-| Level      | Who reaches it                                                                          | Examples                                                                                                             |
-| ---------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                                |
-| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; search; history                                     |
-| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's or an event's deletion impact |
-| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                                      |
-| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets            |
-| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players           |
-| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                                       |
+| Level      | Who reaches it                                                                          | Examples                                                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                                                       |
+| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; [the storyboard for players](#the-storyboard-for-players); search; history |
+| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's or an event's deletion impact                        |
+| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                                                             |
+| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets                                   |
+| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players                                  |
+| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                                                              |
 
 A role below the route's level gets 403. A caller with no role in the world gets 404, as if the world did not exist, and so does an API key or AI connection whose creator may no longer connect AI tools to the world. A read-only member (see [plan limits](#members-and-invites)) keeps the read levels of their role and reaches none of the write levels. Undoing a change to the world's settings needs admin rights.
 
 #### What players see
 
-A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, an entity's `notes`, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. An entity's `notes` are for the owner and Authors/GMs: no player's or public response has the field, on the player's own character either, and links and pictures that only notes mention don't count for them. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
+A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, an entity's `notes`, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. An entity's `notes` are for the owner and Authors/GMs: no player's or public response has the field, on the player's own character either, and links and pictures that only notes mention don't count for them. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. While the world's `playersSeeStoryboard` is on, players read the story through [routes of their own](#the-storyboard-for-players), and search, backlinks, and maps include its scenes. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
 
 A player changes only their assigned characters, and on them only `name`, `summary`, `description`, `backstory`, `secrets`, other names (`names` or `namesPatch`), custom field and sheet values (`character.customFields`), and the gallery. Any other field is refused with 403 naming it. A full `names` list from a player changes only the names they can see. Each player may test at most 30 new names an hour in a world, counting names refused because another record has them; past that, a rename is refused with the same message as a taken name.
 
@@ -367,7 +367,7 @@ One part of the world as a document to print. Anyone with a role in the world ca
 - `pictures`: `none`, `main` (the default, one for each record), or `all`.
 - `part`: from 1. A part holds 250 records, or 60 with `pictures=all`. A number past the last gives the last.
 
-The answer has `available` (what the audience's bible could hold, with counts), `total`, `part`, `parts`, `outline` (every chapter and the parts it is in), `chapters` with this part's records, and `references`, which resolves the `[[...]]` references in the texts to records in the same part. The storyboard is left out for players and quests for the public. Scene prose, quest flowcharts, and conversations are not included. Limited to 30 requests a minute per client.
+The answer has `available` (what the audience's bible could hold, with counts), `total`, `part`, `parts`, `outline` (every chapter and the parts it is in), `chapters` with this part's records, and `references`, which resolves the `[[...]]` references in the texts to records in the same part. The copy for players has the story only while the world's `playersSeeStoryboard` is on, and then as [the player routes](#the-storyboard-for-players) show it. Quests are left out for the public. Scene prose, quest flowcharts, and conversations are not included. Limited to 30 requests a minute per client.
 
 #### `GET /projects/:slug/export` - Built
 
@@ -477,6 +477,7 @@ Update a project. Needs [admin rights](#world-access).
 | `kind`                  | enum    | no       | `STORY`, `TABLETOP`, or `VIDEO_GAME`. Not recorded in history.                                                                   |
 | `playersSeePartySheets` | boolean | no       | Tabletop games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
 | `playersSeeNpcSheets`   | boolean | no       | Tabletop games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
+| `playersSeeStoryboard`  | boolean | no       | Whether players or readers can open [the storyboard](#the-storyboard-for-players). False by default. Not recorded in history.    |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -1525,6 +1526,16 @@ Creates or updates the style guide. A field left out is unchanged, and `null` cl
 
 **Prefix:** `/projects/:projectSlug/storyboard`
 
+#### The storyboard for players
+
+##### `GET /projects/:projectSlug/storyboard/reader` - Built
+
+##### `GET /projects/:projectSlug/storyboard/reader/plotlines/:slug` - Built
+
+##### `GET /projects/:projectSlug/storyboard/reader/works/:slug` - Built
+
+The storyboard as players and readers read it, for anyone with a role in the world. Each route returns what the public wiki's route of the same page returns (`/worlds/:slug/storyboard`, `/plotlines/:slug`, and `/works/:slug`), whatever the world's visibility: no secret record, nothing past the [story cutoff](#story-cutoff), and a scene's `content` and `wordCount` only when the work has `publishManuscript`. What has been [revealed to one player](#who-knows-what) doesn't change these answers. While `playersSeeStoryboard` is off, players get 404 on all three. The other routes of the storyboard answer 403 to players either way.
+
 #### Plotlines
 
 Plotline, plot point, and plot structure writes carry a `Loreum-History-Entry` header with the id of the history entry the change recorded. `POST /projects/:slug/history/:id/undo` with that id reverts it: undoing a create from a structure removes the plotline with its points, and undoing a structure's delete restores it.
@@ -2038,7 +2049,7 @@ A text that can't be edited together answers 409 with one of these as `error`:
 
 #### `POST /projects/:projectSlug/collab/page-tickets` - Built
 
-`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity` or `LoreArticle` with the record's `id`, or `Timeline` or `Relationships` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
+`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity`, `LoreArticle`, `Plotline`, or `Work` with the record's `id`, or `Timeline`, `Relationships`, or `Storyboard` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
 
 The response is that of `collab/tickets`, with `epoch` null.
 
@@ -2252,7 +2263,7 @@ Comments and notes, registered while `COLLABORATION_ENABLED` is on. They act as 
 
 `record` is an entity's or lore article's slug or id, or a timeline event's id. `list_comments` and `list_notes` are read tools; the others need a read-write credential and are marked destructive only for the deletes.
 
-Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. It is not offered the storyboard tools, `get_style_guide`, `get_entity_type_deletion_impact`, or `get_timeline_event_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
+Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. While the world's `playersSeeStoryboard` is on it has `get_storyboard`, `get_plotline`, `get_work`, and `get_scene_manuscript`, which answer as [the player routes](#the-storyboard-for-players) do; `get_work` leaves out the scenes' text, which `get_scene_manuscript` reads once the work is published. It is not offered the other storyboard tools, or any of them while the setting is off, nor `get_style_guide`, `get_entity_type_deletion_impact`, or `get_timeline_event_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
 
 Images:
 

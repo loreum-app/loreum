@@ -82,6 +82,7 @@ export const PLAYER_PROJECT_FIELDS = [
   "kind",
   "playersSeePartySheets",
   "playersSeeNpcSheets",
+  "playersSeeStoryboard",
   "creditKind",
   "creditName",
   "creditUrl",
@@ -219,8 +220,7 @@ export class ProjectsService {
     const calendar = reader.hidden
       ? { ...project, ...calendarUpTo(project, reader.hidden) }
       : project;
-    // A player sees none of the storyboard.
-    const storyboardShown = reader.audience !== "player";
+    const storyboardShown = reader.readsStoryboard;
     const [
       byType,
       lore,
@@ -389,6 +389,12 @@ export class ProjectsService {
       project.visibility !== "PRIVATE"
         ? () => void this.wikiRevalidation.worldChanged(project.slug)
         : () => {};
+    // Pages that players have open are read again with the new setting.
+    const tellOpenPages = async () => {
+      if (dto.playersSeeStoryboard !== undefined) {
+        await this.accessChanges.publish({ projectId: project.id });
+      }
+    };
 
     // A plain setting alone writes no history entry.
     if (Object.keys(plain).length > 0 && Object.keys(data).length === 0) {
@@ -400,6 +406,7 @@ export class ProjectsService {
         });
       });
       refreshFormerWikiPages();
+      await tellOpenPages();
       return updated;
     }
 
@@ -429,6 +436,7 @@ export class ProjectsService {
       },
     );
     refreshFormerWikiPages();
+    await tellOpenPages();
     // A change to private is announced by the ledger after commit (see
     // AuditLedgerService), which also covers undo.
     return updated;

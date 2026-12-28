@@ -463,6 +463,14 @@ note and needs a maintenance window.
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270311000000_dismissed_problems`
   and then the migrations again.
 
+- **Unreleased, the storyboard for readers:** Expand only, and no maintenance
+  window. `20270219000000_players_see_storyboard` adds `playersSeeStoryboard` to
+  `projects`, off for every world, and the previous release runs unchanged. It
+  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
+  fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270219000000_players_see_storyboard`
+  and then the migrations again.
+
 - **0.17.0, deploying it:** No maintenance window and one backfill. The
   entries below describe the backfill and the migrations. The release needs Node 22.19 or later
   (0.16 needed 22.12); check `node --version` as the user that runs PM2.

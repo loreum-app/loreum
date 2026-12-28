@@ -22,6 +22,7 @@ const project: Project = {
   kind: "STORY",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

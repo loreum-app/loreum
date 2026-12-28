@@ -36,6 +36,34 @@ import { PROSE_MAX } from "../../common/prose-limits";
 const MANUSCRIPT_PAGE_DEFAULT = 20_000;
 const MANUSCRIPT_PAGE_MAX = 50_000;
 
+/** Which page of a scene's text a tool reads. */
+export const manuscriptPageArgs = {
+  offset: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Character offset to start from (default 0)"),
+  maxCharacters: z
+    .number()
+    .int()
+    .min(1000)
+    .max(MANUSCRIPT_PAGE_MAX)
+    .optional()
+    .describe(`Page size in characters (default ${MANUSCRIPT_PAGE_DEFAULT})`),
+};
+
+export function manuscriptPage(
+  text: string | null | undefined,
+  { offset, maxCharacters }: { offset?: number; maxCharacters?: number },
+) {
+  return pageOfText(
+    text ?? "",
+    offset ?? 0,
+    maxCharacters ?? MANUSCRIPT_PAGE_DEFAULT,
+  );
+}
+
 const draftStatusArg = z
   .enum(SCENE_DRAFT_STATUSES)
   .describe(
@@ -200,30 +228,12 @@ export function registerStoryboardTools(
       access: "read",
       input: z.object({
         sceneId: idArg("scene (from list_scenes)"),
-        offset: z
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .describe("Character offset to start from (default 0)"),
-        maxCharacters: z
-          .number()
-          .int()
-          .min(1000)
-          .max(MANUSCRIPT_PAGE_MAX)
-          .optional()
-          .describe(
-            `Page size in characters (default ${MANUSCRIPT_PAGE_DEFAULT})`,
-          ),
+        ...manuscriptPageArgs,
       }),
     },
-    async ({ sceneId, offset, maxCharacters }) => {
+    async ({ sceneId, ...pageArgs }) => {
       const scene = await storyboard.findSceneById(ctx.projectId, sceneId);
-      const page = pageOfText(
-        scene.content ?? "",
-        offset ?? 0,
-        maxCharacters ?? MANUSCRIPT_PAGE_DEFAULT,
-      );
+      const page = manuscriptPage(scene.content, pageArgs);
       return {
         sceneId: scene.id,
         title: scene.title,

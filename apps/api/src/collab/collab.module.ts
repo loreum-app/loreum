@@ -3,6 +3,7 @@ import { EntitiesModule } from "../entities/entities.module";
 import { GalaxyModule } from "../galaxy/galaxy.module";
 import { LoreModule } from "../lore/lore.module";
 import { RelationshipsModule } from "../relationships/relationships.module";
+import { StoryboardModule } from "../storyboard/storyboard.module";
 import { TimelineModule } from "../timeline/timeline.module";
 import { CoEditingEnabledGuard } from "./co-editing.guard";
 import { CollabAccess } from "./collab-access";
@@ -28,6 +29,7 @@ import { RoomDocuments } from "./room-documents";
     GalaxyModule,
     LoreModule,
     RelationshipsModule,
+    StoryboardModule,
     TextDocumentsModule,
     TimelineModule,
   ],

@@ -27,4 +27,6 @@ export interface UpdateProjectRequest {
   playersSeePartySheets?: boolean;
   /** Tabletop games only. A plain setting: no history entry, no undo. */
   playersSeeNpcSheets?: boolean;
+  /** A plain setting: no history entry, no undo. */
+  playersSeeStoryboard?: boolean;
 }

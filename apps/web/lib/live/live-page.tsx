@@ -311,6 +311,8 @@ export function useLoadBySlug<T extends { id: string; slug: string }>(
   /** The path that lists the records; each is read below it, by slug. */
   list: string,
   slug: string,
+  /** Reads the list, when that path doesn't have it. Keep it stable. */
+  readList?: () => Promise<{ id: string; slug: string }[]>,
 ): () => Promise<T> {
   const found = useRef<{ address: string; id: string; slug: string } | null>(
     null,
@@ -319,11 +321,11 @@ export function useLoadBySlug<T extends { id: string; slug: string }>(
     const address = `${list}/${slug}`;
     const last = found.current?.address === address ? found.current : null;
     const record = last
-      ? await loadAtItsAddress<T>(list, last.slug, last.id)
+      ? await loadAtItsAddress<T>(list, last.slug, last.id, readList)
       : await api<T>(address);
     found.current = { address, id: record.id, slug: record.slug };
     return record;
-  }, [list, slug]);
+  }, [list, slug, readList]);
 }
 
 /**
@@ -335,12 +337,13 @@ async function loadAtItsAddress<T>(
   list: string,
   slug: string,
   id: string,
+  readList = () => api<{ id: string; slug: string }[]>(list),
 ): Promise<T> {
   try {
     return await api<T>(`${list}/${slug}`);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error;
-    const records = await api<{ id: string; slug: string }[]>(list);
+    const records = await readList();
     const moved = records.find((record) => record.id === id);
     if (!moved || moved.slug === slug) throw error;
     return api<T>(`${list}/${moved.slug}`);

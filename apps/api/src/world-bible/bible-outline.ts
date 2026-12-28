@@ -35,9 +35,7 @@ export async function loadOutline(
   reader: Visibility,
   { mode, hasQuests }: { mode: TimelineMode; hasQuests: boolean },
 ): Promise<OutlineChapter[]> {
-  // Hidden from players whole, and not kept in a set of its own that a
-  // query could filter on.
-  const readsStory = reader.audience !== "player";
+  const readsStory = reader.readsStoryboard;
   const [entities, itemTypes, lore, eras, events, maps, lines, works, quests] =
     await Promise.all([
       db.entity.findMany({
