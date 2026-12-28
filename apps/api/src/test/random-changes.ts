@@ -594,11 +594,11 @@ export function randomChanges(
     },
     "merged facts": async () => {
       const facts = await prisma.storyFact.findMany({ where, orderBy });
-      const [one, other] = [pick(facts), pick(facts)];
+      const one = pick(facts);
+      const other = pick(facts.filter(({ id }) => id !== one?.id));
       return (
         !!one &&
         !!other &&
-        one.id !== other.id &&
         save("post", `/story-facts/${one.id}/merge`, { intoFactId: other.id })
       );
     },
