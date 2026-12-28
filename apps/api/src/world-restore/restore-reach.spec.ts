@@ -94,6 +94,37 @@ describe("How far back a world can be restored (integration)", () => {
     expect(await offered()).toEqual([kael]);
   });
 
+  describe("with entries that lack what a later release added", () => {
+    const recordedBefore = async (id: string) => {
+      await prisma.ledgerEntry.update({
+        where: { id },
+        data: { rowsVersion: 1 },
+      });
+    };
+
+    it("includes those from before the later release", async () => {
+      const mira = await character("Mira");
+      const kael = await character("Kael");
+      await prisma.ledgerEntry.updateMany({ data: { rowsVersion: 1 } });
+      const ilse = await character("Ilse");
+
+      expect((await offered()).slice(0, 3)).toEqual([ilse, kael, mira]);
+    });
+
+    it("starts after those that the earlier release made when it ran again", async () => {
+      await character("Mira");
+      const kael = await character("Kael");
+      await recordedBefore(kael);
+      const ilse = await character("Ilse");
+
+      expect(await offered()).toEqual([ilse]);
+      expect(await reach()).toMatchObject({
+        since: (await createdAt(kael)).toISOString(),
+        limitedBy: "incomplete",
+      });
+    });
+  });
+
   it("starts after a script's writes that have no entry", async () => {
     await character("Mira");
     const { sequence } = await prisma.ledgerEntry.findFirstOrThrow({
@@ -161,6 +192,32 @@ describe("How far back a world can be restored (integration)", () => {
         })
         .expect(400);
     }, 60_000);
+
+    it("starts after what an earlier release made when it ran again, also once the entries before that are dropped", async () => {
+      await character("Mira");
+      await age();
+      const kael = await character("Kael");
+      await prisma.ledgerEntry.update({
+        where: { id: kael },
+        data: { rowsVersion: 1 },
+      });
+      const ilse = await character("Ilse");
+      const prune = vi
+        .spyOn(module.get(AuditLedgerService), "pruneForProject")
+        .mockResolvedValue(0);
+      await fill();
+      vi.stubEnv("BILLING_ENABLED", "true");
+
+      const before = await offered();
+      prune.mockRestore();
+      const pruned = await module
+        .get(AuditLedgerService)
+        .pruneForProject(world.projectId);
+
+      expect(pruned).toBeGreaterThan(0);
+      expect(before.at(-1)).toBe(ilse);
+      expect(await offered()).toEqual(before);
+    });
 
     it("starts after what was dropped around an old sitting that is kept", async () => {
       await character("Mira");

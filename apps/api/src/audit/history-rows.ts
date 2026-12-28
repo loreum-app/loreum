@@ -34,6 +34,10 @@ export const ROWS_VERSION = 2;
  * own months, and dates as they were written, which were empty then: a deleted
  * row is read with none, and an updated one keeps what it has. The number of
  * such a date was recorded, and a written date counts only beside its number.
+ *
+ * That holds for the entries before the world's first one of version 2, the
+ * only kind that fills those columns. A later entry of version 1 is from when
+ * 0.19 ran again, and what it lacks is lost: see ENDS_COMPLETE_HISTORY.
  */
 const OLDEST_READ_VERSION = 1;
 
@@ -41,6 +45,20 @@ const OLDEST_READ_VERSION = 1;
 export const HAS_ALL_ROWS = Prisma.sql`(
   "rowsVersion" BETWEEN ${OLDEST_READ_VERSION} AND ${ROWS_VERSION}
   AND "rowsXactId" = "xactId")`;
+
+/**
+ * The highest version among an entry and those before it, for a query of one
+ * world's entries.
+ */
+export const NEWEST_VERSION = Prisma.sql`
+  max("rowsVersion") OVER (ORDER BY "sequence")`;
+
+/**
+ * Whether a world can only be restored to after this entry, for a query that
+ * has NEWEST_VERSION as "newestVersion".
+ */
+export const ENDS_COMPLETE_HISTORY = Prisma.sql`(
+  ${HAS_ALL_ROWS} IS NOT TRUE OR "rowsVersion" < "newestVersion")`;
 
 /**
  * The columns that entries of this version don't know, with what a row that

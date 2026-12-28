@@ -920,7 +920,9 @@ class Planner {
           calendarWords(after).some((words) => passages.includes(words));
         if (keepsCalendar) {
           this.keepsCalendar = true;
-          columns.push(...CALENDAR_COLUMNS);
+          // The story cutoff keeps its day with it.
+          this.becomesPrivate = false;
+          columns.push(...CALENDAR_COLUMNS, "visibility");
         }
         const keeps = Object.fromEntries(
           columns.map((column) => [

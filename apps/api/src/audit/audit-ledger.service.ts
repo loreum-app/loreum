@@ -166,7 +166,9 @@ import { RecordChanges } from "./record-changes";
 import {
   alsoReplaced,
   hasAllRows,
+  ENDS_COMPLETE_HISTORY,
   markHistoryIncomplete,
+  NEWEST_VERSION,
   type ReplacedRows,
   rowsOfChange,
   rowsOfUndo,
@@ -2558,9 +2560,14 @@ export class AuditLedgerService {
       if (newest.sequence === null) return 0;
       // A sitting that is kept can be older than entries that are deleted, so
       // the oldest entry left doesn't show from when the history has no gap.
+      // Nor do the entries left always show that a gap is among them.
       await tx.$executeRaw`
-        UPDATE "projects" SET "historyCompleteFrom" =
-          GREATEST("historyCompleteFrom", ${newest.sequence})
+        UPDATE "projects" SET "historyCompleteFrom" = GREATEST(
+          "historyCompleteFrom", ${newest.sequence}, (
+            SELECT max("sequence") FROM (
+              SELECT *, ${NEWEST_VERSION} AS "newestVersion"
+              FROM "ledger_entries" WHERE "projectId" = ${projectId}
+            ) e WHERE ${ENDS_COMPLETE_HISTORY}))
          WHERE "id" = ${projectId}`;
       return (await tx.ledgerEntry.deleteMany({ where })).count;
     });

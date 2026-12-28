@@ -118,6 +118,16 @@ describe("Restoring a world's calendar (integration)", () => {
       select: { fromDate: true, fromDateValue: true, fromDateWritten: true },
     });
 
+  /** Confirms a restore with this answer to every question about words. */
+  const answer = async (restore: WorldRestore, choice: "keep" | "restore") => {
+    const texts = Object.fromEntries(
+      restore.preview!.exposures.map(({ key }) => [key, choice]),
+    );
+    const { body } = await world
+      .call("patch", `/restores/${restore.id}`, { texts })
+      .expect(200);
+    return confirm(await settled(body.id as string));
+  };
   it("places every date again without counting or listing the records that have one", async () => {
     for (const name of ["Siege", "Truce", "Flood"]) {
       await save("post", "/timeline", { name, ...SIEGE });
@@ -212,19 +222,32 @@ describe("Restoring a world's calendar (integration)", () => {
     expect(await calendarNow()).toEqual(TEST_CALENDAR);
   });
 
+  it.each([
+    ["leaves a world with a story cutoff open", "keep", "PUBLIC"],
+    ["makes a world with a story cutoff private", "restore", "PRIVATE"],
+  ] as const)(
+    "%s when the author answers %s about a month of an earlier calendar of another kind",
+    async (_, choice, visibility) => {
+      const from = await useCalendar(null);
+      await save("put", "/timeline-config", { timelineMode: "standard" });
+      await world.entity("CHARACTER", "Harvest", { secret: true });
+      await save("patch", "", { visibility: "PUBLIC" });
+      await save("put", "/timeline-config", {
+        publicUntil: { date: "2020-01-01" },
+      });
+
+      await answer(await previewBefore(from), choice);
+
+      expect(
+        await prisma.project.findUniqueOrThrow({
+          where: { id: world.projectId },
+          select: { visibility: true },
+        }),
+      ).toEqual({ visibility });
+    },
+  );
+
   describe("when the earlier calendar names what is secret now", () => {
-    const answer = async (
-      restore: WorldRestore,
-      choice: "keep" | "restore",
-    ) => {
-      const texts = Object.fromEntries(
-        restore.preview!.exposures.map(({ key }) => [key, choice]),
-      );
-      const { body } = await world
-        .call("patch", `/restores/${restore.id}`, { texts })
-        .expect(200);
-      return confirm(await settled(body.id as string));
-    };
     const renamed: WorldCalendar = {
       ...LONG_THAW,
       parts: [LONG_THAW.parts[0]!, { ...LATER[0]!, name: "Sowing" }, LATER[1]!],
@@ -301,6 +324,7 @@ describe("Restoring a world's calendar (integration)", () => {
     async function recordedBy(rowsVersion: 1 | 2) {
       const entries = await prisma.ledgerEntry.findMany({
         where: { projectId: world.projectId },
+        omit: { replacedRows: false },
       });
       for (const entry of entries) {
         const { id, beforeData, afterData, restoreData, replacedRows } = entry;
@@ -343,6 +367,28 @@ describe("Restoring a world's calendar (integration)", () => {
       await restoreBefore(from);
 
       expect(differences(complete, await storedWorlds(prisma))).toEqual([]);
+    });
+
+    it("leaves out a name's written date from after the name was brought back", async () => {
+      const start = { dateValue: 1182.83 };
+      await world.entity("CHARACTER", "Mira", {
+        names: [{ name: "The Diver", start }],
+      });
+      const from = await save("patch", "/entities/mira", { names: [] });
+      await recordedBy(1);
+      await save("post", `/history/${from}/undo`);
+      const { id, name } = await prisma.entityName.findFirstOrThrow();
+      await save("patch", "/entities/mira", {
+        names: [{ id, name, start: SIEGE }],
+      });
+
+      await restoreBefore(from);
+
+      expect(
+        await prisma.entityName.findMany({
+          select: { id: true, startDateValue: true, startDateWritten: true },
+        }),
+      ).toEqual([{ id, startDateValue: 1182.83, startDateWritten: null }]);
     });
 
     it("restores what the release with months and families recorded", async () => {

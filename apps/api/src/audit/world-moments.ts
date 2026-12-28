@@ -3,8 +3,10 @@ import { Prisma } from "../../generated/prisma/client";
 import { inRewriteBatches } from "../prisma/batches";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import {
+  ENDS_COMPLETE_HISTORY,
   type EntryWithRows,
   HAS_ALL_ROWS,
+  NEWEST_VERSION,
   type ReplacedRows,
   reversedRows,
   unknownColumns,
@@ -60,7 +62,8 @@ const OPERATION = Prisma.sql`
 /** A world's entries with the last sequence of the operation each is in. */
 const placedEntries = (projectId: string) => Prisma.sql`
   SELECT *, max("sequence") OVER (PARTITION BY ${OPERATION}) AS "ends",
-    max("createdAt") OVER (PARTITION BY ${OPERATION}) AS "finishedAt"
+    max("createdAt") OVER (PARTITION BY ${OPERATION}) AS "finishedAt",
+    ${NEWEST_VERSION} AS "newestVersion"
   FROM "ledger_entries" WHERE "projectId" = ${projectId}`;
 
 export interface Reach {
@@ -96,7 +99,7 @@ export async function reachOf(
   });
   const [incomplete] = await tx.$queryRaw<{ ends: bigint | null }[]>`
     SELECT max("ends") AS "ends" FROM (${placedEntries(projectId)}) e
-    WHERE ${HAS_ALL_ROWS} IS NOT TRUE`;
+    WHERE ${ENDS_COMPLETE_HISTORY}`;
   // Nothing can be restored to before the world was made.
   const [made] = await tx.$queryRaw<{ ends: bigint | null }[]>`
     SELECT max("ends") AS "ends" FROM (${placedEntries(projectId)}) e
@@ -386,8 +389,8 @@ export interface EarlierRow {
   /** The operation of that change. */
   lastOperation: string;
   /**
-   * Columns that the entry that removed the row, if one did, doesn't know, with
-   * what the row held there (see unknownColumns).
+   * For a row that doesn't exist now: columns that the entry that removed it
+   * doesn't know, with what the row held there (see unknownColumns).
    */
   unknown: Row;
 }
@@ -486,8 +489,11 @@ function takeBack(
       const place = places.get(key);
       const next = then(place?.then ?? null);
       if (place) {
-        if (!place.then && next) place.unknown = unknownColumns(entry, table);
-        place.then = next;
+        // The entry removed the row, which came back with other values since.
+        const returns = !place.then && next;
+        place.then = returns
+          ? { ...unknownColumns(entry, table), ...next }
+          : next;
       } else {
         places.set(key, {
           key: keyWhere(table, row),
