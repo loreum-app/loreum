@@ -1,9 +1,18 @@
-import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { STANDARD_CALENDAR, type WorldCalendar } from "@loreum/references";
+import { WorldBusy } from "../common/database-conflicts";
 import { PrismaService } from "../prisma/prisma.service";
 import { heldTransaction } from "../test/held-transaction";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -76,6 +85,10 @@ describe("Changing a world's calendar (integration)", () => {
       .send({ name: "Saltmere", visibility: "PUBLIC" })
       .expect(201);
     ({ slug, id: projectId } = project.body);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   function call(
@@ -1190,11 +1203,18 @@ describe("Changing a world's calendar (integration)", () => {
       });
     });
 
+    const attempts = vi.spyOn(prisma, "$transaction");
     const saving = event("Siege", { dateWritten: "14 Frostfall 1182" });
     let isSaved = false;
     const saved = saving.then(() => (isSaved = true));
-    // Long enough that it finds the calendar held at least once.
-    await sleep(500);
+    await vi.waitFor(
+      () =>
+        expect(attempts.mock.settledResults).toContainEqual({
+          type: "rejected",
+          value: new WorldBusy(projectId),
+        }),
+      { timeout: 10_000 },
+    );
     expect(isSaved).toBe(false);
     await change.commit();
     await saved;
