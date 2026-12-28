@@ -8,6 +8,7 @@ import {
   type FieldDefinition,
 } from "../../entity-field-schemas/field-schema";
 import { loadLinkedRecords } from "../../entity-field-schemas/linked-records";
+import { withinWorld } from "../../quests/quest-view";
 import { conversationOutlines } from "../../quests/conversation-outlines";
 import { loadPrefixes } from "../../references/reference-index";
 import { Visibility } from "../../world-access/visibility";
@@ -408,13 +409,14 @@ async function* storyRows(
     for await (const batch of quests) {
       const outlines = await conversationOutlines(
         tx,
+        projectId,
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
         { endings: true },
       );
       yield batch.flatMap((quest) =>
-        rowsOf(questRows(quest, outlines, facts, context)),
+        rowsOf(questRows(withinWorld(quest), outlines, facts, context)),
       );
     }
   }

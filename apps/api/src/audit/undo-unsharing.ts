@@ -126,7 +126,11 @@ export async function planUnsharing(
       if (knowledgeGrant) {
         const rows = mergeRows(restore.rows, restore.cascade);
         addGrants(
-          await restorableGrants(tx, { ...rows, knowledgeGrant }, createdAt),
+          await restorableGrants(
+            tx,
+            { ...rows, knowledgeGrant },
+            { projectId: opener.projectId, createdAt },
+          ),
         );
       }
     }
@@ -185,7 +189,7 @@ export async function planUnsharing(
       const returning = await restorableGrants(
         tx,
         { ...rows, knowledgeGrant: record.grants.rows },
-        entry.createdAt,
+        { projectId: opener.projectId, createdAt: entry.createdAt },
       );
       const heldIds = new Set(held.map((grant) => grant.id));
       const added = new Set(
