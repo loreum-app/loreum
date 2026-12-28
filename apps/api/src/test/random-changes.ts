@@ -1,5 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import { STANDARD_CALENDAR, type WorldCalendar } from "@loreum/references";
 import type { WorldImport } from "@loreum/types";
 import { expect, vi } from "vitest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
@@ -123,6 +124,26 @@ export function randomChanges(
   };
   const factWords = () => `Fact ${below(6)}`;
   const people = worldMembersFixture(app, prisma, module);
+  const months = async () => {
+    const { timelineCalendar } = await prisma.project.findUniqueOrThrow({
+      where: { id: world.projectId },
+    });
+    return timelineCalendar as WorldCalendar | null;
+  };
+  /** A year, a month or a day, as an author of the world writes it now. */
+  const written = async () => {
+    const [year, day] = [1200 + below(80), 1 + below(28)];
+    const calendar = await months();
+    const month = calendar && pick(calendar.parts)!.name;
+    const digits = String(1 + below(12)).padStart(2, "0");
+    return pick([
+      `${year}`,
+      month ? `${month} ${year}` : `${year}-${digits}`,
+      month
+        ? `${day} ${month} ${year}`
+        : `${year}-${digits}-${String(day).padStart(2, "0")}`,
+    ])!;
+  };
 
   const kinds: Record<string, () => Promise<boolean>> = {
     "a new character": async () => {
@@ -176,11 +197,96 @@ export function randomChanges(
         })
       );
     },
-    "a new event": () =>
+    "a family relationship": async () => {
+      const [one, other] = [
+        await entity("CHARACTER"),
+        await entity("CHARACTER"),
+      ];
+      return (
+        !!one &&
+        !!other &&
+        save("post", "/relationships", {
+          sourceEntitySlug: one.slug,
+          targetEntitySlug: other.slug,
+          label: fresh("kin"),
+          targetLabel: "kin",
+          family: pick(["parent", "partner", "sibling", "none"]),
+          start: { dateWritten: await written() },
+        })
+      );
+    },
+    "another place in a family": async () => {
+      const one = pick(
+        await prisma.relationship.findMany({
+          where: { ...where, family: { not: null } },
+          orderBy,
+        }),
+      );
+      return (
+        !!one &&
+        save("patch", `/relationships/${one.id}`, {
+          family: pick(["parent", "partner", "sibling", "none", null]),
+        })
+      );
+    },
+    "a new event": async () =>
       save("post", "/timeline", {
         name: fresh("Event"),
-        date: `12${10 + below(80)}-01-01`,
+        dateWritten: await written(),
       }),
+    "an event at another date": async () => {
+      const one = await event();
+      return (
+        !!one &&
+        save("patch", `/timeline/${one.id}`, { dateWritten: await written() })
+      );
+    },
+    "an era": async () =>
+      save("post", "/timeline/eras", {
+        name: fresh("Age"),
+        startWritten: await written(),
+        endWritten: "1290",
+      }),
+    "a name with a date": async () => {
+      return save("post", "/entities", {
+        type: "CHARACTER",
+        name: fresh("Dated"),
+        names: [
+          { name: fresh("Title"), start: { dateWritten: await written() } },
+        ],
+      });
+    },
+    "another calendar": async () => {
+      const calendar = await months();
+      const base = calendar ?? STANDARD_CALENDAR;
+      const [first, ...others] = base.parts;
+      const settings = {
+        timelineMode: "custom",
+        timelineLabelSuffix: pick([" AR", " AF"]),
+        timelineCalendar: pick([
+          base,
+          {
+            ...base,
+            parts: [{ ...first!, days: 28 + below(20) }, ...others],
+          },
+          {
+            ...base,
+            parts: [{ ...first!, name: fresh("Month") }, ...others],
+          },
+        ]),
+        calendarVersion: (await world.call("get", "/timeline-config")).body
+          .calendarVersion,
+      };
+      const { body } = await world.call(
+        "post",
+        "/timeline-config/calendar-preview",
+        settings,
+      );
+      return save("put", "/timeline-config", {
+        ...settings,
+        ...(body.digest && { acceptedPreview: body.digest }),
+      });
+    },
     "a deleted event": async () => {
       const one = await event();
       return !!one && save("delete", `/timeline/${one.id}`);
@@ -310,6 +416,29 @@ export function randomChanges(
       }
       return true;
     },
+    "a region with an earlier border": async () => {
+      const one = await map();
+      const border = (y: number) =>
+        [0.1, 0.5, 0.9].map((x, at) => ({ x, y: at === 1 ? y : 0.1 }));
+      return (
+        !!one &&
+        save("patch", `/maps/${one.slug}/regions`, {
+          regions: [
+            {
+              name: fresh("Realm"),
+              color: "red",
+              shapes: [
+                { points: border(0.5) },
+                {
+                  points: border(0.8),
+                  start: { dateWritten: await written() },
+                },
+              ],
+            },
+          ],
+        })
+      );
+    },
     "a journey": async () => {
       const [from, person] = [
         pick(
@@ -335,8 +464,8 @@ export function randomChanges(
             },
           },
           waypoints: [],
-          date: "1203-05-01",
-          endDate: "1203-05-04",
+          dateWritten: "1203",
+          endDateWritten: "1204",
           arrivalEvent: {},
         })
       );
@@ -397,6 +526,27 @@ export function randomChanges(
         })
       );
     },
+    "a translation": async () => {
+      const spoken = await talk();
+      const line = spoken && pick(spoken.lines);
+      if (!line) return false;
+      const file = await writeXlsx(
+        "Translation",
+        ["Id", "Original", "Translation (fr)"].map((title) => ({
+          title,
+          width: 10,
+        })),
+        [[line.id, line.text, fresh("Traduit")]],
+      );
+      const send = (path: string) =>
+        world.call("post", `/script-sheets/translations${path}`);
+      const review = await send("/review").attach("file", file, "sheet.xlsx");
+      if (review.status !== 200) return false;
+      const saved = await send("")
+        .field("version", review.body.version)
+        .attach("file", file, "sheet.xlsx");
+      return saved.status === 200;
+    },
     "a deleted conversation": async () => {
       const one = await talk();
       return !!one && save("delete", `/conversations/${one.slug}`);
@@ -451,27 +601,6 @@ export function randomChanges(
         one.id !== other.id &&
         save("post", `/story-facts/${one.id}/merge`, { intoFactId: other.id })
       );
-    },
-    "a translation": async () => {
-      const spoken = await talk();
-      const line = spoken && pick(spoken.lines);
-      if (!line) return false;
-      const file = await writeXlsx(
-        "Translation",
-        ["Id", "Original", "Translation (fr)"].map((title) => ({
-          title,
-          width: 10,
-        })),
-        [[line.id, line.text, fresh("Traduit")]],
-      );
-      const send = (path: string) =>
-        world.call("post", `/script-sheets/translations${path}`);
-      const review = await send("/review").attach("file", file, "sheet.xlsx");
-      if (review.status !== 200) return false;
-      const saved = await send("")
-        .field("version", review.body.version)
-        .attach("file", file, "sheet.xlsx");
-      return saved.status === 200;
     },
     "a chapter with a scene": async () => {
       const title = fresh("Work");

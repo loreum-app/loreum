@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { referenceKey, splitTarget } from "@loreum/references";
+import {
+  readIso,
+  referenceKey,
+  splitTarget,
+  writtenText,
+} from "@loreum/references";
 import type { RestoreHeading } from "@loreum/types";
+import { loadStatusCalendar } from "../entities/entity-statuses";
 import { inBatches, inRewriteBatches } from "../prisma/batches";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import {
@@ -15,6 +21,12 @@ import {
   sectionFieldsOf,
 } from "../sections/section-text";
 import { formerNames } from "../story-facts/fact-writes";
+import { hasPlainNumbers, placesDatesAgain } from "../timeline/calendar-change";
+import {
+  customDateLabel,
+  type StatusCalendar,
+  statusCalendarOf,
+} from "../timeline/era-calendar";
 import { sentencesOf } from "./exposed-passages";
 import {
   captureRecords,
@@ -29,6 +41,7 @@ import {
   MAIN_TABLE,
   NAME_SOURCE,
   ofWorld,
+  readWrittenDates,
   type RecordSnapshot,
   rowsWhere,
   type Table,
@@ -55,6 +68,7 @@ import {
 } from "./world-moments";
 import {
   AUTHORS_TEXTS,
+  CALENDAR_WORDS,
   OPEN_NAMES,
   OPEN_TEXTS,
   type OpenWords,
@@ -78,6 +92,7 @@ import {
   storedRows,
   type WorldChanges,
 } from "./world-rows";
+import { fitDates, withCountingDates, WRITTEN_DATES } from "./written-dates";
 
 /*
  * What restoring a world to an earlier moment changes. The rows come from the
@@ -128,10 +143,8 @@ export interface RestorePlan {
   taken: OwnerRef[];
 }
 
-/** The settings of a world that a restore puts back. */
-const PROJECT_COLUMNS = [
-  "name",
-  "description",
+/** The calendar of a world, and the settings that hold numbers of it. */
+const CALENDAR_COLUMNS = [
   "timelineMode",
   "timelineStart",
   "timelineEnd",
@@ -140,9 +153,13 @@ const PROJECT_COLUMNS = [
   "timelineBeforeZeroPrefix",
   "timelineBeforeZeroSuffix",
   "timelineZeroSide",
+  "timelineCalendar",
   "mapRangeStart",
   "mapRangeEnd",
 ];
+
+/** The settings of a world that a restore puts back. */
+const PROJECT_COLUMNS = ["name", "description", ...CALENDAR_COLUMNS];
 
 /** Columns that hide a row while they have this value. */
 const HIDES: Partial<Record<Table, [column: string, value: boolean]>> = {
@@ -178,15 +195,27 @@ function isHidden(table: Table, row: Row): boolean {
   return row[column] === value;
 }
 
+/** What readers see of a world's dates: names of months, and labels of years. */
+const calendarWords = (project: Row) => stringsOf(project, CALENDAR_WORDS);
+
 function openWords(rows: readonly { table: Table; row: Row }[]): OpenWords {
   const open = rows.filter(({ table, row }) => !isHidden(table, row));
+  const ofCalendar = open.flatMap(({ table, row }) =>
+    table === "project" ? calendarWords(row) : [],
+  );
   return {
-    texts: open.flatMap(({ table, row }) =>
-      stringsOf(row, OPEN_TEXTS[table] ?? []),
-    ),
-    names: open.flatMap(({ table, row }) =>
-      stringsOf(row, OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
-    ),
+    texts: [
+      ...ofCalendar,
+      ...open.flatMap(({ table, row }) =>
+        stringsOf(row, OPEN_TEXTS[table] ?? []),
+      ),
+    ],
+    names: [
+      ...ofCalendar,
+      ...open.flatMap(({ table, row }) =>
+        stringsOf(row, OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
+      ),
+    ],
   };
 }
 
@@ -246,8 +275,10 @@ export async function planRestore(
   await planner.keepLayersSecret();
   await planner.leaveLostPictures();
   const { exposures, unshared } = await planner.compareRecords(keepTexts);
+  await planner.placeRestoredDates();
   await planner.restoreAddresses();
   await planner.planGrants(unshared);
+  await planner.placeKeptDates();
   planner.dropUnchanged();
   const unexplained = [
     ...earlier.mismatches,
@@ -280,6 +311,8 @@ class Planner {
   readonly changes: WorldChanges = new Map();
   readonly lostPictures = new Map<string, number>();
   becomesPrivate = false;
+  /** Whether the author keeps today's calendar, for secret words in the earlier one. */
+  private keepsCalendar = false;
 
   constructor(
     private readonly tx: Tx,
@@ -302,13 +335,79 @@ class Planner {
       if (table === "project") stored.forEach(withoutPlainSettings);
       for (const [key, place] of places) {
         const before = stored.get(key) ?? null;
-        const after = place.then && { ...before, ...place.then };
+        const after = place.then && {
+          ...(before ?? place.unknown),
+          ...place.then,
+        };
         if (!before && !after) continue;
         this.set(table, key, {
           before,
           after: after && this.withRules(table, before, after, place),
         });
       }
+    }
+  }
+
+  /** The calendar before or after the restore. */
+  private async calendar(side: "before" | "after"): Promise<StatusCalendar> {
+    return calendarOf(this.tx, this.projectId, this.changes, side);
+  }
+
+  /**
+   * Leaves out written dates that don't count beside their number. One can stay
+   * from today where an older release recorded only the number. When the author
+   * keeps today's calendar, it places all the dates that come back.
+   */
+  async placeRestoredDates(): Promise<void> {
+    const calendar = await this.calendar("after");
+    // Without months, no written date counts until there are months again.
+    if (hasPlainNumbers(calendar)) return;
+    for (const [table, rows] of this.changes) {
+      if (!WRITTEN_DATES[table] || table === "project") continue;
+      for (const change of rows.values()) {
+        if (!change.after) continue;
+        const was = { [table]: [change.after] };
+        const placed = this.keepsCalendar ? fitDates(was, calendar) : was;
+        change.after = withCountingDates(placed, calendar)[table]![0]!;
+      }
+    }
+  }
+
+  /**
+   * Who knows what and the settings for readers stay as they are now. The
+   * calendar that comes back places their dates, like those of everything else.
+   */
+  async placeKeptDates(): Promise<void> {
+    const table = "knowledgeGrant";
+    const calendar = await this.calendar("after");
+    const isReplaced = placesDatesAgain(
+      await this.calendar("before"),
+      calendar,
+    );
+    const place = (of: Table, row: Row): Row =>
+      hasPlainNumbers(calendar)
+        ? withPlainLabels(of, row, calendar)
+        : withCountingDates(fitDates({ [of]: [row] }, calendar), calendar)[
+            of
+          ]![0]!;
+    for (const change of this.changes.get(table)?.values() ?? []) {
+      // One that returns can be from the time of yet another calendar.
+      if (change.after && (isReplaced || !change.before)) {
+        change.after = place(table, change.after);
+      }
+    }
+    if (!isReplaced) return;
+    const dated = await rowsWhere(this.tx, table, {
+      projectId: this.projectId,
+      OR: [{ fromDate: { not: null } }, { fromDateWritten: { not: null } }],
+    });
+    for (const row of dated) {
+      const key = rowKey(table, row);
+      if (this.changes.get(table)?.has(key)) continue;
+      this.set(table, key, { before: row, after: place(table, row) });
+    }
+    for (const change of this.changes.get("project")?.values() ?? []) {
+      change.after = place("project", change.after!);
     }
   }
 
@@ -559,6 +658,9 @@ class Planner {
     const shown = await this.wordsShown(owned);
     if (kept.length) this.relinkRestored(await this.linksTo(kept));
     let historyBytes = 0;
+    for (const { change } of owned.placedAgain) {
+      historyBytes += Buffer.byteLength(JSON.stringify(change.before));
+    }
     for await (const records of owned.now()) {
       for (const { ref, rows: now } of records) {
         historyBytes += this.historyBytesOf(ref, owned, now);
@@ -813,10 +915,17 @@ class Planner {
       const { before, after } = change;
       if (!after || (!columns.length && !OPEN_NAMES[table])) continue;
       if (before) {
+        const keepsCalendar =
+          table === "project" &&
+          calendarWords(after).some((words) => passages.includes(words));
+        if (keepsCalendar) {
+          this.keepsCalendar = true;
+          columns.push(...CALENDAR_COLUMNS);
+        }
         const keeps = Object.fromEntries(
           columns.map((column) => [
             column,
-            column === OPEN_NAMES[table]
+            column === OPEN_NAMES[table] || CALENDAR_COLUMNS.includes(column)
               ? before[column]
               : mapStrings(before[column], relink),
           ]),
@@ -1203,6 +1312,51 @@ interface OwnedChange {
   change: RowChange;
 }
 
+/**
+ * Whether only the calendar that comes back changes a row: its dates read the
+ * same, and are at another place or have another label. That is part of the
+ * change of the calendar, and none of the record.
+ */
+function isPlacedAgain(table: Table, { before, after }: RowChange): boolean {
+  const dates = WRITTEN_DATES[table];
+  if (!dates || table === "project" || !before || !after) return false;
+  const changed = new Set(changedColumns(before, after));
+  if (!changed.size) return false;
+  for (const { date, value, written } of dates) {
+    const columns = [date, value, written].filter((column) => column !== null);
+    if (!columns.some((column) => changed.has(column))) continue;
+    const [was, is] = [before, after].map((row) =>
+      dayWritten(row[written] ?? (date && row[date])),
+    );
+    if (was === null || was !== is) return false;
+    columns.forEach((column) => changed.delete(column));
+  }
+  return !changed.size;
+}
+
+/** A row whose dates are labeled by their numbers alone. */
+function withPlainLabels(
+  table: Table,
+  row: Row,
+  { labels }: StatusCalendar,
+): Row {
+  const out = { ...row };
+  for (const { date, value } of WRITTEN_DATES[table] ?? []) {
+    if (date && row[date] !== null && typeof row[value] === "number") {
+      out[date] = customDateLabel(row[value], labels);
+    }
+  }
+  return out;
+}
+
+/** A date as months write it, whichever calendar wrote it; null for a number. */
+function dayWritten(text: unknown): string | null {
+  if (typeof text !== "string") return null;
+  const day = readIso(text);
+  if (day) return writtenText(day);
+  return /^-?\d+(\/|$)/.test(text) ? text : null;
+}
+
 /** The changed rows of a restore by the record they are part of. */
 export class RecordRows {
   private constructor(
@@ -1212,6 +1366,8 @@ export class RecordRows {
       string,
       { ref: OwnerRef; changes: OwnedChange[] }
     >,
+    /** Rows that change with the calendar alone; see isPlacedAgain. */
+    readonly placedAgain: readonly OwnedChange[],
   ) {}
 
   static async of(
@@ -1228,8 +1384,13 @@ export class RecordRows {
     }
     const parts = await PartLookup.of(tx, projectId, changes, rows());
     const owned = new Map<string, { ref: OwnerRef; changes: OwnedChange[] }>();
+    const placedAgain: OwnedChange[] = [];
     for (const [table, of] of changes) {
       for (const [key, change] of of) {
+        if (isPlacedAgain(table, change)) {
+          placedAgain.push({ table, key, change });
+          continue;
+        }
         const ref = ownerOf(
           table,
           (change.before ?? change.after)!,
@@ -1241,7 +1402,7 @@ export class RecordRows {
         owned.set(at, record);
       }
     }
-    return new RecordRows(tx, projectId, owned);
+    return new RecordRows(tx, projectId, owned, placedAgain);
   }
 
   get refs(): OwnerRef[] {
@@ -1338,7 +1499,7 @@ export async function snapshotsOf(
     projectId,
     records.map(({ rows }) => ({ rows, cascade: {} })),
   );
-  return records.map(({ ref, rows }, index) => {
+  const snapshots = records.map(({ ref, rows }, index) => {
     const named = labels[index]!;
     for (const [table, list] of Object.entries(rows)) {
       for (const [column, target] of FOREIGN_KEYS[table as Table] ?? []) {
@@ -1363,8 +1524,25 @@ export async function snapshotsOf(
       cascade: {},
       pointers: [],
       labels: named,
-    };
+    } satisfies RecordSnapshot;
   });
+  const calendar = await calendarOf(tx, projectId, changes, side);
+  await readWrittenDates(tx, projectId, snapshots, calendar);
+  return snapshots;
+}
+
+/** The world's calendar on one side of a restore. */
+async function calendarOf(
+  tx: Tx,
+  projectId: string,
+  changes: WorldChanges,
+  side: "before" | "after",
+): Promise<StatusCalendar> {
+  const [change] = changes.get("project")?.values() ?? [];
+  const project = change?.[side];
+  return project
+    ? statusCalendarOf(project as Parameters<typeof statusCalendarOf>[0])
+    : loadStatusCalendar(tx, projectId);
 }
 
 /** Columns that only say in which order things are, or in which chapter. */

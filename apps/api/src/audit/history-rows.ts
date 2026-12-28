@@ -7,11 +7,12 @@ import {
   pointerRows,
   type RecordSnapshot,
   type StoredRestore,
+  type Table,
   type TableRows,
   type Tx,
   withStoredDefaults,
 } from "./record-snapshot";
-import { emptyDatesOfRemoved } from "./written-dates";
+import { emptyDates, emptyDatesOfRemoved } from "./written-dates";
 import { leftDigest } from "./left-rows";
 
 /*
@@ -35,6 +36,26 @@ export const ROWS_VERSION = 2;
  * such a date was recorded, and a written date counts only beside its number.
  */
 const OLDEST_READ_VERSION = 1;
+
+/** hasAllRows, for a query of the ledger. */
+export const HAS_ALL_ROWS = Prisma.sql`(
+  "rowsVersion" BETWEEN ${OLDEST_READ_VERSION} AND ${ROWS_VERSION}
+  AND "rowsXactId" = "xactId")`;
+
+/**
+ * The columns that entries of this version don't know, with what a row that
+ * one of them removed held there.
+ */
+export function unknownColumns(
+  { rowsVersion }: Pick<EntryWithRows, "rowsVersion">,
+  table: Table,
+): Record<string, null> {
+  if (rowsVersion !== 1) return {};
+  return {
+    ...(table === "relationship" && { family: null }),
+    ...emptyDates()[table]?.[0],
+  };
+}
 
 /** What ledger_entries.replacedRows holds besides restoreData. */
 export interface ReplacedRows {

@@ -31,6 +31,7 @@ import {
   startOf,
   statusCalendarOf,
   type EventDates,
+  type StatusCalendar,
 } from "../timeline/era-calendar";
 import type { RewrittenDate } from "../timeline/calendar-dates";
 import { calendarKey, lockCalendar } from "../timeline/calendar-lock";
@@ -1784,6 +1785,8 @@ export async function lockWorldForRestore(
   const [before] = await tx.$queryRaw<{ timeout: string }[]>`
     SELECT current_setting('lock_timeout') AS timeout`;
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${RESTORE_LOCK_TIMEOUT}, true)`;
+  // A restore can replace the calendar.
+  await lockCalendar(tx, projectId, "alone");
   await lockWorld(tx, projectId);
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${before!.timeout}, true)`;
 }
@@ -1947,19 +1950,21 @@ export async function captureRecord(
 
 /**
  * Leaves out the written dates in the snapshots that no longer count, and adds
- * the words of the others to the labels.
+ * the words of the others to the labels. `known` is the calendar when
+ * the snapshots are of another time.
  */
-async function readWrittenDates(
+export async function readWrittenDates(
   tx: Tx,
   projectId: string,
   snapshots: readonly RecordSnapshot[],
+  known?: StatusCalendar,
 ): Promise<void> {
   const dated = snapshots.flatMap((snapshot) => {
     const texts = writtenDatesIn(snapshot.rows, snapshot.cascade);
     return texts.size ? [{ snapshot, texts }] : [];
   });
   if (!dated.length) return;
-  const calendar = await loadStatusCalendar(tx, projectId);
+  const calendar = known ?? (await loadStatusCalendar(tx, projectId));
   for (const { snapshot, texts } of dated) {
     snapshot.rows = withCountingDates(snapshot.rows, calendar);
     snapshot.cascade = withCountingDates(snapshot.cascade, calendar);

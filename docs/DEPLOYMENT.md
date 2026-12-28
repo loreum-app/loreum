@@ -399,8 +399,8 @@ is live.
   ```
 
   The previous release shows a restore as one entry for each record, and can't
-  undo them. A world can be restored to moments from this release on: what the
-  previous release recorded lacks what a restore needs.
+  undo them. A world can be restored to moments since it was first changed on
+  0.19.0. What releases before that recorded lacks what a restore needs.
 
 - **Unreleased, invented calendars:** An expand-only migration and no maintenance
   window. `20270420000000_invented_calendars` adds nullable columns to

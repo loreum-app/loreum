@@ -4,10 +4,13 @@ import { inRewriteBatches } from "../prisma/batches";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import {
   type EntryWithRows,
+  HAS_ALL_ROWS,
   type ReplacedRows,
   reversedRows,
-  ROWS_VERSION,
+  unknownColumns,
 } from "./history-rows";
+import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
+import { withCountingDates, writtenDatesIn } from "./written-dates";
 import { digestOfRows, hasLeftDigest, isComparable } from "./left-rows";
 import {
   columnsOf,
@@ -93,8 +96,7 @@ export async function reachOf(
   });
   const [incomplete] = await tx.$queryRaw<{ ends: bigint | null }[]>`
     SELECT max("ends") AS "ends" FROM (${placedEntries(projectId)}) e
-    WHERE "rowsVersion" IS DISTINCT FROM ${ROWS_VERSION}
-      OR "rowsXactId" IS DISTINCT FROM "xactId"`;
+    WHERE ${HAS_ALL_ROWS} IS NOT TRUE`;
   // Nothing can be restored to before the world was made.
   const [made] = await tx.$queryRaw<{ ends: bigint | null }[]>`
     SELECT max("ends") AS "ends" FROM (${placedEntries(projectId)}) e
@@ -244,7 +246,7 @@ export async function sittingsAt(
     FROM "ledger_entries"
     WHERE "projectId" = ${projectId} AND "sittingOpenedAt" <= ${at}
       AND "lastChangedAt" > ${at} AND "sequence" <= ${after}
-      AND "rowsVersion" = ${ROWS_VERSION} AND "rowsXactId" = "xactId"
+      AND ${HAS_ALL_ROWS}
     ORDER BY "sittingOpenedAt", "id"`;
 }
 
@@ -383,6 +385,11 @@ export interface EarlierRow {
   last: Row | null;
   /** The operation of that change. */
   lastOperation: string;
+  /**
+   * Columns that the entry that removed the row, if one did, doesn't know, with
+   * what the row held there (see unknownColumns).
+   */
+  unknown: Row;
 }
 
 export type EarlierRows = Map<Table, RowsByKey<EarlierRow>>;
@@ -478,13 +485,16 @@ function takeBack(
       const key = rowKey(table, row);
       const place = places.get(key);
       const next = then(place?.then ?? null);
-      if (place) place.then = next;
-      else {
+      if (place) {
+        if (!place.then && next) place.unknown = unknownColumns(entry, table);
+        place.then = next;
+      } else {
         places.set(key, {
           key: keyWhere(table, row),
           then: next,
           last: next && { ...next },
           lastOperation: operation,
+          unknown: next ? unknownColumns(entry, table) : {},
         });
       }
     };
@@ -562,6 +572,17 @@ async function newestLeft(
     tx,
     whole.map((ref) => ({ ...ref, projectId })),
   );
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: calendarSelect,
+  });
+  // As the entry's snapshot had them: a written date that the world's calendar
+  // of then doesn't place where its number is was left out.
+  const counting = (rows: TableRows, taken: EarlierRows): TableRows => {
+    if (!writtenDatesIn(rows).size) return rows;
+    const then = taken.get("project")?.values().next().value?.then;
+    return withCountingDates(rows, statusCalendarOf({ ...project, ...then }));
+  };
   return (entry, taken, removed) => {
     if (!newest.has(entry.id)) return false;
     const left = leftOf(entry);
@@ -571,7 +592,7 @@ async function newestLeft(
         targetId: entry.targetId,
       });
       const rows = asTakenBack(record, records.get(record), taken, removed);
-      return digestOfRows(rows) !== left;
+      return digestOfRows(counting(rows, taken)) !== left;
     }
     const table = MAIN_TABLE[entry.targetModel as LedgerModel];
     const key = rowKey(table, { id: entry.targetId });
@@ -583,7 +604,8 @@ async function newestLeft(
     const covered = Object.values(EXTENSION_TABLE).flatMap((extension) =>
       table === "entity" ? [...columnsOf(extension)] : [],
     );
-    return Object.entries(row).some(
+    const compared = counting({ [table]: [row] }, taken)[table]![0]!;
+    return Object.entries(compared).some(
       ([column, value]) =>
         column in view &&
         !NOT_COMPARED.has(column) &&

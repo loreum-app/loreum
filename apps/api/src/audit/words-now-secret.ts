@@ -40,6 +40,15 @@ export const OPEN_TEXTS: Partial<Record<Table, readonly string[]>> = {
   quest: ["summary", "reward"],
 };
 
+/** A world's words for its dates, which it keeps or restores together. */
+export const CALENDAR_WORDS = [
+  "timelineCalendar",
+  "timelineLabelPrefix",
+  "timelineLabelSuffix",
+  "timelineBeforeZeroPrefix",
+  "timelineBeforeZeroSuffix",
+] as const;
+
 /** The names of things that can be secret. */
 export const OPEN_NAMES: Partial<Record<Table, string>> = {
   entity: "name",

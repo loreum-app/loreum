@@ -128,9 +128,9 @@ function fitted(
   };
 }
 
-/** Whether dates are plain numbers after the change. */
-const losesMonths = ({ to }: CalendarChange) =>
-  to.mode === "custom" && to.months === null;
+/** Whether dates are plain numbers in this calendar. */
+export const hasPlainNumbers = ({ mode, months }: StatusCalendar) =>
+  mode === "custom" && months === null;
 
 /**
  * A stored date after the change, or null when the change leaves it alone: a
@@ -144,7 +144,7 @@ export function changedDate(
 ): ChangedDate<StoredDate> | null {
   const written = dateMoment(stored, readIn(change))?.written;
   if (!written) return null;
-  if (losesMonths(change)) {
+  if (hasPlainNumbers(change.to)) {
     return {
       stored: {
         ...stored,
@@ -169,7 +169,7 @@ export function changedBound(
   change: CalendarChange,
 ): ChangedDate<EraBound> | null {
   const { written } = eraBoundMoment(position, text, readIn(change));
-  if (!written || losesMonths(change)) return null;
+  if (!written || hasPlainNumbers(change.to)) return null;
   const { now, rewritten } = fitted(written, change);
   return { stored: eraBoundOf(now, change.to), rewritten };
 }

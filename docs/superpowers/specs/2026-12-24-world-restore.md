@@ -59,6 +59,8 @@ New entries close the first two gaps:
 
 A release that adds a recorded column raises `rowsVersion` and declares how an entry without the column is read: with a fixed default, or not at all. "Not at all" makes that release the earliest moment for existing worlds.
 
+Version 1 is read without a relationship's family, the world's own calendar and the written form of dates. A row that such an entry removed returns with none of the three, and a row that still exists keeps what it has now, less a written form that doesn't belong to the number that returns. The version before the digest of a record's rows (`left-rows.ts`) is read too, and the check for changes without an entry then compares the record's main row alone.
+
 ### What history doesn't record
 
 | Not recorded                                                           | What a restore does                                                                                                                                                 |
@@ -85,6 +87,12 @@ These newer kinds are in history, and are restored with everything else:
 - **What a relationship means** (`relationships.meaning`), which the skill tree and the game data export read.
 
 The Project row is recorded, but some of its fields are left at their current values: the address (slug), visibility, story cutoff, the players' present, and the credit. The name, description, calendar and map range are restored.
+
+### Dates and the calendar
+
+A change of the calendar places every date of the world again and has one entry, the world's. A restore across such a change does the same: rows that only get another place or label for the same written date are written with the world's entry. They aren't listed in the preview or counted as records. The restore takes the calendar's lock before the world's, like every change of a calendar. An editor that was opened before it holds an older `calendarVersion`, so saving from it is refused.
+
+Dates that a restore leaves as they are now, which are the story cutoff, the players' present and the start of a grant, keep what was written and get their place in the restored calendar.
 
 ## 2. How far back
 
@@ -231,8 +239,9 @@ Further rules, because a restore reverses many changes whose authors aren't ther
    - Texts are compared by sentence. A sentence counts when a run of up to six of its words is in a secret, so a sentence that was edited on its way into the secret is still found.
    - A sentence of one or two words counts only when a secret of the same record has it as a sentence. Compared with the whole world, "She dives." would bring up every record.
    - A name counts only when it is the name of something secret.
+   - The names and labels of a calendar count as words of the world. An author who keeps the current texts there keeps today's calendar, and it places the dates that return.
    - Words that readers can still read in the same record now don't count.
-4. **The story cutoff and the players' present** keep their current values. When the restore changes the calendar, those values have no meaning in it. A world with a cutoff then becomes private, and grants that start at a moment become inactive until the author sets both again. The preview says so.
+4. **The story cutoff and the players' present** keep their current values. The restored calendar places them when it has their month, and otherwise they keep their number. When the restore goes from the standard calendar to one of the world's own or back, a cutoff may mean another day, so a world with a cutoff becomes private until the author sets it again. The preview says so.
 5. **The wiki.** The world's visibility doesn't change. In a public world, open records that return are public again, and the preview counts them in its first line. Deleting a record can have been the way to hide it.
 6. **Announcements.** Players get no "new for you" messages for what a restore changes, and digests mention it once.
 
@@ -287,7 +296,7 @@ Every schema change is a new table or a nullable column. No enum of an existing 
 ### Tests
 
 - **Coverage (WP1).** In the test database only, triggers on every recorded table note each changed row and its transaction. After every test of the suite, taking back the entries of each transaction must give the rows as they were before it, and a request that changed a row must have written an entry. A new table fails a test until it is recorded, or listed as not recorded with the reason.
-- **Round trip (WP3).** A seeded random series of creates, edits, renames, deletes, event deletions, batches and undos, with a dump of the recorded tables after each operation. The state worked out for each moment must equal its dump. This includes moments between a change and its undo, and before an earlier restore.
+- **Round trip (WP3).** A seeded random series of creates, edits, renames, deletes, event deletions, calendar changes, batches and undos, with a dump of the recorded tables after each operation. The state worked out for each moment must equal its dump. This includes moments between a change and its undo, and before an earlier restore.
 - **Reach.** A pruned world, a kept old sitting, an entry without `rowsVersion`, and a backfill each move the earliest moment to the documented place.
 - **Secrets.** For each rule of section 5, what a player, a member with a grant and a signed-out reader can read before and after. No secret word may become readable that the preview didn't list.
 - **Applying.** A write during the restore is refused and one already under way is waited for. A change after the preview stops it. A failure in the last table leaves the world identical. Exchanged names and positions work. Undoing the restore gives the dump from before it, apart from sharing and character assignments.

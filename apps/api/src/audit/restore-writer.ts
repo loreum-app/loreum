@@ -9,15 +9,17 @@ import { refreshWords } from "../story-facts/fact-uses";
 import type { WrittenEntry } from "../world-access/reveals";
 import type { AuditContext } from "./audit.types";
 import { entryData } from "./entry-data";
-import { alsoReplaced } from "./history-rows";
+import { alsoReplaced, type StoredRows } from "./history-rows";
 import {
   captureRecords,
   keyWhere,
   type Table,
+  type TableRows,
   type Tx,
 } from "./record-snapshot";
 import { RecordRows, type RestorePlan, snapshotsOf } from "./restore-plan";
 import {
+  changedColumns,
   grouped,
   type OwnerRef,
   type Row,
@@ -259,7 +261,9 @@ async function writeEntries(
       );
       return {
         ...entry,
-        ...addressRows(entry, records.addressesOf(ref)),
+        ...(opens
+          ? placedRows(entry, records.placedAgain)
+          : addressRows(entry, records.addressesOf(ref))),
         ...(opens && { id: entryId, batch: true }),
         restoreId,
         // Undoing one record of a restore could break its links to others.
@@ -279,11 +283,31 @@ async function writeEntries(
   return { entryId, written };
 }
 
+/** The world's entry with the rows whose dates its calendar placed again. */
+function placedRows(
+  { rowsVersion, replacedRows }: StoredRows,
+  placed: RecordRows["placedAgain"],
+): StoredRows {
+  const rows: TableRows = {};
+  for (const { table, change } of placed) {
+    const before = change.before!;
+    const was = changedColumns(before, change.after!).map((column) => [
+      column,
+      before[column],
+    ]);
+    (rows[table] ??= []).push({
+      ...keyWhere(table, before),
+      ...Object.fromEntries(was),
+    });
+  }
+  return alsoReplaced({ rowsVersion, replacedRows }, rows);
+}
+
 /** The entry's rows with the former addresses, which no snapshot holds. */
 function addressRows(
-  stored: Parameters<typeof alsoReplaced>[0],
+  stored: StoredRows,
   changes: readonly RowChange[],
-): ReturnType<typeof alsoReplaced> {
+): StoredRows {
   const table = "entityFormerSlug";
   const replaced = changes.flatMap(({ before }) => (before ? [before] : []));
   const added = changes.flatMap(({ before, after }): Row[] =>
