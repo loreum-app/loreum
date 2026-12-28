@@ -67,6 +67,7 @@ import { omit } from "../common/utils/omit";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
+import { RestoreJobs } from "./restore-jobs";
 import { RestoreWorkerPresence } from "./restore-worker-presence";
 import {
   type PreviewRecord,
@@ -100,6 +101,12 @@ const PAUSE_MS = 5 * MINUTE_MS;
 const WRITING_MS = 5 * MINUTE_MS;
 /** A job that hasn't changed its restore for this long was lost. */
 const LOST_MS = 30 * MINUTE_MS;
+/**
+ * A restore that no job works on is ended after this long. The queue can fail a
+ * job without telling us, for example when the worker stops right then. A job
+ * is queued a moment after its restore waits for it.
+ */
+const NO_JOB_MS = MINUTE_MS;
 /** What follows a restore, such as telling open pages, is tried again after. */
 const FOLLOW_UP_MS = 10 * MINUTE_MS;
 
@@ -158,6 +165,7 @@ export class WorldRestoreService {
     private events: EventEmitter2,
     private clock: Clock,
     private worker: RestoreWorkerPresence,
+    private jobs: RestoreJobs,
   ) {}
 
   async reach(projectId: string): Promise<RestoreReach> {
@@ -824,24 +832,44 @@ export class WorldRestoreService {
   /** Ends previews that expired, and restores whose job was lost. */
   private async closeStale(projectId?: string): Promise<void> {
     const now = this.clock.now();
-    const stale = await this.prisma.worldRestore.findMany({
+    const found = await this.prisma.worldRestore.findMany({
       where: {
         projectId,
         OR: [
           { status: "READY", expiresAt: { lt: now } },
           {
             status: { in: ["PLANNING", "APPLYING"] },
-            updatedAt: { lt: new Date(now.getTime() - LOST_MS) },
+            updatedAt: { lt: new Date(now.getTime() - NO_JOB_MS) },
           },
         ],
       },
     });
+    const working = found.some(({ status }) => status !== "READY")
+      ? await this.restoresWithJob()
+      : null;
+    const lost = new Date(now.getTime() - LOST_MS);
+    const stale = found.filter(
+      ({ id, status, updatedAt }) =>
+        status === "READY" || updatedAt < lost || (working && !working.has(id)),
+    );
     for (const row of stale) {
       await this.orLog(row, () =>
         row.status === "READY"
           ? this.cancel(row.projectId, row.id)
           : this.end(row, "FAILED", MESSAGE.failed),
       );
+    }
+  }
+
+  /** Null when the queue can't be read. */
+  private async restoresWithJob(): Promise<ReadonlySet<string> | null> {
+    try {
+      return await this.jobs.underWay();
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the jobs of restores: ${(error as Error).message}`,
+      );
+      return null;
     }
   }
 

@@ -22,6 +22,7 @@ import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.mo
 import { VisibilityVersions } from "./world-access/visibility-versions";
 import { WorldAccessService } from "./world-access/world-access.service";
 import { WorldVisits } from "./world-access/world-visits";
+import { RestoreJobs } from "./world-restore/restore-jobs";
 import { RestoreWorkerPresence } from "./world-restore/restore-worker-presence";
 import { WorldRestoreService } from "./world-restore/world-restore.service";
 
@@ -53,6 +54,7 @@ import { WorldRestoreService } from "./world-restore/world-restore.service";
     RecordChanges,
     AuditLedgerService,
     WorldRestoreService,
+    RestoreJobs,
     RestoreWorkerPresence,
     WorldRestoreProcessor,
     WorldRestoreListener,

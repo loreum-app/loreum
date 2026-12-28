@@ -1,8 +1,7 @@
-import { getQueueToken } from "@nestjs/bullmq";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { HistoryEntry } from "@loreum/types";
-import type { Queue } from "bullmq";
+import { Queue } from "bullmq";
 import {
   afterAll,
   afterEach,
@@ -176,13 +175,58 @@ describe("The jobs of a restore (integration)", () => {
       expect(refused.body.message).toBe(WORLD_PAUSED_MESSAGE);
     });
 
+    it("that the queue failed without saying so ends the restore after a minute", async () => {
+      await world.entity("CHARACTER", "Mira");
+      const { id } = await previewBefore(await latest());
+      await confirmWithoutJob(id);
+      const get = async () =>
+        (await world.call("get", `/restores/${id}`).expect(200)).body;
+
+      expect((await get()).status).toBe("applying");
+      await prisma.$executeRaw`
+        UPDATE "world_restores" SET "updatedAt" = now() - interval '61 seconds'`;
+
+      expect(await get()).toMatchObject({
+        status: "failed",
+        message:
+          "Something went wrong at Loreum, and it was reported to us. Nothing in the world was changed.",
+      });
+      await world.entity("CHARACTER", "Kael");
+    });
+
+    it("that takes long keeps its restore open", async () => {
+      await world.entity("CHARACTER", "Mira");
+      const beforeEntryId = await latest();
+      let finish!: () => void;
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      const run = restores.runPlan.bind(restores);
+      vi.spyOn(restores, "runPlan").mockImplementation(async (id) => {
+        await finished;
+        await run(id);
+      });
+      const { body } = await world
+        .call("post", "/restores", { beforeEntryId })
+        .expect(201);
+      await prisma.$executeRaw`
+        UPDATE "world_restores" SET "updatedAt" = now() - interval '10 minutes'`;
+
+      const { body: open } = await world
+        .call("get", `/restores/${body.id}`)
+        .expect(200);
+      finish();
+
+      expect(open.status).toBe("planning");
+      expect((await settled(body.id)).status).toBe("ready");
+    });
+
     it("that can't be queued leaves nothing of the preview", async () => {
       await world.entity("CHARACTER", "Mira");
       const { id, preview } = await previewBefore(await latest());
       await world.entity("CHARACTER", "Kael");
-      const queue = module.get<Queue>(getQueueToken("world-restore"));
       await confirmWithoutJob(id);
-      vi.spyOn(queue, "add").mockRejectedValue(new Error("Redis is away"));
+      vi.spyOn(Queue.prototype, "add").mockRejectedValue(
+        new Error("Redis is away"),
+      );
 
       // The world was changed, so the job wants to work out a new preview.
       await expect(restores.runApply(id)).rejects.toThrow();
