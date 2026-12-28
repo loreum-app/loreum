@@ -12,6 +12,61 @@ const clean = (html: string) => {
   return leftOut.length ? { text, leftOut } : text;
 };
 
+/**
+ * How many characters and list items `run` goes over in the built-in methods
+ * that go over a whole text or list. A clock would also measure how busy the
+ * computer is.
+ */
+function workOf(run: () => unknown): number {
+  let work = 0;
+  const undo: (() => void)[] = [];
+  const count = (
+    owner: object,
+    names: string[],
+    cost: (
+      self: { length: number },
+      args: unknown[],
+      result: unknown,
+    ) => number,
+  ) => {
+    for (const name of names) {
+      const own = Object.getOwnPropertyDescriptor(owner, name)!;
+      const method = own.value as (...args: unknown[]) => unknown;
+      Object.defineProperty(owner, name, {
+        ...own,
+        value(this: { length: number }, ...args: unknown[]) {
+          const result = method.apply(this, args);
+          work += cost(this, args, result);
+          return result;
+        },
+      });
+      undo.push(() => Object.defineProperty(owner, name, own));
+    }
+  };
+  count(String.prototype, ["replace", "replaceAll", "split"], (s) => s.length);
+  count(String.prototype, ["indexOf"], (text, args, found) => {
+    const from = (args[1] as number | undefined) ?? 0;
+    return (found === -1 ? text.length : (found as number)) - from;
+  });
+  count(
+    Array.prototype,
+    ["concat", "join", "shift", "unshift"],
+    (l) => l.length,
+  );
+  // What a spread and a loop take from a list.
+  count(
+    Object.getPrototypeOf([][Symbol.iterator]()) as object,
+    ["next"],
+    () => 1,
+  );
+  try {
+    run();
+  } finally {
+    for (let at = 0; at < undo.length; at += 1) undo[at]!();
+  }
+  return work;
+}
+
 describe("htmlToMarkdown", () => {
   it.each([
     [
@@ -144,28 +199,26 @@ describe("htmlToMarkdown", () => {
     );
   });
 
-  it.each([
-    ["nested elements", "<b>".repeat(600_000)],
-    [
-      "nested elements that end",
-      `${"<b>".repeat(300_000)}${"</b>".repeat(300_000)}`,
-    ],
-    ["nested unknown elements", "<x>".repeat(600_000)],
-    ["cells in one row", `<table><tr>${"<td>a".repeat(400_000)}</table>`],
+  it.each<[string, (count: number) => string]>([
+    ["nested elements", (n) => "<b>".repeat(n)],
+    ["nested elements that end", (n) => "<b>".repeat(n) + "</b>".repeat(n)],
+    ["nested unknown elements", (n) => "<x>".repeat(n)],
+    ["cells in one row", (n) => `<table><tr>${"<td>a".repeat(n)}</table>`],
     [
       "hidden cells in one row",
-      `<table><tr>${"<td hidden>a".repeat(170_000)}</table>`,
+      (n) => `<table><tr>${"<td hidden>a".repeat(n)}</table>`,
     ],
     [
       "rows under a wide one",
-      `<table><tr>${"<td>a".repeat(200_000)}${"<tr><td>b".repeat(100_000)}</table>`,
+      (n) => `<table><tr>${"<td>a".repeat(n)}${"<tr><td>b".repeat(n)}</table>`,
     ],
-    ["line breaks in one line", "a<br>".repeat(300_000)],
-    ["forms that never end", "<div><form></div>".repeat(100_000)],
-  ])("reads megabytes of %s in little time", (_what, html) => {
-    const started = performance.now();
-    clean(html);
-    expect(performance.now() - started).toBeLessThan(4_000);
+    ["line breaks in one line", (n) => "a<br>".repeat(n)],
+    ["forms that never end", (n) => "<div><form></div>".repeat(n)],
+  ])("does no more than twice the work for twice as many %s", (_what, html) => {
+    const once = workOf(() => clean(html(4_000)));
+    const twice = workOf(() => clean(html(8_000)));
+    // Work that grows with the square of the text would be four times as much.
+    expect(twice / once).toBeLessThan(2.1);
   });
 });
 
