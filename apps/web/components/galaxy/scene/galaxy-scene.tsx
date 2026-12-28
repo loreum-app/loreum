@@ -40,6 +40,10 @@ export interface GalaxySceneProps {
   arrangement: FocusArrangement;
   /** Each increase turns the camera to face the disc (GalaxyState.faceViewRequest). */
   faceViewRequest: number;
+  /** Each increase frames the focus, or the whole galaxy, again (GalaxyState.frameRequest). */
+  frameRequest: number;
+  /** The camera zooms by the change in this count (GalaxyState.zoomSteps). */
+  zoomSteps: number;
   /** sceneTheme(theme, mode) from useProjectTheme(). */
   scene: SceneTheme;
   /** The display font family, already loaded (document.fonts.load) by the caller. */
@@ -104,10 +108,15 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
           <CameraRig
             model={props.model}
             home={props.home}
+            visibleIds={props.visibleIds}
             year={props.year}
             focusId={props.focusId}
+            hoverId={props.hoverId}
+            locateId={props.locateId}
             arrangement={props.arrangement}
             faceViewRequest={props.faceViewRequest}
+            frameRequest={props.frameRequest}
+            zoomSteps={props.zoomSteps}
             reducedMotion={props.reducedMotion}
             freeRect={props.freeRect}
             fogDensity={scene.fog.density}
@@ -169,7 +178,7 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
         <div
           ref={labelRoot}
           aria-hidden
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+          className="pointer-events-none absolute inset-0 overflow-hidden will-change-transform"
           style={{ "--galaxy-label-halo": scene.labelHalo } as CSSProperties}
         />
       </div>

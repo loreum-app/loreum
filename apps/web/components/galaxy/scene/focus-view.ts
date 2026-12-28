@@ -54,6 +54,113 @@ export function focusFrameDistance(
   return radius / Math.sin(Math.atan(tanHalf * narrower));
 }
 
+/** Something the camera must keep in view: where it is, and its icon's radius. */
+export interface FramedPoint {
+  position: Vec3;
+  radius: number;
+}
+
+/**
+ * The tangents of the angles from the view's centre to the free area's sides
+ * and to its top and bottom, less `margin` px on each side for the names
+ * around the icons. Sizes under MIN_FREE_SIZE count as MIN_FREE_SIZE.
+ */
+export function freeTangents(
+  fovDegrees: number,
+  free: { width: number; height: number },
+  viewportHeight: number,
+  margin: { x: number; y: number } = { x: 0, y: 0 },
+): { across: number; up: number } {
+  const tanHalf = Math.tan(((fovDegrees / 2) * Math.PI) / 180);
+  const share = (size: number, gap: number) =>
+    Math.max(size - 2 * gap, MIN_FREE_SIZE) /
+    Math.max(viewportHeight, MIN_FREE_SIZE);
+  return {
+    across: tanHalf * share(free.width, margin.x),
+    up: tanHalf * share(free.height, margin.y),
+  };
+}
+
+/**
+ * The least distance from the origin, along `basis.back`, at which every
+ * point's icon is inside the free area. 0 when there are no points.
+ */
+export function fitDistance(
+  points: readonly FramedPoint[],
+  basis: RingBasis,
+  tangents: { across: number; up: number },
+): number {
+  const { right, up, back } = basis;
+  let distance = 0;
+  for (const { position, radius } of points) {
+    const [x, y, z] = position;
+    const across = Math.abs(x * right[0] + y * right[1] + z * right[2]);
+    const height = Math.abs(x * up[0] + y * up[1] + z * up[2]);
+    const toward = x * back[0] + y * back[1] + z * back[2];
+    distance = Math.max(
+      distance,
+      toward + (across + radius) / tangents.across,
+      toward + (height + radius) / tangents.up,
+    );
+  }
+  return distance;
+}
+
+/** How many directions around the galaxy the overview is fitted for. */
+const OVERVIEW_TURNS = 12;
+
+/**
+ * The distance that keeps every point in the free area from `direction` and
+ * from the same height all the way round, so the galaxy stays framed as the
+ * view turns.
+ */
+export function overviewFitDistance(
+  points: readonly FramedPoint[],
+  direction: Vec3,
+  tangents: { across: number; up: number },
+): number {
+  const level = Math.hypot(direction[0], direction[2]);
+  const start = Math.atan2(direction[2], direction[0]);
+  let distance = 0;
+  for (let k = 0; k < OVERVIEW_TURNS; k++) {
+    const turn = start + (k / OVERVIEW_TURNS) * Math.PI * 2;
+    const basis = cameraBasis([
+      Math.cos(turn) * level,
+      direction[1],
+      Math.sin(turn) * level,
+    ]);
+    distance = Math.max(distance, fitDistance(points, basis, tangents));
+  }
+  return distance;
+}
+
+// How far to the side of a located entity the camera looks from, in radians,
+// so the entity doesn't cover what is behind it at the centre.
+const LOCATE_TURN = 0.17;
+
+/**
+ * The camera offset from the origin that shows an entity at `position`
+ * outside the view: on the entity's own side of the galaxy, a little to the
+ * side of it, and far enough back that both it and the centre are in the free
+ * area.
+ */
+export function locateOffset(
+  point: FramedPoint,
+  tangents: { across: number; up: number },
+  minDistance: number,
+): Vec3 {
+  const [x, , z] = point.position;
+  const level = Math.hypot(x, z);
+  const turn = (level < 1e-6 ? Math.PI / 2 : Math.atan2(z, x)) + LOCATE_TURN;
+  const basis = cameraBasis([Math.cos(turn), MIN_LIFT, Math.sin(turn)]);
+  const distance = Math.max(minDistance, fitDistance([point], basis, tangents));
+  return [
+    basis.back[0] * distance,
+    basis.back[1] * distance,
+    basis.back[2] * distance,
+  ];
+}
+
 export interface OcclusionInput {
   /** Each connection's place relative to the focus, in world units. */
   points: readonly Vec3[];

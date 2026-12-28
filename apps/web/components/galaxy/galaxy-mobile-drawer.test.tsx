@@ -59,6 +59,7 @@ function PhoneLayout() {
       browser={null}
       details={null}
       legend={null}
+      viewControls={null}
       searchFocusRequested={false}
     />
   );

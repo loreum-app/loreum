@@ -38,16 +38,32 @@ export interface NodeOpacityInput {
   matches: boolean;
   /** The entity is hovered or being located. */
   hovered: boolean;
+  /** Nothing is focused, and some entity is hovered or being located. */
+  pointing: boolean;
+  /** While `pointing`, the entity has an active relationship with that one. */
+  linked: boolean;
 }
+
+/**
+ * The share of its opacity an entity keeps while the reader points at another
+ * one it isn't connected to. It stays above the opacity the pointer can still
+ * pick (PICKABLE_OPACITY in camera-rig.tsx), so the reader can move straight
+ * on to it.
+ */
+export const UNLINKED_NODE_FADE = 0.35;
+/** The same share for a line between two such entities. */
+export const UNLINKED_LINE_FADE = 0.3;
 
 /** The opacity a node eases toward. */
 export function nodeOpacityTarget(input: NodeOpacityInput): number {
   const { started, isFocus, focused, neighbor, matches, hovered } = input;
+  const { pointing, linked } = input;
   let want = started || isFocus ? 1 : 0;
   if (focused && !isFocus) {
     want *= neighbor === "active" ? 1 : neighbor === "inactive" ? 0.45 : 0.12;
   }
   if (!matches && !isFocus) want *= neighbor !== null ? 0.4 : 0.12;
+  if (pointing && !linked) want *= UNLINKED_NODE_FADE;
   if (hovered) want = Math.max(want, 0.95);
   return want;
 }
@@ -97,22 +113,23 @@ export function nodeScale(
 
 /**
  * The opacity a connected pair's line eases toward. `mine` means the pair
- * includes the focus, `endsMatch` that both ends pass the filters, and
- * `hoverTouches` that nothing is focused and the pair includes the hovered
- * entity.
+ * includes the focus, and `endsMatch` that both ends pass the filters.
+ * `pointing` means nothing is focused and an entity is hovered, and
+ * `hoverTouches` that the pair includes that entity.
  */
 export function edgeOpacityTarget(
   active: boolean,
   focused: boolean,
   mine: boolean,
   endsMatch: boolean,
+  pointing: boolean,
   hoverTouches: boolean,
   baseOpacity: number,
 ): number {
   if (!active) return 0;
   let want = focused ? (mine ? 0.95 : 0.05) : baseOpacity;
   if (!mine && !endsMatch) want *= 0.15;
-  if (hoverTouches) want = 0.9;
+  if (pointing) want = hoverTouches ? 0.9 : want * UNLINKED_LINE_FADE;
   return want;
 }
 
@@ -148,25 +165,6 @@ export const FLIGHT_RATE = 1.1;
 
 /** A free area (or canvas) smaller than this, in px, frames as this size, so a hidden view stays finite. */
 export const MIN_FREE_SIZE = 120;
-
-/**
- * How far the camera must be from its target for a sphere of `radius` to fit
- * in the free area: across its width, and within 0.75 of the radius across
- * its height. `viewportHeight` is the canvas height in px.
- */
-export function frameDistance(
-  radius: number,
-  fovDegrees: number,
-  free: { width: number; height: number },
-  viewportHeight: number,
-): number {
-  const tanHalf = Math.tan(((fovDegrees / 2) * Math.PI) / 180);
-  const width = Math.max(free.width, MIN_FREE_SIZE);
-  const height = Math.max(free.height, MIN_FREE_SIZE);
-  const byWidth = radius / (tanHalf * (width / viewportHeight));
-  const byHeight = (radius * 0.75) / (tanHalf * (height / viewportHeight));
-  return Math.max(byWidth, byHeight);
-}
 
 /**
  * How far the centre of the free area is from the canvas centre, in px,

@@ -188,7 +188,7 @@ export function GalaxyTimeline({
       ) : (
         <p className="text-sm text-muted-foreground">No timeline yet</p>
       )}
-      {range && (
+      {range && model.payload.eras.length > 0 && (
         <p
           className={cn(
             "truncate text-xs text-muted-foreground",

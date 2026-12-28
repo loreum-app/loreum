@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import type { LayoutResponse, Vec3 } from "@/lib/galaxy/layout";
+import { pairKey } from "@/lib/galaxy/model";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
 import { readableText } from "./test-helpers";
@@ -55,6 +56,9 @@ vi.mock("./scene/galaxy-scene", async () => {
         data-focus={props.focusId ?? ""}
         data-arrangement={props.arrangement}
         data-face-view-request={props.faceViewRequest}
+        data-frame-request={props.frameRequest}
+        data-zoom-steps={props.zoomSteps}
+        data-hover-line={props.hoverLine ?? ""}
         data-year={props.year}
         data-match={props.matchIds ? [...props.matchIds].sort().join(" ") : ""}
       >
@@ -192,6 +196,7 @@ const LEGEND_ITEMS = [
   "Item",
   "Focused",
   "Active now",
+  "Membership",
   "Grey means died or destroyed",
 ];
 const legendItems = (legend: HTMLElement) =>
@@ -407,7 +412,7 @@ describe("GalaxyView", () => {
       within(bar)
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Reset view", "Full screen"]);
+    ).toEqual(["Reset view", "Zoom in", "Zoom out", "Full screen"]);
   });
 
   it("hides both panels, the legend, and the top bar in full screen and keeps the timeline", async () => {
@@ -624,7 +629,7 @@ describe("GalaxyView", () => {
     const legend = await screen.findByRole("region", { name: "Legend" });
     expect(legendItems(legend)).toEqual(LEGEND_ITEMS);
     expect(readableText(legend)).toContain(
-      "Slash search, Escape clear, Left arrow Right arrow year, and Space play",
+      "Slash search, Escape clear, Left arrow Right arrow year, Space play, Plus Minus zoom, and Zero reset",
     );
 
     fireEvent.click(
@@ -855,6 +860,45 @@ describe("GalaxyView", () => {
     expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
       "data-face-view-request",
       "1",
+    );
+  });
+
+  it("resets and zooms the view with nothing focused, from the buttons and the keys", async () => {
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
+    fireEvent.keyDown(document.body, { key: "0" });
+    expect(scene).toHaveAttribute("data-frame-request", "2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.keyDown(document.body, { key: "+" });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(scene).toHaveAttribute("data-zoom-steps", "1");
+  });
+
+  it("reads out the relationship of the connection pointed at in the details", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    const row = within(
+      screen.getByRole("region", { name: "Details" }),
+    ).getByText("Leia Organa");
+    fireEvent.pointerEnter(row.closest("button")!, { pointerType: "mouse" });
+    expect(scene).toHaveAttribute("data-hover-line", pairKey("luke", "leia"));
+    fireEvent.pointerLeave(row.closest("button")!, { pointerType: "mouse" });
+    expect(scene).toHaveAttribute("data-hover-line", "");
+  });
+
+  it("tells a screen reader what the map shows as the focus changes", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.getByRole("img", { name: "Relationship map of Star Wars" }),
+    ).toBeInTheDocument();
+    const announcement = screen.getByText("The map shows Star Wars.");
+    fireEvent.click(screen.getByRole("button", { name: "Pick Luke" }));
+    expect(announcement).toHaveTextContent(
+      "The map shows Luke Skywalker, which has 4 relationships.",
     );
   });
 

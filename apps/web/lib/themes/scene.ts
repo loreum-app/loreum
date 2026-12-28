@@ -94,7 +94,7 @@ const SCENE_VALUES: Record<
     },
     light: {
       background: "#f8f8f8",
-      fog: { color: "#f8f8f8", density: 0.0012 },
+      fog: { color: "#f8f8f8", density: 0.0008 },
       node: { card: "#ffffff", ink: "#1b1b1b" },
       typeColors: {
         CHARACTER: "#00828d",

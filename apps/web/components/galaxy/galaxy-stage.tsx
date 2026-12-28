@@ -24,11 +24,19 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalPanel } from "@/components/signal-panel";
-import { filtersActive, matchesFilters } from "@/lib/galaxy/browse";
+import {
+  filtersActive,
+  matchesFilters,
+  type GalaxyFilters,
+} from "@/lib/galaxy/browse";
 import { GALAXY_SCENE_LIMIT, visibleEntityIds } from "@/lib/galaxy/depth";
 import { lineRelationships } from "@/lib/galaxy/labels";
 import type { GalaxyAudience } from "@/lib/galaxy/layout-cache";
-import { buildGalaxyModel, type GalaxyModel } from "@/lib/galaxy/model";
+import {
+  buildGalaxyModel,
+  pairKey,
+  type GalaxyModel,
+} from "@/lib/galaxy/model";
 import {
   openingMapRange,
   readReaderMapRange,
@@ -50,7 +58,11 @@ import { readGalaxyUrl, writeGalaxyUrl } from "@/lib/galaxy/url-state";
 import { cn } from "@/lib/utils";
 import { readThemeFont, sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
-import { DetailCard, type GalaxyEditing } from "./detail-card";
+import {
+  DetailCard,
+  relationshipCount,
+  type GalaxyEditing,
+} from "./detail-card";
 import {
   EntityBrowser,
   GALAXY_SEARCH_ATTRIBUTE,
@@ -60,7 +72,7 @@ import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyLegend, ShowLegendButton } from "./galaxy-legend";
 import { DRAWER_PANEL, GalaxyMobile } from "./galaxy-mobile";
 import { GalaxyTimeline } from "./galaxy-timeline";
-import { GalaxyTopBar } from "./galaxy-top-bar";
+import { GalaxyTopBar, ViewControls } from "./galaxy-top-bar";
 import type { GalaxyViewProps } from "./galaxy-view";
 import { MAP_CONTAINER, MapLoading } from "./map-loading";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
@@ -78,6 +90,9 @@ const GalaxyScene = dynamic(
  */
 const BROWSER_WIDTH_VARIABLE = "--galaxy-browser-width";
 const BROWSER_WIDTH = "18rem";
+/** The desktop details panel's width, for placing the legend beside it too. */
+const DETAIL_WIDTH_VARIABLE = "--galaxy-detail-width";
+const DETAIL_WIDTH = "20rem";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const COARSE_POINTER = "(pointer: coarse)";
 /** The address keeps the year once the slider has rested this long. */
@@ -664,7 +679,18 @@ export function GalaxyStage({
   );
   const containerStyle = {
     [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH,
+    [DETAIL_WIDTH_VARIABLE]: DETAIL_WIDTH,
   } as CSSProperties;
+
+  // The map is a drawing, so a screen reader is told what it shows now. The
+  // panels hold everything in it as text.
+  const announcement = (
+    <p aria-live="polite" className="sr-only">
+      {focused === null
+        ? `The map shows ${payload.world.name}.`
+        : `The map shows ${focused.name}, which has ${relationshipCount(model.degree.get(focused.id) ?? 0)}.`}
+    </p>
+  );
 
   if (mobile) {
     return (
@@ -683,8 +709,18 @@ export function GalaxyStage({
                 connectingFrom={connectingFrom}
                 touch={touch}
                 arrangement={state.arrangement}
+                compact
                 collapsedPanels={collapsedPanels}
                 toolbar={toolbar}
+                dispatch={dispatch}
+              />
+            )
+          }
+          viewControls={
+            fullScreen ? null : (
+              <ViewControls
+                focused={focused !== null}
+                arrangement={state.arrangement}
                 dispatch={dispatch}
               />
             )
@@ -696,6 +732,7 @@ export function GalaxyStage({
           legend={legend}
           searchFocusRequested={searchFocusRequested}
         />
+        {announcement}
         {lineMenu}
       </div>
     );
@@ -738,7 +775,7 @@ export function GalaxyStage({
       {showDetail && (
         <div
           data-galaxy-panel="right"
-          className="absolute top-16 right-2 bottom-24 z-10 w-80"
+          className="absolute top-16 right-2 bottom-24 z-10 w-(--galaxy-detail-width)"
         >
           <GalaxyPanelFrame
             label="Details"
@@ -751,12 +788,18 @@ export function GalaxyStage({
       )}
 
       {legend && (
+        // The view is framed above the legend. The button that shows it again
+        // takes only a corner, so it doesn't count.
         <div
+          data-galaxy-panel={state.legend ? "bottom" : undefined}
           className={cn(
-            "absolute bottom-24 z-10",
+            "pointer-events-none absolute bottom-24 z-10 *:pointer-events-auto",
             showBrowser
               ? "left-[calc(var(--galaxy-browser-width)+1rem)]"
               : "left-2",
+            showDetail
+              ? "right-[calc(var(--galaxy-detail-width)+1rem)]"
+              : "right-2",
           )}
         >
           {legend}
@@ -769,6 +812,7 @@ export function GalaxyStage({
       >
         {timeline}
       </div>
+      {announcement}
       {lineMenu}
     </div>
   );
@@ -888,25 +932,37 @@ function GalaxyMap({
   onContextLost: () => void;
 }) {
   const home = useGalaxyLayout(model, { audience, worldSlug });
-  const { focusId, depth, filters, year } = state;
+  const { focusId, depth, filters, year, hoverId, locateId } = state;
+  // The last located entity stays drawn after its highlight ends, so in a
+  // large world it doesn't vanish while the reader looks at it.
+  const [locatedId, setLocatedId] = useState(locateId);
+  if (locateId !== null && locateId !== locatedId) setLocatedId(locateId);
   const visibleIds = useMemo(
     () =>
-      visibleEntityIds(model, { focusId, depth, limit: GALAXY_SCENE_LIMIT }),
-    [model, focusId, depth],
+      visibleEntityIds(model, {
+        focusId,
+        depth,
+        limit: GALAXY_SCENE_LIMIT,
+        // "Connected now" depends on the year, and playing the timeline must
+        // not change which entities are drawn.
+        matchIds: matchingIds(model, { ...filters, connectedNow: false }, 0),
+        locatedId,
+      }),
+    [model, focusId, depth, filters, locatedId],
   );
   const matchIds = useMemo(
-    () =>
-      filtersActive(filters)
-        ? new Set(
-            model.payload.entities
-              .filter((entity) =>
-                matchesFilters(model, entity, filters, filterYear),
-              )
-              .map((entity) => entity.id),
-          )
-        : null,
+    () => matchingIds(model, filters, filterYear),
     [model, filters, filterYear],
   );
+  // Pointing at a connection of the focus, on the map or in a panel, reads
+  // out its relationship on the line between them.
+  const hoveredLine =
+    focusId !== null && hoverId !== null && hoverId !== focusId
+      ? pairKey(focusId, hoverId)
+      : null;
+  const hoverLine =
+    state.hoverLine ??
+    (hoveredLine !== null && model.pairs.has(hoveredLine) ? hoveredLine : null);
 
   const onPick = useCallback(
     (id: string | null) => dispatch({ type: "pick", id }),
@@ -923,27 +979,49 @@ function GalaxyMap({
 
   if (home === null || displayFont === null) return <MapLoading />;
   return (
-    <GalaxyScene
-      model={model}
-      home={home}
-      visibleIds={visibleIds}
-      focusId={focusId}
-      hoverId={state.hoverId}
-      hoverLine={state.hoverLine}
-      locateId={state.locateId}
-      year={year}
-      matchIds={matchIds}
-      arrangement={state.arrangement}
-      faceViewRequest={state.faceViewRequest}
-      scene={scene}
-      displayFont={displayFont}
-      freeRect={freeRect}
-      reducedMotion={reducedMotion}
-      onPick={onPick}
-      onHover={onHover}
-      onHoverLine={onHoverLine}
-      onPickLine={onPickLine}
-      onContextLost={onContextLost}
-    />
+    <div
+      role="img"
+      aria-label={`Relationship map of ${model.payload.world.name}`}
+      className="size-full"
+    >
+      <GalaxyScene
+        model={model}
+        home={home}
+        visibleIds={visibleIds}
+        focusId={focusId}
+        hoverId={hoverId}
+        hoverLine={hoverLine}
+        locateId={locateId}
+        year={year}
+        matchIds={matchIds}
+        arrangement={state.arrangement}
+        faceViewRequest={state.faceViewRequest}
+        frameRequest={state.frameRequest}
+        zoomSteps={state.zoomSteps}
+        scene={scene}
+        displayFont={displayFont}
+        freeRect={freeRect}
+        reducedMotion={reducedMotion}
+        onPick={onPick}
+        onHover={onHover}
+        onHoverLine={onHoverLine}
+        onPickLine={onPickLine}
+        onContextLost={onContextLost}
+      />
+    </div>
+  );
+}
+
+/** The entities the filters keep, or null when no filter is active. */
+function matchingIds(
+  model: GalaxyModel,
+  filters: GalaxyFilters,
+  at: number,
+): Set<string> | null {
+  if (!filtersActive(filters)) return null;
+  return new Set(
+    model.payload.entities
+      .filter((entity) => matchesFilters(model, entity, filters, at))
+      .map((entity) => entity.id),
   );
 }

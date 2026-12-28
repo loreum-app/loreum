@@ -24,6 +24,7 @@ import { curvePoint } from "./frame-rules";
 import {
   iconReach,
   labelCorner,
+  landmarkCount,
   nodesMoving,
   planLabels,
   type NodePlacementKey,
@@ -55,9 +56,11 @@ export interface LabelLayerProps {
   runtime: SceneRuntime;
 }
 
-type LabelKind = "entity" | "connection" | "hover" | "focus" | "relationship";
+type LabelKind =
+  "entity" | "landmark" | "connection" | "hover" | "focus" | "relationship";
 const LABEL_KINDS: readonly LabelKind[] = [
   "entity",
+  "landmark",
   "connection",
   "hover",
   "focus",
@@ -67,20 +70,28 @@ const LABEL_KINDS: readonly LabelKind[] = [
 // The halo is the theme's labelHalo, set on the overlay as --galaxy-label-halo.
 // Flat, Fantasy, and Console restyle labels by data-kind in themes.css
 // ("Theme touches").
+// The overlay is one compositor layer (galaxy-scene.tsx) and its labels must
+// not be layers of their own: with a layer each, the browser spent several
+// milliseconds of every frame sorting them whenever a panel changed too, as
+// the details do while the timeline plays.
 const BASE =
-  "absolute left-0 top-0 whitespace-nowrap will-change-transform [text-shadow:0_0_4px_var(--galaxy-label-halo),0_0_2px_var(--galaxy-label-halo),0_0_1px_var(--galaxy-label-halo)]";
+  "absolute left-0 top-0 whitespace-nowrap [text-shadow:0_0_4px_var(--galaxy-label-halo),0_0_2px_var(--galaxy-label-halo),0_0_1px_var(--galaxy-label-halo)]";
 const KIND_CLASS: Record<LabelKind, string> = {
   entity: `${BASE} font-sans text-[11px] leading-[1.2] font-medium text-muted-foreground`,
+  landmark: `${BASE} font-sans text-[12.5px] leading-[1.2] font-semibold text-foreground`,
   connection: `${BASE} font-sans text-[12.5px] leading-[1.2] font-medium text-foreground`,
-  hover: `${BASE} font-sans text-[11px] leading-[1.2] font-semibold text-foreground`,
+  hover: `${BASE} font-sans text-[12.5px] leading-[1.2] font-semibold text-foreground`,
   focus: `${BASE} font-display text-[15px] leading-[1.2] text-foreground`,
   relationship: `${BASE} font-sans text-[11.5px] leading-none font-medium text-signal-text`,
 };
 
 /** The pointed line's label's id among the boxes other labels keep clear of. */
 const LINE_LABEL_ID = "line-label";
-// Entities fainter than this get no label, as in the prototype.
-const LABEL_OPACITY = 0.08;
+// Entities fainter than this get no label: those that aren't connected to the
+// focus or the hovered entity, and those the filters leave out. Their names
+// were too faint to read and crowded the ones that matter. A connection that
+// isn't active at the slider year is drawn at 0.45, so it keeps its name.
+const LABEL_OPACITY = 0.38;
 // Placement reruns at most this often while the view moves.
 const PLACEMENT_INTERVAL = 0.15;
 // After a focus, year, hover, or filter change, nodes ease to their new
@@ -108,13 +119,18 @@ interface Label {
 interface EntityLabel extends Label {
   /** Where the label sits around its node's icon. */
   side: LabelSide;
-  /** For a focus connection, the side of its icon away from the focus. */
+  /**
+   * The side of its icon the label can go beside: for a connection, away from
+   * the entity it connects to; for a landmark, away from the middle.
+   */
   outward: "left" | "right" | null;
 }
 
 interface EdgeLabel extends Label {
+  /** The focus, or with nothing focused the hovered entity. */
+  centreId: string;
   otherId: string;
-  /** Where along the line from the focus the label sits. */
+  /** Where along the line from the centre the label is placed. */
   t: number;
 }
 
@@ -170,9 +186,9 @@ interface RankCache {
  * visible set, or canvas size changes, at most every 150 ms while the view
  * moves, and once when the user lets go. Each frame only moves the placed
  * labels to their nodes' projected positions. Relationship labels show for
- * the focused entity, read from its side, and for the line under the
- * pointer, whose label sits at its midpoint and takes priority over the
- * other labels.
+ * the focused entity (or, with nothing focused, the hovered one), read from
+ * its side, and for the line under the pointer, whose label is placed at its
+ * midpoint and takes priority over the other labels.
  */
 export function LabelLayer(props: LabelLayerProps): null {
   const { runtime, container } = props;
@@ -618,26 +634,51 @@ function place(
 ): void {
   const { model, focusId, year, scene, runtime, hoverLine } = props;
   const nodes = runtime.nodes;
+  // The entity whose connections are named: the focus, or with nothing
+  // focused the one the reader points at, whose active connections stand out.
+  const centreId = focusId ?? hoveredId;
   const neighbors =
-    focusId === null ? null : focusNeighbors(model, focusId, year);
+    centreId === null ? null : focusNeighbors(model, centreId, year);
+  // Ranked whatever the year, so a playing timeline doesn't rank again.
+  const connected = new Set(neighbors?.keys());
+  if (neighbors && focusId === null) {
+    for (const [id, state] of neighbors) {
+      if (state === "inactive") neighbors.delete(id);
+    }
+  }
   const connectionIds = new Set(neighbors?.keys());
 
-  // The focus's place on screen, to tell which way its connections face.
-  const focusNode = focusId === null ? undefined : nodes.get(focusId);
-  const focusX =
-    labelVisible(focusNode) &&
-    projectNodeIcon(focusNode, 0, camera, size, scratch)
+  // The centre's place on screen, to tell which way its connections face.
+  const centreNode = centreId === null ? undefined : nodes.get(centreId);
+  const centreX =
+    labelVisible(centreNode) &&
+    projectNodeIcon(centreNode, 0, camera, size, scratch)
       ? scratch.icon.x
       : null;
 
-  // Entity labels and the icons they must not cover.
   const visible: string[] = [];
+  for (const [id, node] of nodes) if (labelVisible(node)) visible.push(id);
+  const ranked = rankedIds(
+    rankCache,
+    model,
+    focusId,
+    hoveredId,
+    visible,
+    connected,
+  );
+  const landmarks = new Set([focusId, hoveredId].filter((id) => id !== null));
+  if (centreId === null) {
+    for (const id of ranked.slice(0, landmarkCount(size))) {
+      if ((model.degree.get(id) ?? 0) > 0) landmarks.add(id);
+    }
+  }
+
+  // Entity labels and the icons they must not cover.
   const anchors: EntityLabelCandidate[] = [];
   const icons: LabelBox[] = [];
   const toMeasure: Label[] = [];
-  for (const [id, node] of nodes) {
-    if (!labelVisible(node)) continue;
-    visible.push(id);
+  for (const id of visible) {
+    const node = nodes.get(id)!;
     const reach = iconReach(id, focusId, hoveredId);
     if (!projectNodeIcon(node, reach, camera, size, scratch)) continue;
     const { x, y, radius } = scratch.icon;
@@ -660,15 +701,21 @@ function place(
           ? "connection"
           : id === hoveredId
             ? "hover"
-            : "entity";
+            : landmarks.has(id)
+              ? "landmark"
+              : "entity";
     const name = model.byId.get(id)?.name ?? "";
     if (prepare(label, name, kind, scene, sizes)) toMeasure.push(label);
     label.outward =
-      focusX !== null && connectionIds.has(id)
-        ? x >= focusX
+      centreX !== null && connectionIds.has(id)
+        ? x >= centreX
           ? "right"
           : "left"
-        : null;
+        : landmarks.has(id) && id !== focusId
+          ? x >= size.width / 2
+            ? "right"
+            : "left"
+          : null;
     anchors.push({
       id,
       x,
@@ -713,20 +760,22 @@ function place(
     }
   }
 
-  // Relationship labels for the focus's connections, read from its side.
+  // Relationship labels for the centre's connections, read from its side.
   // The line under the pointer has its own label.
   const edgeCandidates: { otherId: string; label: EdgeLabel }[] = [];
-  if (focusId !== null && neighbors && labelVisible(focusNode)) {
+  if (centreId !== null && neighbors && labelVisible(centreNode)) {
     for (const otherId of neighbors.keys()) {
       if (!labelVisible(nodes.get(otherId))) continue;
-      if (hoverLine === pairKey(focusId, otherId)) continue;
-      const text = pairLabelText(model, focusId, otherId, year);
+      if (hoverLine === pairKey(centreId, otherId)) continue;
+      const text = pairLabelText(model, centreId, otherId, year);
       if (text === null) continue;
       const label = (edges[edgeCandidates.length] ??= {
         ...createLabel(root),
+        centreId,
         otherId,
         t: 0.5,
       });
+      label.centreId = centreId;
       label.otherId = otherId;
       if (prepare(label, text, "relationship", scene, sizes)) {
         toMeasure.push(label);
@@ -769,22 +818,16 @@ function place(
   }
   const plan = planLabels({
     entities: anchors,
-    ranked: rankedIds(
-      rankCache,
-      model,
-      focusId,
-      hoveredId,
-      visible,
-      connectionIds,
-    ),
+    ranked,
     icons,
+    landmarks,
     edges: edgeCandidates.map(({ otherId, label }): EdgeLabelCandidate => ({
       otherId,
       width: label.width,
       height: label.height,
       pointAt: (t) => {
         const other = nodes.get(otherId)!;
-        if (!projectCurve(focusNode!, other, t, camera, size, scratch)) {
+        if (!projectCurve(centreNode!, other, t, camera, size, scratch)) {
           // Behind the camera: off screen, so the stop is skipped.
           return { x: Number.NEGATIVE_INFINITY, y: 0 };
         }
@@ -857,14 +900,14 @@ function follow(
     );
     write(label, corner.x, corner.y, Math.min(1, node.opacity * 1.1));
   }
-  const focusNode = focusId === null ? undefined : nodes.get(focusId);
   for (const label of edges) {
     if (!label.shown) continue;
+    const centre = nodes.get(label.centreId);
     const other = nodes.get(label.otherId);
     if (
-      !labelVisible(focusNode) ||
+      !labelVisible(centre) ||
       !labelVisible(other) ||
-      !projectCurve(focusNode, other, label.t, camera, size, scratch)
+      !projectCurve(centre, other, label.t, camera, size, scratch)
     ) {
       hide(label);
       continue;
@@ -901,7 +944,7 @@ function write(label: Label, x: number, y: number, opacity: number): void {
     !(Math.abs(x - label.x) < MOVE_EPSILON) ||
     !(Math.abs(y - label.y) < MOVE_EPSILON)
   ) {
-    label.element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    label.element.style.transform = `translate(${x}px, ${y}px)`;
     label.x = x;
     label.y = y;
   }

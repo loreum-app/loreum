@@ -18,6 +18,9 @@ import type { SceneExtra, SceneExtraKind } from "@/lib/themes/scene";
 const SEED = 7;
 // Where the floor-like extras sit below the galaxy, in world units.
 const GRID_Y = -120;
+// Floor lines are drawn first. Drawn over a relationship's line they cut it
+// into pieces, which looked like the dashes of a membership.
+const BEHIND_LINES = -1;
 const RHUMB_Y = -100;
 const POLAR_Y = -110;
 const SWEEP_Y = -109;
@@ -163,6 +166,7 @@ function Grid({ extra }: ExtraProps) {
     <gridHelper
       args={[1400, 39, extra.color, extra.minorColor ?? extra.color]}
       position-y={GRID_Y}
+      renderOrder={BEHIND_LINES}
       material-transparent
       material-opacity={extra.opacity}
       material-depthWrite={false}
@@ -178,7 +182,7 @@ function LineField({
   positions: Float32Array;
 }) {
   return (
-    <lineSegments>
+    <lineSegments renderOrder={BEHIND_LINES}>
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
@@ -255,7 +259,12 @@ function Sweep({ extra, reducedMotion }: ExtraProps) {
       : -state.clock.elapsedTime * SWEEP_SPEED;
   });
   return (
-    <mesh ref={wedge} rotation-x={-Math.PI / 2} position-y={SWEEP_Y}>
+    <mesh
+      ref={wedge}
+      rotation-x={-Math.PI / 2}
+      position-y={SWEEP_Y}
+      renderOrder={BEHIND_LINES}
+    >
       <circleGeometry args={[480, 32, 0, 0.5]} />
       <meshBasicMaterial
         color={extra.color}

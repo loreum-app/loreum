@@ -342,6 +342,29 @@ describe("GalaxyView on a phone", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps zoom and the arrangement over the map, out of the top bar, and gives their place to an open drawer", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.queryByRole("button", { name: "Zoom in" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(drawer("Details")).getByRole("button", { name: "Close details" }),
+    );
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Arrangement" }),
+    ).toBeInTheDocument();
+    const bar = screen.getByRole("toolbar", { name: "Map controls" });
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Reset view", "Full screen"]);
+  });
+
   it("hides the legend while a drawer is open and shows it again once the drawer closes", async () => {
     await renderPhone();
     fireEvent.click(screen.getByRole("button", { name: "Show legend" }));

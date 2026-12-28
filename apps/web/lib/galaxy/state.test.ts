@@ -61,6 +61,8 @@ describe("initialGalaxyState", () => {
       sheet: null,
       arrangement: "sphere",
       faceViewRequest: 0,
+      frameRequest: 0,
+      zoomSteps: 0,
     });
   });
 
@@ -697,6 +699,43 @@ describe("focus arrangement", () => {
   });
 });
 
+describe("moving the camera", () => {
+  it("resets the view with nothing focused, and clears a focus with it", () => {
+    const focused = reduce(
+      initial,
+      { type: "focus", id: "luke" },
+      { type: "focus", id: "leia" },
+    );
+    expect(reduce(initial, { type: "resetView" })).toEqual({
+      ...initial,
+      frameRequest: 1,
+    });
+    expect(reduce(focused, { type: "resetView" })).toEqual({
+      ...initial,
+      frameRequest: 1,
+    });
+  });
+
+  it("frames the focused entity again when it is picked again", () => {
+    const focused = reduce(initial, { type: "pick", id: "luke" });
+    expect(reduce(focused, { type: "pick", id: "luke" })).toEqual({
+      ...focused,
+      frameRequest: 1,
+    });
+  });
+
+  it("counts zoom steps in both directions", () => {
+    expect(
+      reduce(
+        initial,
+        { type: "zoom", direction: 1 },
+        { type: "zoom", direction: 1 },
+        { type: "zoom", direction: -1 },
+      ).zoomSteps,
+    ).toBe(1);
+  });
+});
+
 describe("reconcile", () => {
   it("clears a focus, connect source, and history entries that no longer exist after a reload", () => {
     const s0 = reduce(
@@ -869,6 +908,10 @@ describe("keyToAction", () => {
       press("f"),
       press("Backspace"),
       press("c"),
+      press("+", { shiftKey: true }),
+      press("="),
+      press("-"),
+      press("0"),
     ]).toEqual([
       "focus-search",
       { type: "escape" },
@@ -878,6 +921,10 @@ describe("keyToAction", () => {
       { type: "toggleFullScreen" },
       { type: "back" },
       { type: "startConnect" },
+      { type: "zoom", direction: 1 },
+      { type: "zoom", direction: 1 },
+      { type: "zoom", direction: -1 },
+      { type: "resetView" },
     ]);
   });
 

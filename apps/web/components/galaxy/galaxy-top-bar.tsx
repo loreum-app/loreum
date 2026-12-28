@@ -6,6 +6,8 @@ import {
   PanelLeftOpen,
   PanelRightOpen,
   RotateCcw,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
@@ -23,6 +25,11 @@ export interface GalaxyTopBarProps {
    */
   touch: boolean;
   arrangement: FocusArrangement;
+  /**
+   * A phone's bar has no room for the zoom and arrangement controls, so its
+   * layout shows them (ViewControls) over the map.
+   */
+  compact?: boolean;
   /** Collapsed panels, each shown as a button that opens it again. */
   collapsedPanels: GalaxyPanel[];
   /** The page's own actions, shown at the end of the bar. */
@@ -49,6 +56,7 @@ export function GalaxyTopBar({
   connectingFrom,
   touch,
   arrangement,
+  compact = false,
   collapsedPanels,
   toolbar,
   dispatch,
@@ -81,13 +89,70 @@ export function GalaxyTopBar({
         size="icon"
         className={iconButton}
         aria-label="Reset view"
-        disabled={!focused}
-        onClick={() => dispatch({ type: "focus", id: null })}
+        onClick={() => dispatch({ type: "resetView" })}
       >
         <RotateCcw />
       </Button>
+      {!compact && (
+        <ViewControls
+          focused={focused}
+          arrangement={arrangement}
+          dispatch={dispatch}
+        />
+      )}
+      {connectingFrom !== null && (
+        <ConnectStatus
+          source={connectingFrom}
+          touch={touch}
+          onCancel={() => dispatch({ type: "cancelConnect" })}
+        />
+      )}
+      <div className="ml-auto flex items-center gap-2">
+        {toolbar}
+        <Button
+          variant="outline"
+          size="icon"
+          className={iconButton}
+          aria-label="Full screen"
+          onClick={() => dispatch({ type: "toggleFullScreen" })}
+        >
+          <Maximize />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Zooms the map and, while something is focused, arranges its connections. */
+export function ViewControls({
+  focused,
+  arrangement,
+  dispatch,
+}: Pick<GalaxyTopBarProps, "focused" | "arrangement" | "dispatch">) {
+  return (
+    <>
+      <div className="flex gap-1">
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(iconButton, "bg-card/90 backdrop-blur")}
+          aria-label="Zoom in"
+          onClick={() => dispatch({ type: "zoom", direction: 1 })}
+        >
+          <ZoomIn />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(iconButton, "bg-card/90 backdrop-blur")}
+          aria-label="Zoom out"
+          onClick={() => dispatch({ type: "zoom", direction: -1 })}
+        >
+          <ZoomOut />
+        </Button>
+      </div>
       {focused && (
-        <div className="flex items-center gap-1 rounded-lg border bg-background/80 p-0.5 backdrop-blur">
+        <div className="flex items-center gap-1 rounded-lg border bg-card/90 p-0.5 backdrop-blur">
           <ToggleGroup
             aria-label="Arrangement"
             spacing={0}
@@ -117,26 +182,7 @@ export function GalaxyTopBar({
           </Button>
         </div>
       )}
-      {connectingFrom !== null && (
-        <ConnectStatus
-          source={connectingFrom}
-          touch={touch}
-          onCancel={() => dispatch({ type: "cancelConnect" })}
-        />
-      )}
-      <div className="ml-auto flex items-center gap-2">
-        {toolbar}
-        <Button
-          variant="outline"
-          size="icon"
-          className={iconButton}
-          aria-label="Full screen"
-          onClick={() => dispatch({ type: "toggleFullScreen" })}
-        >
-          <Maximize />
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 

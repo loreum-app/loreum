@@ -83,6 +83,44 @@ describe("visibleEntityIds", () => {
     ).toEqual(new Set(["b", "c", "a"]));
   });
 
+  it("draws the entities a search finds before better connected ones", () => {
+    expect(
+      visibleEntityIds(chain, {
+        focusId: null,
+        depth: 2,
+        limit: 3,
+        matchIds: new Set(["e", "b3"]),
+      }),
+    ).toEqual(new Set(["b3", "e", "b"]));
+  });
+
+  it("adds a located entity to what is drawn, with and without a focus", () => {
+    expect({
+      overview: visibleEntityIds(chain, {
+        focusId: null,
+        depth: 2,
+        limit: 3,
+        locatedId: "e",
+      }),
+      focused: visibleEntityIds(chain, {
+        focusId: "a",
+        depth: 1,
+        limit: 3,
+        locatedId: "e",
+      }),
+      unknown: visibleEntityIds(chain, {
+        focusId: "a",
+        depth: 1,
+        limit: 3,
+        locatedId: "gone",
+      }),
+    }).toEqual({
+      overview: new Set(["b", "c", "a", "e"]),
+      focused: new Set(["a", "b", "e"]),
+      unknown: new Set(["a", "b"]),
+    });
+  });
+
   it("orders equally connected entities by name whatever the input order", () => {
     const shuffled = buildGalaxyModel({
       ...payload,

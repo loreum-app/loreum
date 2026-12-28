@@ -63,6 +63,19 @@ function connectionGroups(): { label: string; rows: string[] }[] {
 }
 
 describe("DetailCard", () => {
+  it("highlights a connection on the map while the pointer is on its row, but not for a tap", () => {
+    const props = focused("luke", 4);
+    render(<DetailCard {...props} />);
+    const row = screen.getByText("Leia Organa").closest("button")!;
+    fireEvent.pointerEnter(row, { pointerType: "touch" });
+    fireEvent.pointerEnter(row, { pointerType: "mouse" });
+    fireEvent.pointerLeave(row, { pointerType: "mouse" });
+    expect(props.dispatch.mock.calls).toEqual([
+      [{ type: "hover", id: "leia" }],
+      [{ type: "hover", id: null }],
+    ]);
+  });
+
   it("shows the focused entity's header with other names, status, age, and page link", () => {
     // The timeline runs past Anakin's death, so the slider can sit after it.
     const payload = galaxyFixture({ range: { start: -46, end: 10 } });

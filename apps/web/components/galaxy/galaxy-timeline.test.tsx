@@ -243,6 +243,13 @@ describe("GalaxyTimeline", () => {
     ).toBeEmptyDOMElement();
   });
 
+  it("says nothing about eras in a world that has none", () => {
+    const model = buildGalaxyModel(galaxyFixture({ eras: [] }));
+    render(<GalaxyTimeline {...at(-40)} model={model} />);
+    expect(screen.getByText("40 BBY")).toBeInTheDocument();
+    expect(screen.queryByText("Between eras")).not.toBeInTheDocument();
+  });
+
   it("disables play, step, and the slider in a world with no timeline", () => {
     render(<GalaxyTimeline {...noRange} />);
     expect(screen.getByText("No timeline yet")).toBeInTheDocument();

@@ -50,24 +50,38 @@ export const GALAXY_DEFAULT_DEPTH: GalaxyDepth = 2;
 /**
  * The entity ids the scene draws, or null to draw everything. Above the limit
  * a focused entity shows everything within `depth` steps, and with nothing
- * focused the most connected entities fill the limit. The walk follows every
- * relationship whatever the slider year, so scrubbing does not reshuffle the scene.
+ * focused the most connected entities fill the limit, those in `matchIds`
+ * (the reader's search and filters) first. `locatedId` is always drawn, since
+ * the reader asked where it is. The walk follows every relationship whatever
+ * the slider year, so scrubbing does not reshuffle the scene.
  */
 export function visibleEntityIds(
   model: GalaxyModel,
-  options: { focusId: string | null; depth: GalaxyDepth; limit: number },
+  options: {
+    focusId: string | null;
+    depth: GalaxyDepth;
+    limit: number;
+    matchIds?: ReadonlySet<string> | null;
+    locatedId?: string | null;
+  },
 ): Set<string> | null {
-  const { focusId, depth, limit } = options;
+  const { focusId, depth, limit, matchIds = null, locatedId = null } = options;
   const entities = model.payload.entities;
   if (entities.length <= limit) return null;
 
+  const located =
+    locatedId !== null && model.byId.has(locatedId) ? [locatedId] : [];
+
   if (focusId === null || !model.byId.has(focusId)) {
-    return new Set(
-      [...entities]
-        .sort(byConnections(model))
+    const order = byConnections(model);
+    const matches = (id: string) => Number(matchIds?.has(id) ?? false);
+    return new Set([
+      ...[...entities]
+        .sort((a, b) => matches(b.id) - matches(a.id) || order(a, b))
         .slice(0, limit)
         .map((e) => e.id),
-    );
+      ...located,
+    ]);
   }
 
   const maxSteps = depth === "all" ? Infinity : depth;
@@ -85,5 +99,6 @@ export function visibleEntityIds(
     }
     frontier = next;
   }
+  for (const id of located) seen.add(id);
   return seen;
 }

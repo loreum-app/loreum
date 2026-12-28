@@ -49,6 +49,13 @@ interface Pair {
 /** A fat line object as drei's Line creates it (Line2, or LineSegments2 with `segments`). */
 type FatLine = ComponentRef<typeof Line>;
 
+// A dash and the gap after it, in world units. At the closest focus view a
+// unit is about 3 px. Every highlight line is a dashed one, and a solid line has
+// no gap: switching `dashed` itself compiles another shader, which made
+// playback stutter each time a relationship began or ended. The dashed shader
+// also leaves out the round caps, whose overlaps bead a translucent line.
+const DASH_SIZE = 5;
+const DASH_GAP = 3.5;
 // Highlight lines at least this opaque are drawn fully opaque.
 const SOLID_OPACITY = 0.9;
 // drei's Line builds its geometry from these once; the frame loop then
@@ -70,10 +77,11 @@ function segmentBuffer(line: FatLine, name: string) {
  * Relationship lines, one curve per connected pair. Pairs that include the
  * focused or hovered entity, and the line under the pointer, are drawn as
  * wide lines, in the signal color except for a hovered entity's other
- * connections while something is focused, which keep the edge color. All
- * other pairs share one segments object whose buffers are rewritten each
- * frame, with each pair's opacity in its vertex colors. Each frame also marks
- * which lines the pointer can pick (runtime.lines).
+ * connections while something is focused, which keep the edge color, and
+ * dashed where every relationship that holds is a membership. All other pairs
+ * share one segments object whose buffers are rewritten each frame, with each
+ * pair's opacity in its vertex colors. Each frame also marks which lines the
+ * pointer can pick (runtime.lines).
  */
 export function EdgeLines(props: EdgeLinesProps) {
   const { model, focusId, hoverId, hoverLine, locateId, scene, runtime } =
@@ -215,9 +223,12 @@ export function EdgeLines(props: EdgeLinesProps) {
         continue;
       }
       let active = false;
+      let membership = true;
       for (const rel of pair.relationships) {
-        if (isActiveAt(model, rel, year)) {
-          active = true;
+        if (!isActiveAt(model, rel, year)) continue;
+        active = true;
+        if (rel.kind !== "membership") {
+          membership = false;
           break;
         }
       }
@@ -234,7 +245,8 @@ export function EdgeLines(props: EdgeLinesProps) {
             focus !== null,
             mine,
             endsMatch,
-            focus === null && touchesHover,
+            focus === null && hovered !== null,
+            touchesHover,
             theme.edge.baseOpacity,
           );
       opacity[i]! += (want - opacity[i]!) * step;
@@ -254,16 +266,8 @@ export function EdgeLines(props: EdgeLinesProps) {
         if (!highlight) continue;
         highlight.visible = op > HIDDEN_OPACITY;
         if (!highlight.visible) continue;
-        // Nearly opaque lines are drawn opaque: blending a translucent line
-        // doubles up where its round segment caps overlap, beading the joints.
         const material = highlight.material;
-        const solid = op >= SOLID_OPACITY;
-        // Depth writes stay off, so the node sprites still draw over the line ends.
-        if (material.transparent === solid) {
-          material.transparent = !solid;
-          material.needsUpdate = true;
-        }
-        material.opacity = solid ? 1 : op;
+        material.opacity = op >= SOLID_OPACITY ? 1 : op;
         // The focus's connections and the line under the pointer are in the
         // signal color; while something is focused, the hovered entity's
         // other connections keep the edge color at the focus width.
@@ -275,6 +279,16 @@ export function EdgeLines(props: EdgeLinesProps) {
         const array = segmentBuffer(highlight, "instanceStart");
         writeCurve(pa, pb, array.array as Float32Array, 0, point);
         array.needsUpdate = true;
+        // A line fading out keeps its look until it is gone.
+        if (active) material.gapSize = membership ? DASH_GAP : 0;
+        if (material.gapSize > 0) {
+          const distances = segmentBuffer(highlight, "instanceDistanceStart");
+          writeDistances(
+            array.array as Float32Array,
+            distances.array as Float32Array,
+          );
+          distances.needsUpdate = true;
+        }
         continue;
       }
       if (op <= HIDDEN_OPACITY || !positions || !colors) continue;
@@ -301,7 +315,12 @@ export function EdgeLines(props: EdgeLinesProps) {
     if (backgroundLine && positions && colors) {
       backgroundLine.geometry.instanceCount = written * SEGMENTS;
       backgroundLine.visible = written > 0;
+      // Only the lines drawn are sent to the GPU, not the room for every pair.
+      positions.clearUpdateRanges();
+      positions.addUpdateRange(0, written * SEGMENTS * 6);
       positions.needsUpdate = true;
+      colors.clearUpdateRanges();
+      colors.addUpdateRange(0, written * SEGMENTS * 8);
       colors.needsUpdate = true;
     }
   }, -2);
@@ -310,8 +329,8 @@ export function EdgeLines(props: EdgeLinesProps) {
     scene.edge.blending === "additive" ? AdditiveBlending : NormalBlending;
 
   // drei's Line applies its props to the line and to its material alike, so
-  // visibility (and, for highlight lines, transparency) is set only from the
-  // frame loop: a `visible` prop would also hide the material for good.
+  // visibility is set only from the frame loop: a `visible` prop would also
+  // hide the material for good.
   return (
     <group>
       {pairs.length > 0 && (
@@ -338,7 +357,13 @@ export function EdgeLines(props: EdgeLinesProps) {
           }}
           points={HIGHLIGHT_POINTS}
           lineWidth={scene.edge.focusWidth}
+          dashed
+          dashSize={DASH_SIZE}
+          gapSize={0}
           opacity={0}
+          // Always transparent, even when solid: opaque objects are drawn
+          // before the backdrop's floor lines, which would then cut them.
+          transparent
           depthWrite={false}
           fog
           frustumCulled={false}
@@ -347,6 +372,25 @@ export function EdgeLines(props: EdgeLinesProps) {
       ))}
     </group>
   );
+}
+
+/**
+ * Writes how far along the curve each of its segments starts and ends, which
+ * dashes are measured from. The library's own computeLineDistances makes a new
+ * buffer on every call.
+ */
+function writeDistances(segments: Float32Array, out: Float32Array): void {
+  let along = 0;
+  for (let s = 0; s < SEGMENTS; s++) {
+    const at = s * 6;
+    out[s * 2] = along;
+    along += Math.hypot(
+      segments[at + 3]! - segments[at]!,
+      segments[at + 4]! - segments[at + 1]!,
+      segments[at + 5]! - segments[at + 2]!,
+    );
+    out[s * 2 + 1] = along;
+  }
 }
 
 /**

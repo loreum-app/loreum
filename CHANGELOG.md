@@ -19,6 +19,11 @@
 - The history shows an import as one entry, which you can open or undo.
 - Before an undo in the history, Loreum says how many records it takes back.
 - You can restore a whole world to an earlier time, after a preview of everything that changes.
+- The relationship map opens with the whole world in view and names its most connected records.
+- Point at a record on the relationship map, or at a connection in its details, to see what it is connected to and how.
+- Memberships are dashed lines on the relationship map.
+- The relationship map has zoom buttons and keys, and Reset view always brings you back.
+- On a phone, the relationship map has more room.
 
 ### Your world's own calendar
 
@@ -38,6 +43,10 @@
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
+- Searching and locating on the relationship map also show records that a large world leaves out.
+- The relationship map stops turning once you use it.
+- Lines and symbols on the relationship map are easier to see in the light theme.
+- Screen readers say what the relationship map shows.
 
 ## [0.18.0] - 2026-12-28
 

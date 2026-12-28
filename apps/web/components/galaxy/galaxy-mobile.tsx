@@ -59,6 +59,11 @@ export interface GalaxyMobileProps {
    */
   legend: ReactNode | null;
   /**
+   * The zoom and arrangement controls, in the other corner above the dock;
+   * null in full screen. They give way to an open drawer too.
+   */
+  viewControls: ReactNode | null;
+  /**
    * Set while `/` waits for the browser's search to take focus. The drawer
    * then leaves focus alone when it opens, so the search can take it.
    */
@@ -67,9 +72,9 @@ export interface GalaxyMobileProps {
 
 /**
  * The phone layout: the map controls and the timeline at the top, the map
- * behind everything, the legend above the dock, and a dock at the bottom
- * with Browse and Details. The browser and the details open in a drawer
- * that rises from the dock. The reader swipes it between part way and full
+ * behind everything, the view controls and the legend above the dock, and a
+ * dock at the bottom with Browse and Details. The browser and the details open
+ * in a drawer that rises from the dock. The reader swipes it between part way and full
  * height, or down to close it. At full height the drawer ends below the
  * timeline.
  */
@@ -83,6 +88,7 @@ export function GalaxyMobile({
   browser,
   details,
   legend,
+  viewControls,
   searchFocusRequested,
 }: GalaxyMobileProps) {
   const { fullScreen, sheet } = state;
@@ -167,9 +173,10 @@ export function GalaxyMobile({
         }
         className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-hidden"
       >
-        {legend !== null && open === null && (
-          <div className="pointer-events-auto absolute right-2 bottom-2">
-            {legend}
+        {open === null && (viewControls !== null || legend !== null) && (
+          <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-end gap-2 *:pointer-events-auto">
+            {viewControls}
+            {legend !== null && <div className="ml-auto">{legend}</div>}
           </div>
         )}
       </div>
