@@ -167,8 +167,11 @@ export function fitDates(rows: TableRows, calendar: StatusCalendar): TableRows {
       return { [value]: bound.position, [written]: bound.written };
     }
     const stored = storedDateOf(read, calendar);
+    // An event can have an end without a label on a custom timeline, which a
+    // change of the calendar leaves without one too (see changedDate).
+    const hasNoLabel = row[date] === null && mode === "custom";
     return {
-      [date]: stored.date,
+      [date]: hasNoLabel ? null : stored.date,
       [value]: stored.dateValue,
       [written]: stored.dateWritten,
     };

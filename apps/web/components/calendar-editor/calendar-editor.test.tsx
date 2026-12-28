@@ -5,8 +5,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalendarReview } from "@loreum/types";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { api, ApiError } from "@/lib/api";
 import { hundredDays, hundredDaysConfig } from "@/lib/calendar-test-fixtures";
 import type { TimelineConfig } from "@/lib/timeline-dates";
@@ -25,6 +27,11 @@ const nothing: CalendarReview = {
   readers: { total: 0, items: [] },
   plainDates: { total: 0, items: [] },
 };
+/** The world's calendar as the author opened it. */
+const opened: TimelineConfig = {
+  ...hundredDaysConfig,
+  calendarVersion: "opened",
+};
 const event = (label: string) => ({ kind: "event" as const, id: label, label });
 
 const standardWorld: TimelineConfig = {
@@ -34,11 +41,13 @@ const standardWorld: TimelineConfig = {
   timelineEnd: null,
   timelineLabelSuffix: null,
   timelineCalendar: null,
+  calendarVersion: "standard",
 };
 
 interface Sent {
   timelineMode?: string;
   timelineCalendar: TimelineConfig["timelineCalendar"];
+  calendarVersion?: string;
   dateChanges?: { from: string; to: string | null }[];
   acceptedPreview?: string;
 }
@@ -152,6 +161,7 @@ describe("changing a calendar", () => {
           items: [
             {
               record: event("The traitor"),
+              part: "record",
               audience: "public",
               change: "shown",
             },
@@ -247,23 +257,87 @@ describe("changing a calendar", () => {
     expect(dialog).not.toHaveTextContent("Siege");
   });
 
-  it("doesn't save over a calendar that someone else changed meanwhile", async () => {
-    const theirs = {
-      ...hundredDaysConfig,
-      timelineCalendar: { ...hundredDays, nextId: 9 },
-    };
-    const saves = serve(theirs, [nothing]);
-    renderEditor(hundredDaysConfig);
-    type("Name of month 1", "Melt");
+  it("says which end readers will start to see", async () => {
+    serve(opened, [
+      {
+        ...nothing,
+        digest: "abc",
+        readers: {
+          total: 1,
+          items: [
+            {
+              record: event("The siege"),
+              part: "end",
+              audience: "public",
+              change: "shown",
+            },
+          ],
+        },
+      },
+    ]);
+    renderEditor(opened);
+    type("Days of Thaw", "20");
     click("Save calendar");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Someone else changed this calendar",
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Readers of the public wiki will start to seeWhen this ends: Event: The siege",
     );
-    expect(
-      screen.getByRole("button", { name: "Save calendar" }),
-    ).toBeDisabled();
-    expect(saves).toEqual([]);
   });
+
+  it.each(["/calendar-preview", "/timeline-config"])(
+    "keeps the draft when someone else's calendar makes the API refuse %s",
+    async (refusedPath) => {
+      const theirs: TimelineConfig = {
+        ...opened,
+        timelineCalendar: { ...hundredDays, nextId: 9 },
+        calendarVersion: "theirs",
+      };
+      const versions: (string | undefined)[] = [];
+      vi.mocked(api).mockImplementation(async (path, init) => {
+        if (!init?.method) return theirs;
+        versions.push((JSON.parse(String(init.body)) as Sent).calendarVersion);
+        if (path.endsWith(refusedPath)) {
+          throw new ApiError(409, { error: "calendar_changed" }, "Not saved");
+        }
+        return nothing;
+      });
+      function Page() {
+        const [config, setConfig] = useState(opened);
+        return (
+          <>
+            <UnsavedChangesDialog />
+            <CalendarEditor
+              projectId="p1"
+              projectSlug="emberfall"
+              config={config}
+              onSaved={setConfig}
+            />
+          </>
+        );
+      }
+      render(<Page />);
+      type("Name of month 1", "Melt");
+      click("Save calendar");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Someone else changed this calendar",
+      );
+      expect(new Set(versions)).toEqual(new Set(["opened"]));
+      expect(screen.getByLabelText("Name of month 1")).toHaveValue("Melt");
+      expect(
+        screen.getByRole("button", { name: "Save calendar" }),
+      ).toBeDisabled();
+
+      click("Discard changes");
+      fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+      await waitFor(() =>
+        expect(screen.getByLabelText("Name of month 1")).toHaveValue("Thaw"),
+      );
+      type("Name of month 1", "Melt");
+      click("Save calendar");
+      await waitFor(() => expect(versions.at(-1)).toBe("theirs"));
+    },
+  );
 
   it("says what is wrong and doesn't save while a month has no name", () => {
     renderEditor(hundredDaysConfig);
@@ -279,8 +353,8 @@ describe("changing a calendar", () => {
 
 describe("removing a calendar", () => {
   it("asks first, also when no date changes", async () => {
-    const saves = serve(hundredDaysConfig, [nothing]);
-    renderEditor(hundredDaysConfig);
+    const saves = serve(opened, [nothing]);
+    renderEditor(opened);
     click("Remove calendar");
     const dialog = await screen.findByRole("dialog", {
       name: "Remove this calendar?",
@@ -288,7 +362,11 @@ describe("removing a calendar", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Remove calendar" }),
     );
-    await waitFor(() => expect(saves).toEqual([{ timelineCalendar: null }]));
+    await waitFor(() =>
+      expect(saves).toEqual([
+        { timelineCalendar: null, calendarVersion: "opened" },
+      ]),
+    );
     expect(await screen.findByText("Start your calendar")).toBeInTheDocument();
   });
 });

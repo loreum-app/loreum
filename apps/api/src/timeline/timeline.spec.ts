@@ -478,6 +478,7 @@ describe("Timeline (integration)", () => {
       publicUntilValue: null,
       publicUntilWritten: null,
       timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -532,6 +533,7 @@ describe("Timeline (integration)", () => {
       publicUntilValue: null,
       publicUntilWritten: null,
       timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -593,6 +595,7 @@ describe("Timeline (integration)", () => {
       publicUntilValue: null,
       publicUntilWritten: null,
       timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });
@@ -613,6 +616,7 @@ describe("Timeline (integration)", () => {
       publicUntilValue: null,
       publicUntilWritten: null,
       timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -643,6 +647,7 @@ describe("Timeline (integration)", () => {
       publicUntilValue: null,
       publicUntilWritten: null,
       timelineCalendar: null,
+      calendarVersion: expect.any(String),
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });

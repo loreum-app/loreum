@@ -186,17 +186,31 @@ function RefusedLists({ review }: { review: CalendarReview }) {
   );
 }
 
+const READER_LISTS = [
+  {
+    title: "Readers of the public wiki will start to see",
+    audience: "public",
+    change: "shown",
+  },
+  {
+    title: "Your players will start to see",
+    audience: "players",
+    change: "shown",
+  },
+  {
+    title: "Readers of the public wiki will no longer see",
+    audience: "public",
+    change: "hidden",
+  },
+  {
+    title: "Your players will no longer see",
+    audience: "players",
+    change: "hidden",
+  },
+] as const;
+
 function ChangeLists({ review }: { review: CalendarReview }) {
   const { dates, readers, plainDates } = review;
-  const readersOf = (
-    audience: "public" | "players",
-    change: "shown" | "hidden",
-  ) => {
-    const items = readers.items.filter(
-      (item) => item.audience === audience && item.change === change,
-    );
-    return { items, total: items.length };
-  };
   const unnamed = readers.total - readers.items.length;
   return (
     <>
@@ -217,34 +231,32 @@ function ChangeLists({ review }: { review: CalendarReview }) {
           </>
         )}
       </ReviewList>
-      <ReviewList
-        {...readersOf("public", "shown")}
-        title="Readers of the public wiki will start to see"
-      >
-        {({ record }) => <Named record={record} />}
-      </ReviewList>
-      <ReviewList
-        {...readersOf("players", "shown")}
-        title="Your players will start to see"
-      >
-        {({ record }) => <Named record={record} />}
-      </ReviewList>
-      <ReviewList
-        {...readersOf("public", "hidden")}
-        title="Readers of the public wiki will no longer see"
-      >
-        {({ record }) => <Named record={record} />}
-      </ReviewList>
-      <ReviewList
-        {...readersOf("players", "hidden")}
-        title="Your players will no longer see"
-      >
-        {({ record }) => <Named record={record} />}
-      </ReviewList>
+      {READER_LISTS.map(({ title, audience, change }) => {
+        const items = readers.items.filter(
+          (item) => item.audience === audience && item.change === change,
+        );
+        return (
+          <ReviewList
+            key={title}
+            title={title}
+            total={items.length}
+            items={items}
+          >
+            {({ record, part }) =>
+              part === "end" ? (
+                <>
+                  When this ends: <Named record={record} />
+                </>
+              ) : (
+                <Named record={record} />
+              )
+            }
+          </ReviewList>
+        );
+      })}
       {unnamed > 0 && (
         <p className="text-sm">
-          {count(unnamed, "more record", "more records")} will be shown to
-          readers or hidden from them.
+          {count(unnamed, "more change", "more changes")} to what readers see.
         </p>
       )}
       <ReviewList

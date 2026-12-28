@@ -159,7 +159,7 @@ The rule: **a date keeps what the author wrote, and its position follows.** Afte
 
 **Saving**
 
-1. The editor sends the calendar to a preview route, which returns the dates that lose a day or month, periods that would end before they start, and records that the public wiki or players would start or stop seeing. The route is for authors only, because it names hidden records.
+1. The editor sends the calendar to a preview route, which returns the dates that lose a day or month, periods that would end before they start, and records, or the ends of records, that the public wiki or players would start or stop seeing. The route is for authors only, because it names hidden records.
 2. A save that changes any of these is refused with 409 and the same list, unless the request accepts it by sending back the preview's digest. The digest covers the dates and the calendar, so an edit made in between asks again.
 3. Periods that would end before they start are always refused, with their names. The author fixes those first.
 4. In one ledger transaction, the API reads all dated rows, computes the new values, and writes them in batches of 500 with `UPDATE ... FROM jsonb_to_recordset(...)`.
@@ -293,15 +293,6 @@ Not included: a calendar without a year 0, several calendars in one world, hours
 | `app/projects/[slug]/timeline/page.tsx`, `maps/[mapSlug]/page.tsx`, `entities/_components/entity-sections.tsx`, `lore/[loreSlug]/_components/article-sections.tsx`, `storyboard/plotlines/[plotlineSlug]/page.tsx` | Workspace pages                              |
 | `app/worlds/[slug]/(article)/` timeline, entity, lore, plotline, and work pages                                                                                                                                    | Wiki pages                                   |
 
-### Work on other branches that also reads dates
-
-| Branch                                   | Files                                                                                                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `feat/story-facts`, `feat/voice-scripts` | `api/projects/export/markdown-export.ts`                                                                                                                                 |
-| `feat/ai-consistency`                    | `api/consistency/world-rules.ts` (its `latest()` becomes the shared last day), `world-check.service.ts`, `api/ai/consistency/world-text.service.ts`, `api/ai/grounding/` |
-| `feat/generators-and-bible`              | `api/world-bible/bible-records.ts`, `bible-outline.ts`, `web/components/world-bible/bible-document.tsx`                                                                  |
-| `feat/webhooks`                          | A calendar change sends one "world" event                                                                                                                                |
-
 Notes' session dates and all account and billing dates are real-world dates and don't change.
 
 ### Work packages, in order
@@ -332,7 +323,7 @@ WP1 to WP4 can merge without a visible change. The calendar page in WP5 turns th
 
 An unreadable date is refused with 400 and names the world's months. Rule 2 lets an older client send a whole event back without losing the month. In worlds without months, all three fields behave as they do now.
 
-- `PUT /projects/:slug/timeline-config` accepts `timelineCalendar`, `dateChanges` (what happens to dates in removed months), and `acceptedPreview`. Leaving out `timelineCalendar` keeps it. Changing `timelineMode` to `standard` while a calendar exists is refused with 409. `publicUntil` accepts `dateWritten`.
+- `PUT /projects/:slug/timeline-config` accepts `timelineCalendar`, `dateChanges` (what happens to dates in removed months), and `acceptedPreview`. Leaving out `timelineCalendar` keeps it. Replacing or removing a calendar needs `calendarVersion`, a hash of the calendar and the mode that the change was made from. It is compared under the exclusive calendar lock, and a stale one is refused with 409, because a month id could mean another month by then. Changing `timelineMode` to `standard` while a calendar exists is refused with 409. `publicUntil` accepts `dateWritten`.
 - `POST /projects/:slug/timeline-config/calendar-preview` returns the review.
 - `POST /timeline/eras/:slug/shift` accepts `year`, `month`, and `day` in worlds with months. `value` still works and means years.
 - `POST /:mapSlug/journeys` accepts written dates for both ends.

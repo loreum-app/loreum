@@ -70,6 +70,7 @@ import {
   type CalendarLabels,
   type StatusCalendar,
 } from "../timeline/era-calendar";
+import { calendarVersion } from "../timeline/calendar-version";
 
 /** The project columns the timeline-config endpoint reads and writes. */
 export const TIMELINE_CONFIG_SELECT = {
@@ -301,6 +302,7 @@ export class ProjectsService {
         zeroSide: project.timelineZeroSide,
         publicUntil: cutoffLabel(project),
         calendar: statusCalendarOf(project).months,
+        calendarVersion: calendarVersion(project),
         mapRange: storedMapRange(calendar),
         ...(reader.audience === "author" && {
           playersNow: momentView(
@@ -509,7 +511,8 @@ export class ProjectsService {
    * date in the new calendar. When that shortens dates or changes what readers
    * see, it is refused with its review, unless `acceptedPreview` is that
    * review's digest. Periods that would end before they start, and
-   * memberships that would overlap, always refuse it.
+   * memberships that would overlap, always refuse it. So does a calendar made
+   * from another one than the world has now.
    */
   async saveTimelineConfig(
     { project }: WorldViewer,
@@ -551,7 +554,10 @@ export class ProjectsService {
           shortened: saved.placed.rewritten.length,
         },
       });
-      return saved.updated;
+      return {
+        ...saved.updated,
+        calendarVersion: calendarVersion(saved.updated),
+      };
     });
   }
 
@@ -610,6 +616,7 @@ export class ProjectsService {
     const project = await tx.project.findUniqueOrThrow({
       where: { id: projectId },
     });
+    checkCalendarVersion(project, config);
     const calendar = checkedCalendar(project, config);
     const settings = {
       ...(config.timelineMode !== undefined && {
@@ -754,6 +761,11 @@ export interface TimelineConfigInput {
    * in @loreum/references), checked here. Null goes back to plain numbers.
    */
   timelineCalendar?: unknown;
+  /**
+   * The version (see calendarVersion) of the calendar that timelineCalendar
+   * was made from. Needed to replace or remove a calendar.
+   */
+  calendarVersion?: string;
   /** What happens to the dates of months that timelineCalendar removes. */
   dateChanges?: unknown;
   /** The digest of the review that the author accepted. */
@@ -792,6 +804,28 @@ function calendarConflict(
   review: CalendarReview,
 ): ConflictException {
   return new ConflictException({ statusCode: 409, error, message, review });
+}
+
+/** Refuses a calendar that was made from another one than the world has now. */
+function checkCalendarVersion(
+  project: { timelineMode: string; timelineCalendar: unknown },
+  config: TimelineConfigInput,
+): void {
+  if (config.timelineCalendar === undefined) return;
+  if (config.calendarVersion === undefined) {
+    if (project.timelineCalendar === null) return;
+    throw new BadRequestException(
+      "To replace or remove this world's calendar, send the calendarVersion you read with it.",
+    );
+  }
+  if (config.calendarVersion !== calendarVersion(project)) {
+    throw new ConflictException({
+      statusCode: 409,
+      error: "calendar_changed",
+      message:
+        "Someone else changed this world's calendar since you read it, so nothing was saved. Read it again and make your change to the new one.",
+    });
+  }
 }
 
 /**

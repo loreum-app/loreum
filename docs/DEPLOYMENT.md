@@ -353,6 +353,11 @@ note and needs a maintenance window.
   undo a change to a calendar, or to a date that was written as a month, a
   season, a year, or a day of an invented calendar; 0.20.0 can.
 
+  While the release before it serves the same database, it can show readers a
+  record dated only by year or month that the story cutoff hides in 0.20.0. The
+  blue/green switch moves all traffic at once, so this can happen only after a
+  rollback. Before one, move the cutoff of each such world to before that date.
+
 - **0.17.0, shared documents:** Two expand-only migrations and no maintenance
   window. `20270217000000_text_documents` adds the `text_documents` table.
   `20270218000000_removed_sections` adds `removed_sections` and replaces two

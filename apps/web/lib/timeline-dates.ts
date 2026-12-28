@@ -63,6 +63,8 @@ export interface TimelineConfig {
   timelineZeroSide: ZeroSide;
   /** The months, weeks, seasons, and moons of a custom calendar. */
   timelineCalendar?: WorldCalendar | null;
+  /** Names that calendar; a request that replaces it sends it back. */
+  calendarVersion?: string;
 }
 
 /**

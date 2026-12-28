@@ -87,8 +87,24 @@ describe("Changing a world's calendar (integration)", () => {
     return body ? sent.send(body) : sent;
   }
 
-  const save = (settings: object, session = owner) =>
-    call("put", "/timeline-config", settings, session);
+  const versionNow = async (): Promise<string> =>
+    (await call("get", "/timeline-config").expect(200)).body.calendarVersion;
+  /** A calendar is sent with the version of the one it replaces. */
+  const withVersion = async (settings: object) => ({
+    ...("timelineCalendar" in settings && {
+      calendarVersion: await versionNow(),
+    }),
+    ...settings,
+  });
+  const save = (settings: object, session = owner) => ({
+    expect: async (status: number) =>
+      call(
+        "put",
+        "/timeline-config",
+        await withVersion(settings),
+        session,
+      ).expect(status),
+  });
   /** First a calendar without months, so that the ids of the months are free. */
   const useMonths = async (timelineCalendar: WorldCalendar = TEST_CALENDAR) => {
     await save({ timelineMode: "custom", timelineLabelSuffix: " AR" }).expect(
@@ -98,9 +114,11 @@ describe("Changing a world's calendar (integration)", () => {
   };
   const preview = async (settings: object) =>
     (
-      await call("post", "/timeline-config/calendar-preview", settings).expect(
-        200,
-      )
+      await call(
+        "post",
+        "/timeline-config/calendar-preview",
+        await withVersion(settings),
+      ).expect(200)
     ).body;
   /** Saves a calendar and accepts what its review lists. */
   const accept = async (settings: object) =>
@@ -504,6 +522,7 @@ describe("Changing a world's calendar (integration)", () => {
 
     const change = (label: string, audience: string) => ({
       record: { kind: "event", id: expect.any(String), label },
+      part: "record",
       audience,
       change: "shown",
     });
@@ -555,12 +574,252 @@ describe("Changing a world's calendar (integration)", () => {
 
     const change = (kind: string, label: string) => ({
       record: { kind, id: expect.any(String), label },
+      part: "record",
       audience: "players",
       change: "shown",
     });
     expect(review.readers).toEqual({
       total: 2,
       items: [change("event", "Siege"), change("region", "Marches")],
+    });
+  });
+
+  describe("ends that the story cutoff hides", () => {
+    const WITH_LONG_FROSTFALL: WorldCalendar = {
+      ...TEST_CALENDAR,
+      parts: [THAW, HARVEST, { ...FROSTFALL, days: 60 }],
+    };
+    const end = (kind: string, label: string, change: string) => ({
+      record: { kind, id: expect.any(String), label },
+      part: "end",
+      audience: "public",
+      change,
+    });
+    const byKind = (items: { record: { kind: string } }[]) =>
+      [...items].sort((a, b) => a.record.kind.localeCompare(b.record.kind));
+
+    it("are listed for every kind of record when readers would start or stop seeing them", async () => {
+      await useMonths();
+      const start = { dateWritten: "1 Thaw 1182" };
+      const last = { dateWritten: "28 Frostfall 1182" };
+      await event("Siege", {
+        ...start,
+        endDateWritten: last.dateWritten,
+      });
+      await call("post", "/timeline/eras", {
+        name: "Truce",
+        startWritten: start.dateWritten,
+        endWritten: last.dateWritten,
+      }).expect(201);
+      const slugs: string[] = [];
+      for (const [name, names] of [
+        ["Mira", [{ name: "Captain Mira", start, end: last }]],
+        ["Orrin", []],
+      ] as const) {
+        const created = await call("post", "/entities", {
+          type: "CHARACTER",
+          name,
+          names,
+        }).expect(201);
+        slugs.push(created.body.slug);
+      }
+      await call("post", "/relationships", {
+        sourceEntitySlug: slugs[0],
+        targetEntitySlug: slugs[1],
+        label: "Ally of",
+        targetLabel: "Ally of",
+        start,
+        end: last,
+      }).expect(201);
+      // The end is at 1182.97, and at 1182.746 in a year of 130 days.
+      await save({ publicUntil: { dateValue: 1182.9 } }).expect(200);
+      const siegeOnWiki = async () =>
+        (
+          await request(app.getHttpServer())
+            .get(`/v1/worlds/${slug}/timeline`)
+            .expect(200)
+        ).body[0].endDate;
+      const hiddenEnd = await siegeOnWiki();
+
+      const refused = await save({
+        timelineCalendar: WITH_LONG_FROSTFALL,
+      }).expect(409);
+
+      const ends = (change: string) => [
+        end("era", "Truce", change),
+        end("event", "Siege", change),
+        end("name", "Mira, called Captain Mira", change),
+        end("relationship", "Mira, Ally of, Orrin", change),
+      ];
+      const { readers, digest } = refused.body.review;
+      expect(readers.total).toBe(4);
+      expect(byKind(readers.items)).toEqual(ends("shown"));
+      expect(digest).toEqual(expect.any(String));
+
+      await accept({ timelineCalendar: WITH_LONG_FROSTFALL });
+      expect([hiddenEnd, await siegeOnWiki()]).toEqual([
+        null,
+        "28 Frostfall 1182 AR",
+      ]);
+      const back = await preview({ timelineCalendar: TEST_CALENDAR });
+      expect(byKind(back.readers.items)).toEqual(ends("hidden"));
+    });
+
+    it("are listed when a shorter month puts the end and the cutoff in the same month", async () => {
+      await useMonths();
+      await event("Siege", {
+        dateWritten: "1 Thaw 1182",
+        endDateWritten: "20 Frostfall 1182",
+      });
+      await save({ publicUntil: { dateWritten: "15 Frostfall 1182" } }).expect(
+        200,
+      );
+
+      const { readers } = await preview({
+        timelineCalendar: WITH_SHORT_FROSTFALL,
+      });
+
+      expect(readers).toEqual({
+        total: 1,
+        items: [end("event", "Siege", "shown")],
+      });
+    });
+
+    it("are left out for a record that starts showing itself", async () => {
+      await useMonths();
+      await event("Siege", {
+        dateWritten: "20 Frostfall 1182",
+        endDateWritten: "1190",
+      });
+      await save({ publicUntil: { dateWritten: "15 Frostfall 1182" } }).expect(
+        200,
+      );
+
+      const { readers } = await preview({
+        timelineCalendar: WITH_SHORT_FROSTFALL,
+      });
+
+      expect(readers).toEqual({
+        total: 1,
+        items: [{ ...end("event", "Siege", "shown"), part: "record" }],
+      });
+    });
+
+    it("are listed for the players alone when the record is a secret they know", async () => {
+      await useMonths();
+      const secret = {
+        secret: true,
+        knowledge: { set: [{ audience: "ALL_PLAYERS" }] },
+      };
+      await event("Secret siege", {
+        dateWritten: "1 Thaw 1182",
+        endDateWritten: "20 Frostfall 1182",
+        ...secret,
+      });
+      await event("Secret raid", {
+        dateWritten: "20 Frostfall 1182",
+        ...secret,
+      });
+      await save({ publicUntil: { dateWritten: "15 Frostfall 1182" } }).expect(
+        200,
+      );
+
+      const { readers } = await preview({
+        timelineCalendar: WITH_SHORT_FROSTFALL,
+      });
+
+      const players = { audience: "players" };
+      expect(readers).toEqual({
+        total: 2,
+        items: [
+          {
+            ...end("event", "Secret raid", "shown"),
+            ...players,
+            part: "record",
+          },
+          { ...end("event", "Secret siege", "shown"), ...players },
+        ],
+      });
+    });
+  });
+
+  describe("a calendar that someone else has changed since", () => {
+    const calendarNow = async () =>
+      (await call("get", "/timeline-config").expect(200)).body.timelineCalendar;
+
+    it("is neither reviewed nor replaced", async () => {
+      await useMonths();
+      const calendarVersion = await versionNow();
+      await save({ timelineCalendar: WITH_RAINMOON }).expect(200);
+      const stale = {
+        timelineCalendar: {
+          ...TEST_CALENDAR,
+          nextId: 11,
+          parts: [
+            ...TEST_CALENDAR.parts,
+            { ...THAW, id: "m10", name: "Longnight" },
+          ],
+        },
+        calendarVersion,
+      };
+
+      const refused = await Promise.all([
+        call("post", "/timeline-config/calendar-preview", stale),
+        call("put", "/timeline-config", stale),
+        call("put", "/timeline-config", {
+          timelineCalendar: null,
+          calendarVersion,
+        }),
+      ]);
+
+      expect(refused.map(({ status, body }) => [status, body.error])).toEqual(
+        refused.map(() => [409, "calendar_changed"]),
+      );
+      expect(await calendarNow()).toEqual(WITH_RAINMOON);
+    });
+
+    it("is not replaced by a first calendar", async () => {
+      await save({ timelineMode: "custom" }).expect(200);
+      const calendarVersion = await versionNow();
+      await save({ timelineCalendar: TEST_CALENDAR }).expect(200);
+
+      const refused = await call("put", "/timeline-config", {
+        timelineCalendar: STANDARD_CALENDAR,
+        calendarVersion,
+      }).expect(409);
+
+      expect(refused.body.error).toBe("calendar_changed");
+      expect(await calendarNow()).toEqual(TEST_CALENDAR);
+    });
+
+    it("can't be replaced or removed without saying which one was read", async () => {
+      await useMonths();
+
+      for (const timelineCalendar of [WITH_RAINMOON, null]) {
+        await call("put", "/timeline-config", { timelineCalendar }).expect(400);
+      }
+
+      expect(await calendarNow()).toEqual(TEST_CALENDAR);
+    });
+
+    it("keeps the first of two that were saved at once", async () => {
+      await useMonths();
+      const calendarVersion = await versionNow();
+
+      const saves = await Promise.all(
+        [WITH_RAINMOON, WITHOUT_FROSTFALL].map((timelineCalendar) =>
+          call("put", "/timeline-config", {
+            timelineCalendar,
+            calendarVersion,
+          }),
+        ),
+      );
+
+      expect(saves.map(({ status }) => status).sort()).toEqual([200, 409]);
+      const saved = saves.find(({ status }) => status === 200)!;
+      const refused = saves.find(({ status }) => status === 409)!;
+      expect(refused.body.error).toBe("calendar_changed");
+      expect(await calendarNow()).toEqual(saved.body.timelineCalendar);
     });
   });
 
@@ -685,6 +944,37 @@ describe("Changing a world's calendar (integration)", () => {
       date: "14 Frostfall 1182 AR",
       dateValue: 1182.83,
       dateWritten: "1182/m3/14",
+    });
+  });
+
+  it("leaves an end without a label as it is when an older change is undone", async () => {
+    await useMonths();
+    const siege = await event("Siege", { dateWritten: "1 Thaw 1182" });
+    await prisma.timelineEvent.update({
+      where: { id: siege },
+      data: {
+        endDate: null,
+        endDateValue: 1182.83,
+        endDateWritten: "1182/m3/14",
+      },
+    });
+    await call("patch", `/timeline/${siege}`, {
+      endDateWritten: "1190",
+    }).expect(200);
+    const { id } = await newestEntry();
+    await save({ timelineCalendar: WITH_RAINMOON }).expect(200);
+
+    await call("post", `/history/${id}/undo`).expect(200);
+
+    expect(
+      await prisma.timelineEvent.findUnique({
+        where: { id: siege },
+        select: { endDate: true, endDateValue: true, endDateWritten: true },
+      }),
+    ).toEqual({
+      endDate: null,
+      endDateValue: 1182.864,
+      endDateWritten: "1182/m3/14",
     });
   });
 

@@ -447,13 +447,15 @@ Delete a project and all nested resources. Deletion cannot be undone, so it need
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue, publicUntilWritten, timelineCalendar, mapRangeStart, mapRangeEnd }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue, publicUntilWritten, timelineCalendar, calendarVersion, mapRangeStart, mapRangeEnd }`
+
+`calendarVersion` names the calendar that the world has now. Send it back with a calendar made from this one.
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration. Any Author/GM can change the calendar and the story cutoff.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, timelineCalendar?, dateChanges?, acceptedPreview?, publicUntil?, mapRange? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, timelineCalendar?, calendarVersion?, dateChanges?, acceptedPreview?, publicUntil?, mapRange? }`
 
 `publicUntil` sets the [story cutoff](#story-cutoff): `{ date }` with an ISO date in a standard calendar, `{ dateValue }` in a custom one, `{ dateWritten }` with a [written date](#written-dates), or `null` to show everything. A cutoff that doesn't fit the calendar is refused with 400. The response gives it as `publicUntilDate` (the ISO date, or the value's label in a custom calendar) and `publicUntilValue`.
 
@@ -462,6 +464,8 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 `mapRange` is `{ start, end }`, the timeline positions the relationship map's time slider opens at, or null to open at the whole timeline. The start must come before the end, and both must be numbers, or the request is refused with 400. Leaving the field out keeps the stored range. The response gives it as `mapRangeStart` and `mapRangeEnd`, both null when none is set. A reader's own choice in their browser takes precedence over it.
 
 `timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409.
+
+To replace or remove a calendar, send the `calendarVersion` that was read with it; without one the request is refused with 400. When someone else has changed the calendar since, the save and its preview answer 409 with `error: "calendar_changed"`, and nothing is saved. A world's first calendar needs no version, but one that is sent is checked.
 
 ```json
 {
@@ -517,7 +521,7 @@ A save that shortens dates, moves them to another month, or changes what players
 
 #### `POST /projects/:slug/timeline-config/calendar-preview` - Built
 
-`author`. Takes the body of `PUT /projects/:slug/timeline-config` and saves nothing. **Response:** 200, the review: `{ digest, dates, endsBeforeStart, overlaps, readers, plainDates }`. `digest` is null when there is nothing to accept. The others are `{ total, items }` with at most 100 items. `dates` lists the dates that lose their day, month, or season or move to another month, with `before` and `after`; `readers` lists what the `public` or the `players` would start (`shown`) or stop (`hidden`) seeing; and `plainDates` lists plain numbers when the world gets its first months, because each then counts as a year. Every item has `record: { kind, id, label }`, and those of `overlaps` have the `other` membership too.
+`author`. Takes the body of `PUT /projects/:slug/timeline-config` and saves nothing. **Response:** 200, the review: `{ digest, dates, endsBeforeStart, overlaps, readers, plainDates }`. `digest` is null when there is nothing to accept. The others are `{ total, items }` with at most 100 items. `dates` lists the dates that lose their day, month, or season or move to another month, with `before` and `after`; `readers` lists what the `public` or the `players` would start (`shown`) or stop (`hidden`) seeing, where `part` is `record` for the whole record or `end` for the end of one they see already; and `plainDates` lists plain numbers when the world gets its first months, because each then counts as a year. Every item has `record: { kind, id, label }`, and those of `overlaps` have the `other` membership too.
 
 #### Written dates
 

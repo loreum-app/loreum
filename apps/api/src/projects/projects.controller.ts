@@ -22,6 +22,7 @@ import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import type { CalendarReview } from "@loreum/types";
+import { calendarVersion } from "../timeline/calendar-version";
 import { ProjectsService, type TimelineConfigInput } from "./projects.service";
 import { ProjectExportService } from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
@@ -176,6 +177,7 @@ export class ProjectsController {
       publicUntilValue: project.publicUntilValue,
       publicUntilWritten: project.publicUntilWritten,
       timelineCalendar: project.timelineCalendar,
+      calendarVersion: calendarVersion(project),
       mapRangeStart: project.mapRangeStart,
       mapRangeEnd: project.mapRangeEnd,
     };

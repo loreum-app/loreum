@@ -54,6 +54,23 @@ function reviewOf(err: unknown): CalendarReview | null {
     : null;
 }
 
+/** Whether a save was refused because the world has another calendar now. */
+function isOutdated(err: unknown): boolean {
+  const body = err instanceof ApiError ? err.body : null;
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "error" in body &&
+    body.error === "calendar_changed"
+  );
+}
+
+/** The calendar that a draft changes. */
+const baseOf = (config: TimelineConfig) => ({
+  months: currentMonths(timelineMode(config), config.timelineCalendar ?? null),
+  version: config.calendarVersion ?? null,
+});
+
 function problemOf(err: unknown): string {
   return err instanceof ApiError
     ? `Couldn't save the calendar: ${err.message}`
@@ -78,9 +95,10 @@ export function CalendarEditor({
   config: TimelineConfig;
   onSaved: (config: TimelineConfig) => void;
 }) {
-  const mode = timelineMode(config);
   const saved = config.timelineCalendar ?? null;
-  const current = currentMonths(mode, saved);
+  // Kept while someone else saves another calendar, whose months can have the
+  // ids of this draft's.
+  const [base, setBase] = useState(() => baseOf(config));
   const savedDraft: CalendarDraft | null = saved && {
     calendar: saved,
     moves: {},
@@ -89,7 +107,7 @@ export function CalendarEditor({
   const storageKey = draftKey(projectId, "timeline-calendar");
   const [restored] = useState(() => {
     // A draft made from another calendar could give one id to two months.
-    if (!sameValues(readDraftOpened(storageKey) ?? null, current)) {
+    if ((readDraftOpened(storageKey) ?? null) !== base.version) {
       return undefined;
     }
     // A first calendar has nothing saved to compare its draft with, so the
@@ -121,10 +139,11 @@ export function CalendarEditor({
     clearDraft(storageKey);
     setDraft(savedDraft);
     setValid(saved);
+    setBase(baseOf(config));
     setError(null);
     setOutdated(false);
   };
-  useStoredDraft(storageKey, draft, dirty, current);
+  useStoredDraft(storageKey, draft, dirty, base.version);
   const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   const leave = useUnsavedChangesGuard(dirty, reset);
 
@@ -136,16 +155,43 @@ export function CalendarEditor({
   };
 
   /** The request that saves the draft, or that removes the calendar. */
-  const requestFor = (isRemoval: boolean) =>
-    isRemoval
+  const requestFor = (isRemoval: boolean) => ({
+    calendarVersion: base.version ?? undefined,
+    ...(isRemoval
       ? { timelineCalendar: null }
       : {
           // The author never chooses this: months need a timeline of the
           // world's own.
           timelineMode: "custom",
           timelineCalendar: checkCalendar(draft!.calendar).calendar,
-          dateChanges: dateChanges(current, draft!),
-        };
+          dateChanges: dateChanges(base.months, draft!),
+        }),
+  });
+
+  /** Shows a calendar that was just saved. */
+  const showSaved = (config: TimelineConfig) => {
+    clearDraft(storageKey);
+    setPending(null);
+    const calendar = config.timelineCalendar ?? null;
+    setDraft(calendar && { calendar, moves: {} });
+    setValid(calendar);
+    setBase(baseOf(config));
+    onSaved(config);
+  };
+
+  /** Keeps the draft beside the calendar that someone else saved. */
+  const showTheirs = async () => {
+    setPending(null);
+    setOutdated(true);
+    try {
+      const theirs = await api<TimelineConfig>(
+        `/projects/${projectSlug}/timeline-config`,
+      );
+      onSaved(theirs);
+    } catch (err) {
+      setError(problemOf(err));
+    }
+  };
 
   const put = async (isRemoval: boolean, digest: string | null) => {
     const updated = await api<TimelineConfig>(
@@ -158,12 +204,7 @@ export function CalendarEditor({
         }),
       },
     );
-    clearDraft(storageKey);
-    setPending(null);
-    const calendar = updated.timelineCalendar ?? null;
-    setDraft(calendar && { calendar, moves: {} });
-    setValid(calendar);
-    onSaved(updated);
+    showSaved(updated);
   };
 
   /** Shows what the change does first, unless it does nothing to any date. */
@@ -171,17 +212,6 @@ export function CalendarEditor({
     setSaving(true);
     setError(null);
     try {
-      const now = await api<TimelineConfig>(
-        `/projects/${projectSlug}/timeline-config`,
-      );
-      if (
-        timelineMode(now) !== mode ||
-        !sameValues(now.timelineCalendar ?? null, saved)
-      ) {
-        setOutdated(true);
-        onSaved(now);
-        return;
-      }
       const found = await api<CalendarReview>(
         `/projects/${projectSlug}/timeline-config/calendar-preview`,
         { method: "POST", body: JSON.stringify(requestFor(isRemoval)) },
@@ -192,7 +222,8 @@ export function CalendarEditor({
         await put(isRemoval, null);
       }
     } catch (err) {
-      setError(problemOf(err));
+      if (isOutdated(err)) await showTheirs();
+      else setError(problemOf(err));
     } finally {
       setSaving(false);
     }
@@ -211,6 +242,8 @@ export function CalendarEditor({
         if (!isRefused(newer)) {
           setError("The world's dates have changed since. Please check again.");
         }
+      } else if (isOutdated(err)) {
+        await showTheirs();
       } else {
         setError(problemOf(err));
       }
@@ -237,7 +270,9 @@ export function CalendarEditor({
     return (
       <>
         <CalendarStart
-          onAnswer={(answers) => change(calendarFromAnswers(answers, current))}
+          onAnswer={(answers) =>
+            change(calendarFromAnswers(answers, base.months))
+          }
           onUseReal={() => change(realCalendar())}
         />
         {error && (
@@ -263,7 +298,7 @@ export function CalendarEditor({
       <div className="min-w-0 space-y-6">
         <YearSection draft={draft} onChange={change} />
         <MovesSection
-          removed={removedParts(current, draft.calendar)}
+          removed={removedParts(base.months, draft.calendar)}
           draft={draft}
           onChange={change}
         />

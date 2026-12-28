@@ -463,6 +463,13 @@ export function registerTimelineTools(
           .nullable()
           .optional()
           .describe(CALENDAR_DESCRIPTION),
+        calendarVersion: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(
+            "The calendarVersion that get_project reported with the calendar you changed. Needed to replace or remove a calendar. If someone else changed it since, nothing is saved: read it again and make the change to the new one",
+          ),
         dateChanges: z
           .array(z.object({ from: z.string(), to: z.string().nullable() }))
           .max(CALENDAR_LIMITS.parts)
@@ -497,6 +504,7 @@ export function registerTimelineTools(
       zeroSide,
       publicUntil,
       calendar,
+      calendarVersion,
       dateChanges,
       acceptedPreview,
       mapRange,
@@ -524,6 +532,7 @@ export function registerTimelineTools(
             timelineZeroSide: zeroSide,
             publicUntil,
             timelineCalendar: calendar,
+            calendarVersion,
             dateChanges,
             acceptedPreview,
             mapRange,
@@ -542,6 +551,7 @@ export function registerTimelineTools(
         zeroSide: saved.timelineZeroSide,
         publicUntil: cutoffLabel(saved),
         calendar: storedCalendar(saved.timelineCalendar),
+        calendarVersion: saved.calendarVersion,
         mapRange: storedMapRange(saved),
         dateGuide: timelineDateGuide(saved),
       };

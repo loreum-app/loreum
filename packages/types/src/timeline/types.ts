@@ -159,9 +159,14 @@ export interface CalendarReview {
     record: CalendarReviewRecord;
     other: CalendarReviewRecord;
   }>;
-  /** Records that readers would start or stop seeing. */
+  /** What readers would start or stop seeing. */
   readers: CalendarReviewList<{
     record: CalendarReviewRecord;
+    /**
+     * The whole record, or only when it ends: a record that runs past the
+     * story cutoff is shown as still going on.
+     */
+    part: "record" | "end";
     audience: "public" | "players";
     change: "shown" | "hidden";
   }>;

@@ -34,6 +34,8 @@ const LEFT_OUT = new Set([
   "shapesVersion",
   // The cutoff's position, added beside `publicUntil`, which gives it in words.
   "publicUntilAt",
+  // A digest of the calendar, for the request that replaces it.
+  "calendarVersion",
 ]);
 
 /** A response without what differs between runs: ids by order, no save times. */

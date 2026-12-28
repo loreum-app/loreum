@@ -585,26 +585,28 @@ function calendarBefore({
   return row?.timelineCalendar ?? view?.timelineCalendar ?? null;
 }
 
+/** The rows with one of these dates, as a label, a number, or in words. */
+const holdingDate = (...dates: string[]) => ({
+  OR: dates.flatMap((date) =>
+    [date, `${date}Value`, `${date}Written`].map((column) => ({
+      [column]: { not: null },
+    })),
+  ),
+});
+
 /**
- * The records with a date in the world's calendar, by their section. Grants
- * are left out, as every export sends all of them.
+ * The records with a date, by their section. In a standard calendar a date has
+ * no number. Every event has a date, and grants are left out, as every export
+ * sends all of them.
  */
 async function datedRecords(
   tx: Tx,
   projectId: string,
 ): Promise<[section: string, ids: string[]][]> {
-  const period = {
-    OR: [{ startDateValue: { not: null } }, { endDateValue: { not: null } }],
-  };
+  const period = holdingDate("startDate", "endDate");
   const select = { id: true } as const;
   const [events, eras, relationships, entities, maps] = await Promise.all([
-    tx.timelineEvent.findMany({
-      where: {
-        projectId,
-        OR: [{ dateValue: { not: null } }, { endDateValue: { not: null } }],
-      },
-      select,
-    }),
+    tx.timelineEvent.findMany({ where: { projectId }, select }),
     tx.era.findMany({ where: { projectId }, select }),
     tx.relationship.findMany({ where: { projectId, ...period }, select }),
     tx.entity.findMany({
@@ -612,7 +614,7 @@ async function datedRecords(
         projectId,
         OR: [
           { names: { some: period } },
-          { statuses: { some: { dateValue: { not: null } } } },
+          { statuses: { some: holdingDate("date") } },
         ],
       },
       select,
@@ -621,7 +623,7 @@ async function datedRecords(
       where: {
         projectId,
         regions: {
-          some: { shapes: { some: { startDateValue: { not: null } } } },
+          some: { shapes: { some: holdingDate("startDate") } },
         },
       },
       select,
