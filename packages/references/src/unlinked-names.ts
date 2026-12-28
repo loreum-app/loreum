@@ -460,6 +460,8 @@ class WordsAhead {
   private readonly ahead: Token[] = [];
   private from = 0;
   private read = 0;
+  /** By the word, and the characters before the particle. */
+  private readonly particles = new WeakMap<Token, Map<number, number>>();
 
   constructor(private readonly text: string) {}
 
@@ -477,6 +479,19 @@ class WordsAhead {
     return gapKey(
       this.text.slice(this.at(index - 1)!.end, this.at(index)!.start),
     );
+  }
+
+  /** See particleStart. Many names can end at one word, so it is kept. */
+  particleStart(index: number, length: number): number {
+    const word = this.at(index)!;
+    let starts = this.particles.get(word);
+    if (!starts) this.particles.set(word, (starts = new Map()));
+    let start = starts.get(length);
+    if (start === undefined) {
+      start = particleStart(this.text, word, length);
+      starts.set(length, start);
+    }
+    return start;
   }
 
   advance(): void {
@@ -556,7 +571,7 @@ function matchEnding<N extends SearchedName>(
   let { start } = words.at(0)!;
   let end = words.at(last)!.end;
   const attached = folded.length < words.at(last)!.folded.length;
-  if (attached) end = particleStart(text, words.at(last)!, folded.length);
+  if (attached) end = words.particleStart(last, folded.length);
   const { lead, trail } = ending;
   if (lead) {
     start -= lead.length;

@@ -337,6 +337,22 @@ test("reads a text as fast with thousands of names that start alike", () => {
   assert.ok(taken < 1_000, `${taken} ms`);
 });
 
+test("reads a word with many accents once for all the names that end at it", () => {
+  const before = Array.from({ length: 98 }, (_, k) => "가 ".repeat(k));
+  const finder = new NameFinder(
+    names(...before.flatMap((words) => [`${words}한솔`, `${words}한솔이`])),
+  );
+  const accents = "\u0301".repeat(300_000);
+  const text = `${"가 ".repeat(97)}한솔이${accents}라${accents}고`;
+  const taken = milliseconds(() =>
+    assert.deepEqual(
+      finder.find(text).map(({ start, end }) => [start, end]),
+      [[0, text.lastIndexOf("라")]],
+    ),
+  );
+  assert.ok(taken < 500, `${taken} ms`);
+});
+
 test("keeps one list of names for all places of a name that many records have", () => {
   const guards = Array.from({ length: 1_000 }, (_, i) => ({
     id: `${i}`,
