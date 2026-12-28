@@ -1,8 +1,20 @@
+import { ConflictException } from "@nestjs/common";
 import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
 
 /** What a client is told when its request lost a race for a lock. */
 export const WORLD_BUSY_MESSAGE =
   "Another change to this world is in progress. Try again in a moment.";
+
+/**
+ * A change found its world held by a larger one after it had already written
+ * rows. Waiting while it holds them could deadlock, so it is rolled back and
+ * the ledger runs it again, waiting for the world first.
+ */
+export class WorldLockBusy extends ConflictException {
+  constructor(readonly projectId: string) {
+    super(WORLD_BUSY_MESSAGE);
+  }
+}
 
 // Postgres errors after which the whole request can simply be sent again:
 // the transaction rolled back because of other work running at the same time.
@@ -32,6 +44,7 @@ export function shouldRerunTransaction(err: unknown): boolean {
  * and was rolled back, so retrying it is safe and likely to succeed.
  */
 export function isRetryableConflict(err: unknown): boolean {
+  if (err instanceof WorldLockBusy) return true;
   if (!(err instanceof PrismaClientKnownRequestError)) return false;
   // P2034: "Transaction failed due to a write conflict or a deadlock".
   if (err.code === "P2034") return true;

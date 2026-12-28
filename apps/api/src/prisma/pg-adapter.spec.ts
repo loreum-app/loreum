@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
 import { takeOverlappingQueries } from "../test/overlapping-query-guard";
@@ -110,6 +111,36 @@ describe("SerializedQueryClient", () => {
 
     expect(rows).toEqual([1, 2, 3, 4, 5, 6]);
     expect(takeOverlappingQueries()).toEqual([]);
+  });
+
+  it("sends a query that had to wait in the async context that made it", async () => {
+    const caller = new AsyncLocalStorage<string>();
+    const sentBy: (string | undefined)[] = [];
+    class NotedQuery extends pg.Query {
+      override submit = (connection: pg.Connection) => {
+        sentBy.push(caller.getStore());
+        pg.Query.prototype.submit.call(this, connection);
+      };
+    }
+    const client = new SerializedQueryClient({
+      connectionString: connectionString(),
+    });
+
+    await withConnection(client, async (connection) => {
+      const first = caller.run("first", () => connection.query("SELECT 1"));
+      const second = caller.run(
+        "second",
+        () =>
+          new Promise((resolve, reject) => {
+            const query = connection.query(new NotedQuery("SELECT 2"));
+            query.on("end", resolve);
+            query.on("error", reject);
+          }),
+      );
+      await Promise.all([first, second]);
+    });
+
+    expect(sentBy).toEqual(["second"]);
   });
 
   it("rejects only the failed query's caller and runs the queries after it", async () => {

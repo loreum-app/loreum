@@ -1605,14 +1605,13 @@ export async function lockRecords(
 ): Promise<void> {
   if (!refs.length) return;
   const { projectId } = refs[0]!;
-  const world = `world:${projectId}`;
   const keys = [
     ...new Set(
       refs.map(({ model, targetId }) => `${model}:${projectId}:${targetId}`),
     ),
   ];
   if (keys.length > batchSizes.lock) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${world}))`;
+    await lockWorld(tx, projectId);
     return;
   }
   await tx.$executeRaw`
@@ -1620,7 +1619,62 @@ export async function lockRecords(
       THEN pg_advisory_xact_lock_shared(hashtext(key))
       ELSE pg_advisory_xact_lock(hashtext(key))
     END
-    FROM unnest(${[world, ...keys]}::text[]) WITH ORDINALITY AS named (key, at)`;
+    FROM unnest(${[worldLockKey(projectId), ...keys]}::text[]) WITH ORDINALITY AS named (key, at)`;
+}
+
+/**
+ * Holds the whole world for the rest of the transaction: waits for every
+ * change to it under way, and later ones wait for this transaction.
+ */
+export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldLockKey(projectId)}))`;
+}
+
+/**
+ * Longer than any other change waits for a lock (see PrismaService), but not
+ * so long that a stuck change keeps the world paused.
+ */
+const RESTORE_LOCK_TIMEOUT = "30s";
+
+/**
+ * Holds the world for the rest of the transaction, once every change under way
+ * is done. Pause the world first, so no new ones start meanwhile.
+ */
+export async function lockWorldForRestore(
+  tx: Tx,
+  projectId: string,
+): Promise<void> {
+  const [before] = await tx.$queryRaw<{ timeout: string }[]>`
+    SELECT current_setting('lock_timeout') AS timeout`;
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${RESTORE_LOCK_TIMEOUT}, true)`;
+  await lockWorld(tx, projectId);
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${before!.timeout}, true)`;
+}
+
+/**
+ * Takes the shared lock that comes with every record lock, for a change that
+ * locks no record. Changes that share it don't wait for each other.
+ */
+export async function shareWorld(tx: Tx, projectId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${worldLockKey(projectId)}))`;
+}
+
+/**
+ * Takes the shared lock on the world only if nothing holds the world or waits
+ * for it, without waiting. Resolves to whether the transaction has it, which
+ * includes having it already.
+ */
+export async function tryShareWorld(
+  tx: Tx,
+  projectId: string,
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<{ shared: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldLockKey(projectId)})) AS shared`;
+  return row?.shared === true;
+}
+
+function worldLockKey(projectId: string): string {
+  return `world:${projectId}`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────

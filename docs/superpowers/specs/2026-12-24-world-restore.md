@@ -61,17 +61,17 @@ A release that adds a recorded column raises `rowsVersion` and declares how an e
 
 ### What history doesn't record
 
-| Not recorded                                                            | What a restore does                                                                                                                    |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Members, roles, invites, API keys, connections, webhooks, notifications | Leaves them as they are                                                                                                                |
-| Theme, world type, pronouns, which sheets players see                   | Leaves them as they are                                                                                                                |
-| Comments                                                                | Keeps them. Those on a record that goes away can't be read until the record returns, because comments refer to records by id only      |
-| Member and party notes                                                  | Keeps them                                                                                                                             |
-| Which player has which character                                        | Keeps it for characters that stay. The database deletes it with a character that goes away; the preview names the player and character |
-| What a member knew themselves, which removing the member deletes        | Leaves it deleted, like every grant that was removed since                                                                             |
-| Who could read a secret                                                 | See section 5                                                                                                                          |
-| A text that couldn't be saved (`unsavedState`)                          | The preview lists it, with a link to copy it first                                                                                     |
-| The world itself, once deleted                                          | Not recoverable by this feature                                                                                                        |
+| Not recorded                                                     | What a restore does                                                                                                                    |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Members, roles, invites, API keys, connections, notifications    | Leaves them as they are                                                                                                                |
+| Theme, world type, pronouns, which sheets players see            | Leaves them as they are                                                                                                                |
+| Comments                                                         | Keeps them. Those on a record that goes away can't be read until the record returns, because comments refer to records by id only      |
+| Member and party notes                                           | Keeps them                                                                                                                             |
+| Which player has which character                                 | Keeps it for characters that stay. The database deletes it with a character that goes away; the preview names the player and character |
+| What a member knew themselves, which removing the member deletes | Leaves it deleted, like every grant that was removed since                                                                             |
+| Who could read a secret                                          | See section 5                                                                                                                          |
+| A text that couldn't be saved (`unsavedState`)                   | The preview lists it, with a link to copy it first                                                                                     |
+| The world itself, once deleted                                   | Not recoverable by this feature                                                                                                        |
 
 The Project row is recorded, but some of its fields are left at their current values: the address (slug), visibility, story cutoff, the players' present, and the credit. The name, description, calendar and map range are restored.
 
@@ -112,6 +112,7 @@ The author picks a moment, and a background job works out the plan. The author c
 > - **Loses its player:** 1 character that goes away
 > - **Stops being shared:** 5 secrets
 > - **Becomes readable:** 1 passage that is secret now
+> - **On your public wiki again:** 12 characters and 3 places
 
 **Lists.** Each heading opens a list grouped by the kinds of record the workspace uses, with search and 50 records per page. A record's own parts (names, statuses, pins, dialogue lines, grants) are counted with the record: "Mira: 2 names, 1 status". Opening a record shows its current and restored version with the comparison that History already uses. Reordering is one line: "The order of chapters in _Book One_".
 
@@ -136,9 +137,11 @@ A new `world-restore` queue runs the jobs, one at a time per server. Planning re
 2. The job starts one transaction and takes the world's exclusive lock, which waits for writes already under way.
 3. If anything changed since the plan, the job stops and leaves the world as it is. It works out the additional changes, and the author confirms again. Writes stay refused for up to 5 minutes, so that a busy world can be restored at all.
 4. The job writes the rows and the history entries, marks the restore `DONE`, and commits. All of it is saved, or none.
-5. `restoringUntil` is cleared. Search, the wiki, open pages and webhooks are told (section 6).
+5. `restoringUntil` is cleared. Search, the wiki and open pages are told (section 6).
 
-`assertWritable` checks `restoringSince`. The lock is an advisory lock on the world: writes take it shared in the ledger's transaction, before any record lock, and the restore takes it exclusively. It covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work.
+`assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
+
+The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. By then it has written rows, so it doesn't wait there, where it could deadlock: when the world is held, the ledger rolls the change back and runs it again, waiting for the world first. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
 
 `restoringUntil` passes by itself, so a crash can't leave a world closed. The job moves it ahead while it works.
 
@@ -175,7 +178,7 @@ First limits: 20,000 changed records and 500 MB of rows for one restore, and 120
 - The queue retries a job once. The status is saved in the same transaction as the rows, so a repeated job sees `DONE` and doesn't restore twice.
 - History shows a restore as one item: "Restored the world to 14 March, 15:04", with its records inside. Each changed record has its own CREATE, UPDATE or DELETE entry, so its page, its text versions, incremental exports and later restores work without special cases. The entries share an `operationId` and a new nullable `restoreId`, and are `reversible: false`, because undoing one record out of a restore could break links to the others.
 - "Undo this restore" opens a preview for the moment just before it. If people have worked since, the preview lists that work as going away. Secrets that the restore stopped sharing stay unshared.
-- A plan's limit on entries (2,000 on Free) would prune a large restore at once. The entries of a restore therefore count as one, and expire together with it. The plan's days apply as usual.
+- A plan's limit on entries (2,000 on Free) would prune a large restore at once. The entries of a restore therefore count as one, the first, which has `batch` set like a batch's, and expire together with it. The plan's days apply as usual.
 
 ## 5. Secrets, players and the public wiki
 
@@ -194,7 +197,7 @@ If a deleted event was the players' present or the start of a grant, the existin
 
 The preview is for admins only, and authors can already read all secrets of the world. After a restore, the visibility version is raised in the usual way, so cached permissions don't survive it.
 
-## 6. Images, links, search and webhooks
+## 6. Images, links and search
 
 - **Images.** The sweep keeps an image while a ledger entry or text mentions it, so pictures that history can restore still have their files. The sweep is the only code that deletes images. An image that is gone anyway, for example after an operator removed it, is left out of the gallery and listed under "Won't come back". The restore's own entries keep pictures added since then available for its undo.
 - **Quota.** Such images already count, so a restore needs no additional space and can't fail because of the quota. Pictures that go out of use are freed when the restore's history expires.
@@ -205,7 +208,6 @@ The preview is for admins only, and authors can already read all secrets of the 
 - **Wiki.** One revalidation for the world, and image cache purges for pictures that are no longer public.
 - **Open pages.** `RecordChanges` sends one message with `everything: true` and an empty record list, instead of 20,000 ids. A release that doesn't know the flag does nothing; its texts still take in the change before their next save.
 - **Export.** The entries have the transaction's `xactId`, so an incremental export contains the restored records and the deletions.
-- **Webhooks.** One `world.restored` event with the moment and the counts by kind. The entries are left out of the ordinary change events, which would otherwise be 100 deliveries for 20,000 records. The documentation tells receivers to read the world again.
 
 ## 7. API
 
@@ -235,7 +237,7 @@ Packages 1 and 2 ship at least one release before the rest. History starts to be
 | 4   | Sharing and exposure rules over a whole plan, extracted from `planUnsharing` and `exposedPassages`                                  | 3       |
 | 5   | Preview routes and page, earliest moment on the History page. Can ship alone, without the confirm button                            | 3, 4    |
 | 6   | Apply job, history entries, undo of a restore, co-editing notices; load measurements and final limits                               | 2, 4, 5 |
-| 7   | Webhook event, digest line, export check, guide, changelog and roadmap                                                              | 6       |
+| 7   | Digest line, export check, guide, changelog and roadmap                                                                             | 6       |
 
 Every schema change is a new table or a nullable column. No enum of an existing table gets a new value, because the running release couldn't read it.
 

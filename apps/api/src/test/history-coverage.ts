@@ -70,7 +70,7 @@ const UNRECORDED_EVERYWHERE: readonly string[] = [
 ];
 
 // Worked out from the slugs that a restore changes.
-export const DERIVED_TABLES: readonly string[] = ["entity_former_slugs"];
+const DERIVED_TABLES: readonly string[] = ["entity_former_slugs"];
 
 /** Tells the triggers which request a statement belongs to. */
 export function installHistoryCoverage(): void {
@@ -106,6 +106,17 @@ export function installHistoryCoverage(): void {
     ]) as unknown as Promise<unknown>;
     return tell.then(() => Reflect.apply(send, this, args) as unknown);
   } as typeof send;
+  // A query that waits for a free connection is sent by the request that
+  // frees one, and still belongs to its own.
+  const connect = pg.Pool.prototype.connect;
+  pg.Pool.prototype.connect = function (this: pg.Pool, ...args: unknown[]) {
+    const bound = args.map((arg) =>
+      typeof arg === "function"
+        ? AsyncLocalStorage.bind(arg as (...results: unknown[]) => unknown)
+        : arg,
+    );
+    return Reflect.apply(connect, this, bound) as unknown;
+  } as typeof connect;
 }
 
 /** Express middleware for the app under test. */
@@ -120,8 +131,9 @@ export function noteRequest(
 }
 
 /**
- * For a test that writes entries as an earlier release did: they don't hold
- * every row they changed. Applies until the test ends.
+ * For a test whose entries don't hold every row as it was: it writes them as an
+ * earlier release did, or changes a row before the ledger reads it. Applies
+ * until the test ends.
  */
 export function allowIncompleteEntries(): void {
   processState[stateKey]!.incompleteAllowed = true;
@@ -214,6 +226,7 @@ async function problemsOf(
     }
     // A sitting covers the transactions of all its saves.
     if (written.some((entry) => entry.lastChangedAt)) continue;
+    if (incompleteAllowed) continue;
     const reversed = written.map((entry) =>
       reversedRows({
         ...entry,
@@ -222,9 +235,7 @@ async function problemsOf(
       }),
     );
     if (reversed.includes(null)) {
-      if (!incompleteAllowed) {
-        problems.push(`${place} wrote an entry that isn't complete.`);
-      }
+      problems.push(`${place} wrote an entry that isn't complete.`);
       continue;
     }
     const state = new Map(after);
@@ -280,6 +291,7 @@ export function takeBack(
 /** What differs between two states of a world, one line for each column. */
 export function differences(was: StoredWorld, found: StoredWorld): string[] {
   return [...new Set([...was.keys(), ...found.keys()])].flatMap((place) => {
+    if (DERIVED_TABLES.includes(tableOf(place))) return [];
     const a = was.get(place) ?? null;
     const b = found.get(place) ?? null;
     return sameRow(place, a, b) ? [] : [`${place}\n${difference(place, a, b)}`];
@@ -333,13 +345,17 @@ export function placeOf(
   return `${name} ${key.map((column) => String(row[column])).join("/")}`;
 }
 
+function tableOf(place: string): string {
+  return place.slice(0, place.indexOf(" "));
+}
+
 function sameRow(place: string, a: Row | null, b: Row | null): boolean {
   return isDeepStrictEqual(comparable(place, a), comparable(place, b));
 }
 
 function comparable(place: string, row: Row | null): Row | null {
   if (!row) return null;
-  const left = UNRECORDED_COLUMNS[place.slice(0, place.indexOf(" "))] ?? [];
+  const left = UNRECORDED_COLUMNS[tableOf(place)] ?? [];
   return Object.fromEntries(
     Object.entries(row)
       .filter(

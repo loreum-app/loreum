@@ -205,6 +205,42 @@ describe("Change history retention on the Free plan (integration)", () => {
     ).toBe(20);
   });
 
+  it("counts a restore of the world as one entry, and drops all of it together", async () => {
+    await seed(98, 0, "after");
+    const restored = (i: number) => ({
+      projectId,
+      createdAt: new Date(Date.now() - DAY_MS - i),
+      operation: "UPDATE" as const,
+      targetModel: "Entity",
+      targetId: `restored-${i}`,
+      actorType: "user",
+      actorId: userId,
+      restoreId: "restore-1",
+      operationId: "opener",
+    });
+    // Inserted oldest first: the opener is the oldest.
+    await prisma.ledgerEntry.createMany({
+      data: Array.from({ length: 3_000 }, (_, i) => {
+        const entry = restored(2_999 - i);
+        return i === 0 ? { ...entry, id: "opener", batch: true } : entry;
+      }),
+    });
+    await seed(5, 2, "before");
+
+    const all = await ledger.findByProject(projectId);
+    const pruned = await ledger.pruneForProject(projectId);
+    // Free keeps 2,000 at most: the restore is first the oldest of them, and
+    // then past them.
+    await seed(1_901, 0, "later");
+    const atLimit = await ledger.pruneForProject(projectId);
+    await seed(1, 0, "last");
+    const past = await ledger.pruneForProject(projectId);
+
+    expect([all.total, pruned]).toEqual([98 + 3_000 + 5, 0]);
+    expect(atLimit).toBe(5);
+    expect(past).toBe(3_000);
+  });
+
   it("applies no limit while billing is off", async () => {
     delete process.env.BILLING_ENABLED;
     await seed(150, 70, "old");

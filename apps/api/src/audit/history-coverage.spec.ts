@@ -13,7 +13,6 @@ import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
   allowIncompleteEntries,
-  DERIVED_TABLES,
   differences,
   placeOf,
   type StoredWorld,
@@ -104,7 +103,6 @@ describe("What history entries hold (integration)", () => {
   async function storedWorld(): Promise<StoredWorld> {
     const stored: StoredWorld = new Map();
     for (const { name, key } of recordedTables()) {
-      if (DERIVED_TABLES.includes(name)) continue;
       const rows = await prisma.$queryRawUnsafe<
         { row: Record<string, unknown> }[]
       >(`SELECT to_jsonb(t) AS row FROM "${name}" t`);

@@ -41,7 +41,10 @@ import {
 } from "../notifications/world-activity";
 import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
-import { shouldRerunTransaction } from "../common/database-conflicts";
+import {
+  shouldRerunTransaction,
+  WorldLockBusy,
+} from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { actorUserId, AuditContext } from "./audit.types";
@@ -122,6 +125,8 @@ import {
   StoredRestore,
   Table,
   tryLockRenames,
+  tryShareWorld,
+  shareWorld,
   Tx,
   updateViews,
   viewOf,
@@ -357,7 +362,7 @@ export class AuditLedgerService {
     const batch = this.batches.getStore();
     if (batch) return work(batch.tx, batch.ledger);
 
-    return this.retryConflicts(async () => {
+    return this.retryConflicts(async (heldWorld) => {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
       const autosavedProjects = new Set<string>();
@@ -366,6 +371,7 @@ export class AuditLedgerService {
       let hiding: HidingFound = { pictures: [], changed: new Set() };
       let reveals: WorldRecordRevealed[] = [];
       const result = await this.prisma.$transaction(async (tx) => {
+        if (heldWorld) await shareWorld(tx, heldWorld);
         const done = await work(
           tx,
           this.writer(
@@ -431,8 +437,8 @@ export class AuditLedgerService {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
-    return this.retryConflicts(() =>
-      this.batchAttempt(projectId, audit, work, options.lockRenames),
+    return this.retryConflicts((heldWorld) =>
+      this.batchAttempt(projectId, audit, work, options.lockRenames, heldWorld),
     );
   }
 
@@ -442,6 +448,7 @@ export class AuditLedgerService {
     audit: AuditContext,
     work: () => Promise<T>,
     lockRenames: boolean,
+    heldWorld: string | null,
   ): Promise<{ result: T; historyEntryId: string | null }> {
     const deadline = Date.now() + this.batchLockWaitMs;
     for (let attempt = 0; ; attempt++) {
@@ -461,6 +468,7 @@ export class AuditLedgerService {
           if (lockRenames && !(await tryLockRenames(tx, projectId))) {
             throw new RenameLockBusy();
           }
+          if (heldWorld) await shareWorld(tx, heldWorld);
           const ledger = this.writer(
             tx,
             audit,
@@ -519,16 +527,24 @@ export class AuditLedgerService {
    * shouldRerunTransaction says the database rolled it back because of
    * concurrent work: a deadlock (40P01) or a serialization failure (40001),
    * which Postgres expects to be retried. A lock timeout (55P03) goes
-   * straight to the caller. It tries up to CONFLICT_ATTEMPTS times, pausing
-   * briefly with jitter between attempts, outside any transaction; after the
-   * last attempt the error goes to the caller, which tells the client to try
-   * again (see isRetryableConflict).
+   * straight to the caller. After WorldLockBusy, `run` is given the world
+   * that was held, and waits for it before anything else. It tries up to
+   * CONFLICT_ATTEMPTS times, pausing briefly with jitter between attempts,
+   * outside any transaction; after the last attempt the error goes to the
+   * caller, which tells the client to try again (see isRetryableConflict).
    */
-  private async retryConflicts<T>(run: () => Promise<T>): Promise<T> {
+  private async retryConflicts<T>(
+    run: (heldWorld: string | null) => Promise<T>,
+  ): Promise<T> {
+    let heldWorld: string | null = null;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await run();
+        return await run(heldWorld);
       } catch (err) {
+        if (err instanceof WorldLockBusy && attempt < this.conflictAttempts) {
+          heldWorld = err.projectId;
+          continue;
+        }
         if (attempt >= this.conflictAttempts || !shouldRerunTransaction(err)) {
           throw err;
         }
@@ -584,6 +600,17 @@ export class AuditLedgerService {
       await this.entitlements.assertProjectWritable(tx, projectId);
       writableProjects.add(projectId);
     };
+    // Worlds this transaction shares or holds (see lockRecords).
+    const lockedWorlds = new Set<string>();
+    // A change that locks no record, such as a creation, still has to be
+    // finished before a change to the whole world starts.
+    const assertWorldShared = async (projectId: string) => {
+      if (lockedWorlds.has(projectId)) return;
+      if (!(await tryShareWorld(tx, projectId))) {
+        throw new WorldLockBusy(projectId);
+      }
+      lockedWorlds.add(projectId);
+    };
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
@@ -607,6 +634,7 @@ export class AuditLedgerService {
           }
         }
         await lockRecord(tx, ref);
+        lockedWorlds.add(projectId);
         if (purpose === "update" && isRenameableModel(model)) {
           const stored = await nameOf(tx, model, targetId);
           priorNames.set(`${model}:${targetId}`, stored);
@@ -632,6 +660,7 @@ export class AuditLedgerService {
         await assertWritable(projectId);
         const refs = targets.map((target) => ({ projectId, ...target }));
         await lockRecords(tx, inLockOrder(refs));
+        if (refs.length) lockedWorlds.add(projectId);
         return audit ? captureRecords(tx, refs) : refs.map(() => null);
       },
       captureDeletedWith: async (before, projectId, entityIds) => {
@@ -647,6 +676,7 @@ export class AuditLedgerService {
       },
       record: async (input) => {
         await assertWritable(input.projectId);
+        await assertWorldShared(input.projectId);
         const rename = await renameOf(tx, input, priorNames);
         if (rename && !renameLocked) {
           // A write renamed a record without declaring newName; renaming
@@ -709,6 +739,7 @@ export class AuditLedgerService {
           });
         }
         await assertWritable(projectId);
+        await assertWorldShared(projectId);
         if (audit) {
           const ids = await this.appendUpdates(
             tx,
@@ -867,14 +898,14 @@ export class AuditLedgerService {
 
     const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
     const inWindow = await this.prisma.ledgerEntry.count({
-      where: { projectId, createdAt: { gte: windowStart } },
+      where: { projectId, ...COUNTED, createdAt: { gte: windowStart } },
     });
     const keep = Math.min(
       maxHistoryEntries,
       Math.max(minHistoryEntries, inWindow),
     );
     const oldestKept = await this.prisma.ledgerEntry.findFirst({
-      where: { projectId },
+      where: { projectId, ...COUNTED },
       orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
       skip: keep - 1,
       select: { createdAt: true, sequence: true },
@@ -2176,6 +2207,15 @@ export interface UndoingPlayer {
   userId: string;
   ownCharacterIds: ReadonlySet<string>;
 }
+
+/**
+ * The entries a plan's limits count. All entries of a restore count as its
+ * first one, which opens their operation, or a large restore would push the
+ * rest of the history out. They are kept as long as that one is.
+ */
+const COUNTED: Prisma.LedgerEntryWhereInput = {
+  OR: [{ restoreId: null }, { batch: true }],
+};
 
 /** What the history never shows of an entry. */
 const ENTRY_OMIT = {
