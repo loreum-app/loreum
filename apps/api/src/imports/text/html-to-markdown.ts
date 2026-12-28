@@ -287,8 +287,9 @@ export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
   parser.end();
 
   const text = top()
-    // A line break at the end of a paragraph does nothing.
-    .text.replace(/(?:\\\n)+[ \t]*(?=\n|$)/g, "\n");
+    // A line break at the end of a paragraph does nothing. A run of them is
+    // read from its start only.
+    .text.replace(/(?<!\\\n)(?:\\\n)+[ \t]*(?=\n|$)/g, "\n");
   return { text: tidyLines(text), leftOut: [...leftOut], isTooDeep: false };
 }
 

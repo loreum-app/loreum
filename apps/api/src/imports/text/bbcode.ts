@@ -78,8 +78,13 @@ const EMBEDS = new Set([
 /** Tags whose words only some readers see, or see after asking for them. */
 const HIDING = "spoiler|subcontainer";
 
-const TAG = /\[(\/?)([a-z][a-z0-9]*|\*)(?:[:=|]([^\]\n]*))?\]/gi;
-const BLOCK = "p|h[1-4]|ul|ol|li|table|tr|th|td|blockquote|div|pre|hr|br";
+const HIDING_START = new RegExp(`\\[(${HIDING})\\b`, "gi");
+const HIDING_END = new RegExp(`\\[/(${HIDING})\\]`, "gi");
+const TAG_START = /\[(\/?)([a-z][a-z0-9]*|\*)/gi;
+const BLOCK =
+  /<\/?(?:p|h[1-4]|ul|ol|li|table|tr|th|td|blockquote|div|pre|hr|br)>/g;
+const CODE = /\[code\]([\s\S]*?)\[\/code\]/gi;
+const CODE_END = /\[\/code\]/gi;
 const HIDDEN_TOKEN = /\uE001(\d+)\uE001/g;
 
 /**
@@ -102,30 +107,33 @@ export function bbcodeToMarkdown(
   const restore = (text: string) =>
     text.replace(HIDDEN_TOKEN, (_t, n: string) => finished[Number(n)] ?? "");
 
-  let text = source
-    .replace(/\r\n?/g, "\n")
-    .replace(/\[code\]([\s\S]*?)\[\/code\]/gi, (_whole, code: string) =>
-      keep(`\n\n\`\`\`\n${code.replaceAll("```", "'''").trim()}\n\`\`\`\n\n`),
-    )
+  const lines = source.replace(/\r\n?/g, "\n");
+  // Behind the last end, every start would search the rest for one.
+  let codeEnd = 0;
+  for (const { index, 0: end } of lines.matchAll(CODE_END)) {
+    codeEnd = index + end.length;
+  }
+  const withoutCode =
+    lines
+      .slice(0, codeEnd)
+      .replace(CODE, (_whole, code: string) =>
+        keep(`\n\n\`\`\`\n${code.replaceAll("```", "'''").trim()}\n\`\`\`\n\n`),
+      ) + lines.slice(codeEnd);
+  let text = withoutCode
+    // A title ends where another one starts, so a run of "@[" is read once.
     .replace(
-      /@\[([^\]\n]*)\]\(([^():\s]*):([^()\s]*)\)/g,
+      /@\[((?:(?!@\[)[^\]\n])*)\]\(([^():\s]*):([^()\s]*)\)/g,
       (_whole, title: string, _template, id: string) =>
         keep(options.mention(id, title.trim())),
     );
 
   // The innermost hidden words first, so that one inside another is found.
-  const hiding = new RegExp(
-    `\\[(${HIDING})(?:[:=|][^\\]\\n]*)?\\]((?:(?!\\[(?:${HIDING})\\b)[^])*?)\\[/\\1\\]`,
-    "gi",
-  );
   for (let depth = 0; depth < 5; depth += 1) {
     const before = text;
-    text = text.replace(hiding, (_whole, tag: string, words: string) => {
+    text = replaceInnermostHidden(text, (tag, words) => {
       // "[spoiler]words|what the button says[/spoiler]"
       const parts =
-        tag.toLowerCase() === "spoiler"
-          ? /^([^]*)\|([^|\n]*)$/.exec(words)
-          : null;
+        tag === "spoiler" ? /^([^]*)\|([^|\n]*)$/.exec(words) : null;
       const shown = parts ? `[b]${parts[2]}[/b]\n\n${parts[1]}` : words;
       return keep(options.hide(restore(convert(shown))));
     });
@@ -141,18 +149,13 @@ export function bbcodeToMarkdown(
   function convert(bbcode: string): string {
     let html = "";
     let from = 0;
-    for (const match of bbcode.matchAll(TAG)) {
-      html += plainWords(bbcode.slice(from, match.index));
-      from = match.index + match[0].length;
-      html += element(match);
+    for (const tag of tagsIn(bbcode)) {
+      html += plainWords(bbcode.slice(from, tag.start));
+      from = tag.end;
+      html += element(tag, bbcode.slice(tag.start, tag.end));
     }
     html += plainWords(bbcode.slice(from));
-    html = html
-      .replace(
-        new RegExp(`[ \\t]*\\n?[ \\t]*(</?(?:${BLOCK})>)[ \\t]*\\n?`, "g"),
-        "$1",
-      )
-      .replace(/([^\n])\n(?!\n)/g, "$1<br>");
+    html = withoutSpaceAroundBlocks(html).replace(/([^\n])\n(?!\n)/g, "$1<br>");
     const converted = htmlToMarkdown(html, {
       // Only for text that is nested too deep: BBCode has no comments.
       comment: (words) => keep(options.hide(restore(words))),
@@ -162,14 +165,7 @@ export function bbcodeToMarkdown(
     return converted.text;
   }
 
-  function element(match: RegExpMatchArray): string {
-    const [whole, slash, name, value] = match as unknown as [
-      string,
-      string,
-      string,
-      string | undefined,
-    ];
-    const tag = name.toLowerCase();
+  function element({ slash, name: tag, value }: Tag, whole: string): string {
     const same = ELEMENTS.get(tag);
     if (same) return `<${slash}${same}>`;
     if (LAYOUT_BLOCKS.has(tag)) return `<${slash}div>`;
@@ -208,6 +204,120 @@ export function bbcodeToMarkdown(
 
   const markdown = restore(convert(text)).trim();
   return { text: markdown, leftOut: [...leftOut], isTooDeep };
+}
+
+interface Tag {
+  start: number;
+  end: number;
+  /** "/" for a tag that ends an element. */
+  slash: string;
+  /** In small letters. */
+  name: string;
+  value: string | undefined;
+}
+
+/** Every tag, such as "[b]", "[/b]", and "[url:value]". */
+function* tagsIn(text: string): Generator<Tag> {
+  const endOf = tagEnds(text);
+  let from = 0;
+  for (const { index, 0: written, 1: slash, 2: name } of text.matchAll(
+    TAG_START,
+  )) {
+    // Inside the value of the tag before.
+    if (index < from) continue;
+    const named = index + written.length;
+    const end = endOf(named);
+    if (end === -1) continue;
+    from = end;
+    yield {
+      start: index,
+      end,
+      slash: slash!,
+      name: name!.toLowerCase(),
+      value: text[named] === "]" ? undefined : text.slice(named + 1, end - 1),
+    };
+  }
+}
+
+/**
+ * Finds where a tag ends whose name ends at `named`, or -1 when it doesn't.
+ * Ask in the order of the text: a "]" that is still ahead is searched once.
+ */
+function tagEnds(text: string): (named: number) => number {
+  const nextOf = (character: string) => {
+    let found = 0;
+    return (from: number) => {
+      if (found !== -1 && found < from) found = text.indexOf(character, from);
+      return found === -1 ? Infinity : found;
+    };
+  };
+  const nextBracket = nextOf("]");
+  const nextLine = nextOf("\n");
+  return (named) => {
+    if (text[named] === "]") return named + 1;
+    if (!/[:=|]/.test(text[named] ?? "")) return -1;
+    const close = nextBracket(named);
+    return close < nextLine(named) ? close + 1 : -1;
+  };
+}
+
+/** Replaces each hiding element that holds no other one. */
+function replaceInnermostHidden(
+  text: string,
+  replaced: (tag: string, words: string) => string,
+): string {
+  const starts = [...text.matchAll(HIDING_START)];
+  const ends = new Map<string, number[]>();
+  for (const { index, 1: tag } of text.matchAll(HIDING_END)) {
+    const name = tag!.toLowerCase();
+    const known = ends.get(name);
+    if (known) known.push(index);
+    else ends.set(name, [index]);
+  }
+  const endOf = tagEnds(text);
+  /** By tag, the first end that isn't before the words. */
+  const ahead = new Map<string, number>();
+  let next = 0;
+  let out = "";
+  let from = 0;
+  for (const { index, 0: written, 1: name } of starts) {
+    if (index < from) continue;
+    const words = endOf(index + written.length);
+    if (words === -1) continue;
+    const tag = name!.toLowerCase();
+    const closes = ends.get(tag) ?? [];
+    let at = ahead.get(tag) ?? 0;
+    while (at < closes.length && closes[at]! < words) at += 1;
+    ahead.set(tag, at);
+    while (next < starts.length && starts[next]!.index < words) next += 1;
+    const close = closes[at];
+    if (close === undefined || close > (starts[next]?.index ?? Infinity)) {
+      continue;
+    }
+    out += text.slice(from, index) + replaced(tag, text.slice(words, close));
+    from = close + `[/${tag}]`.length;
+  }
+  return out + text.slice(from);
+}
+
+/** Without the spaces and the one line break on each side of a block's tag. */
+function withoutSpaceAroundBlocks(html: string): string {
+  const isSpace = (at: number) => html[at] === " " || html[at] === "\t";
+  let out = "";
+  let from = 0;
+  for (const { index, 0: tag } of html.matchAll(BLOCK)) {
+    let end = index;
+    while (end > from && isSpace(end - 1)) end -= 1;
+    if (end > from && html[end - 1] === "\n") {
+      end -= 1;
+      while (end > from && isSpace(end - 1)) end -= 1;
+    }
+    out += html.slice(from, end) + tag;
+    from = index + tag.length;
+    while (isSpace(from)) from += 1;
+    if (html[from] === "\n") from += 1;
+  }
+  return out + html.slice(from);
 }
 
 /** Words that Markdown and HTML would read as something else, as typed. */

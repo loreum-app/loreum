@@ -49,7 +49,7 @@ export async function readSpreadsheets(
 ): Promise<FileProposal & { tables: ImportTable[] }> {
   const warnings = new Warnings();
   const tables: ImportTable[] = [];
-  let records: ProposedRecord[] = [];
+  const records: ProposedRecord[] = [];
   let rowsLeft = maxRecords;
   for (const input of inputs) {
     const sheets =
@@ -63,7 +63,9 @@ export async function readSpreadsheets(
       const id = `t${tables.length + 1}`;
       const table = tableOf(id, input.name, sheet, choices[id] ?? {});
       tables.push(table);
-      records = records.concat(recordsOf(table, sheet.hidden, rows, warnings));
+      for (const record of recordsOf(table, sheet.hidden, rows, warnings)) {
+        records.push(record);
+      }
     }
   }
   if (!tables.length) {
@@ -320,9 +322,9 @@ function draftOf(
   };
   const labelled = (heading: string, words: string) =>
     `**${heading}**\n\n${words}`;
-  const addSecret = (words: string) => {
-    draft.texts.secrets = joined(draft.texts.secrets, words);
-  };
+  // One cell can hold any number of hidden parts, so they are joined once.
+  const secrets: string[] = [];
+  const addSecret = (words: string) => secrets.push(words);
   const hasManySecrets =
     table.columns.filter(({ use }) => use === "secrets").length > 1;
   for (const { index, heading, use } of table.columns) {
@@ -392,6 +394,7 @@ function draftOf(
         draft.texts[use] = joined(draft.texts[use], value);
     }
   }
+  draft.texts.secrets = secrets.filter(Boolean).join("\n\n");
   return draft;
 }
 

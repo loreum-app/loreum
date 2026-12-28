@@ -222,6 +222,19 @@ describe("htmlToMarkdown", () => {
   });
 });
 
+describe("htmlToMarkdown, by the clock", () => {
+  // The count above doesn't see how often a pattern goes over a text.
+  it.each([
+    ["line breaks", "<br>".repeat(100_000)],
+    ["line breaks before words", `${"<br>".repeat(100_000)}a`],
+    ["typed line breaks", `${"\\\n".repeat(100_000)}<b>a`],
+  ])("reads a long run of %s in little time", (_what, html) => {
+    const started = performance.now();
+    clean(html);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
+
 describe("withoutHiddenWords", () => {
   const shown = (words: string) =>
     withoutHiddenWords(words, (hidden) => `{${hidden}}`);

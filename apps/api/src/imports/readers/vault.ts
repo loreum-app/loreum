@@ -27,6 +27,7 @@ import { found } from "./record-limits";
 import { kindNamed, knownKind } from "./kinds";
 import { nameKey, otherNamesOf, safeName } from "./names";
 import { noteText, type NoteLinks } from "./note-text";
+import { PathIndex } from "./path-index";
 import { PictureShelf } from "./picture-shelf";
 
 /** The most that one note's file may hold. */
@@ -146,6 +147,8 @@ function splitFrontMatter(
       maxAliasCount: 20,
       uniqueKeys: false,
       logLevel: "error",
+      // Each one goes over its whole line, and nobody reads them.
+      prettyErrors: false,
     });
     if (front === null || front === undefined) {
       return { front: [], unread: null, body };
@@ -420,15 +423,25 @@ function decoded(address: string): string {
 
 /** Finds the note a link means, as Obsidian does. */
 class NoteFinder {
-  private readonly byTitle = new Map<string, Note[]>();
+  private readonly notes: PathIndex<
+    Note,
+    { byFolder: Map<string, Note>; nearest: Note }
+  >;
 
   constructor(notes: readonly Note[]) {
-    for (const note of notes) {
-      const key = nameKey(note.title);
-      const named = this.byTitle.get(key);
-      if (named) named.push(note);
-      else this.byTitle.set(key, [note]);
-    }
+    this.notes = new PathIndex(
+      notes,
+      ({ folder, title }) => pathIn(folder, title),
+      (named) => {
+        const byFolder = new Map<string, Note>();
+        let nearest = named[0]!;
+        for (const note of named) {
+          if (!byFolder.has(note.folder)) byFolder.set(note.folder, note);
+          if (note.file.path.length < nearest.file.path.length) nearest = note;
+        }
+        return { byFolder, nearest };
+      },
+    );
   }
 
   /** The note at `path`, which can leave out folders at its start. */
@@ -439,14 +452,11 @@ class NoteFinder {
       .filter((part) => part && part !== "." && part !== "..");
     const title = parts.pop();
     if (!title) return null;
-    const folder = nameKey(parts.join("/"));
-    const named = (this.byTitle.get(nameKey(title)) ?? []).filter(
-      (note) => !folder || `/${nameKey(note.folder)}`.endsWith(`/${folder}`),
-    );
-    return (
-      named.find((note) => note.folder === fromFolder) ??
-      named.sort((a, b) => a.file.path.length - b.file.path.length)[0] ??
-      null
-    );
+    const named = this.notes.get(pathIn(parts.join("/"), title));
+    return named?.byFolder.get(fromFolder) ?? named?.nearest ?? null;
   }
 }
+
+/** A note's path as links compare it, without case and extra spaces. */
+const pathIn = (folder: string, title: string) =>
+  folder ? `${nameKey(folder)}/${nameKey(title)}` : nameKey(title);

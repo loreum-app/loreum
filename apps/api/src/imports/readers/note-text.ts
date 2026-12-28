@@ -129,7 +129,7 @@ export function noteText(
 }
 
 const DEFINITION =
-  /^ {0,3}\[([^[\]\n^][^[\]\n]*)\]:[ \t]*(?:<([^<>\n]+)>|([^\s<][^\s]*))[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))?[ \t]*$/;
+  /^ {0,3}\[([^[\]\n^][^[\]\n]*)\]:[ \t]*(?:<([^<>\n]+)>|([^\s<][^\s]*))[ \t]*(?:(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))[ \t]*)?$/;
 
 /**
  * Links and pictures whose address is given further on, "![Dock][1]" with
@@ -187,7 +187,7 @@ function containers(text: string, hidden: HiddenParts, hides: Hides): string {
       const [kind = "", ...title] = (said ?? "")
         .replace(/^[{.]+|\}$/g, "")
         .split(/[\s{[]+/);
-      const words = title.join(" ").replace(/[\]}]+$/, "");
+      const words = withoutEnd(title.join(" "), "]}");
       if (said && [hides("box", kind), hides("box", words)].includes(true)) {
         secret = words ? [`**${words}**`, ""] : [];
         depth = 1;
@@ -205,9 +205,21 @@ function containers(text: string, hidden: HiddenParts, hides: Hides): string {
   return out.join("\n");
 }
 
+/** The words without any of these characters at their end. */
+function withoutEnd(words: string, characters: string): string {
+  let end = words.length;
+  while (end > 0 && characters.includes(words[end - 1]!)) end -= 1;
+  return words.slice(0, end);
+}
+
 type Hides = (what: string, words: string) => boolean;
 /** Quotations nested deeper than this aren't opened to look for boxes. */
 const MAX_QUOTES = 20;
+/**
+ * The most spaces that are written before each line of a quotation. A file can
+ * hold one line with a million of them, and a million lines after it.
+ */
+const MAX_INDENT = 100;
 
 /**
  * Obsidian's boxes, "> [!type] Title", also inside other boxes, quotations,
@@ -262,8 +274,10 @@ function callouts(
       ...(start && inner.length === 1 ? [] : body),
     ];
     for (const [index, line] of kept.entries()) {
-      const before = index ? " ".repeat((bullet ?? "").length) : (bullet ?? "");
-      out.push(`${indent}${before}> ${line}`.trimEnd());
+      const before = index
+        ? " ".repeat(Math.min((bullet ?? "").length, MAX_INDENT))
+        : (bullet ?? "");
+      out.push(`${indent.slice(0, MAX_INDENT)}${before}> ${line}`.trimEnd());
     }
   }
   return out.join("\n");
