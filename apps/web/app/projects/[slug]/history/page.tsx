@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { ApiError } from "@/lib/api";
 import { fetchHistory, undoHistoryEntry } from "@/lib/history";
@@ -18,7 +19,10 @@ import { undoFailureText } from "@/lib/undo-failure";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
+import { RestoreWorldPanel } from "@/components/history/restore-world-panel";
+import { RestoredRecords } from "@/components/history/restored-records";
 import { UndoNotices } from "@/components/history/undo-notices";
+import { restorePage, startRestore } from "@/lib/restores";
 
 const PAGE_SIZE = 50;
 
@@ -63,6 +67,9 @@ export default function HistoryPage() {
   const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
+  const router = useRouter();
+  const [startingRestore, setStartingRestore] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -112,6 +119,21 @@ export default function HistoryPage() {
     }
   };
 
+  /** Opens the preview of a restore; nothing changes yet. */
+  const previewRestore = async (moment: Parameters<typeof startRestore>[1]) => {
+    setStartingRestore(true);
+    setRestoreError(null);
+    try {
+      const { id } = await startRestore(params.slug, moment);
+      router.push(restorePage(params.slug, id));
+    } catch (err) {
+      setRestoreError(
+        err instanceof ApiError ? err.message : "Couldn't start the preview",
+      );
+      setStartingRestore(false);
+    }
+  };
+
   if (loading && !data) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -130,6 +152,17 @@ export default function HistoryPage() {
           </p>
         </div>
       </div>
+
+      <RestoreWorldPanel
+        projectSlug={params.slug}
+        onChoose={(at) => void previewRestore({ at })}
+        starting={startingRestore}
+      />
+      {restoreError && (
+        <p role="alert" className="mb-6 text-sm text-destructive">
+          {restoreError}
+        </p>
+      )}
 
       <div className="mb-6 flex items-center gap-3">
         <Select
@@ -192,8 +225,19 @@ export default function HistoryPage() {
                   showRecord
                   onUndo={() => openPreview(entry)}
                   onRestore={() => setRestoreEntry(entry)}
+                  onRestoreWorld={
+                    startingRestore
+                      ? undefined
+                      : () => void previewRestore({ beforeEntryId: entry.id })
+                  }
                   undoing={undoing === entry.id}
                 />
+                {entry.restore?.opens && (
+                  <RestoredRecords
+                    projectSlug={params.slug}
+                    restoreId={entry.restore.id}
+                  />
+                )}
               </div>
             ))}
           </div>

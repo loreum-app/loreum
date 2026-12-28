@@ -50,6 +50,8 @@ export const THROTTLE_TIERS = {
   unlinkedNames: tier(4, 20, 60),
   /** Names without a link in every text of a world. */
   unlinkedNamesOfWorld: tier(2, 8, 20),
+  /** Previewing a restore of a world, or making it: a job reads its history. */
+  worldRestore: tier(1, 3, 10),
   /** Uploading files to import: up to 50 MB, and a job that reads them. */
   importUpload: tier(1, 3, 10),
   /**

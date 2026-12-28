@@ -1848,7 +1848,7 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 #### `GET /projects/:projectSlug/history` - Built
 
-The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoes`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
+The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoes`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `restore`, `canRestoreBefore`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
 
 `undoes` is how many records one undo of the entry takes back. It is more than 1 for the first entry of an operation that changed several records, and null for a player.
 
@@ -1857,6 +1857,8 @@ The world's history, newest first, as `{ entries, total }`. Optional `targetMode
 Repeated automatic saves of one text extend one entry while the pauses between them stay under 5 minutes, for at most 15 minutes. A save that removes more than half of a text starts a new entry. `lastChangedAt` is the time of the last of those saves, and null for any other entry. `contributors` lists everyone whose changes the entry holds as `{ id, name }`; unless several people wrote in the text, that is only `person`. An extended entry keeps its place in the list, by `createdAt`.
 
 `restorableTexts` lists the texts whose version the restore route below can bring back, each as `{ field, label }`. It is empty for a record's newest entry, for a record that was deleted, and for a player.
+
+`restore` is `{ id, at, opens }` for an entry that [a restore of the world](#restoring-a-world) wrote, and null for any other. The world's list has only the entry that opens the restore (`opens: true`); `?restore=<id>` lists what the restore did to each record, and a record's own list has its entry too. These entries can't be undone one at a time. `canRestoreBefore` says whether the caller can restore the world to just before the entry, which also undoes a restore.
 
 A player sees only the entries they made themselves, without another contributor, on records they can still see, with only the fields a player may change.
 
@@ -1896,6 +1898,49 @@ Puts the texts an entry changed back to the version it left, and returns the new
 | 400    | The entry changed no text that can be restored, or a deleted secret section can't come back because the record has too many or the server doesn't allow new ones yet.                          |
 | 404    | The history no longer has the entry, or it belongs to another world.                                                                                                                           |
 | 409    | The version is the current text, the record no longer exists, another record uses the id of a deleted section, or the history can't tell which words one of the version's secret sections had. |
+
+### Restoring a world
+
+For the owner and admins in a signed-in session; API keys and AI connections can't use these routes. They answer 404 while `WORLD_RESTORE_ENABLED` is off.
+
+A background job works out a preview, and another one restores the world after an admin confirms it. A restore puts back the records that history covers and keeps their ids. Members, sharing, comments, notes, and the world's visibility, address, story cutoff and plain settings stay as they are. What is secret now stays secret, and something secret that gets earlier words back or returns is shared with nobody. Writes to the world get 409 while it is restored.
+
+#### `GET /projects/:projectSlug/restore/reach` - Built
+
+`{ since, limitedBy, openRestoreId }`. `since` is the earliest time the world can be restored to, or null while there is none. `limitedBy` is `history`, or `incomplete` when changes before that were recorded without everything a restore needs.
+
+#### `POST /projects/:projectSlug/restores` - Built
+
+Starts a preview and returns the restore with 201. The body is `{ "at": "<ISO time>" }`, or `{ "beforeEntryId": "<history entry>" }` for the time just before that change. Refusals: 400 for a time before `since` or after which nothing was changed, 409 while another restore of the world is open, and 429 after 10 previews in 24 hours.
+
+#### `GET /projects/:projectSlug/restores/:id` - Built
+
+`{ id, status, at, before, person, startedAt, expiresAt, message, preview }`. `status` is `planning`, `ready`, `applying`, `done`, `failed`, or `canceled`; ask again while it is `planning` or `applying`. `message` says why a restore failed, or why it has to be confirmed again. A failed restore changed nothing. A preview expires after 24 hours.
+
+`preview` is set while the status is `ready`:
+
+- `seen` names this version of the preview; send it to confirm.
+- `counts` has the number of records by `heading` (`back`, `away`, `changed`, or `moved`) and `kind`. `flagged` counts those that readers can find again (`readable`), whose secrets are then shared with nobody (`unshared`), or that lose a picture (`lostPictures`). `readers` is `public`, `players`, or null.
+- `exposures` lists records whose earlier texts show words that are in a secret now, each with a `choice` to make: `restore` or `keep`.
+- `sittings` lists texts that were being written at that time, with the `choice` of the version from `after` (the default) or `before` it.
+- `losesPlayer`, `unsavedTexts`, `people`, `writing`, `becomesPrivate`, and `alsoReadable` are what else the restore brings with it.
+- `unexplained` lists records that history doesn't explain. While there are any, the restore can't be confirmed.
+
+#### `GET /projects/:projectSlug/restores/:id/records` - Built
+
+The preview's records as `{ records, total }`, 50 at a time from `offset`. `heading`, `kind`, `flag`, and `q` (part of a name) filter them.
+
+#### `PATCH /projects/:projectSlug/restores/:id` - Built
+
+Stores choices: `{ "sittings": { "<id>": "after" }, "texts": { "<key>": "keep" } }`. Another version of a text that was being written makes the status `planning` again.
+
+#### `POST /projects/:projectSlug/restores/:id/apply` - Built
+
+Confirms the preview named by `{ "seen": "..." }`. When the world was changed since the preview, or readers could read something that the preview didn't say, nothing is restored: the restore becomes `ready` again with a `message`, and has to be confirmed again. Refusals: 400 while a text in `exposures` has no choice, 409 when `seen` is out of date or records are unexplained, and 429 after 5 restores in 24 hours. Undoing a restore isn't limited.
+
+#### `DELETE /projects/:projectSlug/restores/:id` - Built
+
+Cancels a preview (204). A restore that is being made gets 409.
 
 ---
 
@@ -2445,6 +2490,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `QUESTS_ENABLED`                                                        | `false`                  | Quests and conversations. Off, their routes answer 404 and their MCP tools aren't registered. See DEPLOYMENT.md before turning it on                                        |
 | `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
 | `MAP_LAYERS_ENABLED`                                                    | `false`                  | Making a [map layer](#map-layers-and-regions) secret. Off, only that is refused; turn it on once the previous deploy color has drained.                                     |
+| `WORLD_RESTORE_ENABLED`                                                 | `false`                  | [Restoring a world](#restoring-a-world). See DEPLOYMENT.md before turning it on                                                                                             |
 | `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                                                                 |
 | `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                                                     |
 | `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                                                       |

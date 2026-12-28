@@ -18,7 +18,22 @@ import { auditContextFromUser } from "./audit.types";
 import { TextRestoreService } from "./text-restore.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
-import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
+import {
+  grantAllows,
+  readerUserId,
+  type WorldViewer,
+} from "../world-access/world-viewer";
+import { AppConfig } from "../config/app.config";
+
+/** Whether the history offers to restore the world; see WorldRestoreController. */
+function mayRestoreWorld(viewer: WorldViewer, config: AppConfig): boolean {
+  return (
+    config.worldRestore.enabled &&
+    !viewer.principal.credential &&
+    !viewer.viewingAs &&
+    grantAllows(viewer, "admin")
+  );
+}
 
 @ApiTags("History")
 @Controller("projects/:projectSlug/history")
@@ -28,6 +43,7 @@ export class AuditController {
   constructor(
     private auditLedger: AuditLedgerService,
     private textRestore: TextRestoreService,
+    private config: AppConfig,
   ) {}
 
   /** A player's view of the history: their own entries they may still see. */
@@ -48,6 +64,7 @@ export class AuditController {
     @Query("targetId") targetId?: string,
     @Query("limit") limitStr?: string,
     @Query("offset") offsetStr?: string,
+    @Query("restore") restoreId?: string,
   ) {
     const { project } = viewer;
     const limit = Math.min(
@@ -62,6 +79,8 @@ export class AuditController {
         targetId,
         limit,
         offset,
+        restoreId,
+        mayRestore: mayRestoreWorld(viewer, this.config),
         player: await this.playerScope(viewer),
       },
     );

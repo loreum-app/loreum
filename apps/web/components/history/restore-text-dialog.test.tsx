@@ -27,6 +27,8 @@ const entry: HistoryEntry = {
   operationId: null,
   batch: false,
   undoes: 1,
+  restore: null,
+  canRestoreBefore: false,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,

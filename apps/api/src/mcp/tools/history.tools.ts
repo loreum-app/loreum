@@ -5,7 +5,9 @@ import { McpAuthContext } from "../../oauth/oauth.types";
 import { ToolRegistrar, idArg, limitArg, mcpViewer } from "../tool-utils";
 import type { WorldAccessService } from "../../world-access/world-access.service";
 
-type DescribedEntry = Awaited<ReturnType<AuditLedgerService["findById"]>>;
+type DescribedEntry = Awaited<
+  ReturnType<AuditLedgerService["findByProject"]>
+>["entries"][number];
 
 /** A history entry without its raw snapshots, which can be very large. */
 function shapeEntry(entry: DescribedEntry) {

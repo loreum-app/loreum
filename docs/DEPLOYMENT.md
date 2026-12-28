@@ -76,6 +76,9 @@ MAP_LAYERS_ENABLED=false
 # sockets" below. Turn on only after the previous deploy color is drained;
 # see the 0.17.0 upgrade note.
 CO_EDITING_ENABLED=false
+# Restoring a whole world to an earlier time. Turn on only after the previous
+# deploy color is drained; see the upgrade note on restoring a world.
+WORLD_RESTORE_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
@@ -342,6 +345,30 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **Unreleased, restoring a world:** Expand-only, with no backfills or
+  maintenance window. `20270412000000_world_restores` adds the `world_restores`
+  and `world_restore_records` tables. It gives up after waiting 5 seconds for a
+  lock, and then changes nothing. If it fails with "canceling statement due to
+  lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_world_restores`
+  and then the migrations again. There is a new queue, `world-restore`.
+
+  1. Leave `WORLD_RESTORE_ENABLED` unset and deploy.
+  2. When the previous slot has drained, set `WORLD_RESTORE_ENABLED=true` in
+     `/opt/loreum-shared/env/api.env` and restart the API. The previous release
+     would write to a world while it is restored.
+
+  Before a rollback, set `WORLD_RESTORE_ENABLED=false`, restart the API, and
+  wait until this query finds nothing:
+
+  ```sql
+  SELECT "id" FROM "world_restores" WHERE "status" = 'APPLYING';
+  ```
+
+  The previous release shows a restore as one entry for each record, and can't
+  undo them. A world can be restored to moments from this release on: what the
+  previous release recorded lacks what a restore needs.
 
 - **Unreleased, imports:** One expand-only migration, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the

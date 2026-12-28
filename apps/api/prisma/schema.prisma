@@ -86,6 +86,7 @@ model User {
 
   notificationSettings NotificationSetting[]
   worldVisits          WorldVisit[]
+  worldRestores        WorldRestore[]
   imports              WorldImport[]
 
   @@index([email])
@@ -440,6 +441,9 @@ model Project {
 
   /// Files being brought into this world.
   imports WorldImport[]
+
+  /// Restores to an earlier moment, and their previews.
+  restores WorldRestore[]
 
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
@@ -3257,4 +3261,85 @@ model WorldImport {
   @@index([projectId])
   @@index([expiresAt])
   @@map("imports")
+}
+
+enum WorldRestoreStatus {
+  /// A job works out the preview.
+  PLANNING
+  /// The author can look through the preview and confirm it.
+  READY
+  /// A job writes the changes.
+  APPLYING
+  DONE
+  /// Nothing was changed.
+  FAILED
+  CANCELED
+}
+
+/// Restoring a world to an earlier moment (see src/world-restore). The changes
+/// aren't stored: the same history and choices give the same ones again. A
+/// partial unique index allows one open restore per world.
+model WorldRestore {
+  id        String             @id @default(cuid())
+  projectId String
+  userId    String?
+  status    WorldRestoreStatus @default(PLANNING)
+
+  /// The moment, as people see it, and the ledger sequence it follows.
+  at            DateTime
+  afterSequence BigInt
+  /// What was done right after the moment, in one sentence.
+  before        String?
+  /// The state of the history that the preview was worked out from.
+  seen          String?
+  /// A StoredPreview.
+  preview       Json?
+  /// The author's RestoreChoices.
+  choices       Json     @default("{}")
+  /// Whether it takes back an earlier restore, which no daily limit counts.
+  undoesRestore Boolean  @default(false)
+  /// Ids of what readers could read again that the author was told of.
+  accepted      String[] @default([])
+  /// Why it failed, or why it has to be confirmed again.
+  message       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the sweep deletes the preview. A restore that was made stays.
+  expiresAt DateTime
+
+  user    User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  project Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  records WorldRestoreRecord[]
+
+  @@index([projectId, createdAt])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("world_restores")
+}
+
+/// One record in a restore's preview. Holds secrets: only the preview's own
+/// routes read it. Deleted when the restore ends.
+model WorldRestoreRecord {
+  restoreId String
+  /// Its place in the list.
+  position  Int
+  /// "Model:id".
+  record    String
+  /// A RestoreHeading.
+  heading   String
+  /// As in HistoryRecord.
+  kind      String
+  name      String?
+  /// RestoreFlags.
+  flags     String[] @default([])
+  parts     String?
+  /// HistoryChanges.
+  changes   Json     @default("[]")
+
+  restore WorldRestore @relation(fields: [restoreId], references: [id], onDelete: Cascade)
+
+  @@id([restoreId, position])
+  @@index([restoreId, heading, kind])
+  @@map("world_restore_records")
 }

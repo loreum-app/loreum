@@ -123,7 +123,9 @@ export function ProjectBreadcrumbs({
           segments[1] === "conversations" &&
           i === 1
         ),
-    );
+    )
+    // Restores of the world are started from the history page.
+    .filter((_, i) => !(segments[0] === "history" && i === 1 && segments[2]));
 
   useDocumentTitle(pageTitle(crumbs, projectName));
 

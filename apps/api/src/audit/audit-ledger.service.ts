@@ -50,6 +50,7 @@ import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.
 import { actorUserId, AuditContext } from "./audit.types";
 import type {
   FieldDefinition,
+  HistoryEntry,
   HistoryPerson,
   HistoryText,
   RelationshipMeaning,
@@ -107,8 +108,6 @@ import {
 import {
   captureRecord,
   captureRecords,
-  changedRowsOnly,
-  compactForStorage,
   deleteCreated,
   addedKeys,
   mergeColumns,
@@ -117,7 +116,6 @@ import {
   existingRecords,
   isOutlineModel,
   grantsOfDeleted,
-  isReversible,
   LedgerModel,
   legacyMembershipSet,
   captureEntitiesDeletedWith,
@@ -129,6 +127,7 @@ import {
   RecordSnapshot,
   recordsSharedAgain,
   lockWorld,
+  lockWorldForRestore,
   restoreDeleted,
   restoreOutline,
   restoreTexts,
@@ -136,7 +135,6 @@ import {
   sameView,
   sectionsReplaced,
   stateBefore,
-  type StoredRestore,
   stopSharing,
   Table,
   shareWorld,
@@ -156,6 +154,14 @@ import {
   type StoredRows,
   UNKNOWN_ROWS,
 } from "./history-rows";
+import { entryData, json, restoreDataFor, storedBefore } from "./entry-data";
+import { historyMark } from "./restore-plan";
+import { type RestoreToWrite, writeRestore } from "./restore-writer";
+import { type Reach, reachOf } from "./world-moments";
+import {
+  type GainedReading,
+  gainedReadings,
+} from "../world-access/gained-readings";
 import { canHaveSittings, isOpenSitting, removesMostOfAText } from "./sittings";
 import { textsOfVersion } from "./version-texts";
 import { batchSizes, inBatches, inRewriteBatches } from "../prisma/batches";
@@ -319,6 +325,10 @@ interface FindOptions {
    * visibility shows.
    */
   player?: { userId: string; visibility: Visibility };
+  /** Someone who may restore the world, and is told where they can. */
+  mayRestore?: boolean;
+  /** The entries of one restore of the world, without the one that opens it. */
+  restoreId?: string;
   limit?: number;
   offset?: number;
 }
@@ -1008,9 +1018,9 @@ export class AuditLedgerService {
     if (projectId === null) return { limit, losesEarlier: false };
     const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
     const [all, inWindow] = await Promise.all([
-      this.prisma.ledgerEntry.count({ where: { projectId } }),
+      this.prisma.ledgerEntry.count({ where: { projectId, ...COUNTED } }),
       this.prisma.ledgerEntry.count({
-        where: { projectId, createdAt: { gte: windowStart } },
+        where: { projectId, createdAt: { gte: windowStart }, ...COUNTED },
       }),
     ]);
     const keep = Math.min(limit, Math.max(minHistoryEntries, inWindow + added));
@@ -1025,6 +1035,13 @@ export class AuditLedgerService {
     };
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
+    if (options?.restoreId) {
+      where.restoreId = options.restoreId;
+      where.batch = false;
+    } else if (!options?.targetId) {
+      // A restore is one item of the list, however many records it changed.
+      where.OR = COUNTED.OR;
+    }
     if (options?.player) {
       where.AND = [
         ...(retained ? [retained] : []),
@@ -1032,27 +1049,39 @@ export class AuditLedgerService {
       ];
     }
 
-    const [entries, total] = await Promise.all([
+    const [found, total, reach] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
         where,
-        omit: ENTRY_OMIT,
+        omit: { ...ENTRY_OMIT, restoreId: false, sequence: false },
         orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
       }),
       this.prisma.ledgerEntry.count({ where }),
+      options?.mayRestore ? reachOf(this.prisma, projectId, retained) : null,
     ]);
-
-    return {
-      entries: await this.withUndoes(
+    const restorable = new Set<string>();
+    const entries = found.map(({ sequence, ...entry }) => {
+      const isMember = entry.restoreId !== null && !entry.batch;
+      if (reach && sequence > reach.after && !isMember) {
+        restorable.add(entry.id);
+      }
+      return entry;
+    });
+    const described = await this.withUndoes(
+      projectId,
+      await this.describe(
         projectId,
-        await this.describe(
-          projectId,
-          await asSeenBy(entries, options?.player?.visibility),
-          options?.player,
-        ),
+        await asSeenBy(entries, options?.player?.visibility),
         options?.player,
       ),
+      options?.player,
+    );
+    return {
+      entries: described.map((entry) => ({
+        ...entry,
+        canRestoreBefore: restorable.has(entry.id),
+      })),
       total,
     };
   }
@@ -1179,7 +1208,7 @@ export class AuditLedgerService {
           ...(player ? [await this.playerEntries(projectId, player)] : []),
         ],
       },
-      omit: ENTRY_OMIT,
+      omit: { ...ENTRY_OMIT, restoreId: false },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
     const [described] = await this.withUndoes(
@@ -1226,10 +1255,78 @@ export class AuditLedgerService {
     projectId: string,
     entries: T[],
     player: FindOptions["player"],
-  ): Promise<Array<T & EntryDescription & EntryPeople & EntryTexts>> {
+  ): Promise<Described<T>[]> {
     if (entries.length === 0) return [];
     const personIds = withoutRepeats(entries.flatMap(writersOf));
-    const [builtIn, itemTypes, project, persons, texts] = await Promise.all([
+    const [context, persons, texts, restores] = await Promise.all([
+      this.describeContext(projectId, entries),
+      personIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.user.findMany({
+            where: { id: { in: personIds } },
+            select: { id: true, name: true, username: true },
+          }),
+      // Players can't restore a text.
+      player ? null : this.restorableTexts(projectId, entries),
+      // Nor may they know of a restore.
+      player ? new Map<string, never>() : this.restoresOf(entries),
+    ]);
+    const people = new Map(
+      persons.map((p): [string, HistoryPerson] => [
+        p.id,
+        { id: p.id, name: p.name?.trim() || p.username },
+      ]),
+    );
+    return entries.map(({ restoreId, ...entry }) => {
+      const restore = (restoreId && restores.get(restoreId)) || null;
+      const description = describeEntry(entry, context);
+      return {
+        ...entry,
+        ...description,
+        ...(restore &&
+          entry.batch && { summary: RESTORE_SUMMARY, changes: [] }),
+        restore: restore && { ...restore, opens: entry.batch },
+        person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
+        contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
+        restorableTexts: texts?.get(entry.id) ?? [],
+        canRestoreBefore: false,
+      };
+    });
+  }
+
+  /** The restores of the world that wrote these entries, by id. */
+  private async restoresOf(
+    entries: readonly ListedEntry[],
+  ): Promise<Map<string, { id: string; at: string }>> {
+    const ids = withoutRepeats(
+      entries.map(({ restoreId }) => restoreId ?? null),
+    );
+    if (!ids.length) return new Map();
+    const restores = await this.prisma.worldRestore.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, at: true },
+    });
+    return new Map(
+      restores.map(({ id, at }) => [id, { id, at: at.toISOString() }]),
+    );
+  }
+
+  /** Describes changes that are no entries, such as those of a preview. */
+  async describeChanges(
+    projectId: string,
+    changes: readonly DescribableEntry[],
+  ): Promise<EntryDescription[]> {
+    if (!changes.length) return [];
+    const context = await this.describeContext(projectId, changes);
+    return changes.map((change) => describeEntry(change, context));
+  }
+
+  /** What describing these entries needs to know of the world. */
+  private async describeContext(
+    projectId: string,
+    entries: readonly DescribableEntry[],
+  ): Promise<DescribeContext> {
+    const [builtIn, itemTypes, project] = await Promise.all([
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
         select: { entityType: true, fieldSchema: true },
@@ -1242,21 +1339,7 @@ export class AuditLedgerService {
         where: { id: projectId },
         select: { usePronouns: true },
       }),
-      personIds.length === 0
-        ? Promise.resolve([])
-        : this.prisma.user.findMany({
-            where: { id: { in: personIds } },
-            select: { id: true, name: true, username: true },
-          }),
-      // Players can't restore a text.
-      player ? null : this.restorableTexts(projectId, entries),
     ]);
-    const people = new Map(
-      persons.map((p): [string, HistoryPerson] => [
-        p.id,
-        { id: p.id, name: p.name?.trim() || p.username },
-      ]),
-    );
     const fieldSchemas = new Map<string, FieldDefinition[]>([
       ...builtIn.map(
         (s) => [s.entityType, readFieldSchema(s.fieldSchema)] as const,
@@ -1296,7 +1379,7 @@ export class AuditLedgerService {
           })
         : [],
     ]);
-    const context: DescribeContext = {
+    return {
       fieldSchemas,
       entityNames: new Map(
         [...entities, ...quests].map((record) => [record.id, record.name]),
@@ -1310,13 +1393,6 @@ export class AuditLedgerService {
       ),
       usePronouns: project.usePronouns,
     };
-    return entries.map((entry) => ({
-      ...entry,
-      ...describeEntry(entry, context),
-      person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
-      contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
-      restorableTexts: texts?.get(entry.id) ?? [],
-    }));
   }
 
   /**
@@ -1754,6 +1830,71 @@ export class AuditLedgerService {
     });
   }
 
+  /** How far back the world can be restored. */
+  async restoreReach(projectId: string): Promise<Reach> {
+    const retained = await this.retainedFilter(projectId);
+    return reachOf(this.prisma, projectId, retained);
+  }
+
+  /**
+   * Restores a world as planned, in one transaction and as one operation of
+   * its history. Pause the world first (see pauseWorld). `mark` is the
+   * history the plan was made from (see historyMark). `finish` runs last in
+   * the transaction. Throws RestoreNeedsConfirming, and changes nothing, when
+   * the history went on, or when readers could read something again that
+   * isn't in `accepted`.
+   */
+  async restoreWorld(
+    restore: RestoreToWrite & {
+      mark: string;
+      accepted: ReadonlySet<string>;
+      finish: (tx: Tx) => Promise<void>;
+    },
+  ): Promise<void> {
+    const { projectId, plan } = restore;
+    let madePrivate: string[] = [];
+    let hiding: HidingFound = { pictures: [], changed: new Set() };
+    await this.prisma.$transaction(async (tx) => {
+      await lockWorldForRestore(tx, projectId);
+      const project = await tx.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { readOnlySince: true },
+      });
+      this.entitlements.assertNotReadOnly(project);
+      if ((await historyMark(tx, projectId)) !== restore.mark) {
+        throw new RestoreNeedsConfirming(null);
+      }
+      const { written } = await writeRestore(tx, restore);
+      const goneOrNew = new Set(
+        [...plan.changes.values()].flatMap((rows) =>
+          [...rows.values()].flatMap(({ before, after }) =>
+            before && after ? [] : [String((before ?? after)!.id)],
+          ),
+        ),
+      );
+      const gained = await gainedReadings(
+        tx,
+        this.committed,
+        projectId,
+        (id) => !goneOrNew.has(id),
+      );
+      if (gained.some(({ id }) => !restore.accepted.has(id))) {
+        throw new RestoreNeedsConfirming(gained);
+      }
+      madePrivate = await projectsMadePrivate(tx, new Set([projectId]));
+      hiding = await this.picturesItHides(tx, written);
+      await restore.finish(tx);
+    }, TRANSACTION_OPTIONS);
+    // Players get no news of what a restore changes.
+    await this.afterCommit(
+      new Set([projectId]),
+      madePrivate,
+      { everythingIn: projectId },
+      hiding,
+      [],
+    );
+  }
+
   /** Which records a rename's reference rewrites touch, and how. */
   async planReferenceRewrites(tx: Tx, rename: Rename) {
     return planRenameRewrites(tx, rename);
@@ -1819,7 +1960,7 @@ export class AuditLedgerService {
   private async afterCommit(
     touchedProjects: Set<string>,
     madePrivate: string[],
-    written: readonly WrittenEntry[],
+    written: readonly WrittenEntry[] | { everythingIn: string },
     hiding: HidingFound,
     reveals: readonly WorldRecordRevealed[],
     autosavedProjects: ReadonlySet<string> = new Set(),
@@ -1828,7 +1969,9 @@ export class AuditLedgerService {
     // What readers may see can change with any write, an undo included.
     const changed = new Set([
       ...touchedProjects,
-      ...written.map((entry) => entry.projectId),
+      ...("everythingIn" in written
+        ? []
+        : written.map((entry) => entry.projectId)),
     ]);
     // Every process drops its cached visibility before the edge cache drops
     // the pictures, so a picture requested in between can't be cached again
@@ -1855,7 +1998,11 @@ export class AuditLedgerService {
     }
     // After the versions moved, so a listener that reads for a recipient
     // sees what they see now.
-    this.recordChanges.announce(written, autosavedProjects);
+    if ("everythingIn" in written) {
+      this.recordChanges.announceWorld(written.everythingIn);
+    } else {
+      this.recordChanges.announce(written, autosavedProjects);
+    }
     for (const reveal of reveals) {
       this.events.emit(WORLD_RECORD_REVEALED_EVENT, reveal);
     }
@@ -2174,6 +2321,16 @@ export class AuditLedgerService {
       throw err;
     }
     if (!retained) return 0;
+    // A preview needs the entries that it was worked out from. It is open for
+    // a day at most.
+    const restoring = await this.prisma.worldRestore.count({
+      where: {
+        projectId,
+        status: { in: ["PLANNING", "READY", "APPLYING"] },
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (restoring) return 0;
     const where = { projectId, NOT: retained };
     const pruned = await this.prisma.$transaction(async (tx) => {
       const { _max: newest } = await tx.ledgerEntry.aggregate({
@@ -2195,6 +2352,16 @@ export class AuditLedgerService {
       );
     }
     return pruned;
+  }
+}
+
+/**
+ * A restore that the author has to confirm again. `gained` is what readers
+ * could read again; null when the world was changed since the preview.
+ */
+export class RestoreNeedsConfirming extends Error {
+  constructor(readonly gained: GainedReading[] | null) {
+    super("The restore has to be confirmed again");
   }
 }
 
@@ -2281,94 +2448,6 @@ function withoutPronouns(snapshot: unknown): unknown {
   return rest;
 }
 
-/**
- * What an undo needs: nothing for a CREATE (it deletes the current record),
- * the record's own rows for an UPDATE, and everything the delete removed for a
- * DELETE.
- */
-function restoreDataFor(
-  operation: LedgerChange,
-  before: RecordSnapshot | null,
-  beforeView: Record<string, unknown> | null,
-  after: RecordSnapshot | null,
-  unshared?: ReadonlySet<string>,
-): Prisma.InputJsonValue | typeof Prisma.DbNull {
-  if (operation === "CREATE" || !before) return Prisma.DbNull;
-  if (isOutlineModel(before.model)) {
-    // An outline undo checks the order is still the one this change made.
-    return {
-      ...before,
-      expectedRows: after?.rows ?? {},
-    } as unknown as Prisma.InputJsonValue;
-  }
-  const stored = storedBefore(
-    before,
-    beforeView,
-    operation === "UPDATE" ? after : null,
-  );
-  return (unshared?.size
-    ? withUnshared(stored, unshared)
-    : stored) as unknown as Prisma.InputJsonValue;
-}
-
-/**
- * A record as a change found it, in stored form: what the change left alone is
- * left out. `after` is null when the change removed the record.
- */
-function storedBefore(
-  before: RecordSnapshot,
-  beforeView: Record<string, unknown> | null,
-  after: RecordSnapshot | null,
-): StoredRestore {
-  // Kept in the entry's replacedRows (see rowsOfChange).
-  const { linkedRows: _, ...snapshot } = before;
-  return compactForStorage(
-    after ? changedRowsOnly(snapshot, after) : snapshot,
-    beforeView,
-    after,
-  );
-}
-
-function json(
-  value: object | null,
-): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  return value === null ? Prisma.JsonNull : (value as Prisma.InputJsonValue);
-}
-
-/** What an entry stores about a change. */
-function entryData(
-  input: LedgerRecordInput & { after: RecordSnapshot | null },
-  actor: AuditContext,
-) {
-  const { after } = input;
-  const before = input.before ?? null;
-  const [beforeView, afterView] = updateViews(before, after);
-  return {
-    projectId: input.projectId,
-    operationId: input.operationId ?? null,
-    operation: input.operation,
-    targetModel: input.model,
-    targetId: input.targetId,
-    beforeData: json(beforeView),
-    afterData: json(afterView),
-    restoreData: restoreDataFor(
-      input.operation,
-      before,
-      beforeView,
-      after,
-      input.unshared,
-    ),
-    ...rowsOfChange(input.operation, before, after),
-    reversible:
-      isReversible(input.model, input.operation) &&
-      (input.operation === "CREATE" || before !== null),
-    actorType: actor.type,
-    actorId: actor.id,
-    actorLabel: actor.label,
-    actorUserId: actorUserId(actor),
-  };
-}
-
 /** Rebuilds the reference index of those of the records that hold links. */
 async function reindexAll(
   tx: Tx,
@@ -2421,9 +2500,9 @@ export interface UndoingPlayer {
  * first one, which opens their operation, or a large restore would push the
  * rest of the history out. They are kept as long as that one is.
  */
-const COUNTED: Prisma.LedgerEntryWhereInput = {
+export const COUNTED = {
   OR: [{ restoreId: null }, { batch: true }],
-};
+} satisfies Prisma.LedgerEntryWhereInput;
 
 /** What the history never shows of an entry. */
 const ENTRY_OMIT = {
@@ -2441,7 +2520,19 @@ interface ListedEntry {
   targetId: string;
   actorUserId: string | null;
   contributorUserIds: string[];
+  batch: boolean;
+  /** Set only where the reader may know of it. */
+  restoreId?: string | null;
 }
+
+const RESTORE_SUMMARY = "Restored the world to an earlier moment";
+
+/** An entry as the history shows it. */
+type Described<T> = Omit<T, "restoreId"> &
+  EntryDescription &
+  EntryPeople &
+  EntryTexts &
+  Pick<HistoryEntry, "restore" | "canRestoreBefore">;
 
 export interface EntryPeople {
   /** The person who made the entry or opened the sitting. */
@@ -2685,8 +2776,16 @@ async function touchedByUndo(
 }
 
 function assertUndoable(
-  entry: Pick<UndoMember, "operation" | "undoneByEntryId" | "reversible">,
+  entry: Pick<
+    UndoMember,
+    "operation" | "undoneByEntryId" | "reversible" | "restoreId"
+  >,
 ): void {
+  if (entry.restoreId) {
+    throw new BadRequestException(
+      "This is part of restoring the world to an earlier moment. Undo the whole restore from the History page.",
+    );
+  }
   if (entry.operation === "UNDO") {
     throw new BadRequestException("An undo can't itself be undone.");
   }

@@ -217,6 +217,7 @@ async function startDemo() {
     QUESTS_ENABLED: "true",
     MAP_LAYERS_ENABLED: "true",
     CO_EDITING_ENABLED: "true",
+    WORLD_RESTORE_ENABLED: "true",
     BILLING_ENABLED: "false",
     // Required, and unused: people sign in through links, and no image can
     // be uploaded.

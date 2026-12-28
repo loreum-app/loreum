@@ -13,6 +13,7 @@
 - The game data export includes what needs what and what is strong against what.
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 - Before an undo in the history, Loreum says how many records it takes back.
+- You can restore a whole world to an earlier time, after a preview of everything that changes.
 
 ### Fixes
 

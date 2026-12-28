@@ -99,15 +99,22 @@ export function rowsOfUndo(
   return complete({ ...undone, record: { ...record, rows } });
 }
 
-/** The same, for an entry whose change also replaced these rows. */
-export function alsoReplaced(stored: StoredRows, rows: TableRows): StoredRows {
-  if (stored.rowsVersion === null || !hasRows(rows)) return stored;
+/** The same, for an entry whose change also replaced and added these rows. */
+export function alsoReplaced(
+  stored: StoredRows,
+  rows: TableRows,
+  added: TableRows = {},
+): StoredRows {
+  if (stored.rowsVersion === null || (!hasRows(rows) && !hasRows(added))) {
+    return stored;
+  }
   const replaced = (
     stored.replacedRows === Prisma.DbNull ? {} : stored.replacedRows
   ) as ReplacedRows;
   return complete({
     ...replaced,
     rows: mergeColumns(replaced.rows ?? {}, rows),
+    added: mergeColumns(replaced.added ?? {}, added),
   });
 }
 

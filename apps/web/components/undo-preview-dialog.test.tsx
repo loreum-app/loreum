@@ -15,6 +15,8 @@ const created: HistoryEntry = {
   operationId: "h1",
   batch: true,
   undoes: 1,
+  restore: null,
+  canRestoreBefore: false,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,

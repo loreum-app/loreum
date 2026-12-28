@@ -23,6 +23,9 @@ import {
   ImportSaveProcessor,
 } from "./processors/import.processor";
 import { ImportListener } from "./listeners/import.listener";
+import { WorldRestoreModule } from "../world-restore/world-restore.module";
+import { WorldRestoreProcessor } from "./processors/world-restore.processor";
+import { WorldRestoreListener } from "./listeners/world-restore.listener";
 
 @Module({
   imports: [
@@ -55,6 +58,7 @@ import { ImportListener } from "./listeners/import.listener";
       { name: "maintenance" },
       { name: "imports" },
       { name: "import-saves" },
+      { name: "world-restore" },
     ),
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
@@ -62,6 +66,7 @@ import { ImportListener } from "./listeners/import.listener";
     OAuthModule,
     TextDocumentsModule,
     ImportsModule,
+    WorldRestoreModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)
@@ -72,11 +77,13 @@ import { ImportListener } from "./listeners/import.listener";
     MaintenanceProcessor,
     ImportProcessor,
     ImportSaveProcessor,
+    WorldRestoreProcessor,
     // Listeners (event → job translation)
     NotificationListener,
     WorldDigestListener,
     MaintenanceListener,
     ImportListener,
+    WorldRestoreListener,
     QueueMetrics,
     EdgeCacheListener,
     EdgeCachePurger,
@@ -89,6 +96,7 @@ import { ImportListener } from "./listeners/import.listener";
         MaintenanceProcessor,
         ImportProcessor,
         ImportSaveProcessor,
+        WorldRestoreProcessor,
       ],
       useFactory: (
         config: AppConfig,
@@ -98,6 +106,7 @@ import { ImportListener } from "./listeners/import.listener";
           MaintenanceProcessor,
           ImportProcessor,
           ImportSaveProcessor,
+          WorldRestoreProcessor,
         ]
       ) => new QueueWorkerGate(config.deploymentSlot, processors),
     },

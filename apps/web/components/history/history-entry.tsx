@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { diffWords } from "diff";
 import type { HistoryChange, HistoryEntry } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { RotateCcw, Undo2 } from "lucide-react";
+import { History, RotateCcw, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWorldReadOnly } from "@/lib/project-context";
 
@@ -100,6 +100,7 @@ export function HistoryEntryItem({
   showRecord,
   onUndo,
   onRestore,
+  onRestoreWorld,
   undoing = false,
 }: {
   entry: HistoryEntry;
@@ -115,6 +116,11 @@ export function HistoryEntryItem({
    * and the world accepts writes.
    */
   onRestore?: () => void;
+  /**
+   * Shown as a button that starts a restore of the whole world to just before
+   * this change, when the person may do that.
+   */
+  onRestoreWorld?: () => void;
   undoing?: boolean;
 }) {
   const readOnly = useWorldReadOnly();
@@ -129,7 +135,9 @@ export function HistoryEntryItem({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium break-words">
-            {entry.summary}
+            {entry.restore?.opens
+              ? `Restored the world to ${formatHistoryDate(entry.restore.at)}`
+              : entry.summary}
             {isUndone && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
                 (undone)
@@ -157,6 +165,14 @@ export function HistoryEntryItem({
             >
               <Undo2 className="mr-1 size-3.5" />
               Undo
+            </Button>
+          )}
+          {onRestoreWorld && !readOnly && entry.canRestoreBefore && (
+            <Button size="sm" variant="ghost" onClick={onRestoreWorld}>
+              <History className="mr-1 size-3.5" />
+              {entry.restore?.opens
+                ? "Undo this restore"
+                : "Restore world to before this"}
             </Button>
           )}
         </div>

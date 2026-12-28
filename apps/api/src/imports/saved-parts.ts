@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { ImportPart, ImportResult, ImportWarning } from "@loreum/types";
 import type { WorldImport } from "../../generated/prisma/client";
+import { COUNTED } from "../audit/audit-ledger.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import type { SavedRecord } from "./plan/decide";
@@ -140,7 +141,8 @@ export class SavedParts {
 
   /**
    * Marks the parts that leave the history while the newer ones are undone.
-   * An undo adds as many entries as it takes back.
+   * An undo adds as many entries as it takes back. A restore of the world
+   * counts as one (see COUNTED).
    */
   private async findOutOfReach(
     projectId: string | null,
@@ -154,7 +156,9 @@ export class SavedParts {
     });
     const { maxHistoryEntries } = await this.entitlements.limits(ownerId);
     // Close to the limit only: most worlds are far from it.
-    const all = await this.prisma.ledgerEntry.count({ where: { projectId } });
+    const all = await this.prisma.ledgerEntry.count({
+      where: { projectId, ...COUNTED },
+    });
     if (all * 2 <= maxHistoryEntries) return;
     let added = 0;
     for (const part of possible) {
@@ -167,6 +171,7 @@ export class SavedParts {
         JOIN "ledger_entries" e
           ON e."projectId" = o."projectId"
          AND (e."createdAt", e."sequence") >= (o."createdAt", o."sequence")
+         AND (e."restoreId" IS NULL OR e."batch")
         WHERE o."id" = ${part.historyEntryId}`;
       if (Number(counts!.newer) + added > maxHistoryEntries) {
         part.undo = "beyond";

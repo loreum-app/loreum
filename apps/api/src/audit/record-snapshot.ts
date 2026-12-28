@@ -191,8 +191,12 @@ export interface RecordRef {
   targetId: string;
 }
 
-// Parents before children; restoring inserts tables in this order.
-const INSERT_ORDER: Table[] = [
+/**
+ * Parents before children; restoring inserts tables in this order. Rows refer
+ * to rows of tables before their own or of their own, except for a world's
+ * players' present.
+ */
+export const INSERT_ORDER: readonly Table[] = [
   "project",
   "styleGuide",
   "entityFieldSchema",
@@ -201,11 +205,13 @@ const INSERT_ORDER: Table[] = [
   "itemType",
   "era",
   "entity",
+  // Before what holds from an event: periods, region shapes, and journeys.
+  "timelineEvent",
+  "map",
   "character",
   "location",
   "organization",
   "item",
-  "map",
   // Before what can be on a layer.
   "mapLayer",
   "mapRegion",
@@ -214,9 +220,7 @@ const INSERT_ORDER: Table[] = [
   "relationship",
   "entityTag",
   "entityImage",
-  "timelineEvent",
   "timelineEventEntity",
-  // After timelineEvent: a journey's route refers to its event.
   "mapRoute",
   "entityName",
   "entityStatus",
@@ -253,7 +257,7 @@ const INSERT_ORDER: Table[] = [
   "knowledgeGrant",
 ];
 
-const TABLE_KEY: Record<Table, string[]> = {
+export const TABLE_KEY: Record<Table, string[]> = {
   project: ["id"],
   styleGuide: ["projectId"],
   entityFieldSchema: ["projectId", "entityType"],
@@ -313,7 +317,7 @@ const TABLE_KEY: Record<Table, string[]> = {
 const WORLD_COPY_TABLES = new Set<Table>(WORLD_COPY_MODELS);
 
 /** [column, referenced table, referenced key column] for every foreign key. */
-const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
+export const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   project: [["playersNowEventId", "timelineEvent", "id"]],
   character: [["entityId", "entity", "id"]],
   location: [
@@ -633,7 +637,7 @@ const NOUN: Record<Table, [string, string]> = {
   knowledgeGrant: ["reveal", "reveals"],
 };
 
-const MAIN_TABLE: Record<LedgerModel, Table> = {
+export const MAIN_TABLE: Record<LedgerModel, Table> = {
   Entity: "entity",
   Relationship: "relationship",
   LoreArticle: "loreArticle",
@@ -837,7 +841,11 @@ function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-async function rowsWhere(tx: Tx, table: Table, where: object): Promise<Row[]> {
+export async function rowsWhere(
+  tx: Tx,
+  table: Table,
+  where: object,
+): Promise<Row[]> {
   // Snapshots hold whole rows, including the world copy that PrismaService
   // omits from query results.
   const omit = WORLD_COPY_TABLES.has(table)
@@ -898,7 +906,7 @@ export async function existingRecords(
   return new Set(rows.map((row) => String(row[key])));
 }
 
-function keyWhere(table: Table, row: Row): Row {
+export function keyWhere(table: Table, row: Row): Row {
   return Object.fromEntries(TABLE_KEY[table].map((k) => [k, row[k]]));
 }
 
@@ -913,12 +921,12 @@ function writable(table: Table, row: Row): Row {
   return data;
 }
 
-function tableSql(table: Table): Prisma.Sql {
+export function tableSql(table: Table): Prisma.Sql {
   return Prisma.raw(`"${DATABASE_NAME[table]}"`);
 }
 
 /** The columns of a table, from the schema. */
-function columnsOf(table: Table): ReadonlySet<string> {
+export function columnsOf(table: Table): ReadonlySet<string> {
   const model = table[0]!.toUpperCase() + table.slice(1);
   return new Set(
     Object.keys(Prisma[`${model as Prisma.ModelName}ScalarFieldEnum`]),
@@ -926,7 +934,7 @@ function columnsOf(table: Table): ReadonlySet<string> {
 }
 
 /** A column's name for a statement; history can't name one that isn't there. */
-function columnOf(table: Table, name: string): Prisma.Sql {
+export function columnOf(table: Table, name: string): Prisma.Sql {
   if (!columnsOf(table).has(name)) {
     throw new Error(`${DATABASE_NAME[table]} has no column "${name}"`);
   }
@@ -939,7 +947,7 @@ function columnOf(table: Table, name: string): Prisma.Sql {
  * own, which takes most of the time of a large undo. A column the rows don't
  * name, because it was added after they were recorded, gets its default.
  */
-async function insertSnapshotRows(
+export async function insertSnapshotRows(
   tx: Tx,
   table: Table,
   rows: readonly Row[],
@@ -1063,7 +1071,7 @@ async function playersNowAt(
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
 type Dependents = Pick<Captured, "cascade" | "pointers" | "linkedRows">;
 
-const EXTENSION_TABLE: Record<string, Table> = {
+export const EXTENSION_TABLE: Record<string, Table> = {
   CHARACTER: "character",
   LOCATION: "location",
   ORGANIZATION: "organization",
@@ -1106,6 +1114,12 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
     ["textSection", "timelineEventId"],
   ],
   Era: [],
+  Relationship: [],
+  LoreCategory: [],
+  PlotStructure: [],
+  StoryFact: [],
+  ItemType: [],
+  Tag: [],
   Plotline: [],
   PlotPoint: [["plotPointEntity", "plotPointId"]],
   Work: [],
@@ -1266,24 +1280,6 @@ async function captureRecordRows(
   };
 
   switch (ref.model) {
-    case "Relationship":
-      return single("relationship", { id }, async () => ({
-        knowledgeGrant: await rowsWhere(
-          tx,
-          "knowledgeGrant",
-          grantsAbout(ref.model, id)!,
-        ),
-      }));
-    case "LoreCategory":
-      return single("loreCategory", { id });
-    case "PlotStructure":
-      return single("plotStructure", { id });
-    case "StoryFact":
-      return single("storyFact", { id });
-    case "ItemType":
-      return single("itemType", { id });
-    case "Tag":
-      return single("tag", { id });
     case "Map":
       return single("map", { id }, async () => ({
         mapLayer: await rowsWhere(tx, "mapLayer", { mapId: id }),
@@ -1755,7 +1751,7 @@ function worldKey(projectId: string): string {
 
 // ── Labels ────────────────────────────────────────────────────────────────
 
-const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
+export const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   entity: ["entity", "name"],
   character: ["entity", "name"],
   organization: ["entity", "name"],
@@ -1801,7 +1797,7 @@ async function collectLabels(
 }
 
 /** The labels of each snapshot, read together. */
-async function collectLabelsOfEach(
+export async function collectLabelsOfEach(
   tx: Tx,
   snapshots: readonly LabelledRows[],
 ): Promise<Record<string, string>[]> {
@@ -2658,11 +2654,16 @@ async function nounsFor(tx: Tx, snapshot: RecordSnapshot): Promise<Nouns> {
   return { ...NOUN, chapter: [one, many] };
 }
 
+/** "2 other names", for the rows of a table. */
+export function countOf(table: Table, count: number): string {
+  return countPhrase(NOUN, table, count);
+}
+
 function countPhrase(nouns: Nouns, table: Table, count: number): string {
   return `${count} ${nouns[table][count === 1 ? 0 : 1]}`;
 }
 
-function listPhrase(items: string[]): string {
+export function listPhrase(items: string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
@@ -3103,7 +3104,7 @@ export async function restorableGrants(
  * A status change's, other name's, relationship's, or map region shape's link
  * to a timeline event.
  */
-interface EventLink {
+export interface EventLink {
   field: string;
   date: string;
   dateValue: string;
@@ -3125,7 +3126,7 @@ const PLAYERS_NOW_LINK: EventLink = {
   end: false,
 };
 
-const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+export const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
   mapRegionShape: [
     {
       field: "startEventId",
@@ -3201,7 +3202,7 @@ const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
 };
 
 /** The date columns an event delete copies into a row linked by `link`. */
-function copiedDates(event: Row, link: EventLink): Row {
+export function copiedDates(event: Row, link: EventLink): Row {
   return {
     [link.date]: (link.end ? event.endDate : null) ?? event.date ?? null,
     [link.dateValue]:

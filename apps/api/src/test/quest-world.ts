@@ -1,5 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import sharp from "sharp";
 import request from "supertest";
 import { expect } from "vitest";
 import type { StoryCondition, StoryOutcome, WorldKind } from "@loreum/types";
@@ -95,6 +96,18 @@ export async function questWorld(
         ...extra,
       }).expect(201);
       return res.body as { id: string; slug: string };
+    },
+    /** Uploads a small picture and returns its id. */
+    picture: async () => {
+      const png = await sharp({
+        create: { width: 8, height: 8, channels: 3, background: "#336699" },
+      })
+        .png()
+        .toBuffer();
+      const res = await call("post", "/images")
+        .attach("file", png, { filename: "map.png", contentType: "image/png" })
+        .expect(201);
+      return res.body.id as string;
     },
     /** Undoes the change a response's history header names. */
     undo: (res: { headers: Record<string, string> }) =>

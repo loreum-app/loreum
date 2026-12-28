@@ -247,7 +247,7 @@ describe("Changes to more records than one query names (integration)", () => {
 
         expect([refused.status, refused.body]).toEqual([
           409,
-          { statusCode: 409, message: WORLD_BUSY_MESSAGE },
+          { statusCode: 409, code: "WORLD_BUSY", message: WORLD_BUSY_MESSAGE },
         ]);
       } finally {
         ledger.worldWaitMs = WORLD_WAIT_MS;

@@ -137,15 +137,12 @@ export async function planUnsharing(
       const current = snapshots[index];
       const now = current?.rows ?? {};
       const rows = withRowsKept(now, record.rows);
-      const things = thingsOf(record.model, record.targetId, rows);
-      const before = new Map(
-        thingsOf(record.model, record.targetId, now).map((thing) => [
-          thing.key,
-          thing,
-        ]),
+      const shown = shownAgain(
+        { model: record.model, id: record.targetId },
+        now,
+        rows,
+        sameWords,
       );
-      const markers = returningMarkers(record.model, now, rows);
-      const leaving = leavingAuthorsText(record.model, now, rows);
       if (record.model === "Entity") {
         revealed.push(
           ...(await membershipsBroughtBack(
@@ -155,28 +152,15 @@ export async function planUnsharing(
           )),
         );
       }
+      const { things } = shown;
       for (const thing of things) {
         if (thing.kind === "record" && record.model === "Entity") {
           entities.set(thing.key, withoutWords(thing));
         }
-        if (thing.kind === "record" && record.model === "Relationship") {
-          const stored = before.get(thing.key);
-          if (
-            !stored ||
-            stored.secret ||
-            bringsWordsBack(stored.words, thing.words, sameWords)
-          ) {
-            revealed.push(...(rows.relationship ?? []));
-          }
-        }
-        if (!thing.secret) continue;
-        const stored = before.get(thing.key);
-        if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
-          returned.set(thing.key, withoutWords(thing));
-        } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
-          reworded.set(thing.key, withoutWords(thing));
-        }
       }
+      revealed.push(...shown.relationships);
+      for (const thing of shown.returned) returned.set(thing.key, thing);
+      for (const thing of shown.reworded) reworded.set(thing.key, thing);
 
       const held = now.knowledgeGrant ?? [];
       addGrants(held);
@@ -248,6 +232,127 @@ export async function planUnsharing(
       ),
     ],
   };
+}
+
+interface ShownAgain {
+  /** The record and its parts afterwards. */
+  things: WordedThing[];
+  /** Secret things that weren't there, or that nobody could read. */
+  returned: Thing[];
+  /** Secret things that get other words than they have. */
+  reworded: Thing[];
+  /** The record itself, when it is a relationship with other words. */
+  relationships: Row[];
+}
+
+/** What a record shows that it doesn't show now, when it goes back to `then`. */
+function shownAgain(
+  { model, id }: { model: LedgerModel; id: string },
+  now: TableRows,
+  then: TableRows,
+  sameWords: SameWords,
+): ShownAgain {
+  const things = thingsOf(model, id, then);
+  const before = new Map(
+    thingsOf(model, id, now).map((thing) => [thing.key, thing]),
+  );
+  const markers = returningMarkers(model, now, then);
+  const leaving = leavingAuthorsText(model, now, then);
+  const shown: ShownAgain = {
+    things,
+    returned: [],
+    reworded: [],
+    relationships: [],
+  };
+  for (const thing of things) {
+    const stored = before.get(thing.key);
+    if (
+      model === "Relationship" &&
+      (!stored ||
+        stored.secret ||
+        bringsWordsBack(stored.words, thing.words, sameWords))
+    ) {
+      shown.relationships.push(...(then.relationship ?? []));
+    }
+    if (!thing.secret) continue;
+    if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
+      shown.returned.push(withoutWords(thing));
+    } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
+      shown.reworded.push(withoutWords(thing));
+    }
+  }
+  return shown;
+}
+
+/** A record that a restore of the world changes, now and afterwards. */
+export interface ChangedRecord {
+  model: LedgerModel;
+  targetId: string;
+  now: TableRows;
+  then: TableRows;
+}
+
+/** A secret that a restore of the world leaves shared with nobody. */
+export interface UnsharedThing {
+  /** As grantKey names it. */
+  key: string;
+  kind: PartKind;
+  label: string;
+  record: { model: LedgerModel; id: string };
+}
+
+/**
+ * What a restore of the world leaves shared with nobody, by the rules that
+ * planUnsharing applies to an undo. No grants come back with a restore, so
+ * what earlier undos stopped sharing needs no look.
+ */
+export class WorldUnsharing {
+  private readonly things = new Map<string, Thing>();
+  private readonly entities = new Map<string, Thing>();
+  private readonly revealed: Row[] = [];
+
+  private constructor(private readonly sameWords: SameWords) {}
+
+  static async start(
+    tx: Tx,
+    projectId: string,
+    renames: readonly RenameEntry[],
+  ): Promise<WorldUnsharing> {
+    return new WorldUnsharing(await wordComparison(tx, projectId, renames));
+  }
+
+  add({ model, targetId, now, then }: ChangedRecord): void {
+    const shown = shownAgain(
+      { model, id: targetId },
+      now,
+      then,
+      this.sameWords,
+    );
+    for (const thing of shown.things) {
+      if (thing.kind === "record" && model === "Entity") {
+        this.entities.set(thing.key, withoutWords(thing));
+      }
+    }
+    this.revealed.push(...shown.relationships);
+    for (const thing of [...shown.returned, ...shown.reworded]) {
+      this.things.set(thing.key, thing);
+    }
+  }
+
+  /** Once every changed record was added. */
+  async result(tx: Tx): Promise<UnsharedThing[]> {
+    // See planUnsharing.
+    const ends = this.revealed.filter((row) => !isSecret(row)).flatMap(endsOf);
+    for (const thing of await entitiesAfter(tx, ends, this.entities)) {
+      if (thing.secret) this.things.set(thing.key, thing);
+    }
+    return [...this.things.values()].map(({ key, kind, label, record }) => ({
+      key,
+      kind,
+      label,
+      record: { model: record.model, id: record.id },
+    }));
+  }
 }
 
 /** The records grants can be about, as the oldest entry of each leaves them. */

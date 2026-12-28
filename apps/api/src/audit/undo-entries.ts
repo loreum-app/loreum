@@ -36,6 +36,7 @@ const memberSelect = {
   undoneByEntryId: true,
   createdAt: true,
   sequence: true,
+  restoreId: true,
 } satisfies Prisma.LedgerEntrySelect;
 
 export type UndoMember = Prisma.LedgerEntryGetPayload<{
