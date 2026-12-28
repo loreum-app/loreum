@@ -370,7 +370,7 @@ is live.
   `DROP INDEX CONCURRENTLY IF EXISTS "removed_sections_projectId_id_key"`.
 
   There is a new queue, `world-restore`, and each slot has a new PM2 process
-  for it, `loreum-restore-<slot>`, which can take 2 GB of memory while it
+  for it, `loreum-world-restore-<slot>`, which can take 2 GB of memory while it
   restores a large world. See "Restore worker" under "Blue/green deploys". The
   first deploy of this release is run by the script of the release before it,
   which starts the new process and doesn't stop it with its slot. That does no
@@ -380,10 +380,12 @@ is live.
   `separate`.
 
   1. Leave `WORLD_RESTORE_ENABLED` unset and deploy.
-  2. When the previous slot has drained, set `WORLD_RESTORE_ENABLED=true` in
-     `/opt/loreum-shared/env/api.env` and deploy the same release again, which
-     starts the API and the restore worker with it. The previous release would
-     write to a world while it is restored.
+  2. When you don't expect to roll back to the previous release any more, set
+     `WORLD_RESTORE_ENABLED=true` in `/opt/loreum-shared/env/api.env` and
+     deploy the same release again, which starts the API and the restore worker
+     with it. The previous release can't undo a restore. It refuses changes to
+     a world that is being restored, but some of them first wait up to 10
+     seconds and hold a database connection meanwhile.
   3. Check that `loreum-deploy status` shows the live slot's restore worker
      online.
 
@@ -400,7 +402,10 @@ is live.
 
   The previous release shows a restore as one entry for each record, and can't
   undo them. A world can be restored to moments since it was first changed on
-  0.19.0. What releases before that recorded lacks what a restore needs.
+  0.19.0. What releases before that recorded lacks what a restore needs. The
+  same goes for what 0.19.0 records after a rollback from a later release: a
+  world that is changed then can be restored only to moments after those
+  changes. The API works this out from the history, so there is no step for it.
 
 - **Unreleased, invented calendars:** An expand-only migration and no maintenance
   window. `20270420000000_invented_calendars` adds nullable columns to
@@ -1787,21 +1792,21 @@ the ports cloudflared targets and forwards each request to the slot named
 in `traffic-slot`, which it reads per request, so the tunnel's config never
 changes and a switch needs no Caddy reload.
 
-| Path or port                            | Use                                                                                |
-| --------------------------------------- | ---------------------------------------------------------------------------------- |
-| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                                     |
-| `/opt/loreum`                           | Link to `/opt/loreum-shared/current`                                               |
-| `/opt/loreum-shared/current`            | Link to the live slot, updated at each switch                                      |
-| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here            |
-| `/opt/loreum-shared/live-slot`          | Slot whose queue workers run: `blue`, `green`, or `none` (before the first switch) |
-| `/opt/loreum-shared/traffic-slot`       | Slot Caddy sends traffic to                                                        |
-| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                                     |
-| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy                          |
-| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                                |
-| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)                       |
-| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                           |
-| 127.0.0.1:9465, 9466                    | Blue and green API metrics, scraped by Alloy                                       |
-| No port                                 | Each slot's restore worker (`loreum-restore-blue`, `loreum-restore-green`)         |
+| Path or port                            | Use                                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                                         |
+| `/opt/loreum`                           | Link to `/opt/loreum-shared/current`                                                   |
+| `/opt/loreum-shared/current`            | Link to the live slot, updated at each switch                                          |
+| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here                |
+| `/opt/loreum-shared/live-slot`          | Slot whose queue workers run: `blue`, `green`, or `none` (before the first switch)     |
+| `/opt/loreum-shared/traffic-slot`       | Slot Caddy sends traffic to                                                            |
+| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                                         |
+| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy                              |
+| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                                    |
+| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)                           |
+| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                               |
+| 127.0.0.1:9465, 9466                    | Blue and green API metrics, scraped by Alloy                                           |
+| No port                                 | Each slot's restore worker (`loreum-world-restore-blue`, `loreum-world-restore-green`) |
 
 `loreum-deploy deploy <ref>` does this, in order, and stops at the first
 failure with the live slot still serving:
@@ -1813,7 +1818,8 @@ failure with the live slot still serving:
 3. Starts the idle slot under PM2 and checks it directly: `/v1/ready` must
    answer 200 (Postgres, Redis, and queue workers as intended) within two
    minutes, each path in `SMOKE_PATHS` must answer 2xx or 3xx, its queue
-   workers must be paused, and its restore worker must stay up.
+   workers must be paused, and its restore worker must run for 15 seconds, or
+   for 45 if PM2 restarted it.
 4. Writes the slot to `live-slot`. Both APIs read it, so the new slot's
    queue workers start and the old slot's pause; the script waits until the
    new slot reports its workers running.
@@ -1855,7 +1861,7 @@ alert. Without `LOREUM_SLOT` (development, tests) the workers always run.
 
 **Restore worker.** Restoring a large world takes up to 2 GB of memory and
 minutes of computing, so each slot has a process that does only that:
-`loreum-restore-<slot>`, the same build with the entry point
+`loreum-world-restore-<slot>`, the same build with the entry point
 `dist/src/restore-worker.js`. It runs the jobs of the `world-restore` queue,
 one at a time, and only while its slot is live, like the API's workers. It
 has no port. Its memory limit is `--max-old-space-size` in
@@ -1866,7 +1872,7 @@ world stays as it was, and PM2 starts the process again.
 which then takes no such jobs itself. The restore worker notes in Redis every
 10 seconds that it runs. When it hasn't for 45 seconds, the API refuses new
 previews and restores with 503 and a message to try again in a few minutes;
-everything else works. `pm2 logs loreum-restore-<slot>` shows why it stopped.
+everything else works. `pm2 logs loreum-world-restore-<slot>` shows why it stopped.
 
 An installation that starts only `dist/src/main.js` leaves
 `WORLD_RESTORE_WORKER` unset, and the API's process restores worlds. It then
@@ -1946,7 +1952,7 @@ also applies the change, but PM2 stops the old process first, and the API
 finishes its open requests and jobs for up to 60 seconds before the new one
 starts. Caddy has no other upstream for the live slot, so requests fail with
 502 for up to a minute. The restore worker reads the same env file and is
-restarted on its own (`pm2 restart loreum-restore-blue --update-env`).
+restarted on its own (`pm2 restart loreum-world-restore-blue --update-env`).
 
 **Releases that need a maintenance window.** `deploy <ref> --maintenance`
 stops the live API before migrating (the old web app keeps serving cached
@@ -2653,6 +2659,26 @@ Dashboard steps (once, at deploy):
    the cache.
 3. Check: request a public image twice and look for `cf-cache-status: HIT`;
    request a private project's image and look for `DYNAMIC` or `BYPASS`.
+
+### Deleting a picture by hand
+
+To remove an uploaded picture for good, note its `storageKey` in `images`, and
+delete its rows in one transaction. A restore of the world to an earlier moment
+leaves out the pictures that no longer exist.
+
+```sql
+BEGIN;
+DELETE FROM "entity_images" WHERE "imageId" = '<id>';
+UPDATE "maps" SET "imageId" = NULL WHERE "imageId" = '<id>';
+DELETE FROM "images" WHERE "id" = '<id>';
+COMMIT;
+```
+
+Then delete every object in the bucket whose key starts with the `storageKey`,
+and purge the image's URLs from Cloudflare. The history has no entry for this.
+Until an author saves the character or map again that showed the picture, the
+world can't be restored to a moment before that record's last change; the
+preview names the record.
 
 ## Cloudflare and hosted AI clients
 

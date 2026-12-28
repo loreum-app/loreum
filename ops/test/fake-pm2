@@ -2,13 +2,25 @@
 # Stand-in for pm2 in ops/test/deploy-test.sh. "start" reads the LOREUM_*
 # variables loreum-deploy passes to ecosystem.config.cjs and runs
 # dummy-upstream.py for the slot's API and web app, and a sleep for its restore
-# worker unless /tmp/no-restore-<slot> exists (a release without one) or
-# /tmp/broken-restore-<slot> does (one that doesn't stay up).
+# worker unless /tmp/no-restore-<slot> exists (a release without one). With
+# /tmp/broken-restore-<slot> that worker ends at once and stays down, and with
+# /tmp/crashing-restore-<slot> it ends every second and is started again.
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 state=/tmp/fake-pm2
 mkdir -p "$state"
 
+# As PM2 does for a process that ends by itself.
+start_again_and_again() {
+  local restarts=0
+  while [[ -f $state/$1.known ]]; do
+    sleep 1 &
+    echo $! >"$state/$1.pid"
+    echo "$restarts $(date +%s%3N)" >"$state/$1.runs"
+    wait $! || return 0
+    restarts=$((restarts + 1))
+  done
+}
 alive() { [[ -f $state/$1.pid ]] && kill -0 "$(cat "$state/$1.pid")" 2>/dev/null; }
 
 case $1 in
@@ -21,20 +33,33 @@ case $1 in
       touch "$state/$name.known"
     done
     if [[ ! -f /tmp/no-restore-$LOREUM_SLOT ]]; then
-      name="loreum-restore-$LOREUM_SLOT"
+      name="loreum-world-restore-$LOREUM_SLOT"
       touch "$state/$name.known"
-      if [[ ! -f /tmp/broken-restore-$LOREUM_SLOT ]]; then
+      if [[ -f /tmp/crashing-restore-$LOREUM_SLOT ]]; then
+        start_again_and_again "$name" &>/dev/null &
+      elif [[ ! -f /tmp/broken-restore-$LOREUM_SLOT ]]; then
         sleep infinity &>/dev/null &
         echo $! >"$state/$name.pid"
+        echo "0 $(date +%s%3N)" >"$state/$name.runs"
       fi
     fi
     ;;
   pid) if alive "$2"; then cat "$state/$2.pid"; else echo 0; fi ;;
+  jlist)
+    echo "[PM2] a notice before the list"
+    list=""
+    for runs in "$state"/*.runs; do
+      [[ -f $runs ]] || continue
+      read -r restarts since <"$runs"
+      list+=",{\"name\":\"$(basename "$runs" .runs)\",\"pm2_env\":{\"restart_time\":$restarts,\"pm_uptime\":$since}}"
+    done
+    echo "[${list#,}]"
+    ;;
   describe) [[ -f $state/$2.known ]] ;;
   stop) if alive "$2"; then kill "$(cat "$state/$2.pid")"; fi ;;
   delete)
     if alive "$2"; then kill "$(cat "$state/$2.pid")"; fi
-    rm -f "$state/$2.pid" "$state/$2.known"
+    rm -f "$state/$2.pid" "$state/$2.known" "$state/$2.runs"
     ;;
   save) echo save >>"$state/saves" ;;
   logs) ;;

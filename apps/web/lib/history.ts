@@ -17,7 +17,10 @@ export interface HistoryQuery {
   offset: number;
 }
 
-/** What an API from before 0.17.0, or for the last four 0.19.0, doesn't send. */
+/**
+ * What an API from before 0.17.0 doesn't send, or for `undoes` and `import`
+ * before 0.19.0, and for `restore` and `canRestoreBefore` before 0.21.0.
+ */
 type AddedFields =
   | "contributors"
   | "lastChangedAt"

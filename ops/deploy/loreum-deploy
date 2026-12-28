@@ -32,6 +32,7 @@ set -euo pipefail
 : "${SMOKE_PATHS:=/}"
 : "${HEALTH_TIMEOUT:=120}"
 : "${WORKER_PAUSE_TIMEOUT:=600}"
+: "${WORKER_STEADY_SECONDS:=15}"
 : "${MIN_FREE_MB:=4096}"
 export PM2_HOME
 
@@ -119,8 +120,8 @@ write_atomically() {
 pm2_online() { [[ $(pm2 pid "$1" 2>/dev/null) =~ ^[1-9][0-9]*$ ]]; }
 pm2_exists() { pm2 describe "$1" >/dev/null 2>&1; }
 
-# The PM2 processes of a slot. Releases before 0.19.0 have no restore worker.
-slot_processes() { printf 'loreum-%s-'"$1"'\n' api web restore; }
+# The PM2 processes of a slot. Releases before 0.21.0 have no restore worker.
+slot_processes() { printf 'loreum-%s-'"$1"'\n' api web world-restore; }
 
 # Whether every process that the slot has runs.
 # shellcheck disable=SC2329
@@ -129,13 +130,37 @@ slot_online() {
   pm2_online "loreum-api-$slot" && pm2_online "loreum-web-$slot" && restore_online "$slot"
 }
 # shellcheck disable=SC2329
-restore_online() { ! pm2_exists "loreum-restore-$1" || pm2_online "loreum-restore-$1"; }
+restore_online() { ! pm2_exists "loreum-world-restore-$1" || pm2_online "loreum-world-restore-$1"; }
+
+# Prints how often PM2 restarted a process, and for how many seconds it has run
+# since. PM2 can print notices before the list.
+# shellcheck disable=SC2329
+pm2_restarts() {
+  pm2 jlist 2>/dev/null | node -e '
+    const lines = require("node:fs").readFileSync(0, "utf8").split("\n");
+    const list = JSON.parse(lines.findLast((line) => line.startsWith("[{")));
+    const { pm2_env: env } = list.find(({ name }) => name === process.argv[1]);
+    const seconds = Math.floor((Date.now() - env.pm_uptime) / 1000);
+    console.log(env.restart_time, seconds);
+  ' "$1" 2>/dev/null
+}
+
+# Whether the slot's restore worker stays up, for a slot that has one. PM2 shows
+# a worker that ends again and again as online most of the time, so one that
+# was restarted has to run for three times as long.
+# shellcheck disable=SC2329
+restore_steady() {
+  local name=loreum-world-restore-$1 restarts seconds
+  pm2_exists "$name" || return 0
+  pm2_online "$name" && read -r restarts seconds < <(pm2_restarts "$name") || return 1
+  ((seconds >= (restarts ? 3 * WORKER_STEADY_SECONDS : WORKER_STEADY_SECONDS)))
+}
 
 # Stops the processes that write to the database. PM2 waits for each to
 # finish what it is doing, up to its kill_timeout.
 stop_writers() {
   local slot=$1 name
-  for name in "loreum-api-$slot" "loreum-restore-$slot"; do
+  for name in "loreum-api-$slot" "loreum-world-restore-$slot"; do
     if pm2_exists "$name"; then run pm2 stop "$name" >/dev/null; fi
   done
 }
@@ -215,8 +240,8 @@ check_slot() {
     log "$slot web app did not answer $SMOKE_PATHS with 2xx or 3xx"
     return 1
   }
-  wait_until 30 restore_online "$slot" || {
-    log "$slot restore worker does not stay up; see: pm2 logs loreum-restore-$slot"
+  wait_until $((6 * WORKER_STEADY_SECONDS)) restore_steady "$slot" || {
+    log "$slot restore worker does not stay up; see: pm2 logs loreum-world-restore-$slot"
     return 1
   }
   log "$slot is healthy"
@@ -469,8 +494,8 @@ cmd_status() {
   echo "live slot: ${live:-none}"
   for slot in blue green; do
     if pm2_online "loreum-api-$slot"; then state="online, workers $(worker_state "$slot")"; else state="stopped"; fi
-    if pm2_exists "loreum-restore-$slot"; then
-      if pm2_online "loreum-restore-$slot"; then state+=", restore worker online"; else state+=", restore worker stopped"; fi
+    if pm2_exists "loreum-world-restore-$slot"; then
+      if pm2_online "loreum-world-restore-$slot"; then state+=", restore worker online"; else state+=", restore worker stopped"; fi
     fi
     printf '%-5s %s  %s  api %s web %s  %s\n' "$slot" "$(slot_dir "$slot")" \
       "$(slot_version "$slot")" "$(api_port "$slot")" "$(web_port "$slot")" "$state"

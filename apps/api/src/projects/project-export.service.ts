@@ -60,7 +60,7 @@ export const CURSOR_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 /** What a cursor carries of its export's snapshot. */
 interface CursorPlace {
   xmin: bigint;
-  /** When it was taken; null in cursors of releases before 0.19.0. */
+  /** When it was taken; null in cursors of releases before 0.21.0. */
   at: Date | null;
 }
 /** Longer than any transaction runs that writes history. */

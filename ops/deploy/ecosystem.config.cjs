@@ -40,7 +40,7 @@ module.exports = {
       },
     },
     {
-      name: `loreum-restore-${slot}`,
+      name: `loreum-world-restore-${slot}`,
       cwd: `${dir}/apps/api`,
       script: "dist/src/restore-worker.js",
       // More than the largest restore takes; see "Size and time" in
