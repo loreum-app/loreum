@@ -23,7 +23,7 @@ export function StatusHistory({
               {" → "}
             </span>
           )}
-          <span className="whitespace-nowrap">
+          <span className="inline-block">
             {change.status}
             {change.eventDate &&
               (change.eventId ? (

@@ -57,6 +57,8 @@ export interface EntityAge {
   ended: boolean;
   /** When ended: the end's date as the world writes dates, e.g. "4 ABY". Otherwise null. */
   endDate: string | null;
+  /** Set when endDate names a day, so a sentence says "on" it, not "in" it. */
+  endsOnDay?: true;
   /**
    * Set when a date gives only a year, season, or month, so the last birthday
    * may not have passed yet.
@@ -77,9 +79,15 @@ export interface EntityLife {
    * as the world writes dates, and `until`, where a later life-start change
    * (a return, such as "Alive" after "Deceased") undid it, or null for an
    * end that holds. The age stops at an end until its `until`, then counts
-   * on from the start. Absent in lives built before returns were read.
+   * on from the start. `onDay` is set when the date names a day. Absent in
+   * lives built before returns were read.
    */
-  deaths?: { at: number; date: string | null; until: number | null }[];
+  deaths?: {
+    at: number;
+    date: string | null;
+    onDay?: true;
+    until: number | null;
+  }[];
 }
 
 /** Fields every relationship response carries. */

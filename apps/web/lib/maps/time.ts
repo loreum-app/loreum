@@ -1,6 +1,6 @@
 import type { GalaxyCalendar } from "@loreum/types";
 import {
-  customDateLabel,
+  customPositionLabel,
   formatEraBound,
   roundCustomValue,
   timelineMode,
@@ -77,7 +77,7 @@ export function formatMapTime(
 ): string {
   if (written) return formatEraBound(position, calendar, written);
   if (timelineMode(calendar) === "custom") {
-    return customDateLabel(position, calendar);
+    return customPositionLabel(position, calendar);
   }
   if (Number.isInteger(position)) return String(position);
   return new Date(eraYearToUtc(position)).toLocaleDateString("en-US", {

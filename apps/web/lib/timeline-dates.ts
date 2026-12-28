@@ -1,4 +1,5 @@
 import {
+  dayAtPosition,
   readIso,
   readWritten,
   STANDARD_CALENDAR,
@@ -292,9 +293,25 @@ export function compareEventsChronologically(mode: TimelineMode) {
 }
 
 /**
+ * A position in a custom calendar for display: its number, or the day it
+ * falls on when it is inside a year of a calendar with months.
+ */
+export function customPositionLabel(
+  value: number,
+  config: CalendarLabelConfig & Pick<TimelineConfig, "timelineCalendar">,
+): string {
+  const months = config.timelineCalendar;
+  const day =
+    months && !Number.isInteger(value) ? dayAtPosition(months, value) : null;
+  return months && day
+    ? writtenLabel(months, { precision: "day", ...day }, yearLabels(config))
+    : customDateLabel(value, config);
+}
+
+/**
  * An era bound for display: as its author wrote it when that is given, or else
  * a year ("2040"), or a date when the bound falls inside a year
- * ("Feb 1, 2040"), in standard mode; a label in custom mode.
+ * ("Feb 1, 2040"). A custom calendar without months has only numbers.
  */
 export function formatEraBound(
   value: number,
@@ -306,7 +323,7 @@ export function formatEraBound(
     const date = months && written ? readWritten(months, written) : null;
     return months && date
       ? writtenLabel(months, date, yearLabels(config))
-      : customDateLabel(value, config);
+      : customPositionLabel(value, config);
   }
   const date: WrittenDate | null = written ? readIso(written) : null;
   if (date && date.precision !== "day") {

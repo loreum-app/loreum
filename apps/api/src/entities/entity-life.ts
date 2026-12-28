@@ -1,5 +1,6 @@
 import {
   ageAtMoment,
+  namesADay,
   ageKind,
   lifeLabelKind,
   type LifeInTime,
@@ -89,6 +90,7 @@ export function lifeView({ start, deaths }: DatedLife): EntityLife {
     deaths: deaths.map(({ at, date, until }) => ({
       at: at.last,
       date,
+      ...(namesADay(at) && { onDay: true as const }),
       until: until?.first ?? null,
     })),
   };

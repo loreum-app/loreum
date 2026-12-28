@@ -1,5 +1,6 @@
 import {
   ageAtPosition,
+  ageEndText,
   ageKind,
   ageText,
   lifeLabelKind,
@@ -44,7 +45,7 @@ export function lifeLine(
     return age.ended ? text : `${text} ${now}`;
   }
   if (!age.ended) return `${text}, ${now}`;
-  return age.endDate ? `${text}, in ${age.endDate}` : text;
+  return age.endDate ? `${text}, ${ageEndText(age)}` : text;
 }
 
 /**

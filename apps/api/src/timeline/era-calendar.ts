@@ -421,7 +421,9 @@ export function eraBoundText(
   calendar: StatusCalendar,
 ): string {
   if (calendar.mode === "standard") return String(Math.floor(position));
-  const read = eraBoundMoment(position, written, calendar).written;
+  const read =
+    eraBoundMoment(position, written, calendar).written ??
+    (calendar.months && writtenOfPlain(position, calendar.months));
   return read && calendar.months
     ? writtenLabel(calendar.months, read, calendar.labels)
     : customDateLabel(position, calendar.labels);

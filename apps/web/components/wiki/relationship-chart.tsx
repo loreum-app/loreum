@@ -5,6 +5,8 @@ import {
   type SideRow,
 } from "@/components/relationships/relationship-text";
 import { boundLabel } from "@/lib/entity-names";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { axisTicks as timelineTicks } from "@/lib/timeline-chart/view";
 import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
 
 // Horizontal positions are percentages of the chart's width, so the plot
@@ -22,6 +24,8 @@ const MIN_BAR_WIDTH = 0.8;
 const MAX_TICK_INTERVALS = 5.5;
 /** Room past the data for an open side when the world has no range: a share of the span, at least one unit. */
 const OPEN_SIDE_ROOM = 0.1;
+/** The width, in pixels, whose labels have room on a phone, where the chart is narrowest. */
+const NARROWEST_WIDTH = 340;
 const OPEN_START_FILL = "relationship-chart-open-start";
 const OPEN_END_FILL = "relationship-chart-open-end";
 
@@ -60,18 +64,31 @@ function chartRange(
   return min === max ? { min: min - 1, max: max + 1 } : { min, max };
 }
 
-/** Evenly spaced round values inside the range: steps of 1, 2, or 5 times a power of ten. */
-function axisTicks(min: number, max: number): number[] {
+/**
+ * Evenly spaced round values inside the range: steps of 1, 2, or 5 times a
+ * power of ten. In a calendar with months, the ticks are the timeline's own:
+ * whole years, or named months and days within a year.
+ */
+function axisTicks(
+  min: number,
+  max: number,
+  config: TimelineConfig,
+): { value: number; label: string }[] {
+  const calendar = chartCalendar(config);
+  if (calendar.mode === "custom" && calendar.months) {
+    return timelineTicks({ start: min, end: max }, NARROWEST_WIDTH, calendar);
+  }
   const rough = (max - min) / MAX_TICK_INTERVALS;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step =
     [1, 2, 5, 10]
       .map((factor) => factor * magnitude)
       .find((candidate) => candidate >= rough) ?? 10 * magnitude;
-  const ticks: number[] = [];
+  const ticks: { value: number; label: string }[] = [];
   for (let i = Math.ceil(min / step); i * step <= max; i++) {
     // Rounding keeps steps such as 0.1 from drifting (0.30000000000000004).
-    ticks.push(Number((i * step).toPrecision(12)) || 0);
+    const value = Number((i * step).toPrecision(12)) || 0;
+    ticks.push({ value, label: formatEraBound(value, config) });
   }
   return ticks;
 }
@@ -109,7 +126,7 @@ export function RelationshipChart({
   });
   const x = (value: number) => ((value - min) / (max - min)) * 100;
   const rowsHeight = charted.length * ROW_HEIGHT;
-  const ticks = axisTicks(min, max);
+  const ticks = axisTicks(min, max, config);
 
   return (
     <svg
@@ -137,11 +154,11 @@ export function RelationshipChart({
         </linearGradient>
       </defs>
 
-      {ticks.map((tick) => (
+      {ticks.map(({ value }) => (
         <line
-          key={`grid-${tick}`}
-          x1={percent(x(tick))}
-          x2={percent(x(tick))}
+          key={`grid-${value}`}
+          x1={percent(x(value))}
+          x2={percent(x(value))}
           y1={0}
           y2={rowsHeight}
           className="stroke-border"
@@ -230,12 +247,12 @@ export function RelationshipChart({
         y2={rowsHeight + 2}
         className="stroke-border"
       />
-      {ticks.map((tick) => {
-        const tickX = x(tick);
+      {ticks.map(({ value, label }) => {
+        const tickX = x(value);
         // Labels at the edges stay inside the chart.
         const anchor = tickX < 6 ? "start" : tickX > 94 ? "end" : "middle";
         return (
-          <g key={`tick-${tick}`}>
+          <g key={`tick-${value}`}>
             <line
               x1={percent(tickX)}
               x2={percent(tickX)}
@@ -251,7 +268,7 @@ export function RelationshipChart({
               fontSize={11}
               className="fill-muted-foreground font-mono"
             >
-              {formatEraBound(tick, config)}
+              {label}
             </text>
           </g>
         );

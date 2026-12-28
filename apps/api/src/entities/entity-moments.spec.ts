@@ -246,6 +246,7 @@ describe("Names and ages at events and scenes (integration)", () => {
     years,
     ended: true,
     endDate,
+    endsOnDay: true,
   });
 
   it("gives an event at the birth age 0, and an event at the death the age then", async () => {

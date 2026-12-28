@@ -1768,8 +1768,10 @@ describe("What players can derive (integration)", () => {
         eventId: null,
         eventName: null,
         eventDate: null,
+        eventDateWritten: null,
         date: "1450-01-01",
         dateValue: null,
+        dateWritten: null,
       };
       expect(
         kael.body.names.map((name: { name: string; end: unknown }) => [
@@ -2104,7 +2106,7 @@ describe("What players can derive (integration)", () => {
       ]).toEqual([
         1501,
         1501,
-        "Standard (real-world) calendar. Timeline events: set date (and endDate for spans) to an ISO date, YYYY-MM-DD; leave dateValue and endDateValue unset. Eras: startDate and endDate are calendar years, e.g. 2071. Configured year range: 1000–1501.",
+        'Standard (real-world) calendar. Timeline events: set date (and endDate for spans) to an ISO date, YYYY-MM-DD; leave dateValue and endDateValue unset. When only the month or the year is known, set dateWritten (and endDateWritten) instead, e.g. "2071-03" or "2071"; never make up a day. Eras: startDate and endDate are calendar years, e.g. 2071. Configured year range: 1000–1501.',
       ]);
     });
 
@@ -2158,11 +2160,13 @@ describe("What players can derive (integration)", () => {
         "playersSeeStoryboard",
         "publicUntilDate",
         "publicUntilValue",
+        "publicUntilWritten",
         "readOnlySince",
         "slug",
         "theme",
         "timelineBeforeZeroPrefix",
         "timelineBeforeZeroSuffix",
+        "timelineCalendar",
         "timelineEnd",
         "timelineLabelPrefix",
         "timelineLabelSuffix",
