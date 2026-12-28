@@ -54,11 +54,15 @@ export const NEWEST_VERSION = Prisma.sql`
   max("rowsVersion") OVER (ORDER BY "sequence")`;
 
 /**
- * Whether a world can only be restored to after this entry, for a query that
- * has NEWEST_VERSION as "newestVersion".
+ * Whether an earlier release recorded this entry when it ran again, for a query
+ * that has NEWEST_VERSION as "newestVersion". Only the entries before it show
+ * that.
  */
+export const IS_OF_RETURNED_RELEASE = Prisma.sql`"rowsVersion" < "newestVersion"`;
+
+/** Whether a world can only be restored to after this entry; for such a query. */
 export const ENDS_COMPLETE_HISTORY = Prisma.sql`(
-  ${HAS_ALL_ROWS} IS NOT TRUE OR "rowsVersion" < "newestVersion")`;
+  ${HAS_ALL_ROWS} IS NOT TRUE OR ${IS_OF_RETURNED_RELEASE})`;
 
 /**
  * The columns that entries of this version don't know, with what a row that
