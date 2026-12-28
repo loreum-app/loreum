@@ -7,6 +7,7 @@ import {
 import { referenceKey } from "@loreum/references";
 import { ChangedMeanwhile } from "../audit/expected-values";
 import type { Tx } from "../audit/record-snapshot";
+import { omit } from "../common/utils/omit";
 import { targetsByKeys } from "../references/reference-index";
 import { SECTION_FIELDS } from "../sections/section-text";
 import { pickTexts, readerTexts } from "../sections/section-writes";
@@ -255,8 +256,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     ),
     remove: [...seen].filter((id) => !kept.has(id)),
   };
-  const { names: _replaced, ...rest } = dto;
-  return { ...rest, namesPatch: patch } as unknown as T;
+  return { ...omit(dto, "names"), namesPatch: patch } as unknown as T;
 }
 
 /** One end of a period as a player sends it (EntityNameBoundInput's shape). */

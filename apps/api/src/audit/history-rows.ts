@@ -1,3 +1,4 @@
+import { omit } from "../common/utils/omit";
 import { Prisma } from "../../generated/prisma/client";
 import {
   addedKeys,
@@ -107,7 +108,7 @@ export function rowsOfUndo(
 ): StoredRows {
   const { record } = undone;
   if (!record || !restoreData?.rows.textSection) return complete(undone);
-  const { textSection: _, ...rows } = record.rows;
+  const rows = omit(record.rows, "textSection");
   return complete({ ...undone, record: { ...record, rows } });
 }
 

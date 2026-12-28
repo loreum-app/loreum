@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { omit } from "../../common/utils/omit";
 import { playerNameRefusal } from "../../world-access/player-edits";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
@@ -556,8 +557,7 @@ function withoutHiddenPronouns<
   T extends { character?: { pronouns?: string | null } | null },
 >(entity: T, usePronouns: boolean): T {
   if (usePronouns || !entity.character) return entity;
-  const { pronouns: _hidden, ...character } = entity.character;
-  return { ...entity, character };
+  return { ...entity, character: omit(entity.character, "pronouns") };
 }
 
 /** Flatten join tables so the model sees tags as names, not nested rows. */
@@ -643,15 +643,14 @@ export function registerEntityTools(
         await reg.visibility(),
       );
       const {
-        // fieldValues carries the calculated values with their fields.
-        calculated: _calculated,
         sourceRelationships,
         targetRelationships,
         timelineEventEntities,
         loreArticleEntities,
         entityTags,
         ...rest
-      } = e;
+        // fieldValues carries the calculated values with their fields.
+      } = omit(e, "calculated");
       return withoutHiddenPronouns(
         {
           ...rest,

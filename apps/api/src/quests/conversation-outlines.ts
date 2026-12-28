@@ -3,6 +3,7 @@ import type {
   StoryCondition,
   StoryOutcome,
 } from "@loreum/types";
+import { omit } from "../common/utils/omit";
 import type { Tx } from "../audit/record-snapshot";
 import { factUsesSelect, usesView } from "../story-facts/fact-uses";
 import { inReadingOrder } from "./line-rules";
@@ -127,8 +128,8 @@ export async function conversationOutlines(
           ),
           endings: endingsOf(id)
             .sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0))
-            .map(({ conversationId: _, factUses, ...ending }) => ({
-              ...ending,
+            .map(({ factUses, ...ending }) => ({
+              ...omit(ending, "conversationId"),
               ...usesView(factUses),
             })),
         },

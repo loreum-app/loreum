@@ -1,3 +1,4 @@
+import { omit } from "../common/utils/omit";
 import { inShownNameOrder } from "../projects/story-cutoff";
 import {
   BadRequestException,
@@ -748,8 +749,7 @@ export class EntitiesService {
     const link = speciesLinkOf(customFields);
     if (!link || !speciesField(await characterFields(db, projectId))) return {};
     if (text === undefined) return { species: null };
-    const { [SPECIES_FIELD_KEY]: _, ...kept } =
-      customFields as Prisma.JsonObject;
+    const kept = omit(customFields as Prisma.JsonObject, SPECIES_FIELD_KEY);
     const unlinked = { customFields: kept as Prisma.InputJsonObject };
     if (text === "") return { species: null, ...unlinked };
     const linked = await db.entity.findFirst({
