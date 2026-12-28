@@ -2247,21 +2247,21 @@ model LedgerEntry {
   /// Rows the change replaced or added that restoreData doesn't name, for
   /// restoring a world to an earlier moment (see audit/history-rows.ts). For
   /// authors only, like restoreData.
-  replacedRows Json?
+  replacedRows  Json?
   /// Which recorded tables and columns the entry covers. Null when it doesn't
   /// hold every row its change replaced, as in entries of releases before
   /// the column.
-  rowsVersion  Int?
+  rowsVersion   Int?
   /// The transaction that last wrote replacedRows. It differs from xactId when
   /// a release that doesn't know the column extended the entry since.
-  rowsXactId   BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  rowsXactId    BigInt?   @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
   /// When that transaction began. Transaction ids start again in a database
   /// that was loaded from a dump, and only the two together name a
   /// transaction. Entries from before the column share one time.
   xactStartedAt DateTime? @default(dbgenerated("transaction_timestamp()")) @db.Timestamptz(3)
   /// The restore of the world that wrote the entry. Its entries count as one
   /// in the plan's history limit and are deleted together.
-  restoreId    String?
+  restoreId     String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -2858,8 +2858,8 @@ model TextDocument {
 /// a daily job empties `body` and `grants`; the row stays with its record, so
 /// that a later return is still noticed.
 model RemovedSection {
-  /// The section's id.
-  id        String   @id
+  /// The section's id, which a client chose: another world can have it too.
+  id        String
   projectId String
   /// The record that had it. There is no foreign key to it; the daily job
   /// deletes rows whose record is gone.
@@ -2872,6 +2872,7 @@ model RemovedSection {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@id([projectId, id])
   @@index([projectId])
   @@index([recordId])
   @@map("removed_sections")
@@ -3290,26 +3291,26 @@ model WorldRestore {
   status    WorldRestoreStatus @default(PLANNING)
 
   /// The moment, as people see it, and the ledger sequence it follows.
-  at            DateTime
-  afterSequence BigInt
+  at              DateTime
+  afterSequence   BigInt
   /// What was done right after the moment, in one sentence.
-  before        String?
+  before          String?
   /// The state of the history that the preview was worked out from.
-  seen          String?
+  seen            String?
   /// A StoredPreview.
-  preview       Json?
+  preview         Json?
   /// The author's RestoreChoices.
-  choices       Json     @default("{}")
-  /// Whether it takes back an earlier restore, which no daily limit counts.
-  undoesRestore Boolean  @default(false)
+  choices         Json      @default("{}")
+  /// The restore that it takes back, itself perhaps an undo.
+  undoneRestoreId String?
   /// Ids of what readers could read again that the author was told of.
-  accepted      String[] @default([])
+  accepted        String[]  @default([])
   /// Why it failed, or why it has to be confirmed again.
-  message       String?
+  message         String?
   /// The end of the pause it set, which no other restore lifts.
-  pausedUntil   DateTime?
+  pausedUntil     DateTime?
   /// A RestoreFollowUp: what is left to do after the restore was saved.
-  followUp      Json?
+  followUp        Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3321,6 +3322,7 @@ model WorldRestore {
   records WorldRestoreRecord[]
 
   @@index([projectId, createdAt])
+  @@index([undoneRestoreId])
   @@index([userId])
   @@index([expiresAt])
   @@map("world_restores")

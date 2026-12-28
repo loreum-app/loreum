@@ -85,7 +85,7 @@ export function RestorePreview({
             These records had words in the open then that readers can&apos;t
             open now, because they are in a secret or in a text for authors.
             Decide for each one whether everyone who can open it may read them
-            again.
+            again. Loreum then works out what changes once more.
           </p>
           <ul className="mt-3 divide-y border-y">
             {preview.exposures.map(

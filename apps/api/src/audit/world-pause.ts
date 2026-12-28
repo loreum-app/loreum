@@ -1,6 +1,7 @@
 import { ConflictException, HttpStatus } from "@nestjs/common";
 import { WORLD_BUSY } from "@loreum/types";
 import type { PrismaClient } from "../../generated/prisma/client";
+import type { Tx } from "./record-snapshot";
 
 /*
  * Holding a world still while it is restored to an earlier moment. Changes are
@@ -50,9 +51,18 @@ export async function pauseWorld(
   return count > 0;
 }
 
+/**
+ * Lets Postgres stop a statement of this transaction after this long. Prisma
+ * gives up on a transaction that takes too long, but a statement that is
+ * running then goes on and keeps the locks until it is done.
+ */
+export async function stopStatementsAfter(tx: Tx, ms: number): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(ms)}, true)`;
+}
+
 /** Ends the pause of this restore, and leaves one that another set since. */
 export async function resumeWorld(
-  prisma: PrismaClient,
+  prisma: PrismaClient | Tx,
   projectId: string,
   restoreId: string,
 ): Promise<void> {

@@ -51,6 +51,8 @@ export type StoredPreview = Pick<
 > & {
   sittings: Omit<RestoreSitting, "choice">[];
   exposures: Omit<RestoreExposure, "choice">[];
+  /** The texts that stay in this preview, by ownerKey. */
+  keptTexts: string[];
 };
 
 export type PreviewRecord = Omit<
@@ -105,7 +107,7 @@ interface PreviewInput {
 export async function writePreview(
   tx: Tx,
   { projectId, moment, plan, describe, store }: PreviewInput,
-): Promise<StoredPreview> {
+): Promise<Omit<StoredPreview, "keptTexts">> {
   const audience = await audienceOf(tx, projectId);
   const unshared = new Set(
     plan.unshared.map(({ record: { model, id } }) =>

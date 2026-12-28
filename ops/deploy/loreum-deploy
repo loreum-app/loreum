@@ -119,6 +119,27 @@ write_atomically() {
 pm2_online() { [[ $(pm2 pid "$1" 2>/dev/null) =~ ^[1-9][0-9]*$ ]]; }
 pm2_exists() { pm2 describe "$1" >/dev/null 2>&1; }
 
+# The PM2 processes of a slot. Releases before 0.19.0 have no restore worker.
+slot_processes() { printf 'loreum-%s-'"$1"'\n' api web restore; }
+
+# Whether every process that the slot has runs.
+# shellcheck disable=SC2329
+slot_online() {
+  local slot=$1
+  pm2_online "loreum-api-$slot" && pm2_online "loreum-web-$slot" && restore_online "$slot"
+}
+# shellcheck disable=SC2329
+restore_online() { ! pm2_exists "loreum-restore-$1" || pm2_online "loreum-restore-$1"; }
+
+# Stops the processes that write to the database. PM2 waits for each to
+# finish what it is doing, up to its kill_timeout.
+stop_writers() {
+  local slot=$1 name
+  for name in "loreum-api-$slot" "loreum-restore-$slot"; do
+    if pm2_exists "$name"; then run pm2 stop "$name" >/dev/null; fi
+  done
+}
+
 start_slot() {
   local slot=$1 dir
   dir=$(slot_dir "$slot")
@@ -126,7 +147,7 @@ start_slot() {
   ((dry_run)) || [[ -f $dir/apps/api/dist/src/main.js && -d $dir/apps/web/.next ]] ||
     die "$dir has no build; deploy a release to it first"
   local name
-  for name in "loreum-api-$slot" "loreum-web-$slot"; do
+  for name in $(slot_processes "$slot"); do
     if pm2_exists "$name"; then run pm2 delete "$name" >/dev/null; fi
   done
   run env LOREUM_SLOT="$slot" LOREUM_SLOT_DIR="$dir" \
@@ -138,7 +159,7 @@ start_slot() {
 
 stop_slot() {
   local slot=$1 name
-  for name in "loreum-api-$slot" "loreum-web-$slot"; do
+  for name in $(slot_processes "$slot"); do
     if pm2_exists "$name"; then run pm2 stop "$name" >/dev/null; fi
   done
 }
@@ -192,6 +213,10 @@ check_slot() {
   }
   wait_until 30 web_serves "$slot" || {
     log "$slot web app did not answer $SMOKE_PATHS with 2xx or 3xx"
+    return 1
+  }
+  wait_until 30 restore_online "$slot" || {
+    log "$slot restore worker does not stay up; see: pm2 logs loreum-restore-$slot"
     return 1
   }
   log "$slot is healthy"
@@ -357,8 +382,8 @@ cmd_deploy() {
   )
 
   if ((maintenance)) && [[ -n $live ]]; then
-    log "maintenance window: stopping loreum-api-$live before migrating"
-    run pm2 stop "loreum-api-$live" >/dev/null
+    log "maintenance window: stopping loreum-api-$live and its restore worker before migrating"
+    stop_writers "$live"
   fi
   log "migrating"
   # Migrations are expand-only (CLAUDE.md), so the live release keeps
@@ -416,7 +441,7 @@ cmd_rollback() {
   [[ -n $live ]] || die "no live slot to roll back from"
   target=$(other_slot "$live")
   refuse_incompatible "$target" "$force"
-  if ! pm2_online "loreum-api-$target" || ! pm2_online "loreum-web-$target"; then
+  if ! slot_online "$target"; then
     start_slot "$target"
   fi
   switch_to "$target" 0
@@ -444,6 +469,9 @@ cmd_status() {
   echo "live slot: ${live:-none}"
   for slot in blue green; do
     if pm2_online "loreum-api-$slot"; then state="online, workers $(worker_state "$slot")"; else state="stopped"; fi
+    if pm2_exists "loreum-restore-$slot"; then
+      if pm2_online "loreum-restore-$slot"; then state+=", restore worker online"; else state+=", restore worker stopped"; fi
+    fi
     printf '%-5s %s  %s  api %s web %s  %s\n' "$slot" "$(slot_dir "$slot")" \
       "$(slot_version "$slot")" "$(api_port "$slot")" "$(web_port "$slot")" "$state"
   done

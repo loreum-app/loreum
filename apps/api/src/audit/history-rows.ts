@@ -10,6 +10,7 @@ import {
   type Tx,
   withStoredDefaults,
 } from "./record-snapshot";
+import { leftDigest } from "./left-rows";
 
 /*
  * Which rows a history entry changed, and what they were before it. An undo
@@ -36,6 +37,8 @@ export interface ReplacedRows {
   rows?: TableRows;
   /** The keys of the rows the change added. */
   added?: TableRows;
+  /** A digest of the record's rows after the change (see left-rows.ts). */
+  left?: string;
 }
 
 /** The part of an entry that says how to take its rows back. */
@@ -54,6 +57,7 @@ function complete(replaced: ReplacedRows): StoredRows {
     ...(replaced.record && { record: replaced.record }),
     ...(hasRows(replaced.rows) && { rows: replaced.rows }),
     ...(hasRows(replaced.added) && { added: replaced.added }),
+    ...(replaced.left && { left: replaced.left }),
   };
   return {
     rowsVersion: ROWS_VERSION,
@@ -75,10 +79,15 @@ export function rowsOfChange(
 ): StoredRows {
   switch (operation) {
     case "CREATE":
-      return after ? complete({ added: addedKeys(null, after) }) : INCOMPLETE;
+      return after
+        ? complete({ added: addedKeys(null, after), left: leftDigest(after) })
+        : INCOMPLETE;
     case "UPDATE":
       return before && after
-        ? complete({ added: addedKeys(before, after) })
+        ? complete({
+            added: addedKeys(before, after),
+            left: leftDigest(after),
+          })
         : INCOMPLETE;
     case "DELETE":
       return before ? complete({ rows: before.linkedRows }) : INCOMPLETE;

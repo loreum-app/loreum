@@ -232,14 +232,14 @@ describe("The jobs of a restore (integration)", () => {
       });
       const { id, preview } = await previewBefore(from);
       const [exposure] = preview!.exposures;
-      const choose = async (choice: string) =>
-        (
-          await world
-            .call("patch", `/restores/${id}`, {
-              texts: { [exposure!.key]: choice },
-            })
-            .expect(200)
-        ).body.preview.seen as string;
+      const choose = async (choice: string) => {
+        await world
+          .call("patch", `/restores/${id}`, {
+            texts: { [exposure!.key]: choice },
+          })
+          .expect(200);
+        return (await settled(id)).preview!.seen;
+      };
 
       const seen = await choose("keep");
       await choose("restore");

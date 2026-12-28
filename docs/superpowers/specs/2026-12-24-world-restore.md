@@ -111,7 +111,7 @@ The app chooses the ids of quest cards, paths, conversation lines and secret sec
 Two checks guard against a wrong world that the limit didn't catch:
 
 - Every rebuilt row must satisfy the database's foreign keys, unique constraints and checks. A failure cancels the restore, changes nothing, and alerts the operator.
-- The current rows must match what the newest entry for them says it left, where the entry's stored view allows the comparison. A mismatch means that something wrote without an entry. The preview then names the records, and the restore can't be confirmed for that moment.
+- The current rows of each changed record must match what its newest entry says it left. The entry holds a digest of all the record's rows for this (`replacedRows.left`), except who knows it. A row that another record's change took away since, such as the tag link of a deleted tag, is put back before the comparison. Outlines and the world's own settings have no digest, and older entries without one are compared by the record's main row. A mismatch means that something wrote without an entry. The preview then names the records, and the restore can't be confirmed for that moment.
 
 ### Texts that were being written
 
@@ -147,13 +147,13 @@ Two tables:
 
 The planned rows aren't stored. The same history and choices always give the same plan, so the job that restores the world works it out again, before writes are refused. This avoids a second copy of a world's texts and a stored plan that a later release might read differently.
 
-The `world-restore` queue runs the jobs, one at a time per server. Planning reads one consistent snapshot (`RepeatableRead`, as the export does).
+The `world-restore` queue runs the jobs, one at a time per server, in a process of its own (see "Size and time"). Planning reads one consistent snapshot (`RepeatableRead`, as the export does).
 
 1. The author confirms. The job works out the plan again and checks that the person still has admin rights. It then sets `projects.restoringUntil` 5 minutes ahead, and every write to the world is refused with a 409.
 2. The job starts one transaction and takes the world's exclusive lock, which waits for writes already under way.
-3. If anything changed since the plan, the job stops and leaves the world as it is. It works out a new preview, and the author confirms again. Writes stay refused for up to 5 minutes, so that a busy world can be restored at all.
+3. If anything changed since the plan, the job stops and leaves the world as it is. It works out a new preview, and the author confirms again. Writes stay refused for up to 5 minutes, so that a busy world can be restored at all, unless the new preview can't be confirmed.
 4. The job writes the rows and the history entries. It then compares what readers can open before and after. If they gained something that the preview didn't say, for example because the event that kept an article behind the story cutoff goes away, it rolls back and asks the author about those records. Otherwise it marks the restore `DONE` and commits. All of it is saved, or none.
-5. `restoringUntil` is cleared. Search, the wiki and open pages are told (section 6). What has to be told is stored with the restore, so a job that stopped after the commit does it when it runs again, and otherwise the hourly sweep does.
+5. The same transaction clears `restoringUntil`, so nothing is refused after the commit. Search, the wiki and open pages are told (section 6). What has to be told is stored with the restore, so a job that stopped after the commit does it when it runs again, and otherwise the hourly sweep does.
 
 `assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
 
@@ -182,9 +182,21 @@ Measured on a shared server with the test process at the lowest priority. Histor
 |                 121 |                    40 MB |                     9 s |           24 s |       0.6 GB |
 |                  61 |                    20 MB |                     5 s |           12 s |       0.5 GB |
 
-A restore takes on at most 4,000 records and 40 MB of history. Undoing one takes on twice as much, which by these figures takes about a minute, half of the 120 s that the transaction may take. A restore whose own history would be more than an undo takes on is rolled back, so every restore can be undone, also after some more work. The limits apply to the records with history since the moment and to the records in the plan, because one deletion can remove many records. Size is counted as text, since Postgres can store a long text in a fiftieth of its length. Above the limits the preview fails and asks for a later moment. The job waits at most 30 s for the lock.
+A restore takes on at most 4,000 records and 40 MB of history. Undoing one takes on twice as much. A restore whose own history would be more than an undo takes on is rolled back, so every restore can be undone, also after some more work. The limits apply to the records with history since the moment and to the records in the plan, because one deletion can remove many records. Size is counted as text, since Postgres can store a long text in a fiftieth of its length. Above the limits the preview fails and asks for a later moment. The size of the restore's own history is estimated with the preview too, and checked again before writes are refused.
 
-The job runs in the API's process and gives other requests a turn between records. Near the limits, two requests in another world that take 0.2 s together took up to 4 s. A process of its own for the `world-restore` queue would prevent that; it needs no other change, because the job shares nothing with the API but the database and Redis.
+Undos at both limits, with Postgres 18 held to two cores:
+
+| Records in the undo | History taken back | Working out the preview | Writes refused | Heap of the process |
+| ------------------: | -----------------: | ----------------------: | -------------: | ------------------: |
+|               7,922 |              81 MB |                    19 s |           42 s |              1.3 GB |
+|                 242 |              72 MB |                     8 s |           31 s |              1.1 GB |
+|               8,042 |             113 MB |                    22 s |           52 s |              1.3 GB |
+
+The last one is above the limit. The transaction may take 120 s, so an undo at the limits has more than half of that left.
+
+The job waits at most 30 s for the world's lock. Postgres stops a statement when the transaction's time is over. A restore that took too long, or that never got the lock, fails with a message that says so, and isn't tried again by itself: it would do the same work for the same result. Only a job whose process stopped, or that met an error nobody expected, runs a second time.
+
+The API's build has a second entry point, `restore-worker.ts`, that runs only this queue. Production starts it as a process of its own in each slot, with a memory limit of 2 GB, so a restore can neither slow down the API nor end it. `WORLD_RESTORE_WORKER` says which of the two takes the jobs; the default is the API, for an installation that runs one process. With a separate worker the API looks at a key in Redis that the worker renews every 10 seconds, and refuses previews and restores with 503 while it is missing. In the API's own process a restore gives other requests a turn between records. Near the limits, two requests in another world that take 0.2 s together then took up to 1.2 s.
 
 ### Co-authors with open pages
 
@@ -200,12 +212,12 @@ The job runs in the API's process and gives other requests a turn between record
 ### Stopping, failing and undoing
 
 - The author can cancel until they confirm. An error, a timeout or a server restart rolls the transaction back, and the world is unchanged. Changing servers during a deploy waits for a running restore to finish, up to the shutdown limit, and otherwise rolls it back.
-- The queue retries a job once. The status is saved in the same transaction as the rows, so a repeated job sees `DONE` and doesn't restore twice.
+- The queue runs a job again once when its process stopped or it met an unexpected error. The status is saved in the same transaction as the rows, so a repeated job sees `DONE` and doesn't restore twice.
 - History shows a restore as one item: "Restored the world to 14 March, 15:04", with its records inside. Each changed record has its own CREATE, UPDATE or DELETE entry, so its page, its text versions, incremental exports and later restores work without special cases. The entries share an `operationId` and a new nullable `restoreId`, and are `reversible: false`, because undoing one record out of a restore could break links to the others.
 - A change from before a restore can't be undone while the restore stands, and the message says to undo the restore first. After that the record is as it was, and the older change can be undone again, unless somebody changed the record since.
 - "Undo this restore" opens a preview for the moment just before it. If people have worked since, the preview lists that work as going away. Secrets that the restore stopped sharing stay unshared.
 - A plan's limit on entries (2,000 on Free) would prune a large restore at once. The entries of a restore therefore count as one, the first, which has `batch` set like a batch's, and expire together with it. The plan's days apply as usual.
-- Undoing a restore doesn't count against the daily limits of section 7, so that a mistake can always be taken back.
+- The first undo of a restore is always possible, so that a mistake can be taken back. Undos are restores too and can be undone, so they have daily limits of their own (section 7).
 
 ## 5. Secrets, players and the public wiki
 
@@ -254,7 +266,7 @@ All routes require a session and admin rights in the world.
 | `POST /projects/:slug/restores/:id/apply` `{ seen }`      | Confirms the preview that `seen` names              |
 | `DELETE /projects/:slug/restores/:id`                     | Cancels                                             |
 
-A world can start 10 previews and 5 restores a day. Undoing a restore isn't counted. A read-only world can't be restored.
+A world can start 10 previews and 5 restores a day, and separately 10 previews of undos and 5 undos, where undoing an undo counts too. The first undo of a restore isn't refused: past 10 previews, another can be started every 10 minutes. A read-only world can't be restored.
 
 ## 8. Work packages
 

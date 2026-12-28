@@ -1911,7 +1911,9 @@ A background job works out a preview, and another one restores the world after a
 
 #### `POST /projects/:projectSlug/restores` - Built
 
-Starts a preview and returns the restore with 201. The body is `{ "at": "<ISO time>" }`, or `{ "beforeEntryId": "<history entry>" }` for the time just before that change. Refusals: 400 for a time before `since` or after which nothing was changed, 409 while another restore of the world is open, and 429 after 10 previews in 24 hours.
+Starts a preview and returns the restore with 201. The body is `{ "at": "<ISO time>" }`, or `{ "beforeEntryId": "<history entry>" }` for the time just before that change. Refusals: 400 for a time before `since` or after which nothing was changed, 409 while another restore of the world is open, 429 after 10 previews in 24 hours, and 503 while nothing runs that could restore a world.
+
+With an entry of a restore as `beforeEntryId`, the preview is for undoing that restore. Undoing has limits of its own, also 10 previews and 5 times in 24 hours, and undoing an undo counts as one of them. The first undo of a restore is always possible: after 10 previews another one can be started every 10 minutes.
 
 #### `GET /projects/:projectSlug/restores/:id` - Built
 
@@ -1932,11 +1934,13 @@ The preview's records as `{ records, total }`, 50 at a time from `offset`. `head
 
 #### `PATCH /projects/:projectSlug/restores/:id` - Built
 
-Stores choices: `{ "sittings": { "<id>": "after" }, "texts": { "<key>": "keep" } }`. Another version of a text that was being written makes the status `planning` again.
+Stores choices: `{ "sittings": { "<id>": "after" }, "texts": { "<key>": "keep" } }`. Another version of a text that was being written makes the status `planning` again. So does the last missing choice in `texts` when a text is kept, because the preview then no longer lists that change; ask for the preview again before confirming.
 
 #### `POST /projects/:projectSlug/restores/:id/apply` - Built
 
-Confirms the preview named by `{ "seen": "..." }`. When the world was changed since the preview, or readers could read something that the preview didn't say, nothing is restored: the restore becomes `ready` again with a `message`, and has to be confirmed again. Refusals: 400 while a text in `exposures` has no choice, 409 when `seen` is out of date, the preview has expired, the history no longer goes back to that time, or records are `unexplained` or `taken`, and 429 after 5 restores in 24 hours. Undoing a restore isn't limited.
+Confirms the preview named by `{ "seen": "..." }`. When the world was changed since the preview, or readers could read something that the preview didn't say, nothing is restored: the restore becomes `ready` again with a `message`, and has to be confirmed again. Refusals: 400 while a text in `exposures` has no choice, 409 when `seen` is out of date, the preview has expired, the history no longer goes back to that time, or records are `unexplained` or `taken`, 429 after 5 restores in 24 hours (undos have [their own limit](#post-projectsprojectslugrestores---built)), and 503 while nothing runs that could restore a world.
+
+A restore that takes too long, or can't get the world to itself because others keep changing it, ends as `failed` with a `message` that says so. It isn't tried again by itself.
 
 #### `DELETE /projects/:projectSlug/restores/:id` - Built
 
@@ -2491,6 +2495,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
 | `MAP_LAYERS_ENABLED`                                                    | `false`                  | Making a [map layer](#map-layers-and-regions) secret. Off, only that is refused; turn it on once the previous deploy color has drained.                                     |
 | `WORLD_RESTORE_ENABLED`                                                 | `false`                  | [Restoring a world](#restoring-a-world). See DEPLOYMENT.md before turning it on                                                                                             |
+| `WORLD_RESTORE_WORKER`                                                  | `in-process`             | `separate` when a process of its own restores worlds. See "Restore worker" in DEPLOYMENT.md                                                                                 |
 | `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                                                                 |
 | `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                                                     |
 | `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                                                       |

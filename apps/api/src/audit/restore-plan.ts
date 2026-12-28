@@ -51,6 +51,7 @@ import {
   RESTORE_LIMITS,
   type RestoreLimits,
   rowsAt,
+  UNDO_LIMITS,
 } from "./world-moments";
 import {
   AUTHORS_TEXTS,
@@ -557,8 +558,11 @@ class Planner {
     const owned = await RecordRows.of(this.tx, this.projectId, this.changes);
     const shown = await this.wordsShown(owned);
     if (kept.length) this.relinkRestored(await this.linksTo(kept));
+    let historyBytes = 0;
     for await (const records of owned.now()) {
       for (const { ref, rows: now } of records) {
+        historyBytes += this.historyBytesOf(ref, owned, now);
+        if (historyBytes > UNDO_LIMITS.bytes) throw new MomentTooFar();
         const passages = shown.get(ownerKey(ref));
         if (passages) {
           const comesBack = owned.headingOf(ref) === "back";
@@ -574,6 +578,35 @@ class Planner {
       }
     }
     return { exposures, unshared: await unsharing.result(this.tx) };
+  }
+
+  /**
+   * About how much history the restore writes for a record, and rather too
+   * little: its own row before and after, and each other row that changes.
+   * Undoing the restore has to read it all. What is too much is refused with
+   * the preview; assertUndoFits measures it exactly once it is written.
+   */
+  private historyBytesOf(
+    ref: OwnerRef,
+    owned: RecordRows,
+    now: TableRows,
+  ): number {
+    const changes = owned
+      .changesOf(ref)
+      .filter(({ change }) => !sameRow(change.before, change.after));
+    if (!changes.length) return 0;
+    const main = MAIN_TABLE[ref.model];
+    const changed = changes.find(({ table }) => table === main)?.change;
+    const row = now[main]?.[0] ?? null;
+    const sizeOf = (each: Row | null) =>
+      each ? Buffer.byteLength(JSON.stringify(each)) : 0;
+    return changes.reduce(
+      (sum, { table, change }) =>
+        table === main
+          ? sum
+          : sum + sizeOf(change.before) + sizeOf(change.after),
+      sizeOf(row) + sizeOf(changed ? changed.after : row),
+    );
   }
 
   /**

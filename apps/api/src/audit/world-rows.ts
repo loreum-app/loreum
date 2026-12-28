@@ -201,6 +201,27 @@ export function partsNamedBy(table: Table, row: Row): [Table, string][] {
   );
 }
 
+/**
+ * What a row of these tables is part of: its record by ownerKey, or a part of
+ * one by partKey. Empty when the row lacks the column that says so.
+ */
+export function holdersOf(table: Table, row: Row): string[] {
+  const direct = RECORD_COLUMN[table];
+  const records = direct ? [direct] : (RECORD_COLUMNS[table] ?? []);
+  return [
+    ...records.flatMap(([model, column]) =>
+      row[column] == null
+        ? []
+        : [ownerKey({ model, targetId: String(row[column]) })],
+    ),
+    ...partsNamedBy(table, row).map(([part, id]) => partKey(part, id)),
+  ];
+}
+
+export function partKey(part: Table, id: unknown): string {
+  return `${part}/${String(id)}`;
+}
+
 /** Whether two states of a row say the same, whenever it was last written. */
 export function sameRow(a: Row | null, b: Row | null): boolean {
   if (!a || !b) return a === b;

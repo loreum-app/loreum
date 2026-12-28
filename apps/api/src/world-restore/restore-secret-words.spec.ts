@@ -76,7 +76,7 @@ describe("Words that were moved into a secret since the moment (integration)", (
     const { body } = await world
       .call("patch", `/restores/${id}`, { texts })
       .expect(200);
-    return confirm(body as WorldRestore);
+    return confirm(await settled(body.id as string));
   };
   const asked = ({ preview }: WorldRestore) =>
     preview!.exposures.map(({ record, passages, comesBack }) => ({

@@ -396,16 +396,22 @@ export class TextDocuments extends RoomDocuments {
     await this.prisma.removedSection.deleteMany({
       where: { removedAt: { lt: new Date(+now - REMOVED_SECTIONS_KNOWN_MS) } },
     });
-    for (let after = ""; ;) {
+    // Two worlds can have a section with one id, so the pages follow both.
+    for (let after = { projectId: "", id: "" }; ;) {
       const rows = await this.prisma.removedSection.findMany({
-        where: { id: { gt: after } },
-        select: { id: true, model: true, recordId: true, removedAt: true },
-        orderBy: { id: "asc" },
+        where: {
+          OR: [
+            { projectId: { gt: after.projectId } },
+            { projectId: after.projectId, id: { gt: after.id } },
+          ],
+        },
+        select: { projectId: true, id: true, model: true, recordId: true },
+        orderBy: [{ projectId: "asc" }, { id: "asc" }],
         take: SWEEP_BATCH,
       });
       if (!rows.length) return;
-      after = rows.at(-1)!.id;
-      const gone: string[] = [];
+      after = rows.at(-1)!;
+      const gone: typeof rows = [];
       for (const model of new Set(rows.map((row) => row.model))) {
         const ofModel = rows.filter((row) => row.model === model);
         const existing = await existingRecords(
@@ -414,11 +420,11 @@ export class TextDocuments extends RoomDocuments {
           ofModel.map((row) => row.recordId),
         );
         for (const row of ofModel) {
-          if (!existing.has(row.recordId)) gone.push(row.id);
+          if (!existing.has(row.recordId)) gone.push(row);
         }
       }
       await this.prisma.removedSection.deleteMany({
-        where: { id: { in: gone } },
+        where: sectionsOf(gone),
       });
       const unsaved = await this.prisma.textDocument.findMany({
         where: {
@@ -430,11 +436,7 @@ export class TextDocuments extends RoomDocuments {
       const kept = new Set(unsaved.map((row) => row.targetId));
       await this.prisma.removedSection.updateMany({
         where: {
-          id: {
-            in: rows
-              .filter((row) => !kept.has(row.recordId))
-              .map((row) => row.id),
-          },
+          ...sectionsOf(rows.filter((row) => !kept.has(row.recordId))),
           removedAt: { lt: before },
           NOT: { grants: { equals: [] } },
         },
@@ -1227,6 +1229,14 @@ function assertFits(next: RecordText, stored: RecordText): void {
     }
   }
 }
+
+/** Matches these removed sections. A record's id is in one world only. */
+const sectionsOf = (
+  rows: readonly { id: string; recordId: string }[],
+): Prisma.RemovedSectionWhereInput => ({
+  id: { in: rows.map(({ id }) => id) },
+  recordId: { in: rows.map(({ recordId }) => recordId) },
+});
 
 /**
  * New ids for the document's sections whose id stands for a section of

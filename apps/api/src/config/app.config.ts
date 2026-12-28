@@ -225,11 +225,23 @@ export class AppConfig {
    * Restoring a world to an earlier moment. Off, its routes answer 404. An
    * older release changes a world without waiting for a restore, so this is
    * turned on only after the previous deploy color is drained, and off before
-   * a rollback (see docs/DEPLOYMENT.md).
+   * a rollback (see docs/DEPLOYMENT.md). `worker` says which process runs the
+   * jobs: the API, or one of their own (restore-worker.ts).
    */
-  get worldRestore() {
+  get worldRestore(): {
+    enabled: boolean;
+    worker: "in-process" | "separate";
+  } {
+    const worker =
+      this.configService.get<string>("WORLD_RESTORE_WORKER") || "in-process";
+    if (worker !== "in-process" && worker !== "separate") {
+      throw new Error(
+        `WORLD_RESTORE_WORKER must be "in-process" or "separate", and is "${worker}"`,
+      );
+    }
     return {
       enabled: this.configService.get("WORLD_RESTORE_ENABLED") === "true",
+      worker,
     };
   }
 

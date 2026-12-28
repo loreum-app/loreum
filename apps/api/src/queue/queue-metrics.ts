@@ -40,6 +40,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
     @InjectQueue("maintenance") private readonly maintenance: Queue,
     @InjectQueue("imports") private readonly imports: Queue,
     @InjectQueue("import-saves") private readonly importSaves: Queue,
+    @InjectQueue("world-restore") private readonly worldRestore: Queue,
   ) {}
 
   private get queues(): Queue[] {
@@ -49,6 +50,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
       this.maintenance,
       this.imports,
       this.importSaves,
+      this.worldRestore,
     ];
   }
 

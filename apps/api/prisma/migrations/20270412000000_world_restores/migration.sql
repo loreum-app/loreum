@@ -21,7 +21,7 @@ CREATE TABLE "world_restores" (
     "seen" TEXT,
     "preview" JSONB,
     "choices" JSONB NOT NULL DEFAULT '{}',
-    "undoesRestore" BOOLEAN NOT NULL DEFAULT false,
+    "undoneRestoreId" TEXT,
     "accepted" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "message" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -46,6 +46,7 @@ CREATE TABLE "world_restore_records" (
 );
 
 CREATE INDEX "world_restores_projectId_createdAt_idx" ON "world_restores"("projectId", "createdAt");
+CREATE INDEX "world_restores_undoneRestoreId_idx" ON "world_restores"("undoneRestoreId");
 CREATE INDEX "world_restores_userId_idx" ON "world_restores"("userId");
 CREATE INDEX "world_restores_expiresAt_idx" ON "world_restores"("expiresAt");
 CREATE INDEX "world_restore_records_restoreId_heading_kind_idx" ON "world_restore_records"("restoreId", "heading", "kind");

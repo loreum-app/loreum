@@ -158,6 +158,8 @@ import { entryData, json, restoreDataFor, storedBefore } from "./entry-data";
 import { historyMark } from "./restore-plan";
 import { type RestoreToWrite, writeRestore } from "./restore-writer";
 import { assertUndoFits, type Reach, reachOf } from "./world-moments";
+import { leftDigest } from "./left-rows";
+import { stopStatementsAfter } from "./world-pause";
 import {
   type GainedReading,
   gainedReadings,
@@ -1894,6 +1896,7 @@ export class AuditLedgerService {
   ): Promise<void> {
     const { projectId, plan } = restore;
     await this.prisma.$transaction(async (tx) => {
+      await stopStatementsAfter(tx, TRANSACTION_OPTIONS.timeout);
       await lockWorldForRestore(tx, projectId);
       const project = await tx.project.findUniqueOrThrow({
         where: { id: projectId },
@@ -3227,6 +3230,7 @@ function undoneRows(
         after ? addedKeys(before, after) : {},
         others.added ?? {},
       ),
+      ...(after && { left: leftDigest(after) }),
     },
     replaced,
   );

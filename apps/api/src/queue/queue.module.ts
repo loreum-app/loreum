@@ -13,7 +13,7 @@ import { MaintenanceProcessor } from "./processors/maintenance.processor";
 import { NotificationListener } from "./listeners/notification.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
-import { FAILED_JOB_RETENTION } from "./retry-ladder";
+import { queueConnection } from "./queue-connection";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
 import { QueueWorkerGate } from "./queue-worker-gate";
@@ -29,29 +29,7 @@ import { WorldRestoreListener } from "./listeners/world-restore.listener";
 
 @Module({
   imports: [
-    BullModule.forRootAsync({
-      inject: [AppConfig],
-      useFactory: (config: AppConfig) => {
-        const url = new URL(config.redis.url);
-        return {
-          // Applies to every queue and worker (see AppConfig.queuePrefix).
-          prefix: config.queuePrefix,
-          connection: {
-            host: url.hostname,
-            port: parseInt(url.port) || 6379,
-          },
-          defaultJobOptions: {
-            attempts: 3,
-            backoff: {
-              type: "exponential",
-              delay: 1000,
-            },
-            removeOnComplete: 10,
-            removeOnFail: FAILED_JOB_RETENTION,
-          },
-        };
-      },
-    }),
+    queueConnection(),
     BullModule.registerQueue(
       { name: "notifications" },
       { name: "search-index" },
@@ -108,7 +86,16 @@ import { WorldRestoreListener } from "./listeners/world-restore.listener";
           ImportSaveProcessor,
           WorldRestoreProcessor,
         ]
-      ) => new QueueWorkerGate(config.deploymentSlot, processors),
+      ) =>
+        new QueueWorkerGate(
+          config.deploymentSlot,
+          // Otherwise restore-worker.ts runs its jobs.
+          config.worldRestore.worker === "in-process"
+            ? processors
+            : processors.filter(
+                (each) => !(each instanceof WorldRestoreProcessor),
+              ),
+        ),
     },
   ],
   exports: [BullModule, QueueWorkerGate],

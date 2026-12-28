@@ -54,8 +54,6 @@ export async function rememberReaders(
         grants: (keeps ? own : []) as unknown as Prisma.InputJsonArray,
       };
     }),
-    // A row of another world stays.
-    skipDuplicates: true,
   });
 }
 

@@ -2066,6 +2066,29 @@ describe("Storing texts that are written together", () => {
         expect(await prisma.removedSection.count()).toBe(0);
       });
 
+      it("forgets each world's own when two worlds removed a section with one id", async () => {
+        const { documents } = await removed();
+        const mine = await prisma.removedSection.findFirstOrThrow();
+        const other = await prisma.project.create({
+          data: { name: "Other", slug: "other", ownerId: dana.userId },
+        });
+        await prisma.removedSection.create({
+          data: {
+            id: mine.id,
+            projectId: other.id,
+            model: "LoreArticle",
+            recordId: "theirs",
+            body: "Theirs",
+            grants: [],
+          },
+        });
+
+        // The other world has no such record.
+        await documents.sweep(tomorrow());
+
+        expect(await prisma.removedSection.findMany()).toEqual([mine]);
+      });
+
       it("deletes them with their record", async () => {
         const { tides, documents } = await removed();
         await prisma.loreArticle.delete({ where: { id: tides.id } });

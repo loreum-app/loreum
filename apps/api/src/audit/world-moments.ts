@@ -1,7 +1,14 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { inRewriteBatches } from "../prisma/batches";
-import { type EntryWithRows, reversedRows, ROWS_VERSION } from "./history-rows";
+import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
+import {
+  type EntryWithRows,
+  type ReplacedRows,
+  reversedRows,
+  ROWS_VERSION,
+} from "./history-rows";
+import { digestOfRows, hasLeftDigest, isComparable } from "./left-rows";
 import {
   columnsOf,
   EXTENSION_TABLE,
@@ -10,13 +17,17 @@ import {
   keyWhere,
   type LedgerModel,
   MAIN_TABLE,
+  rowsOfRecords,
   type Table,
+  type TableRows,
   type Tx,
 } from "./record-snapshot";
 import {
   canonical,
+  holdersOf,
   type OwnerRef,
   ownerKey,
+  partKey,
   type Row,
   type RowsByKey,
   rowKey,
@@ -367,6 +378,7 @@ export async function rowsAt(
   entryIds: readonly string[],
 ): Promise<WorldThen> {
   const rows: EarlierRows = new Map();
+  const removed: RemovedRows = new Map();
   const mismatches: OwnerRef[] = [];
   const met = new Set<string>();
   for (const ids of inRewriteBatches(entryIds)) {
@@ -391,19 +403,30 @@ export async function rowsAt(
     });
     const check = await newestLeft(tx, projectId, found, met);
     for (const entry of found) {
-      if (check(entry, rows)) {
+      if (check(entry, rows, removed)) {
         mismatches.push({
           model: entry.targetModel as LedgerModel,
           targetId: entry.targetId,
         });
       }
-      takeBack(rows, entry);
+      takeBack(rows, removed, entry);
     }
   }
   return { rows, mismatches };
 }
 
-function takeBack(all: EarlierRows, entry: EntryRead): void {
+/**
+ * Rows that changes since the moment replaced or removed, by what they were
+ * part of (see holdersOf). Another record's entry can hold them, such as a
+ * deleted tag's.
+ */
+type RemovedRows = Map<string, Map<string, { table: Table; key: string }>>;
+
+function takeBack(
+  all: EarlierRows,
+  removed: RemovedRows,
+  entry: EntryRead,
+): void {
   const reversed = reversedRows(entry);
   if (!reversed) {
     throw new HistoryGap(`History entry ${entry.id} doesn't hold all its rows`);
@@ -432,7 +455,14 @@ function takeBack(all: EarlierRows, entry: EntryRead): void {
         });
       }
     };
-    for (const row of written) change(row, (was) => ({ ...was, ...row }));
+    for (const row of written) {
+      const key = rowKey(table, row);
+      for (const holder of holdersOf(table, row)) {
+        const parts = removed.get(holder) ?? new Map();
+        removed.set(holder, parts.set(`${table}${key}`, { table, key }));
+      }
+      change(row, (was) => ({ ...was, ...row }));
+    }
     for (const row of added) change(row, () => null);
   }
 }
@@ -448,10 +478,19 @@ const NOT_COMPARED = new Set([
   "saidNo",
 ]);
 
+/** Columns of a world that change without an entry. */
+const UNRECORDED_OF_WORLD: ReadonlySet<string> = new Set([
+  ...PLAIN_PROJECT_SETTINGS,
+  "hiddenRecordCount",
+  "grandfathered",
+  "readOnlySince",
+]);
+
 /**
- * Compares the newest entry of each record with the record's own row. Returns
- * a test that is true for an entry whose record is something else now, and
- * nothing that is already taken back explains it. `met` holds the records
+ * Compares the newest entry of each record with what is stored of it: all of
+ * its rows, or only its main row for an entry without a digest of them.
+ * Returns a test that is true for an entry whose record is something else now,
+ * and nothing that is already taken back explains it. `met` holds the records
  * whose newest entry was seen.
  */
 async function newestLeft(
@@ -459,25 +498,48 @@ async function newestLeft(
   projectId: string,
   entries: readonly EntryRead[],
   met: Set<string>,
-): Promise<(entry: EntryRead, taken: EarlierRows) => boolean> {
+): Promise<
+  (entry: EntryRead, taken: EarlierRows, removed: RemovedRows) => boolean
+> {
   const newest = new Map<string, EntryRead>();
   const ids = new Map<Table, Row[]>();
+  const whole: OwnerRef[] = [];
   for (const entry of entries) {
     const model = entry.targetModel as LedgerModel;
     const key = ownerKey({ model, targetId: entry.targetId });
     if (met.has(key)) continue;
     met.add(key);
     const table = MAIN_TABLE[model];
-    if (isOutlineModel(model) || !columnsOf(table).has("id")) continue;
+    const hasDigest = hasLeftDigest(model) && isComparable(leftOf(entry));
+    if (!hasDigest && (isOutlineModel(model) || !columnsOf(table).has("id"))) {
+      continue;
+    }
     newest.set(entry.id, entry);
+    if (hasDigest) {
+      whole.push({ model, targetId: entry.targetId });
+      continue;
+    }
     ids.set(table, [...(ids.get(table) ?? []), { id: entry.targetId }]);
   }
   const stored = new Map<Table, RowsByKey<Row>>();
   for (const [table, keys] of ids) {
     stored.set(table, await storedRows(tx, projectId, table, keys));
   }
-  return (entry, taken) => {
+  const records = await rowsOfRecords(
+    tx,
+    whole.map((ref) => ({ ...ref, projectId })),
+  );
+  return (entry, taken, removed) => {
     if (!newest.has(entry.id)) return false;
+    const left = leftOf(entry);
+    if (isComparable(left)) {
+      const record = ownerKey({
+        model: entry.targetModel as LedgerModel,
+        targetId: entry.targetId,
+      });
+      const rows = asTakenBack(record, records.get(record), taken, removed);
+      return digestOfRows(rows) !== left;
+    }
     const table = MAIN_TABLE[entry.targetModel as LedgerModel];
     const key = rowKey(table, { id: entry.targetId });
     const row = stored.get(table)?.get(key);
@@ -492,9 +554,49 @@ async function newestLeft(
       ([column, value]) =>
         column in view &&
         !NOT_COMPARED.has(column) &&
+        !(table === "project" && UNRECORDED_OF_WORLD.has(column)) &&
         !covered.includes(column) &&
         !(known?.then && column in known.then) &&
         canonical(view[column]) !== canonical(value),
     );
   };
+}
+
+const leftOf = (entry: EntryRead): string | undefined =>
+  (entry.replacedRows as ReplacedRows | null)?.left;
+
+/** The rows of a record with everything taken back that was so far. */
+function asTakenBack(
+  record: string,
+  now: TableRows = {},
+  taken: EarlierRows,
+  removed: RemovedRows,
+): TableRows {
+  const rows: TableRows = {};
+  const seen = new Set<string>();
+  const add = (table: Table, key: string, row: Row | null) => {
+    const id = `${table}${key}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const place = taken.get(table)?.get(key);
+    const then = place ? place.then && { ...row, ...place.then } : row;
+    if (then) (rows[table] ??= []).push(then);
+  };
+  for (const [table, stored] of Object.entries(now) as [Table, Row[]][]) {
+    for (const row of stored) add(table, rowKey(table, row), row);
+  }
+  const holders = [record];
+  for (const holder of holders) {
+    for (const { table, key } of removed.get(holder)?.values() ?? []) {
+      add(table, key, null);
+    }
+    // Rows can be part of a record through its cards, paths, and lines.
+    if (holder !== record) continue;
+    for (const [table, own] of Object.entries(rows) as [Table, Row[]][]) {
+      if (columnsOf(table).has("id")) {
+        holders.push(...own.map(({ id }) => partKey(table, id)));
+      }
+    }
+  }
+  return rows;
 }

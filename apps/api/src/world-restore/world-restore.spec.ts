@@ -808,7 +808,11 @@ describe("Restoring a world (integration)", () => {
       const { body: chosen } = await save("patch", `/restores/${preview.id}`, {
         texts: { [exposure!.key]: "keep" },
       });
-      await confirm(chosen);
+      // The list follows the choice: the text doesn't change any more.
+      expect(chosen.status).toBe("planning");
+      const planned = await settled(chosen.id);
+      expect(planned.preview!.counts).not.toEqual(preview.preview!.counts);
+      await confirm(planned);
 
       const { body } = await wiki("/lore/tides").expect(200);
       expect(JSON.stringify(body)).not.toContain(OLDER);

@@ -495,4 +495,79 @@ describe("A world restored to an earlier moment (integration)", () => {
 
     expect(plan.unexplained).toEqual([{ model: "Entity", targetId: mira.id }]);
   });
+
+  it("isn't stopped by what a world changes without an entry", async () => {
+    await step("a place", () => world.entity("LOCATION", "Harbor"));
+    await step("a description", () =>
+      save("patch", "", { description: "By the sea." }),
+    );
+    await step("a secret", () =>
+      world.entity("CHARACTER", "Mira", { secret: true }),
+    );
+    await save("patch", "", { usePronouns: true });
+    await prisma.project.update({
+      where: { id: world.projectId },
+      data: { grandfathered: true, readOnlySince: new Date() },
+    });
+
+    const { plan } = await planOf(states[0]!.after);
+
+    expect(plan.unexplained).toEqual([]);
+  });
+
+  describe("when only a part of a record was changed without the history knowing", () => {
+    let mira = "";
+
+    beforeEach(async () => {
+      await world.entity("LOCATION", "Harbor");
+      await step("a character with parts", async () => {
+        ({ id: mira } = await world.entity("CHARACTER", "Mira", {
+          names: [{ name: "The Gull" }],
+          tags: ["Diver"],
+          summary: "Lives in [[Harbor]].",
+        }));
+      });
+      await step("a summary", () =>
+        save("patch", "/entities/mira", { summary: "Left [[Harbor]]." }),
+      );
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        "another name was changed",
+        () => prisma.entityName.updateMany({ data: { name: "The Tern" } }),
+      ],
+      ["another name was deleted", () => prisma.entityName.deleteMany()],
+      [
+        "another name was added",
+        () =>
+          prisma.entityName.create({
+            data: { entityId: mira, name: "Tern", slug: "tern", position: 1 },
+          }),
+      ],
+      ["its tag was taken off", () => prisma.entityTag.deleteMany()],
+      [
+        "a column of its kind was changed",
+        () => prisma.character.updateMany({ data: { species: "Selkie" } }),
+      ],
+    ])("names the record when %s", async (_what, change) => {
+      await change();
+
+      const { plan } = await planOf(states[0]!.after);
+
+      expect(plan.unexplained).toEqual([{ model: "Entity", targetId: mira }]);
+    });
+
+    it("doesn't name it when a change of another record took the part away", async () => {
+      const tag = await prisma.tag.findFirstOrThrow();
+      await step("a deleted tag", () => save("delete", `/tags/${tag.name}`));
+      expect(await prisma.entityTag.count()).toBe(0);
+
+      const { plan } = await planOf(states[0]!.after);
+
+      expect(plan.unexplained).toEqual([]);
+      await restoreTo(states[0]!);
+      await expectState(states[0]!);
+    });
+  });
 });

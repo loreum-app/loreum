@@ -50,15 +50,23 @@ import {
   RESTORE_LIMITS,
   UNDO_LIMITS,
 } from "../audit/world-moments";
-import { pauseWorld, resumeWorld } from "../audit/world-pause";
+import {
+  pauseWorld,
+  resumeWorld,
+  stopStatementsAfter,
+} from "../audit/world-pause";
 import { SecretsNotIndexed } from "../audit/words-now-secret";
 import { canonical, ownerKey } from "../audit/world-rows";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Clock } from "../common/clock";
-import { WorldBusy } from "../common/database-conflicts";
+import {
+  isLockTimeout,
+  isTransactionTimeout,
+} from "../common/database-conflicts";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
+import { RestoreWorkerPresence } from "./restore-worker-presence";
 import {
   type PreviewRecord,
   personsOf,
@@ -75,8 +83,16 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** How long a preview is kept. */
 const PREVIEW_MS = DAY_MS;
-/** What a world can do in a day; undoing a restore isn't counted. */
+/**
+ * What a world can do in a day. Undoing a restore, and undoing that again, has
+ * the same limits of its own.
+ */
 const DAILY = { previews: 10, restores: 5 };
+/**
+ * A restore can always be undone once. Past the day's previews of undos, one
+ * for that can be started this often.
+ */
+const UNDO_AGAIN_MS = 10 * MINUTE_MS;
 /** How long changes are refused at most, while or before a restore is made. */
 const PAUSE_MS = 5 * MINUTE_MS;
 /** Who changed something this recently is shown as writing now. */
@@ -86,11 +102,15 @@ const LOST_MS = 30 * MINUTE_MS;
 /** What follows a restore, such as telling open pages, is tried again after. */
 const FOLLOW_UP_MS = 10 * MINUTE_MS;
 
-/** One consistent state of the world, for as long as a large plan takes. */
+/**
+ * One consistent state of the world. Two such steps and the wait for the
+ * world are what a process that stops waits for (see
+ * ops/deploy/ecosystem.config.cjs).
+ */
 const PLANNING = {
   isolationLevel: "RepeatableRead",
   maxWait: 10_000,
-  timeout: 5 * MINUTE_MS,
+  timeout: 2 * MINUTE_MS,
 } as const;
 
 const OPEN: WorldRestoreStatus[] = ["PLANNING", "READY", "APPLYING"];
@@ -101,6 +121,8 @@ const MESSAGE = {
   gap: "The history doesn't hold everything that this moment needs. Choose a later one. Nothing in the world was changed.",
   rights:
     "The person who confirmed this restore isn't an admin of the world any more. Nothing in the world was changed.",
+  tooSlow:
+    "This took longer than Loreum allows, so it was stopped. Nothing in the world was changed. Try again, and choose a later moment if it is stopped again.",
   busy: "Others were changing the world the whole time, so it couldn't be restored. Try again when it is quieter. Nothing in the world was changed.",
   notIndexed:
     "Loreum is still preparing the search index, which it needs to look for secrets. Try again in a while. Nothing in the world was changed.",
@@ -111,7 +133,8 @@ const MESSAGE = {
   tooOld:
     "The history of this world doesn't go back to this time any more. Choose a later one.",
   changed:
-    "The world was changed after this preview was made, so the preview is new. Look through it again. Changes are held back for a few minutes, so you have time to confirm.",
+    "The world was changed after this preview was made, so the preview is new. Look through it again.",
+  held: "The world was changed after this preview was made, so the preview is new. Look through it again. Changes are held back for a few minutes, so you have time to confirm.",
   readers:
     "Readers could also read what is listed below, because something that hid it goes away. Confirm again if that is what you want.",
 };
@@ -133,6 +156,7 @@ export class WorldRestoreService {
     private worldAccess: WorldAccessService,
     private events: EventEmitter2,
     private clock: Clock,
+    private worker: RestoreWorkerPresence,
   ) {}
 
   async reach(projectId: string): Promise<RestoreReach> {
@@ -162,12 +186,13 @@ export class WorldRestoreService {
       );
     }
     await this.entitlements.assertProjectWritable(this.prisma, project.id);
+    await this.worker.assertRunning();
     await this.closeStale(project.id);
     const moment = await this.findMoment(project.id, at, beforeEntryId);
-    const undoes = beforeEntryId
-      ? await this.opensRestore(project.id, beforeEntryId)
-      : false;
-    if (!undoes) await this.assertWithinDay(project.id, ["previews"]);
+    const undoneRestoreId = beforeEntryId
+      ? await this.restoreOf(project.id, beforeEntryId)
+      : null;
+    await this.assertWithinDay(project.id, "previews", undoneRestoreId);
     const next = await this.auditLedger.findById(
       project.id,
       moment.nextEntryId,
@@ -182,7 +207,7 @@ export class WorldRestoreService {
           at: moment.at,
           afterSequence: moment.after,
           before: next.summary,
-          undoesRestore: undoes,
+          undoneRestoreId,
           createdAt: now,
           expiresAt: new Date(now.getTime() + PREVIEW_MS),
         },
@@ -255,8 +280,10 @@ export class WorldRestoreService {
   }
 
   /**
-   * Stores what the author decided. Another version of a text that was being
-   * written means that a job works out the preview again.
+   * Stores what the author decided. A job works out the preview again after
+   * another version of a text that was being written was chosen, and, once
+   * every text with words of a secret is decided on, when other texts stay than
+   * those the preview was worked out with.
    */
   async choose(
     projectId: string,
@@ -272,11 +299,20 @@ export class WorldRestoreService {
       sittings: { ...chosen.sittings, ...sittings },
       texts: { ...chosen.texts, ...texts },
     };
-    const planAgain = preview.sittings.some(
-      ({ id: sitting }) =>
-        (choices.sittings![sitting] ?? "after") !==
-        (chosen.sittings?.[sitting] ?? "after"),
-    );
+    const isDecided = preview.exposures.every(({ key }) => choices.texts![key]);
+    const planAgain =
+      preview.sittings.some(
+        ({ id: sitting }) =>
+          (choices.sittings![sitting] ?? "after") !==
+          (chosen.sittings?.[sitting] ?? "after"),
+      ) ||
+      (isDecided &&
+        preview.exposures.some(
+          ({ key }) =>
+            (choices.texts![key] === "keep") !==
+            preview.keptTexts.includes(key),
+        ));
+    if (planAgain) await this.worker.assertRunning();
     await this.move(id, "READY", {
       choices: choices as Prisma.InputJsonValue,
       message: null,
@@ -330,8 +366,8 @@ export class WorldRestoreService {
       select: { readOnlySince: true },
     });
     this.entitlements.assertNotReadOnly(world);
-    if (!row.undoesRestore)
-      await this.assertWithinDay(project.id, ["restores"]);
+    await this.assertWithinDay(project.id, "restores", row.undoneRestoreId);
+    await this.worker.assertRunning();
     await this.move(id, "READY", {
       status: "APPLYING",
       userId: principal.userId,
@@ -384,20 +420,28 @@ export class WorldRestoreService {
       })),
     );
     if (!planned) return;
+    // Nobody can confirm it, so nothing is gained by holding changes back.
+    const mustOpen =
+      planned.preview.unexplained.length > 0 ||
+      planned.preview.taken.length > 0;
     const { count } = await this.prisma.worldRestore.updateMany({
       where: { id, status: "PLANNING" },
       data: {
         status: "READY",
+        ...(mustOpen &&
+          row.message === MESSAGE.held && { message: MESSAGE.changed }),
         seen: planned.mark,
         preview: {
           ...planned.preview,
+          keptTexts: [...decisionsOf(row.choices as RestoreChoices).keepTexts],
           alsoReadable:
             (row.preview as StoredPreview | null)?.alsoReadable ?? [],
         } as unknown as Prisma.InputJsonValue,
       },
     });
     // It was canceled meanwhile.
-    if (!count) await this.forget(row.projectId, id);
+    if (!count) return this.forget(row.projectId, id);
+    if (mustOpen) await resumeWorld(this.prisma, row.projectId, id);
   }
 
   /**
@@ -424,12 +468,19 @@ export class WorldRestoreService {
     if (!planned) return;
     const { plan } = planned;
     const { texts = {} } = row.choices as RestoreChoices;
+    // The new preview can't be confirmed either, so nothing is held back.
+    if (plan.taken.length || plan.unexplained.length) {
+      await resumeWorld(this.prisma, projectId, id);
+      return this.planAgain(
+        row,
+        plan.taken.length ? MESSAGE.taken : MESSAGE.changed,
+      );
+    }
     if (!(await this.pause(row))) return;
     let isHeld = false;
     try {
       if (
         planned.mark !== row.seen ||
-        plan.taken.length ||
         plan.exposures.some(({ record }) => !texts[ownerKey(record)])
       ) {
         throw new RestoreNeedsConfirming(null);
@@ -441,7 +492,7 @@ export class WorldRestoreService {
         plan,
         mark: planned.mark,
         accepted: new Set(row.accepted),
-        finish: (tx, followUp) => this.finish(tx, id, followUp),
+        finish: (tx, followUp) => this.finish(tx, row, followUp),
       });
     } catch (error) {
       if (
@@ -450,9 +501,11 @@ export class WorldRestoreService {
       ) {
         return await this.end(row, "FAILED", error.message);
       }
+      const message = stoppedBy(error);
+      if (message) return await this.end(row, "FAILED", message);
       if (!(error instanceof RestoreNeedsConfirming)) throw error;
+      await this.askAgain(row, error.gained);
       isHeld = true;
-      await this.askAgain(row, error.gained, plan.taken.length > 0);
     } finally {
       if (!isHeld) await resumeWorld(this.prisma, projectId, id);
     }
@@ -497,11 +550,7 @@ export class WorldRestoreService {
       where: { id: restoreId },
     });
     if (row && (row.status === "PLANNING" || row.status === "APPLYING")) {
-      await this.end(
-        row,
-        "FAILED",
-        error instanceof WorldBusy ? MESSAGE.busy : MESSAGE.failed,
-      );
+      await this.end(row, "FAILED", stoppedBy(error) ?? MESSAGE.failed);
     }
   }
 
@@ -515,7 +564,9 @@ export class WorldRestoreService {
         updatedAt: { lt: new Date(this.clock.now().getTime() - FOLLOW_UP_MS) },
       },
     });
-    for (const row of unfinished) await this.followUp(row);
+    for (const row of unfinished) {
+      await this.orLog(row, () => this.followUp(row));
+    }
     const { count } = await this.prisma.worldRestore.deleteMany({
       where: {
         status: { in: ["FAILED", "CANCELED"] },
@@ -557,37 +608,74 @@ export class WorldRestoreService {
     throw new BadRequestException("Nothing was changed since then.");
   }
 
-  private async opensRestore(
+  /** The restore that wrote the entry, if one did. */
+  private async restoreOf(
     projectId: string,
     entryId: string,
-  ): Promise<boolean> {
-    const opener = await this.prisma.ledgerEntry.count({
-      where: { id: entryId, projectId, batch: true, restoreId: { not: null } },
+  ): Promise<string | null> {
+    const entry = await this.prisma.ledgerEntry.findFirst({
+      where: { id: entryId, projectId },
+      select: { restoreId: true },
     });
-    return opener > 0;
+    return entry?.restoreId ?? null;
   }
 
   private async assertWithinDay(
     projectId: string,
-    [what]: [keyof typeof DAILY],
+    what: keyof typeof DAILY,
+    undoneRestoreId: string | null,
   ): Promise<void> {
-    const since = new Date(this.clock.now().getTime() - DAY_MS);
+    const now = this.clock.now().getTime();
+    const alike = {
+      projectId,
+      undoneRestoreId: undoneRestoreId ? { not: null } : null,
+      ...(what === "restores" && { status: "DONE" as const }),
+    };
     const count = await this.prisma.worldRestore.count({
-      where: {
-        projectId,
-        undoesRestore: false,
-        createdAt: { gt: since },
-        ...(what === "restores" && { status: "DONE" }),
-      },
+      where: { ...alike, createdAt: { gt: new Date(now - DAY_MS) } },
     });
-    if (count >= DAILY[what]) {
-      throw new HttpException(
-        what === "previews"
-          ? `A world can have ${DAILY.previews} previews of a restore a day. Try again tomorrow.`
-          : `A world can be restored ${DAILY.restores} times a day. Try again tomorrow.`,
-        HttpStatus.TOO_MANY_REQUESTS,
+    if (count < DAILY[what]) return;
+    const refuse = (message: string) => {
+      throw new HttpException(message, HttpStatus.TOO_MANY_REQUESTS);
+    };
+    if (undoneRestoreId && (await this.isFirstUndo(undoneRestoreId))) {
+      if (what === "restores") return;
+      const recent = await this.prisma.worldRestore.count({
+        where: {
+          ...alike,
+          createdAt: { gt: new Date(now - UNDO_AGAIN_MS) },
+        },
+      });
+      if (!recent) return;
+      refuse(
+        "This world had many previews of undoing a restore today. You can start another one in a few minutes.",
       );
     }
+    if (undoneRestoreId) {
+      refuse(
+        what === "previews"
+          ? `A world can have ${DAILY.previews} previews of undoing a restore a day. Try again tomorrow.`
+          : `Restores of a world can be undone ${DAILY.restores} times a day. Try again tomorrow.`,
+      );
+    }
+    refuse(
+      what === "previews"
+        ? `A world can have ${DAILY.previews} previews of a restore a day. Try again tomorrow.`
+        : `A world can be restored ${DAILY.restores} times a day. Try again tomorrow.`,
+    );
+  }
+
+  /** Whether the restore isn't an undo itself and was never undone. */
+  private async isFirstUndo(undoneRestoreId: string): Promise<boolean> {
+    const others = await this.prisma.worldRestore.count({
+      where: {
+        OR: [
+          { id: undoneRestoreId, undoneRestoreId: { not: null } },
+          { undoneRestoreId, status: "DONE" },
+        ],
+      },
+    });
+    return others === 0;
   }
 
   private async withPlan<T>(
@@ -595,6 +683,7 @@ export class WorldRestoreService {
     use: (tx: Tx, plan: RestorePlan, mark: string) => Promise<T>,
   ): Promise<T> {
     return this.prisma.$transaction(async (tx) => {
+      await stopStatementsAfter(tx, PLANNING.timeout);
       const mark = await historyMark(tx, row.projectId);
       // The history can have lost what the moment needs since it was chosen.
       const reach = await reachOf(tx, row.projectId, null);
@@ -631,6 +720,12 @@ export class WorldRestoreService {
         await this.end(row, "FAILED", MESSAGE.notIndexed);
         return null;
       }
+      const message = stoppedBy(error);
+      if (message) {
+        this.logger.error(`Restore ${row.id}: ${(error as Error).message}`);
+        await this.end(row, "FAILED", message);
+        return null;
+      }
       throw error;
     }
   }
@@ -638,7 +733,7 @@ export class WorldRestoreService {
   /** The last step of the restore's transaction. */
   private async finish(
     tx: Tx,
-    id: string,
+    { id, projectId }: Pick<WorldRestore, "id" | "projectId">,
     followUp: RestoreFollowUp,
   ): Promise<void> {
     const { count } = await tx.worldRestore.updateMany({
@@ -652,6 +747,8 @@ export class WorldRestoreService {
     });
     if (!count) throw new Error(`Restore ${id} was ended by something else`);
     await tx.worldRestoreRecord.deleteMany({ where: { restoreId: id } });
+    // With the restore saved, authors can go on at once.
+    await resumeWorld(tx, projectId, id);
   }
 
   /**
@@ -661,16 +758,8 @@ export class WorldRestoreService {
   private async askAgain(
     row: WorldRestore,
     gained: { id: string; name: string }[] | null,
-    isTaken: boolean,
   ): Promise<void> {
-    if (!gained) {
-      await this.move(row.id, "APPLYING", {
-        status: "PLANNING",
-        message: isTaken ? MESSAGE.taken : MESSAGE.changed,
-      });
-      await this.queueOr({ name: "plan-restore", restoreId: row.id }, "FAILED");
-      return;
-    }
+    if (!gained) return this.planAgain(row, MESSAGE.held);
     const names = gained.map(({ name }) => name);
     await this.move(row.id, "APPLYING", {
       status: "READY",
@@ -681,6 +770,14 @@ export class WorldRestoreService {
         alsoReadable: names,
       } as unknown as Prisma.InputJsonValue,
     });
+  }
+
+  private async planAgain(
+    { id }: Pick<WorldRestore, "id">,
+    message: string,
+  ): Promise<void> {
+    await this.move(id, "APPLYING", { status: "PLANNING", message });
+    await this.queueOr({ name: "plan-restore", restoreId: id }, "FAILED");
   }
 
   private pause({
@@ -727,8 +824,25 @@ export class WorldRestoreService {
       },
     });
     for (const row of stale) {
-      if (row.status === "READY") await this.cancel(row.projectId, row.id);
-      else await this.end(row, "FAILED", MESSAGE.failed);
+      await this.orLog(row, () =>
+        row.status === "READY"
+          ? this.cancel(row.projectId, row.id)
+          : this.end(row, "FAILED", MESSAGE.failed),
+      );
+    }
+  }
+
+  /** Goes on with other restores when the work for one of them fails. */
+  private async orLog(
+    { id }: Pick<WorldRestore, "id">,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.logger.error(
+        `Could not finish what is left of restore ${id}: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -803,7 +917,7 @@ export class WorldRestoreService {
       expiresAt: row.expiresAt.toISOString(),
       message: row.message,
       preview: stored && {
-        ...stored,
+        ...shownOf(stored),
         seen: seenOf(row),
         sittings: stored.sittings.map((sitting) => ({
           ...sitting,
@@ -842,6 +956,8 @@ export class WorldRestoreService {
   }
 }
 
+const shownOf = ({ keptTexts: _, ...shown }: StoredPreview) => shown;
+
 /**
  * Names what the author was shown: the history, what they were told of, and
  * what they or another admin decided.
@@ -851,8 +967,14 @@ function seenOf({ seen, accepted, choices }: WorldRestore): string {
   return `${seen}/${accepted.length}/${decided.digest("hex").slice(0, 12)}`;
 }
 
-const limitsOf = ({ undoesRestore }: WorldRestore) =>
-  undoesRestore ? UNDO_LIMITS : RESTORE_LIMITS;
+const limitsOf = ({ undoneRestoreId }: WorldRestore) =>
+  undoneRestoreId ? UNDO_LIMITS : RESTORE_LIMITS;
+
+/** What to tell the author when trying again at once would only repeat it. */
+function stoppedBy(error: unknown): string | null {
+  if (isTransactionTimeout(error)) return MESSAGE.tooSlow;
+  return isLockTimeout(error) ? MESSAGE.busy : null;
+}
 
 function decisionsOf({
   sittings = {},

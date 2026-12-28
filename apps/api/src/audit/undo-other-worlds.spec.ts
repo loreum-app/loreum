@@ -218,18 +218,21 @@ describe("Undo changes only its own world (integration)", () => {
         grants: [],
       },
     });
-    const removed = () =>
-      prisma.removedSection.findMany({ where: { id: SECTION } });
+    const removed = (projectId: string) =>
+      prisma.removedSection.findMany({ where: { id: SECTION, projectId } });
 
     await world
       .call("patch", "/lore/tides", { content: "Open.", sections })
       .expect(200);
     expect(await prisma.textSection.count()).toBe(0);
-    expect(await removed()).toEqual([kept]);
+    expect(await removed(otherId)).toEqual([kept]);
+    expect(await removed(world.projectId)).toMatchObject([
+      { model: "LoreArticle", body: "" },
+    ]);
     expect((await undo(await newest("UPDATE"))).status).toBe(200);
 
     expect(await prisma.textSection.count()).toBe(1);
-    expect(await removed()).toEqual([kept]);
+    expect(await removed(otherId)).toEqual([kept]);
   });
 
   it("shows no other world's record on a card or a line", async () => {

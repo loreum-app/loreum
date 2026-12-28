@@ -1901,6 +1901,42 @@ export async function captureRecord(
   };
 }
 
+const keyOf = ({ model, targetId }: Omit<RecordRef, "projectId">) =>
+  `${model}:${targetId}`;
+
+/**
+ * The rows of the snapshots that captureRecords takes, by "Model:id", for
+ * those of the records that exist.
+ */
+export async function rowsOfRecords(
+  tx: Tx,
+  refs: readonly RecordRef[],
+): Promise<Map<string, TableRows>> {
+  const found = new Map<string, TableRows>();
+  for (const model of new Set(refs.map((ref) => ref.model))) {
+    const alike = refs.filter((ref) => ref.model === model);
+    if (!OWNED_BY_COLUMN[model]) {
+      for (const ref of alike) {
+        const rows = await captureOwnRows(tx, ref);
+        if (rows) found.set(keyOf(ref), rows);
+      }
+      continue;
+    }
+    for (const ids of inBatches(alike.map((ref) => ref.targetId))) {
+      const { projectId } = alike[0]!;
+      for (const [targetId, rows] of await ownRowsOf(
+        tx,
+        projectId,
+        model,
+        ids,
+      )) {
+        found.set(keyOf({ model, targetId }), rows);
+      }
+    }
+  }
+  return found;
+}
+
 /**
  * Snapshots of several records, in the order of `refs`, as captureRecord takes
  * them without dependents. The number of queries depends on the kinds of
@@ -1911,8 +1947,6 @@ export async function captureRecords(
   refs: readonly RecordRef[],
 ): Promise<(RecordSnapshot | null)[]> {
   const captured = new Map<string, RecordSnapshot | null>();
-  const keyOf = ({ model, targetId }: Omit<RecordRef, "projectId">) =>
-    `${model}:${targetId}`;
   const together: RecordSnapshot[] = [];
   for (const model of new Set(refs.map((ref) => ref.model))) {
     const alike = refs.filter((ref) => ref.model === model);
