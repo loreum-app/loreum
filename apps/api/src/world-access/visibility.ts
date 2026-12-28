@@ -13,6 +13,7 @@ import {
   type WorldCutoff,
 } from "../projects/story-cutoff";
 import {
+  isActive,
   loadWorldKnowledge,
   revealedTo,
   type StoryMoment,
@@ -714,6 +715,53 @@ export async function loadPlayerReadings(
       ),
       granted,
     };
+  };
+}
+
+/**
+ * What the public can't read, and what the players can't, as `db` sees the
+ * world now, uncached. The players have one set of hidden records that counts
+ * every active grant, whichever player it is for, and one more for each player
+ * with characters of their own. So a record that some player can read is never
+ * hidden in all of them, but a record that needs the grants of two players is
+ * shown too.
+ */
+export async function loadHiddenByAudience(
+  db: Tx,
+  projectId: string,
+  knowledge: WorldKnowledge,
+): Promise<{ public: StoryCutoff; players: StoryCutoff[] }> {
+  const [world, members] = await Promise.all([
+    loadWorldHiding(db, projectId),
+    db.worldMember.findMany({
+      where: {
+        projectId,
+        role: "PLAYER",
+        status: { not: "REMOVED" },
+        characters: { some: {} },
+      },
+      select: { characters: { select: { entityId: true } } },
+      orderBy: { id: "asc" },
+    }),
+  ]);
+  const granted = new Set(
+    knowledge.grants
+      .filter((grant) => isActive(grant.from, knowledge.playersNow))
+      .map((grant) => grant.targetId),
+  );
+  const ownCharacters = [
+    [],
+    ...members.map(({ characters }) =>
+      characters.map(({ entityId }) => entityId),
+    ),
+  ];
+  return {
+    public: hiddenFor(world, PUBLIC_READER, NOTHING_LIFTED).hidden,
+    players: ownCharacters.map(
+      (ownCharacterIds) =>
+        hiddenFor(world, { audience: "player", ownCharacterIds }, granted)
+          .hidden,
+    ),
   };
 }
 

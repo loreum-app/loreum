@@ -5,8 +5,8 @@ import type {
   CalendarReviewRecord,
 } from "@loreum/types";
 import type { Table, Tx } from "../audit/record-snapshot";
-import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
-import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
+import type { StoryCutoff } from "../projects/story-cutoff";
+import { loadHiddenByAudience } from "../world-access/visibility";
 import { isActive, loadWorldKnowledge } from "../world-access/world-knowledge";
 import type { BrokenPeriods, DateRewrite, PeriodRef } from "./calendar-dates";
 import type { StatusCalendar } from "./era-calendar";
@@ -63,27 +63,21 @@ const recordsIn = <S extends string>(
     [...sets[set]].map((id) => `${kind} ${id}`),
   );
 
-/** Players see nothing of the storyboard, whatever the cutoff is. */
-const PUBLIC_KINDS: ReadonlySet<Kind> = new Set(["scene", "plotPoint"]);
+/** What some readers don't see, as `kind id`. */
+interface HiddenRecords {
+  audience: ReaderChange["audience"];
+  records: ReadonlySet<string>;
+  /** The records that end after the cutoff, which hides their end. */
+  ends: ReadonlySet<string>;
+}
 
 /** What a world's readers see, as far as its dates decide it. */
 export interface ReaderView {
   /**
-   * Whom the story cutoff hides records from: the public and the players, or
-   * the players alone while the world is private. Named by the wider one.
+   * The public first, unless the world is private, and then the players (see
+   * loadHiddenByAudience). A change of the calendar keeps their number.
    */
-  cutoffReaders: "public" | "players";
-  /** The records hidden from them, as `kind id`. */
-  hidden: ReadonlySet<string>;
-  /** The records that end after the cutoff, which hides their end. */
-  open: ReadonlySet<string>;
-  /**
-   * The records that some player knows of, and those of them that the cutoff
-   * hides all the same. A secret record among them is hidden from the public
-   * before and after a change, but not from that player.
-   */
-  known: ReadonlySet<string>;
-  knownHidden: ReadonlySet<string>;
+  hidden: HiddenRecords[];
   /** Whether each grant shows its record, by whom it is for and the record. */
   grants: Map<string, { record: RecordRef; active: boolean }>;
 }
@@ -108,9 +102,9 @@ export async function loadReaderView(
     where: { id: projectId },
     select: { visibility: true },
   });
-  const [cutoff, storyCutoff, shapes, knowledge, targets] = await Promise.all([
-    loadHiddenForReader(tx, projectId, PUBLIC_READER, { uncached: true }),
-    loadStoryCutoff(tx, projectId),
+  const knowledge = await loadWorldKnowledge(tx, projectId);
+  const [hidden, shapes, targets] = await Promise.all([
+    loadHiddenByAudience(tx, projectId, knowledge),
     // A shape at an event changes with the event, which is listed itself.
     tx.mapRegionShape.findMany({
       where: { projectId, startEventId: null, fromTimelineStart: false },
@@ -122,7 +116,6 @@ export async function loadReaderView(
         region: { select: { layer: { select: { secret: true } } } },
       },
     }),
-    loadWorldKnowledge(tx, projectId),
     tx.knowledgeGrant.findMany({
       where: { projectId },
       select: Object.fromEntries(
@@ -137,38 +130,32 @@ export async function loadReaderView(
       if (id !== null) kinds.set(id, kind);
     }
   }
-  const cutoffReaders = visibility === "PRIVATE" ? "players" : "public";
-  const hidden = recordsIn(cutoff, HIDDEN_KINDS).filter(
-    (key) =>
-      cutoffReaders === "public" ||
-      !PUBLIC_KINDS.has(key.split(" ")[0] as Kind),
-  );
-  const known = new Set(
-    knowledge.grants
-      .filter((grant) => isActive(grant.from, knowledge.playersNow))
-      .map(({ targetId }) => `${kinds.get(targetId)} ${targetId}`),
-  );
   const hiddenShapes = shapes
     .filter(
       (shape) =>
         shape.region.layer?.secret ||
-        cutoff.hidesDate({
+        hidden.public.hidesDate({
           date: shape.startDate,
           dateValue: shape.startDateValue,
           dateWritten: shape.startDateWritten,
         }),
     )
     .map(({ id }) => `region ${id}`);
+  const hiddenFrom = (
+    audience: ReaderChange["audience"],
+    sets: StoryCutoff,
+  ): HiddenRecords => ({
+    audience,
+    records: new Set([...recordsIn(sets, HIDDEN_KINDS), ...hiddenShapes]),
+    ends: new Set(recordsIn(sets, OPEN_KINDS)),
+  });
   return {
-    cutoffReaders,
-    hidden: new Set([...hidden, ...hiddenShapes]),
-    open: new Set(recordsIn(cutoff, OPEN_KINDS)),
-    known,
-    knownHidden: new Set(
-      storyCutoff
-        ? recordsIn(storyCutoff, HIDDEN_KINDS).filter((key) => known.has(key))
-        : [],
-    ),
+    hidden: [
+      ...(visibility === "PRIVATE"
+        ? []
+        : [hiddenFrom("public", hidden.public)]),
+      ...hidden.players.map((sets) => hiddenFrom("players", sets)),
+    ],
     grants: new Map(
       knowledge.grants.map((grant) => [
         [
@@ -186,63 +173,42 @@ export async function loadReaderView(
   };
 }
 
-/** What readers start and stop seeing between two views, each record once. */
+/**
+ * What readers start and stop seeing between two views, each change once. One
+ * that the public sees isn't listed for the players as well.
+ */
 export function readerChanges(
   before: ReaderView,
   after: ReaderView,
 ): ReaderChange[] {
   const changes = new Map<string, ReaderChange>();
-  const add = (change: ReaderChange) =>
-    changes.set(JSON.stringify(change), change);
-  const addDifference = (
-    [was, is]: [ReadonlySet<string>, ReadonlySet<string>],
-    { part, audience }: Pick<ReaderChange, "part" | "audience">,
-    isSeen: (key: string) => boolean = () => true,
-  ) => {
+  const add = ({ kind, id, part, audience, change }: ReaderChange) => {
+    const key = `${kind} ${id} ${part} ${change}`;
+    if (!changes.has(key)) {
+      changes.set(key, { kind, id, part, audience, change });
+    }
+  };
+  after.hidden.forEach((is, i) => {
+    const was = before.hidden[i]!;
+    const { audience } = is;
     const addMissing = (
       from: ReadonlySet<string>,
       to: ReadonlySet<string>,
-      change: ReaderChange["change"],
+      { part, change }: Pick<ReaderChange, "part" | "change">,
     ) => {
-      const missing = [...from].filter((key) => !to.has(key) && isSeen(key));
-      for (const key of missing.sort()) {
+      for (const key of [...from].filter((key) => !to.has(key)).sort()) {
+        // A record that starts or stops showing takes its end with it.
+        const isHidden = was.records.has(key) || is.records.has(key);
+        if (part === "end" && isHidden) continue;
         const [kind, id] = key.split(" ") as [Kind, string];
         add({ kind, id, part, audience, change });
       }
     };
-    addMissing(was, is, "shown");
-    addMissing(is, was, "hidden");
-  };
-  const audience = after.cutoffReaders;
-  const open: [ReadonlySet<string>, ReadonlySet<string>] = [
-    before.open,
-    after.open,
-  ];
-  addDifference([before.hidden, after.hidden], { part: "record", audience });
-  // A record that starts or stops showing takes its end with it.
-  addDifference(
-    open,
-    { part: "end", audience },
-    (key) => !before.hidden.has(key) && !after.hidden.has(key),
-  );
-  const isKnownSecret = (key: string) =>
-    before.hidden.has(key) &&
-    after.hidden.has(key) &&
-    before.known.has(key) &&
-    after.known.has(key);
-  addDifference(
-    [before.knownHidden, after.knownHidden],
-    { part: "record", audience: "players" },
-    isKnownSecret,
-  );
-  addDifference(
-    open,
-    { part: "end", audience: "players" },
-    (key) =>
-      isKnownSecret(key) &&
-      !before.knownHidden.has(key) &&
-      !after.knownHidden.has(key),
-  );
+    addMissing(was.records, is.records, { part: "record", change: "shown" });
+    addMissing(is.records, was.records, { part: "record", change: "hidden" });
+    addMissing(was.ends, is.ends, { part: "end", change: "shown" });
+    addMissing(is.ends, was.ends, { part: "end", change: "hidden" });
+  });
   for (const [key, { record, active }] of after.grants) {
     if (before.grants.get(key)?.active === active) continue;
     add({

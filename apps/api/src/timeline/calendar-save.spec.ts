@@ -705,6 +705,110 @@ describe("Changing a world's calendar (integration)", () => {
       });
     });
 
+    it("are listed for the players when only a secret they know hides the record from the public", async () => {
+      await useMonths();
+      const known = {
+        secret: true,
+        knowledge: { set: [{ audience: "ALL_PLAYERS" }] },
+      };
+      const first = { dateWritten: "1 Thaw 1182" };
+      const last = { dateWritten: "28 Frostfall 1182" };
+      const ambush = await event("Ambush", { ...first, ...known });
+      const parley = await event("Parley", { dateWritten: "1190", ...known });
+      const character = async (name: string, fields: object = {}) =>
+        (
+          await call("post", "/entities", {
+            type: "CHARACTER",
+            name,
+            ...fields,
+          }).expect(201)
+        ).body.slug as string;
+      const spy = await character("Orrin", known);
+      const mira = await character("Mira", {
+        names: [
+          // The public knows Mira by this name all along.
+          { name: "Wanderer", start: { dateWritten: "1100" } },
+          { name: "Captain", start: { eventId: ambush }, end: last },
+          { name: "Envoy", start: last, end: { eventId: parley } },
+        ],
+      });
+      const relate = (label: string, period: object) =>
+        call("post", "/relationships", {
+          sourceEntitySlug: mira,
+          targetEntitySlug: spy,
+          label,
+          targetLabel: label,
+          ...period,
+        }).expect(201);
+      await relate("Pupil of", { start: first, end: last });
+      await relate("Ally of", { start: last });
+      await save({ publicUntil: { dateValue: 1182.9 } }).expect(200);
+      const changes = (change: string) =>
+        [
+          end("name", "Mira, called Captain", change),
+          { ...end("name", "Mira, called Envoy", change), part: "record" },
+          {
+            ...end("relationship", "Mira, Ally of, Orrin", change),
+            part: "record",
+          },
+          end("relationship", "Mira, Pupil of, Orrin", change),
+        ].map((item) => ({ ...item, audience: "players" }));
+      const byLabel = (items: { record: { label: string } }[]) =>
+        [...items].sort((a, b) => a.record.label.localeCompare(b.record.label));
+
+      const refused = await save({
+        timelineCalendar: WITH_LONG_FROSTFALL,
+      }).expect(409);
+      expect(byLabel(refused.body.review.readers.items)).toEqual(
+        byLabel(changes("shown")),
+      );
+
+      await accept({ timelineCalendar: WITH_LONG_FROSTFALL });
+      const back = await preview({ timelineCalendar: TEST_CALENDAR });
+      expect(byLabel(back.readers.items)).toEqual(byLabel(changes("hidden")));
+    });
+
+    it("are listed for a player whose own character is the secret", async () => {
+      await useMonths();
+      const player = await members.join(owner, slug, "PLAYER", "Tomas");
+      const create = async (name: string, fields: object) =>
+        (
+          await call("post", "/entities", {
+            type: "CHARACTER",
+            name,
+            ...fields,
+          }).expect(201)
+        ).body;
+      const orrin = await create("Orrin", { secret: true });
+      const mira = await create("Mira", {});
+      await prisma.characterAssignment.create({
+        data: { projectId, memberId: player.memberId, entityId: orrin.id },
+      });
+      await call("post", "/relationships", {
+        sourceEntitySlug: mira.slug,
+        targetEntitySlug: orrin.slug,
+        label: "Ally of",
+        targetLabel: "Ally of",
+        start: { dateWritten: "28 Frostfall 1182" },
+      }).expect(201);
+      await save({ publicUntil: { dateValue: 1182.9 } }).expect(200);
+
+      const { readers } = await preview({
+        timelineCalendar: WITH_LONG_FROSTFALL,
+      });
+
+      expect(readers).toEqual({
+        total: 1,
+        items: [
+          {
+            ...end("relationship", "Mira, Ally of, Orrin", "shown"),
+            part: "record",
+            audience: "players",
+          },
+        ],
+      });
+    });
+
     it("are listed for the players alone when the record is a secret they know", async () => {
       await useMonths();
       const secret = {
