@@ -1879,7 +1879,8 @@ describe("Canary leak test (integration)", () => {
           "Zqxeveryone Errand",
           ...[character, everyone, member].map(envoy),
         ],
-        public: ["Zqxprep Saga", "Zqxprep Scene"],
+        // Not the scene, whose work does not publish its manuscript.
+        public: ["Zqxprep Saga"],
       });
     });
 
