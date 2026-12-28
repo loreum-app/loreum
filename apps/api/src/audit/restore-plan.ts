@@ -129,7 +129,7 @@ export interface RestorePlan {
   exposures: Exposure[];
   /** How many pictures of a record have no file any more. */
   lostPictures: ReadonlyMap<string, number>;
-  /** The world becomes private, because its story cutoff has no meaning. */
+  /** The world becomes private, because its story cutoff can mean another day. */
   becomesPrivate: boolean;
   /**
    * Records that the history doesn't explain. The world can't be restored to

@@ -204,7 +204,7 @@ it("warns about readers, players, shared secrets and other authors", async () =>
     "2 records will be on your public wiki again, as far as your story cutoff allows. Show what readers can find",
     "Your readers can't open these now, and could afterwards: Plans.",
     "Secrets of 1 record get earlier words back or return. They will be shared with nobody until you share them again. Show whose secrets",
-    "The world becomes private, because your story cutoff has no meaning in the earlier calendar. Set the cutoff again before you publish the world.",
+    "The world becomes private, because your story cutoff can mean another day in the earlier calendar. Set the cutoff again before you publish the world.",
     "Kael goes away, and Vela and Ravi lose this character.",
     "Words that couldn't be saved are lost in Tides (lore article).",
     "Pictures of 1 record don't come back, because their files are gone. Show whose pictures",

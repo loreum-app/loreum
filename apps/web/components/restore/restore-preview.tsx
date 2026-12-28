@@ -348,9 +348,9 @@ function Warnings({
           )}
         {preview.becomesPrivate && (
           <li>
-            The world becomes private, because your story cutoff has no meaning
-            in the earlier calendar. Set the cutoff again before you publish the
-            world.
+            The world becomes private, because your story cutoff can mean
+            another day in the earlier calendar. Set the cutoff again before you
+            publish the world.
           </li>
         )}
         {losesPlayer.map(({ character, players }) => (

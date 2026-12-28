@@ -924,7 +924,7 @@ describe("Restoring a world (integration)", () => {
       await world.as(vela, "get", "/lore/plans").expect(404);
     });
 
-    it("makes the world private when its story cutoff has no meaning in the earlier calendar", async () => {
+    it("makes the world private when its story cutoff can mean another day in the earlier calendar", async () => {
       await publish();
       const from = await change("put", "/timeline-config", {
         timelineMode: "custom",

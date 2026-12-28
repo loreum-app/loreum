@@ -104,7 +104,7 @@ export interface RestorePreviewSummary {
   people: { person: HistoryPerson; records: number }[];
   /** Who wrote in the world in the last minutes. */
   writing: HistoryPerson[];
-  /** The world becomes private, because its story cutoff has no meaning. */
+  /** The world becomes private, because its story cutoff can mean another day. */
   becomesPrivate: boolean;
   /** Names of what readers could read again that no list shows. */
   alsoReadable: string[];
