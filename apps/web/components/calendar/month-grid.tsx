@@ -84,6 +84,20 @@ export interface MonthGridProps {
 }
 
 /**
+ * Weekday names short enough for a narrow column: their first two or three
+ * letters, or their place in the week when those would read the same.
+ */
+function shortWeekdays(names: readonly string[]): string[] {
+  for (const length of [2, 3]) {
+    const short = names.map((name) =>
+      Array.from(name).slice(0, length).join(""),
+    );
+    if (new Set(short).size === names.length) return short;
+  }
+  return names.map((_, index) => String(index + 1));
+}
+
+/**
  * One month of a world's calendar, with its weekdays as columns, or in rows
  * of ten days without a week. Days outside months are rows of their own.
  * Arrow keys move between days, and Page Up and Page Down between months.
@@ -269,6 +283,7 @@ export function MonthGrid({
   };
   const weekdays =
     months.week && page.main.part.inWeek ? months.week.days : null;
+  const short = shortWeekdays(weekdays ?? []);
   return (
     <div className={cn(columns > 10 && "overflow-x-auto")}>
       <div
@@ -292,11 +307,9 @@ export function MonthGrid({
                 title={name}
                 className="truncate px-1 py-1.5 text-center text-[11px] text-muted-foreground"
               >
-                <span className="sm:hidden">
-                  {Array.from(name).slice(0, 2)}
-                </span>
+                <span className="sm:hidden">{short[index]}</span>
                 <span className="hidden sm:inline">
-                  {compact ? Array.from(name).slice(0, 2) : name}
+                  {compact ? short[index] : name}
                 </span>
               </div>
             ))}

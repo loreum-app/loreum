@@ -282,7 +282,7 @@ export function CalendarEditor({
       <div className="min-w-0 lg:sticky lg:top-6">
         <CalendarPreview calendar={dates} year={openingYear(config)} />
       </div>
-      <div className="sticky bottom-0 z-10 space-y-3 border-t bg-background py-3 lg:col-span-2">
+      <div className="sticky bottom-0 z-10 max-md:-bottom-4 space-y-3 border-t bg-background py-3 lg:col-span-2">
         {showRestored && <RestoredDraftNote />}
         {problems && (
           <ul role="status" className="space-y-0.5 text-sm text-destructive">

@@ -37,6 +37,42 @@ const day = (partId: string, number: number, year = 1182) => ({
 const press = (key: string) =>
   fireEvent.keyDown(document.activeElement!, { key });
 
+describe("weekday columns", () => {
+  function headers(days: string[]) {
+    const months = { ...hundredDays, week: { ...hundredDays.week!, days } };
+    render(
+      <MonthGrid
+        compact
+        calendar={{ ...hundredDaysChart, months }}
+        months={months}
+        page={pageWith(months, day("m1", 1))}
+        onPageChange={() => {}}
+        selected={null}
+      />,
+    );
+    return screen.getAllByRole("columnheader").map((cell) => [
+      cell.getAttribute("aria-label"),
+      // The narrow and the wide header are the same in a small grid.
+      cell.firstElementChild!.textContent,
+    ]);
+  }
+
+  it("shortens the names to letters that tell them apart", () => {
+    expect(headers(["Starday", "Stoneday", "Restday"])).toEqual([
+      ["Starday", "Sta"],
+      ["Stoneday", "Sto"],
+      ["Restday", "Res"],
+    ]);
+  });
+
+  it("numbers weekdays that start alike", () => {
+    expect(headers(["Weekday 1", "Weekday 2"])).toEqual([
+      ["Weekday 1", "1"],
+      ["Weekday 2", "2"],
+    ]);
+  });
+});
+
 describe("moving between days with the keyboard", () => {
   function renderAt(start: CalendarDay, last?: CalendarDay) {
     const onPick = vi.fn();

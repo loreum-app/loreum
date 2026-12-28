@@ -120,7 +120,7 @@ export function CalendarReviewDialog({
               {isRefused(review)
                 ? "The calendar isn't saved. Change these dates, and then save it again."
                 : isRemoval
-                  ? "The world goes back to plain year numbers. Undo in the world's history brings the calendar and its dates back."
+                  ? "Dates turn into plain year numbers, so a day halfway through the year 1182 becomes 1182.5. Undo in the world's history brings the calendar and its dates back."
                   : "Nothing is saved yet. Undo in the world's history puts all of this back."}
             </DialogDescription>
           </DialogHeader>

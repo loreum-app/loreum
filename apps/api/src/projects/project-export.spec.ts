@@ -1454,17 +1454,9 @@ describe("Project export (integration)", () => {
           dateWritten: "1182/m14/1",
         }).expect(201)
       ).body;
-      // A transaction that still runs anywhere on the database server makes an
-      // export repeat the changes made since it started.
-      await vi.waitFor(
-        async () => {
-          const [entries] = await prisma.$queryRaw<{ settled: boolean }[]>`
-            SELECT bool_and("xactId" < pg_snapshot_xmin(pg_current_snapshot())::text::bigint) AS settled
-            FROM ledger_entries`;
-          expect(entries?.settled).toBe(true);
-        },
-        { timeout: 10_000, interval: 100 },
-      );
+      // Exports repeat what changed since the oldest transaction still running
+      // on the database server began, which other test runs can hold back.
+      await prisma.ledgerEntry.updateMany({ data: { xactId: 1n } });
       const full = await exportOf("yavin-world").expect(200);
       const changesSince = async (since: string) =>
         (await exportOf("yavin-world").query({ since }).expect(200)).body;

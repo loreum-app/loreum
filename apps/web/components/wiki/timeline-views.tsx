@@ -73,7 +73,7 @@ export function TimelineViews({
       <div
         role="group"
         aria-label="Timeline view"
-        className="mb-6 flex w-fit rounded-lg border p-0.5"
+        className="my-6 flex w-fit rounded-lg border p-0.5"
       >
         <Button
           size="sm"

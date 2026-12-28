@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { CalendarIcon } from "lucide-react";
 import type { CalendarDay } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
@@ -63,6 +63,7 @@ export function WorldDateInput({
   const [committed, setCommitted] = useState(false);
   const [open, setOpen] = useState(false);
   const hintId = useId();
+  const chooser = useRef<HTMLDivElement>(null);
 
   // When the value changes from outside, show it, replacing any typing.
   const [shown, setShown] = useState(value);
@@ -169,7 +170,16 @@ export function WorldDateInput({
           >
             <CalendarIcon className="h-4 w-4" />
           </PopoverTrigger>
-          <PopoverContent className="w-80 max-w-[calc(100vw-1.5rem)] p-3">
+          {/* Focus starts on the date's day, for the arrow keys. */}
+          <PopoverContent
+            ref={chooser}
+            initialFocus={() =>
+              chooser.current?.querySelector<HTMLElement>(
+                '[data-day][tabindex="0"]',
+              ) ?? true
+            }
+            className="w-80 max-w-[calc(100vw-1.5rem)] p-3"
+          >
             <DateChooser
               value={value}
               openAt={openAt ?? null}

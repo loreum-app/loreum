@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { hundredDaysChart } from "@/lib/calendar-test-fixtures";
 import type { WorldDate } from "@/lib/world-dates";
@@ -66,6 +72,18 @@ describe("a date in a calendar with months", () => {
       "Type a date like 2 Thaw 1182, Thaw 1182, or 1182",
     );
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("opens its popup on the date's own day", async () => {
+    renderField({ value: 1182.93, written: "1182/m4/14" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose from a calendar" }),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAccessibleName(
+        /^14 Frostfall 1182 AR/,
+      ),
+    );
   });
 
   it("offers a day, the month, a season, or the year from its popup", async () => {

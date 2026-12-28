@@ -32,6 +32,8 @@ const LEFT_OUT = new Set([
   "revision",
   // A digest that covers ids, which differ between runs.
   "shapesVersion",
+  // The cutoff's position, added beside `publicUntil`, which gives it in words.
+  "publicUntilAt",
 ]);
 
 /** A response without what differs between runs: ids by order, no save times. */
