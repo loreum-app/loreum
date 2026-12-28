@@ -29,7 +29,11 @@ import {
   matchesFilters,
   type GalaxyFilters,
 } from "@/lib/galaxy/browse";
-import { GALAXY_SCENE_LIMIT, visibleEntityIds } from "@/lib/galaxy/depth";
+import {
+  GALAXY_SCENE_LIMIT,
+  visibleEntityIds,
+  withAskedFor,
+} from "@/lib/galaxy/depth";
 import { lineRelationships } from "@/lib/galaxy/labels";
 import type { GalaxyAudience } from "@/lib/galaxy/layout-cache";
 import {
@@ -552,7 +556,7 @@ export function GalaxyStage({
       LOCATE_MS,
     );
     return () => clearTimeout(timer);
-  }, [state.locateId]);
+  }, [state.locateId, state.locateRequest]);
 
   // The filters ("Connected now") and the browser's counts read the year to
   // the nearest slider step, inside the range. The browser and the scene's
@@ -709,6 +713,7 @@ export function GalaxyStage({
                 connectingFrom={connectingFrom}
                 touch={touch}
                 arrangement={state.arrangement}
+                zoomLimit={state.zoomLimit}
                 compact
                 collapsedPanels={collapsedPanels}
                 toolbar={toolbar}
@@ -721,6 +726,7 @@ export function GalaxyStage({
               <ViewControls
                 focused={focused !== null}
                 arrangement={state.arrangement}
+                zoomLimit={state.zoomLimit}
                 dispatch={dispatch}
               />
             )
@@ -752,6 +758,7 @@ export function GalaxyStage({
           connectingFrom={connectingFrom}
           touch={touch}
           arrangement={state.arrangement}
+          zoomLimit={state.zoomLimit}
           collapsedPanels={collapsedPanels}
           toolbar={toolbar}
           dispatch={dispatch}
@@ -937,7 +944,7 @@ function GalaxyMap({
   // large world it doesn't vanish while the reader looks at it.
   const [locatedId, setLocatedId] = useState(locateId);
   if (locateId !== null && locateId !== locatedId) setLocatedId(locateId);
-  const visibleIds = useMemo(
+  const framedIds = useMemo(
     () =>
       visibleEntityIds(model, {
         focusId,
@@ -946,9 +953,22 @@ function GalaxyMap({
         // "Connected now" depends on the year, and playing the timeline must
         // not change which entities are drawn.
         matchIds: matchingIds(model, { ...filters, connectedNow: false }, 0),
-        locatedId,
       }),
-    [model, focusId, depth, filters, locatedId],
+    [model, focusId, depth, filters],
+  );
+  // So does the last one pointed at in the browser, until the next.
+  const [askedForId, setAskedForId] = useState<string | null>(null);
+  if (
+    hoverId !== null &&
+    hoverId !== askedForId &&
+    framedIds !== null &&
+    !framedIds.has(hoverId)
+  ) {
+    setAskedForId(hoverId);
+  }
+  const visibleIds = useMemo(
+    () => withAskedFor(model, framedIds, [locatedId, askedForId]),
+    [model, framedIds, locatedId, askedForId],
   );
   const matchIds = useMemo(
     () => matchingIds(model, filters, filterYear),
@@ -976,6 +996,10 @@ function GalaxyMap({
     (key: string | null) => dispatch({ type: "hoverLine", key }),
     [dispatch],
   );
+  const onZoomLimit = useCallback(
+    (limit: GalaxyState["zoomLimit"]) => dispatch({ type: "zoomLimit", limit }),
+    [dispatch],
+  );
 
   if (home === null || displayFont === null) return <MapLoading />;
   return (
@@ -988,16 +1012,20 @@ function GalaxyMap({
         model={model}
         home={home}
         visibleIds={visibleIds}
+        framedIds={framedIds}
         focusId={focusId}
         hoverId={hoverId}
         hoverLine={hoverLine}
+        pointedLine={state.hoverLine}
         locateId={locateId}
+        locateRequest={state.locateRequest}
         year={year}
         matchIds={matchIds}
         arrangement={state.arrangement}
         faceViewRequest={state.faceViewRequest}
         frameRequest={state.frameRequest}
         zoomSteps={state.zoomSteps}
+        onZoomLimit={onZoomLimit}
         scene={scene}
         displayFont={displayFont}
         freeRect={freeRect}

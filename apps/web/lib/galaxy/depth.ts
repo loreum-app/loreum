@@ -51,9 +51,8 @@ export const GALAXY_DEFAULT_DEPTH: GalaxyDepth = 2;
  * The entity ids the scene draws, or null to draw everything. Above the limit
  * a focused entity shows everything within `depth` steps, and with nothing
  * focused the most connected entities fill the limit, those in `matchIds`
- * (the reader's search and filters) first. `locatedId` is always drawn, since
- * the reader asked where it is. The walk follows every relationship whatever
- * the slider year, so scrubbing does not reshuffle the scene.
+ * (the reader's search and filters) first. The walk follows every relationship
+ * whatever the slider year, so scrubbing does not reshuffle the scene.
  */
 export function visibleEntityIds(
   model: GalaxyModel,
@@ -62,26 +61,21 @@ export function visibleEntityIds(
     depth: GalaxyDepth;
     limit: number;
     matchIds?: ReadonlySet<string> | null;
-    locatedId?: string | null;
   },
 ): Set<string> | null {
-  const { focusId, depth, limit, matchIds = null, locatedId = null } = options;
+  const { focusId, depth, limit, matchIds = null } = options;
   const entities = model.payload.entities;
   if (entities.length <= limit) return null;
-
-  const located =
-    locatedId !== null && model.byId.has(locatedId) ? [locatedId] : [];
 
   if (focusId === null || !model.byId.has(focusId)) {
     const order = byConnections(model);
     const matches = (id: string) => Number(matchIds?.has(id) ?? false);
-    return new Set([
-      ...[...entities]
+    return new Set(
+      [...entities]
         .sort((a, b) => matches(b.id) - matches(a.id) || order(a, b))
         .slice(0, limit)
         .map((e) => e.id),
-      ...located,
-    ]);
+    );
   }
 
   const maxSteps = depth === "all" ? Infinity : depth;
@@ -99,6 +93,25 @@ export function visibleEntityIds(
     }
     frontier = next;
   }
-  for (const id of located) seen.add(id);
   return seen;
+}
+
+/**
+ * `visibleIds` with the entities the reader asks for in a panel, by locating
+ * or pointing at them, even where the limit leaves them out. The same set
+ * when it already has them.
+ */
+export function withAskedFor(
+  model: GalaxyModel,
+  visibleIds: Set<string> | null,
+  askedFor: readonly (string | null)[],
+): Set<string> | null {
+  if (visibleIds === null) return null;
+  const missing = askedFor.filter(
+    (id): id is string =>
+      id !== null && model.byId.has(id) && !visibleIds.has(id),
+  );
+  return missing.length === 0
+    ? visibleIds
+    : new Set([...visibleIds, ...missing]);
 }

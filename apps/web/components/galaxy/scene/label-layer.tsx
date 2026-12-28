@@ -20,7 +20,7 @@ import { pairKey, type GalaxyModel } from "@/lib/galaxy/model";
 import { yearStepFor } from "@/lib/galaxy/time";
 import { galaxySteps } from "@/lib/galaxy/state";
 import type { SceneTheme } from "@/lib/themes/scene";
-import { curvePoint } from "./frame-rules";
+import { curvePoint, LABEL_OPACITY } from "./frame-rules";
 import {
   iconReach,
   labelCorner,
@@ -87,11 +87,6 @@ const KIND_CLASS: Record<LabelKind, string> = {
 
 /** The pointed line's label's id among the boxes other labels keep clear of. */
 const LINE_LABEL_ID = "line-label";
-// Entities fainter than this get no label: those that aren't connected to the
-// focus or the hovered entity, and those the filters leave out. Their names
-// were too faint to read and crowded the ones that matter. A connection that
-// isn't active at the slider year is drawn at 0.45, so it keeps its name.
-const LABEL_OPACITY = 0.38;
 // Placement reruns at most this often while the view moves.
 const PLACEMENT_INTERVAL = 0.15;
 // After a focus, year, hover, or filter change, nodes ease to their new

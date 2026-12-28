@@ -59,6 +59,9 @@ vi.mock("./scene/galaxy-scene", async () => {
         data-frame-request={props.frameRequest}
         data-zoom-steps={props.zoomSteps}
         data-hover-line={props.hoverLine ?? ""}
+        data-drawn={props.visibleIds ? [...props.visibleIds].join(" ") : ""}
+        data-pointed-line={props.pointedLine ?? ""}
+        data-locate={`${props.locateId ?? ""} ${props.locateRequest}`}
         data-year={props.year}
         data-match={props.matchIds ? [...props.matchIds].sort().join(" ") : ""}
       >
@@ -88,6 +91,12 @@ vi.mock("./scene/galaxy-scene", async () => {
             </button>
           </>
         )}
+        <button type="button" onClick={() => props.onZoomLimit("in")}>
+          Reach the closest
+        </button>
+        <button type="button" onClick={() => props.onZoomLimit(null)}>
+          Leave the closest
+        </button>
         <button type="button" onClick={() => props.onContextLost()}>
           Lose the WebGL context
         </button>
@@ -876,6 +885,80 @@ describe("GalaxyView", () => {
     expect(scene).toHaveAttribute("data-zoom-steps", "1");
   });
 
+  it("leaves the zoom key to the page once the map can't zoom any further, until it can", async () => {
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    // fireEvent returns false when the map prevented the key's default.
+    fireEvent.click(screen.getByRole("button", { name: "Reach the closest" }));
+    expect(zoomIn).toHaveAttribute("aria-disabled", "true");
+    expect(fireEvent.keyDown(document.body, { key: "+" })).toBe(true);
+    expect(scene).toHaveAttribute("data-zoom-steps", "0");
+
+    expect(fireEvent.keyDown(document.body, { key: "-" })).toBe(false);
+    expect(scene).toHaveAttribute("data-zoom-steps", "-1");
+    fireEvent.click(screen.getByRole("button", { name: "Leave the closest" }));
+    expect(fireEvent.keyDown(document.body, { key: "+" })).toBe(false);
+    expect(scene).toHaveAttribute("data-zoom-steps", "0");
+  });
+
+  it("draws an entity a large world leaves out while the reader points at its row, and until the next one", async () => {
+    const { payload } = props;
+    const luke = payload.entities.find((e) => e.id === "luke")!;
+    // 298 more characters without relationships: the scene draws 300 of the
+    // 304 entities, and leaves out the last four by name.
+    const crowd = Array.from({ length: 298 }, (_, i) => {
+      const id = `zz-${String(i).padStart(3, "0")}`;
+      // The last two appear first in the story, so they head that order.
+      const life = { start: i < 296 ? 0 : -100, end: null, endDate: null };
+      return { ...luke, id, slug: id, name: id, life };
+    });
+    render(
+      <GalaxyView
+        {...props}
+        payload={{ ...payload, entities: [...payload.entities, ...crowd] }}
+      />,
+    );
+    const scene = await screen.findByTestId("galaxy-scene");
+    const drawn = () => scene.getAttribute("data-drawn")!.split(" ");
+    expect(drawn()).toHaveLength(300);
+    expect(drawn()).not.toContain("zz-297");
+
+    fireEvent.click(screen.getByText("First appearance"));
+    // By text, since looking up a role reads the name of every row's buttons.
+    const card = (id: string) => screen.getByText(id).closest("button")!;
+    fireEvent.pointerEnter(card("zz-297"), { pointerType: "mouse" });
+    expect(drawn()).toContain("zz-297");
+    fireEvent.pointerLeave(card("zz-297"), { pointerType: "mouse" });
+    expect(drawn()).toContain("zz-297");
+
+    fireEvent.pointerEnter(card("zz-296"), { pointerType: "mouse" });
+    expect(drawn()).toContain("zz-296");
+    expect(drawn()).not.toContain("zz-297");
+    expect(drawn()).toHaveLength(301);
+  });
+
+  it("shows a located entity again each time the reader asks, and lights it for 3 seconds from the last", async () => {
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    const locate = screen.getByRole("button", {
+      name: "Locate Luke Skywalker",
+    });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(locate);
+      act(() => vi.advanceTimersByTime(2000));
+      fireEvent.click(locate);
+      expect(scene).toHaveAttribute("data-locate", "luke 2");
+      act(() => vi.advanceTimersByTime(2999));
+      expect(scene).toHaveAttribute("data-locate", "luke 2");
+      act(() => vi.advanceTimersByTime(1));
+      expect(scene).toHaveAttribute("data-locate", " 2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads out the relationship of the connection pointed at in the details", async () => {
     window.history.replaceState(null, "", "/x?focus=luke");
     render(<GalaxyView {...props} />);
@@ -885,6 +968,8 @@ describe("GalaxyView", () => {
     ).getByText("Leia Organa");
     fireEvent.pointerEnter(row.closest("button")!, { pointerType: "mouse" });
     expect(scene).toHaveAttribute("data-hover-line", pairKey("luke", "leia"));
+    // The pointer is on no line, so its next move on the map has no line to clear.
+    expect(scene).toHaveAttribute("data-pointed-line", "");
     fireEvent.pointerLeave(row.closest("button")!, { pointerType: "mouse" });
     expect(scene).toHaveAttribute("data-hover-line", "");
   });

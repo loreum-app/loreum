@@ -120,8 +120,8 @@ export function GalaxyLegend({
             <li className="flex items-center gap-2">
               <span
                 aria-hidden
-                className="w-4.5 border-t-2 border-dashed"
-                style={{ borderColor: scene.signal }}
+                className="w-4.5 border-t-[1.5px] border-dashed"
+                style={{ borderColor: scene.edge.color }}
               />
               Membership
             </li>

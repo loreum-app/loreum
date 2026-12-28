@@ -12,7 +12,11 @@ import {
 import { Button } from "@loreum/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import type { FocusArrangement } from "@/lib/galaxy/layout";
-import type { GalaxyAction, GalaxyPanel } from "@/lib/galaxy/state";
+import type {
+  GalaxyAction,
+  GalaxyPanel,
+  GalaxyState,
+} from "@/lib/galaxy/state";
 import { cn } from "@/lib/utils";
 
 export interface GalaxyTopBarProps {
@@ -25,6 +29,8 @@ export interface GalaxyTopBarProps {
    */
   touch: boolean;
   arrangement: FocusArrangement;
+  /** The direction the map can't zoom any further (GalaxyState.zoomLimit). */
+  zoomLimit: GalaxyState["zoomLimit"];
   /**
    * A phone's bar has no room for the zoom and arrangement controls, so its
    * layout shows them (ViewControls) over the map.
@@ -46,6 +52,12 @@ const PANEL_TABS: Record<GalaxyPanel, { label: string; icon: ReactNode }> = {
 
 // Touch screens get 44 px targets.
 const iconButton = "size-9 pointer-coarse:size-11";
+// At its limit a zoom button keeps the keyboard's focus, so it is only marked
+// as disabled.
+const zoomButton = cn(
+  iconButton,
+  "bg-card/90 backdrop-blur aria-disabled:cursor-default aria-disabled:opacity-50",
+);
 
 /**
  * The map's controls along the top of the scene. The bar lets pointer events
@@ -56,6 +68,7 @@ export function GalaxyTopBar({
   connectingFrom,
   touch,
   arrangement,
+  zoomLimit,
   compact = false,
   collapsedPanels,
   toolbar,
@@ -97,6 +110,7 @@ export function GalaxyTopBar({
         <ViewControls
           focused={focused}
           arrangement={arrangement}
+          zoomLimit={zoomLimit}
           dispatch={dispatch}
         />
       )}
@@ -127,16 +141,22 @@ export function GalaxyTopBar({
 export function ViewControls({
   focused,
   arrangement,
+  zoomLimit,
   dispatch,
-}: Pick<GalaxyTopBarProps, "focused" | "arrangement" | "dispatch">) {
+}: Pick<
+  GalaxyTopBarProps,
+  "focused" | "arrangement" | "zoomLimit" | "dispatch"
+>) {
   return (
     <>
       <div className="flex gap-1">
         <Button
           variant="outline"
           size="icon"
-          className={cn(iconButton, "bg-card/90 backdrop-blur")}
+          className={zoomButton}
           aria-label="Zoom in"
+          disabled={zoomLimit === "in"}
+          focusableWhenDisabled
           onClick={() => dispatch({ type: "zoom", direction: 1 })}
         >
           <ZoomIn />
@@ -144,8 +164,10 @@ export function ViewControls({
         <Button
           variant="outline"
           size="icon"
-          className={cn(iconButton, "bg-card/90 backdrop-blur")}
+          className={zoomButton}
           aria-label="Zoom out"
+          disabled={zoomLimit === "out"}
+          focusableWhenDisabled
           onClick={() => dispatch({ type: "zoom", direction: -1 })}
         >
           <ZoomOut />

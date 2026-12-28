@@ -112,7 +112,7 @@ const OVERVIEW_TURNS = 12;
 /**
  * The distance that keeps every point in the free area from `direction` and
  * from the same height all the way round, so the galaxy stays framed as the
- * view turns.
+ * reader turns it.
  */
 export function overviewFitDistance(
   points: readonly FramedPoint[],

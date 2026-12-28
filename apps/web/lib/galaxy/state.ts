@@ -38,6 +38,8 @@ export interface GalaxyState {
   hoverLine: string | null;
   /** The entity the locate action highlights; the view clears it after 3 s. */
   locateId: string | null;
+  /** Counts locate requests, so asking for the same entity again shows it again. */
+  locateRequest: number;
   year: number;
   playing: boolean;
   /** Seconds played since the last reduced-motion step. */
@@ -75,6 +77,8 @@ export interface GalaxyState {
    * takes 1 away to zoom out. The view moves by the difference.
    */
   zoomSteps: number;
+  /** The direction the camera can't zoom any further, which the view reports. */
+  zoomLimit: "in" | "out" | null;
 }
 
 export type GalaxyAction =
@@ -123,6 +127,8 @@ export type GalaxyAction =
   | { type: "resetView" }
   /** 1 zooms in one step, -1 out. */
   | { type: "zoom"; direction: -1 | 1 }
+  /** The camera reached or left the end of its range. */
+  | { type: "zoomLimit"; limit: GalaxyState["zoomLimit"] }
   /** Drops references to entities a reloaded model no longer has. */
   | { type: "reconcile"; model: GalaxyModel };
 
@@ -194,6 +200,7 @@ export function initialGalaxyState(
     hoverId: null,
     hoverLine: null,
     locateId: null,
+    locateRequest: 0,
     year: clampYear(model, url.year ?? model.range?.end ?? 0),
     playing: false,
     playBeat: 0,
@@ -213,6 +220,7 @@ export function initialGalaxyState(
     faceViewRequest: 0,
     frameRequest: 0,
     zoomSteps: 0,
+    zoomLimit: null,
   };
 }
 
@@ -385,7 +393,9 @@ export function galaxyReducer(
         );
       }
       case "hover":
-        return { ...state, hoverId: action.id };
+        return state.hoverId === action.id
+          ? state
+          : { ...state, hoverId: action.id };
       case "hoverLine":
         return state.hoverLine === action.key
           ? state
@@ -396,6 +406,7 @@ export function galaxyReducer(
         return {
           ...state,
           locateId: action.id,
+          locateRequest: state.locateRequest + (action.id === null ? 0 : 1),
           sheet:
             action.id !== null && state.sheet?.which === "browse"
               ? { which: "browse", snap: "part" }
@@ -490,7 +501,13 @@ export function galaxyReducer(
           frameRequest: state.frameRequest + 1,
         };
       case "zoom":
-        return { ...state, zoomSteps: state.zoomSteps + action.direction };
+        return state.zoomLimit === (action.direction > 0 ? "in" : "out")
+          ? state
+          : { ...state, zoomSteps: state.zoomSteps + action.direction };
+      case "zoomLimit":
+        return state.zoomLimit === action.limit
+          ? state
+          : { ...state, zoomLimit: action.limit };
       case "reconcile":
         return reconcile(action.model, state);
     }

@@ -27,12 +27,19 @@ import { createSceneRuntime } from "./scene-runtime";
 export interface GalaxySceneProps {
   model: GalaxyModel;
   home: Map<string, Vec3>;
+  /** The entities drawn; null for the whole world. */
   visibleIds: Set<string> | null;
+  /** The entities the overview keeps in view: those drawn before the reader asked for others by name. */
+  framedIds: Set<string> | null;
   focusId: string | null;
   hoverId: string | null;
-  /** The pair key of the relationship line under the pointer (GalaxyState.hoverLine). */
+  /** The pair key of the line that is highlighted and named. */
   hoverLine: string | null;
+  /** The pair key of the line under the pointer (GalaxyState.hoverLine). */
+  pointedLine: string | null;
   locateId: string | null;
+  /** Each increase shows the located entity again (GalaxyState.locateRequest). */
+  locateRequest: number;
   year: number;
   /** Null when no filter is active. */
   matchIds: Set<string> | null;
@@ -44,6 +51,8 @@ export interface GalaxySceneProps {
   frameRequest: number;
   /** The camera zooms by the change in this count (GalaxyState.zoomSteps). */
   zoomSteps: number;
+  /** Called when the camera reaches or leaves the end of its zoom range. */
+  onZoomLimit: (limit: "in" | "out" | null) => void;
   /** sceneTheme(theme, mode) from useProjectTheme(). */
   scene: SceneTheme;
   /** The display font family, already loaded (document.fonts.load) by the caller. */
@@ -108,20 +117,21 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
           <CameraRig
             model={props.model}
             home={props.home}
-            visibleIds={props.visibleIds}
+            framedIds={props.framedIds}
             year={props.year}
             focusId={props.focusId}
-            hoverId={props.hoverId}
             locateId={props.locateId}
+            locateRequest={props.locateRequest}
             arrangement={props.arrangement}
             faceViewRequest={props.faceViewRequest}
             frameRequest={props.frameRequest}
             zoomSteps={props.zoomSteps}
+            onZoomLimit={props.onZoomLimit}
             reducedMotion={props.reducedMotion}
             freeRect={props.freeRect}
             fogDensity={scene.fog.density}
             runtime={runtime}
-            hoverLine={props.hoverLine}
+            hoverLine={props.pointedLine}
             onPick={props.onPick}
             onHover={props.onHover}
             onHoverLine={props.onHoverLine}

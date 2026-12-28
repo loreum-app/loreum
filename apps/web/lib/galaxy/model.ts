@@ -200,6 +200,25 @@ export function isActiveAt(
 }
 
 /**
+ * How a pair's line is drawn at the slider year: dashed where everything that
+ * holds is a membership, solid where any other relationship does too, since
+ * that one says more about the two, and null where nothing holds.
+ */
+export function lineLook(
+  model: GalaxyModel,
+  relationships: readonly GalaxyRelationship[],
+  at: number,
+): "solid" | "dashed" | null {
+  let look: "dashed" | null = null;
+  for (const rel of relationships) {
+    if (!isActiveAt(model, rel, at)) continue;
+    if (rel.kind !== "membership") return "solid";
+    look = "dashed";
+  }
+  return look;
+}
+
+/**
  * Relative to the slider: "ended" after the period's end, "later" before the
  * relationship can be active. A period that ended before an entity existed
  * returns "ended", which differs from the prototype and is accepted.

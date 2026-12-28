@@ -10,7 +10,7 @@ import {
   type InterleavedBufferAttribute,
 } from "three";
 import type { GalaxyRelationship } from "@loreum/types";
-import { isActiveAt, type GalaxyModel } from "@/lib/galaxy/model";
+import { lineLook, type GalaxyModel } from "@/lib/galaxy/model";
 import { nodeColor } from "@/lib/galaxy/scene-style";
 import type { SceneTheme } from "@/lib/themes/scene";
 import {
@@ -50,12 +50,15 @@ interface Pair {
 type FatLine = ComponentRef<typeof Line>;
 
 // A dash and the gap after it, in world units. At the closest focus view a
-// unit is about 3 px. Every highlight line is a dashed one, and a solid line has
-// no gap: switching `dashed` itself compiles another shader, which made
+// unit is about 3 px. Every line has the dashed material, and writeDashes
+// makes one solid: changing the material compiles another shader, which made
 // playback stutter each time a relationship began or ended. The dashed shader
 // also leaves out the round caps, whose overlaps bead a translucent line.
 const DASH_SIZE = 5;
 const DASH_GAP = 3.5;
+// From further away than this, dashes grow with the distance, so they keep
+// their size on screen and don't shrink to dots in a large world's overview.
+const DASH_DISTANCE = 900;
 // Highlight lines at least this opaque are drawn fully opaque.
 const SOLID_OPACITY = 0.9;
 // drei's Line builds its geometry from these once; the frame loop then
@@ -77,11 +80,11 @@ function segmentBuffer(line: FatLine, name: string) {
  * Relationship lines, one curve per connected pair. Pairs that include the
  * focused or hovered entity, and the line under the pointer, are drawn as
  * wide lines, in the signal color except for a hovered entity's other
- * connections while something is focused, which keep the edge color, and
- * dashed where every relationship that holds is a membership. All other pairs
- * share one segments object whose buffers are rewritten each frame, with each
- * pair's opacity in its vertex colors. Each frame also marks which lines the
- * pointer can pick (runtime.lines).
+ * connections while something is focused, which keep the edge color. All
+ * other pairs share one segments object whose buffers are rewritten each
+ * frame, with each pair's opacity in its vertex colors. Memberships are dashed
+ * (lineLook). Each frame also marks which lines the pointer can pick
+ * (runtime.lines).
  */
 export function EdgeLines(props: EdgeLinesProps) {
   const { model, focusId, hoverId, hoverLine, locateId, scene, runtime } =
@@ -105,6 +108,7 @@ export function EdgeLines(props: EdgeLinesProps) {
     [model],
   );
   const opacity = useMemo(() => new Float32Array(pairs.length), [pairs]);
+  const dashed = useMemo(() => new Uint8Array(pairs.length), [pairs]);
   const lines = useMemo<LineRuntime[]>(
     () =>
       pairs.map((pair) => ({
@@ -187,7 +191,7 @@ export function EdgeLines(props: EdgeLinesProps) {
     [scene],
   );
 
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     const {
       focusId: focus,
       hoverId: hover,
@@ -210,7 +214,12 @@ export function EdgeLines(props: EdgeLinesProps) {
     const colors = backgroundLine
       ? segmentBuffer(backgroundLine, "instanceColorStart")
       : null;
+    const distances = backgroundLine
+      ? segmentBuffer(backgroundLine, "instanceDistanceStart")
+      : null;
     let written = 0;
+    const dashScale = Math.min(1, DASH_DISTANCE / camera.position.length());
+    if (backgroundLine) backgroundLine.material.dashScale = dashScale;
 
     for (let i = 0; i < pairs.length; i++) {
       const pair = pairs[i]!;
@@ -222,16 +231,10 @@ export function EdgeLines(props: EdgeLinesProps) {
         line.pickable = false;
         continue;
       }
-      let active = false;
-      let membership = true;
-      for (const rel of pair.relationships) {
-        if (!isActiveAt(model, rel, year)) continue;
-        active = true;
-        if (rel.kind !== "membership") {
-          membership = false;
-          break;
-        }
-      }
+      const look = lineLook(model, pair.relationships, year);
+      const active = look !== null;
+      // A line fading out keeps its look until it is gone.
+      if (active) dashed[i] = look === "dashed" ? 1 : 0;
       const mine = focus !== null && (pair.a === focus || pair.b === focus);
       const touchesHover =
         hovered !== null && (pair.a === hovered || pair.b === hovered);
@@ -267,6 +270,7 @@ export function EdgeLines(props: EdgeLinesProps) {
         highlight.visible = op > HIDDEN_OPACITY;
         if (!highlight.visible) continue;
         const material = highlight.material;
+        material.dashScale = dashScale;
         material.opacity = op >= SOLID_OPACITY ? 1 : op;
         // The focus's connections and the line under the pointer are in the
         // signal color; while something is focused, the hovered entity's
@@ -279,25 +283,29 @@ export function EdgeLines(props: EdgeLinesProps) {
         const array = segmentBuffer(highlight, "instanceStart");
         writeCurve(pa, pb, array.array as Float32Array, 0, point);
         array.needsUpdate = true;
-        // A line fading out keeps its look until it is gone.
-        if (active) material.gapSize = membership ? DASH_GAP : 0;
-        if (material.gapSize > 0) {
-          const distances = segmentBuffer(highlight, "instanceDistanceStart");
-          writeDistances(
-            array.array as Float32Array,
-            distances.array as Float32Array,
-          );
-          distances.needsUpdate = true;
-        }
+        const along = segmentBuffer(highlight, "instanceDistanceStart");
+        writeDashes(
+          array.array as Float32Array,
+          along.array as Float32Array,
+          0,
+          dashed[i] === 1,
+        );
+        along.needsUpdate = true;
         continue;
       }
-      if (op <= HIDDEN_OPACITY || !positions || !colors) continue;
+      if (op <= HIDDEN_OPACITY || !positions || !colors || !distances) continue;
       writeCurve(
         pa,
         pb,
         positions.array as Float32Array,
         written * SEGMENTS * 6,
         point,
+      );
+      writeDashes(
+        positions.array as Float32Array,
+        distances.array as Float32Array,
+        written,
+        dashed[i] === 1,
       );
       const colorArray = colors.array as Float32Array;
       const r = pairColors[i * 3]!;
@@ -312,7 +320,7 @@ export function EdgeLines(props: EdgeLinesProps) {
       }
       written++;
     }
-    if (backgroundLine && positions && colors) {
+    if (backgroundLine && positions && colors && distances) {
       backgroundLine.geometry.instanceCount = written * SEGMENTS;
       backgroundLine.visible = written > 0;
       // Only the lines drawn are sent to the GPU, not the room for every pair.
@@ -322,6 +330,9 @@ export function EdgeLines(props: EdgeLinesProps) {
       colors.clearUpdateRanges();
       colors.addUpdateRange(0, written * SEGMENTS * 8);
       colors.needsUpdate = true;
+      distances.clearUpdateRanges();
+      distances.addUpdateRange(0, written * SEGMENTS * 2);
+      distances.needsUpdate = true;
     }
   }, -2);
 
@@ -340,6 +351,9 @@ export function EdgeLines(props: EdgeLinesProps) {
           points={backgroundStart.points}
           vertexColors={backgroundStart.colors}
           lineWidth={scene.edge.width}
+          dashed
+          dashSize={DASH_SIZE}
+          gapSize={DASH_GAP}
           transparent
           depthWrite={false}
           fog
@@ -359,7 +373,7 @@ export function EdgeLines(props: EdgeLinesProps) {
           lineWidth={scene.edge.focusWidth}
           dashed
           dashSize={DASH_SIZE}
-          gapSize={0}
+          gapSize={DASH_GAP}
           opacity={0}
           // Always transparent, even when solid: opaque objects are drawn
           // before the backdrop's floor lines, which would then cut them.
@@ -375,13 +389,24 @@ export function EdgeLines(props: EdgeLinesProps) {
 }
 
 /**
- * Writes how far along the curve each of its segments starts and ends, which
- * dashes are measured from. The library's own computeLineDistances makes a new
+ * Writes the pair's `slot` in `out`: how far along the curve each segment
+ * starts and ends, which dashes are measured from. A solid line is all at 0,
+ * inside the first dash. The library's own computeLineDistances makes a new
  * buffer on every call.
  */
-function writeDistances(segments: Float32Array, out: Float32Array): void {
+function writeDashes(
+  segments: Float32Array,
+  out: Float32Array,
+  slot: number,
+  dashed: boolean,
+): void {
+  const first = slot * SEGMENTS;
+  if (!dashed) {
+    out.fill(0, first * 2, (first + SEGMENTS) * 2);
+    return;
+  }
   let along = 0;
-  for (let s = 0; s < SEGMENTS; s++) {
+  for (let s = first; s < first + SEGMENTS; s++) {
     const at = s * 6;
     out[s * 2] = along;
     along += Math.hypot(

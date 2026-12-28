@@ -174,11 +174,13 @@ export default function RelationshipsDocsPage() {
         explains why.
       </P>
       <P>
-        The map turns slowly until you use it. Loreum always names the most
-        connected entities, and names others where there is room. When you point
-        at an entity, Loreum names the entities it is connected to in the
-        timeline&apos;s current year, shows their relationships on the lines,
-        and fades the rest.
+        The map stays still until you move it or play the timeline. When you
+        open or close a panel, turn your phone, or resize the window, Loreum
+        fits the world to the new space, unless you have moved the map yourself
+        since it was last fitted. Loreum names as many entities as there is room
+        for, the most connected first. When you point at an entity, Loreum names
+        the entities it is connected to in the timeline&apos;s current year,
+        shows their relationships on the lines, and fades the rest.
       </P>
 
       <H3 id="map-browse">Browsing and filters</H3>
@@ -193,10 +195,11 @@ export default function RelationshipsDocsPage() {
         that entity on the map for a few seconds without focusing it. Loreum
         turns the map to the entity when it is out of view. The legend gives the
         colour of each type and of focused and active lines. A dashed line is a
-        membership. You can close the legend with its <Ui>Hide legend</Ui>{" "}
-        button and open it again with <Ui>Show legend</Ui> in the same corner.
-        Loreum draws an entity in grey once it has died or been destroyed by the
-        timeline&apos;s current year.
+        membership. When two entities also have another relationship in that
+        year, Loreum draws a solid line. You can close the legend with its{" "}
+        <Ui>Hide legend</Ui> button and open it again with <Ui>Show legend</Ui>{" "}
+        in the same corner. Loreum draws an entity in grey once it has died or
+        been destroyed by the timeline&apos;s current year.
       </P>
 
       <H3 id="map-focus">Focusing</H3>

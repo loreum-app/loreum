@@ -47,6 +47,7 @@ describe("initialGalaxyState", () => {
       hoverId: null,
       hoverLine: null,
       locateId: null,
+      locateRequest: 0,
       year: 4,
       playing: false,
       playBeat: 0,
@@ -63,6 +64,7 @@ describe("initialGalaxyState", () => {
       faceViewRequest: 0,
       frameRequest: 0,
       zoomSteps: 0,
+      zoomLimit: null,
     });
   });
 
@@ -120,7 +122,7 @@ describe("focus and history", () => {
       { type: "locate", id: "tatooine" },
       { type: "focus", id: "luke" },
     );
-    expect(s).toEqual({ ...initial, focusId: "luke" });
+    expect(s).toEqual({ ...initial, focusId: "luke", locateRequest: 1 });
   });
 
   it("clears the hovered relationship line when the focus changes", () => {
@@ -642,8 +644,15 @@ describe("browsing and layout", () => {
 
   it("highlights and clears the located entity", () => {
     const located = reduce(initial, { type: "locate", id: "tatooine" });
-    expect(located).toEqual({ ...initial, locateId: "tatooine" });
-    expect(reduce(located, { type: "locate", id: null })).toEqual(initial);
+    expect(located).toEqual({
+      ...initial,
+      locateId: "tatooine",
+      locateRequest: 1,
+    });
+    expect(reduce(located, { type: "locate", id: null })).toEqual({
+      ...initial,
+      locateRequest: 1,
+    });
   });
 
   it("lowers an open browse drawer part way when an entity is located, so the map shows it", () => {
@@ -654,6 +663,7 @@ describe("browsing and layout", () => {
     expect(reduce(browsing, { type: "locate", id: "tatooine" })).toEqual({
       ...initial,
       locateId: "tatooine",
+      locateRequest: 1,
       sheet: { which: "browse", snap: "part" },
     });
   });
@@ -733,6 +743,14 @@ describe("moving the camera", () => {
         { type: "zoom", direction: -1 },
       ).zoomSteps,
     ).toBe(1);
+  });
+
+  it("changes nothing for a zoom step past the limit or a hover that is already set", () => {
+    const furthest = reduce(initial, { type: "zoomLimit", limit: "out" });
+    expect(reduce(furthest, { type: "zoom", direction: -1 })).toBe(furthest);
+    expect(reduce(furthest, { type: "zoom", direction: 1 }).zoomSteps).toBe(1);
+    const hovering = reduce(initial, { type: "hover", id: "luke" });
+    expect(reduce(hovering, { type: "hover", id: "luke" })).toBe(hovering);
   });
 });
 

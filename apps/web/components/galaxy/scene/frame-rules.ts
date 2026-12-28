@@ -44,15 +44,25 @@ export interface NodeOpacityInput {
   linked: boolean;
 }
 
+/** Nodes this faint or fainter can't be picked or hovered. */
+export const PICKABLE_OPACITY = 0.25;
 /**
  * The share of its opacity an entity keeps while the reader points at another
- * one it isn't connected to. It stays above the opacity the pointer can still
- * pick (PICKABLE_OPACITY in camera-rig.tsx), so the reader can move straight
- * on to it.
+ * one it isn't connected to: enough above PICKABLE_OPACITY that the reader
+ * can move straight on to it.
  */
-export const UNLINKED_NODE_FADE = 0.35;
-/** The same share for a line between two such entities. */
-export const UNLINKED_LINE_FADE = 0.3;
+export const UNLINKED_NODE_FADE = PICKABLE_OPACITY + 0.1;
+/** The same share for a line between two such entities, a little fainter. */
+export const UNLINKED_LINE_FADE = UNLINKED_NODE_FADE - 0.05;
+/** The opacity of a connection of the focus that doesn't hold at the slider year. */
+export const INACTIVE_NODE_OPACITY = PICKABLE_OPACITY + 0.2;
+/**
+ * Entities fainter than this get no name. It is halfway between
+ * UNLINKED_NODE_FADE and INACTIVE_NODE_OPACITY, so a connection of the focus
+ * keeps its name at every year, and an entity faded for not being connected
+ * loses it.
+ */
+export const LABEL_OPACITY = (UNLINKED_NODE_FADE + INACTIVE_NODE_OPACITY) / 2;
 
 /** The opacity a node eases toward. */
 export function nodeOpacityTarget(input: NodeOpacityInput): number {
@@ -60,7 +70,12 @@ export function nodeOpacityTarget(input: NodeOpacityInput): number {
   const { pointing, linked } = input;
   let want = started || isFocus ? 1 : 0;
   if (focused && !isFocus) {
-    want *= neighbor === "active" ? 1 : neighbor === "inactive" ? 0.45 : 0.12;
+    want *=
+      neighbor === "active"
+        ? 1
+        : neighbor === "inactive"
+          ? INACTIVE_NODE_OPACITY
+          : 0.12;
   }
   if (!matches && !isFocus) want *= neighbor !== null ? 0.4 : 0.12;
   if (pointing && !linked) want *= UNLINKED_NODE_FADE;

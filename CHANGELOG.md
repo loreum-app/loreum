@@ -24,6 +24,7 @@
 - Memberships are dashed lines on the relationship map.
 - The relationship map has zoom buttons and keys, and Reset view always brings you back.
 - On a phone, the relationship map has more room.
+- The relationship map fits itself to the window and the open panels until you move it.
 
 ### Your world's own calendar
 
@@ -44,7 +45,8 @@
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
 - Searching and locating on the relationship map also show records that a large world leaves out.
-- The relationship map stops turning once you use it.
+- The relationship map no longer turns by itself.
+- Maps no longer say "Between eras" in a world without eras.
 - Lines and symbols on the relationship map are easier to see in the light theme.
 - Screen readers say what the relationship map shows.
 

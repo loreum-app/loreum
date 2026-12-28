@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  INACTIVE_NODE_OPACITY,
+  LABEL_OPACITY,
+  PICKABLE_OPACITY,
+  UNLINKED_LINE_FADE,
   curveControlPoint,
   curvePoint,
   easeFactor,
@@ -107,6 +111,21 @@ describe("pointing at an entity with nothing focused", () => {
       connection: nodeOpacityTarget(node({ pointing: true, linked: true })),
       stranger: nodeOpacityTarget(node({ pointing: true })),
     }).toEqual({ hovered: 1, connection: 1, stranger: 0.35 });
+  });
+
+  it("leaves a dimmed entity bright enough to point at, brighter than the lines between such entities, and without a name", () => {
+    const stranger = nodeOpacityTarget(node({ pointing: true }));
+    expect(stranger).toBeGreaterThan(PICKABLE_OPACITY);
+    expect(stranger).toBeGreaterThan(UNLINKED_LINE_FADE);
+    expect(stranger).toBeLessThan(LABEL_OPACITY);
+  });
+
+  it("keeps the name of a focus's connection that doesn't hold at the slider year", () => {
+    const inactive = nodeOpacityTarget(
+      node({ focused: true, neighbor: "inactive" }),
+    );
+    expect(inactive).toBe(INACTIVE_NODE_OPACITY);
+    expect(inactive).toBeGreaterThan(LABEL_OPACITY);
   });
 
   it("keeps a connection that hasn't started hidden", () => {
