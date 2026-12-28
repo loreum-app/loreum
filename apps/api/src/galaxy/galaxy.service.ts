@@ -32,6 +32,7 @@ import {
 import {
   eventDatesSelect,
   eventExtent,
+  extentWritten,
   sortChronologically,
   statusCalendarOf,
   zeroSide,
@@ -247,7 +248,9 @@ export class GalaxyService {
       const extent = eventExtent(row, calendar);
       if (!extent) return [];
       // An event running past the cutoff shows as running up to it.
-      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
+      const { startWritten, endWritten } = extentWritten(row, calendar);
+      const running = !!cutoff && extent.end > cutoff.at;
+      if (running) extent.end = cutoff.at;
       const entityIds = new Set(
         [...row.entities, ...row.statusChanges]
           .map((link) => link.entityId)
@@ -259,6 +262,8 @@ export class GalaxyService {
           name: row.name,
           start: extent.start,
           end: extent.end,
+          ...(startWritten && { startWritten }),
+          ...(endWritten && !running && { endWritten }),
           significance: significanceOf(row.id, row.significance),
           eraId: row.eraId,
           entityIds: [...entityIds],

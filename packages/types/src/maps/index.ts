@@ -211,6 +211,9 @@ export interface MapEvent {
   name: string;
   start: number;
   end: number;
+  /** See GalaxyEvent.startWritten. */
+  startWritten?: string;
+  endWritten?: string;
   significance: Significance;
   eraId: string | null;
   /** Where the event is set; for a journey, where it arrives. */
@@ -225,6 +228,8 @@ export interface MapScene {
   id: string;
   title: string;
   at: number;
+  /** The start of its event as written; see GalaxyEvent.startWritten. */
+  atWritten?: string;
   locationId: string;
   work: { slug: string; title: string };
   entityIds: string[];

@@ -10,7 +10,7 @@ import type {
   WikiTimelineLore,
 } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { customDateLabel } from "@/lib/timeline-dates";
+import { wikiEraRange, wikiEventDates } from "@/lib/wiki-dates";
 import { wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
@@ -44,39 +44,11 @@ export default async function TimelinePage({ params }: Props) {
   ]);
   if (!world || !events || !eras) notFound();
 
-  // Custom-calendar dates are labeled from their values, so they follow the
-  // world's current labels (such as "19 BBY"); other dates show as stored.
-  const custom = world.calendar.mode === "custom";
-  const labels = {
-    timelineLabelPrefix: world.calendar.prefix,
-    timelineLabelSuffix: world.calendar.suffix,
-    timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
-    timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
-    timelineZeroSide: world.calendar.zeroSide,
-  };
-  const eventDates = (event: WikiTimelineEvent) => {
-    const start =
-      custom && event.dateValue != null
-        ? customDateLabel(event.dateValue, labels)
-        : event.date;
-    const end =
-      custom && event.endDateValue != null
-        ? customDateLabel(event.endDateValue, labels)
-        : event.endDate;
-    return end && end !== start ? `${start} to ${end}` : start;
-  };
-  const eraRange = (era: WikiEra) =>
-    custom
-      ? era.endDate === null
-        ? `From ${customDateLabel(era.startDate, labels)} · `
-        : `${customDateLabel(era.startDate, labels)} to ${customDateLabel(era.endDate, labels)} · `
-      : "";
-
   const sections = [
     ...eras.map((era) => ({
       id: `era-${era.slug}`,
       title: era.name,
-      range: eraRange(era),
+      range: wikiEraRange(world.calendar, era),
       description: era.description,
       loreArticles: era.loreArticles,
       color: era.color,
@@ -111,7 +83,9 @@ export default async function TimelinePage({ params }: Props) {
             key={section.id}
             id={section.id}
             title={section.title}
-            meta={`${section.range}${section.events.length}`}
+            meta={[section.range, section.events.length]
+              .filter(Boolean)
+              .join(" · ")}
           >
             {section.description && (
               <RichText
@@ -156,7 +130,7 @@ export default async function TimelinePage({ params }: Props) {
                       )}
                     />
                     <p className="font-mono text-xs text-muted-foreground">
-                      {eventDates(event)}
+                      {wikiEventDates(world.calendar, event)}
                       {" · "}
                       {SIGNIFICANCE[event.significance] ?? event.significance}
                     </p>

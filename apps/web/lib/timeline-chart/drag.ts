@@ -1,4 +1,13 @@
-import { shiftPosition, type Placement, type SnapUnit } from "./calendar";
+import {
+  endDateOf,
+  placementOf,
+  shiftDate,
+  startDateOf,
+  type ChartCalendar,
+  type Placement,
+  type SnapUnit,
+} from "./calendar";
+import type { WorldDate } from "@/lib/world-dates";
 
 /**
  * What a drag on the chart takes hold of: the event's body (moves it in
@@ -18,24 +27,35 @@ export function dragPlacement(
   handle: DragHandle,
   distance: number,
   unit: SnapUnit,
+  calendar: ChartCalendar,
 ): Placement {
-  const { start, end } = original;
-  const shift = (value: number) => shiftPosition(value, distance, unit);
+  const start = startDateOf(original);
+  const end = endDateOf(original);
+  const shift = (date: WorldDate) => shiftDate(date, distance, unit, calendar);
   switch (handle) {
     case "move":
-      return { start: shift(start), end: end === null ? null : shift(end) };
+      return placementOf(shift(start), end && shift(end));
     case "start": {
-      if (end === null) return { start: shift(start), end: null };
+      if (end === null) return placementOf(shift(start), null);
       const moved = shift(start);
-      return moved >= end ? { start: end, end: null } : { start: moved, end };
+      return moved.value >= end.value
+        ? placementOf(end, null)
+        : placementOf(moved, end);
     }
     case "end": {
       const moved = shift(end ?? start);
-      return moved <= start ? { start, end: null } : { start, end: moved };
+      return moved.value <= start.value
+        ? placementOf(start, null)
+        : placementOf(start, moved);
     }
   }
 }
 
 export function samePlacement(a: Placement, b: Placement): boolean {
-  return a.start === b.start && a.end === b.end;
+  return (
+    a.start === b.start &&
+    a.end === b.end &&
+    (a.startWritten ?? null) === (b.startWritten ?? null) &&
+    (a.endWritten ?? null) === (b.endWritten ?? null)
+  );
 }

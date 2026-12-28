@@ -61,6 +61,13 @@ export interface GalaxyEvent {
   name: string;
   start: number;
   end: number;
+  /**
+   * What the author wrote as its first and last date, when that names a
+   * month, a season, a year, or a day of the world's own calendar. Absent
+   * otherwise.
+   */
+  startWritten?: string;
+  endWritten?: string;
   significance: Significance;
   eraId: string | null;
   entityIds: string[];

@@ -63,6 +63,8 @@ describe("eventBox", () => {
       barX: 100,
       barWidth: 0,
       labelInside: false,
+      fadeStart: 0,
+      fadeEnd: 0,
     });
   });
 
@@ -73,6 +75,8 @@ describe("eventBox", () => {
       barX: 100,
       barWidth: 200,
       labelInside: true,
+      fadeStart: 0,
+      fadeEnd: 0,
     });
   });
 
@@ -83,6 +87,8 @@ describe("eventBox", () => {
       barX: 100,
       barWidth: 6,
       labelInside: false,
+      fadeStart: 0,
+      fadeEnd: 0,
     });
   });
 });
@@ -106,6 +112,8 @@ describe("buildRows", () => {
     barX: e.placement.start,
     barWidth: 0,
     labelInside: false,
+    fadeStart: 0,
+    fadeEnd: 0,
   });
 
   it("packs a section's events in view into shared lanes, earliest first", () => {

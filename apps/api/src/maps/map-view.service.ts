@@ -28,6 +28,7 @@ import { storedMapRange } from "../projects/projects.service";
 import {
   eventDatesSelect,
   eventExtent,
+  extentWritten,
   sortChronologically,
   statusCalendarOf,
   zeroSide,
@@ -236,7 +237,9 @@ export class MapViewService {
       // An event running past the cutoff shows as running up to it, and a
       // journey's arrival after the cutoff isn't told (see map-positions).
       const endsAfterCutoff = !!cutoff?.openEvents.has(row.id);
-      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
+      const { startWritten, endWritten } = extentWritten(row, calendar);
+      const running = !!cutoff && extent.end > cutoff.at;
+      if (running) extent.end = cutoff.at;
       const arrives = endsAfterCutoff ? null : extent.end;
       const entityIds = linkedIds(row.entities);
       visits.push(
@@ -257,6 +260,8 @@ export class MapViewService {
           name: row.name,
           start: extent.start,
           end: extent.end,
+          ...(startWritten && { startWritten }),
+          ...(endWritten && !running && !endsAfterCutoff && { endWritten }),
           significance: significanceOf(row.id, row.significance),
           eraId: row.eraId,
           locationId: row.locationId,
@@ -273,6 +278,7 @@ export class MapViewService {
         if (!event || hides(cutoff, "events", event.id)) return [];
         const extent = eventExtent(event, calendar);
         if (!extent || !shownEntity(row.locationId)) return [];
+        const { startWritten } = extentWritten(event, calendar);
         const entityIds = linkedIds(row.characters);
         visits.push(
           ...sceneVisits(
@@ -286,6 +292,7 @@ export class MapViewService {
             id: row.id,
             title: row.title ?? "Untitled scene",
             at: extent.start,
+            ...(startWritten && { atWritten: startWritten }),
             locationId: row.locationId,
             work: row.chapter.work,
             entityIds,

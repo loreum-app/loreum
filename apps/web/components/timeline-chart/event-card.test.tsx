@@ -661,7 +661,7 @@ describe("EventCard in a standard calendar", () => {
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The end date isn't a date. Type a date like 2 March 1492.",
+      "The end date isn't a date. Type a date like 2 March 1492, March 1492, or 1492.",
     );
     expect(endInput()).toHaveValue("31 June 1492");
   });

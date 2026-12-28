@@ -461,6 +461,26 @@ export function eventExtent(
   );
 }
 
+/** What the author wrote as an event's first and last date, where it counts. */
+export function extentWritten(
+  event: EventDates,
+  calendar: Pick<StatusCalendar, "mode" | "months">,
+): { startWritten?: string; endWritten?: string } {
+  const moments = eventMoments(event, calendar);
+  if (!moments) return {};
+  const swapped =
+    dateMoment(startOf(event), calendar)!.first !== moments.start.first;
+  const first = shownWritten(startOf(event), calendar);
+  const end = endOf(event);
+  // An event without an end of its own ends as it starts.
+  const last = dateMoment(end, calendar) ? shownWritten(end, calendar) : first;
+  const [start, stop] = swapped ? [last, first] : [first, last];
+  return {
+    ...(start !== null && { startWritten: start }),
+    ...(stop !== null && { endWritten: stop }),
+  };
+}
+
 /** One bound of an era, which is the first day of what its author wrote. */
 export function eraBoundMoment(
   position: number,

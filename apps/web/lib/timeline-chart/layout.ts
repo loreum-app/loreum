@@ -1,5 +1,5 @@
 import type { Significance } from "@loreum/types";
-import type { Placement, Range } from "./calendar";
+import type { Fade, Placement, Range } from "./calendar";
 import { xOf, type View } from "./view";
 
 /** An event as the chart draws it. */
@@ -9,6 +9,8 @@ export interface ChartEvent {
   placement: Placement;
   /** The date text drawn beside the name, e.g. "19 BBY to 4 ABY". */
   dateText: string;
+  /** Where its dates stop being certain; absent when they are exact. */
+  fade?: Fade | null;
   significance: Significance;
 }
 
@@ -37,6 +39,8 @@ export const BOTTOM_PADDING = 24;
 
 /** Horizontal gap kept between events that share a lane. */
 const LANE_GAP = 14;
+/** A month or year narrower than this is drawn as a point. */
+const MIN_FADED_WIDTH = 16;
 /** The thinnest a span is drawn, so a short one stays visible and grabbable. */
 const MIN_BAR_WIDTH = 6;
 
@@ -52,37 +56,51 @@ export interface EventBox {
   barX: number;
   /** Width of the bar; 0 for a point. */
   barWidth: number;
+  /** Widths at the bar's ends in which the event may not be yet, or anymore. */
+  fadeStart: number;
+  fadeEnd: number;
   labelInside: boolean;
 }
 
 /**
  * Lays out one event. `labelWidth` is the width of its name and date text.
- * A point's marker is centered on its date, with the label after it.
+ * A point's marker is centered on its date, with the label after it. A date
+ * known only to the month, season, or year is a bar over the days it can mean.
  */
 export function eventBox(
-  event: Pick<ChartEvent, "placement">,
+  event: Pick<ChartEvent, "placement" | "fade">,
   labelWidth: number,
   view: View,
   width: number,
 ): EventBox {
   const { start, end } = event.placement;
+  const { fade } = event;
   const x = xOf(start, view, width);
-  if (end === null) {
+  const right = fade
+    ? xOf(fade.end, view, width)
+    : xOf(end ?? start, view, width);
+  if (end === null && right - x < MIN_FADED_WIDTH) {
     return {
       x1: x - 8,
       x2: x + 12 + labelWidth + 4,
       barX: x,
       barWidth: 0,
+      fadeStart: 0,
+      fadeEnd: 0,
       labelInside: false,
     };
   }
-  const barWidth = Math.max(xOf(end, view, width) - x, MIN_BAR_WIDTH);
+  const barWidth = Math.max(right - x, MIN_BAR_WIDTH);
+  const faded = (from: number, to: number) =>
+    Math.min(Math.max(to - from, 0), barWidth / 2);
   const labelInside = barWidth >= labelWidth + 22;
   return {
     x1: x,
     x2: labelInside ? x + barWidth : x + barWidth + 8 + labelWidth,
     barX: x,
     barWidth,
+    fadeStart: fade ? faded(x, xOf(fade.startsBy, view, width)) : 0,
+    fadeEnd: fade ? faded(xOf(fade.endsFrom, view, width), right) : 0,
     labelInside,
   };
 }

@@ -19,7 +19,6 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { EventLocationField } from "@/components/maps/event-location-field";
 import { EventParticipantsField } from "@/components/event-participants-field";
-import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -50,11 +49,13 @@ import {
 import { WhoKnows } from "@/components/knowledge/who-knows";
 import { knowledgeToSave, type GrantsChange } from "@/lib/knowledge";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
+import { EventDateInput } from "@/components/calendar/event-date-input";
 import {
-  formatIsoDate,
-  isoDateToPickerValue,
-  type TimelineConfig,
-} from "@/lib/timeline-dates";
+  chartCalendar,
+  type ChartCalendar,
+} from "@/lib/timeline-chart/calendar";
+import type { TimelineConfig } from "@/lib/timeline-dates";
+import { monthsOf } from "@/lib/world-dates";
 
 /** The form's fields as the event stores them, for the unsaved-changes check. */
 interface EventSheetFields {
@@ -63,6 +64,8 @@ interface EventSheetFields {
   endDate: string;
   dateValue: string;
   endDateValue: string;
+  dateWritten: string;
+  endDateWritten: string;
   description: SectionedText;
   significance: string;
   eraSlug: string;
@@ -79,6 +82,8 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     endDate: event.endDate ?? "",
     dateValue: event.dateValue != null ? String(event.dateValue) : "",
     endDateValue: event.endDateValue != null ? String(event.endDateValue) : "",
+    dateWritten: event.dateWritten ?? "",
+    endDateWritten: event.endDateWritten ?? "",
     description: sectionedText(event.description, sectionsOf(event)),
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
@@ -89,12 +94,34 @@ function storedFields(event: TimelineEvent): EventSheetFields {
   };
 }
 
+/**
+ * What the author wrote as the event's dates. A standard calendar needs it
+ * only for a date that names a month or a year, or did until this save.
+ */
+function writtenFields(
+  values: EventSheetFields,
+  record: TimelineEvent,
+  calendar: ChartCalendar | null,
+) {
+  const always = !!calendar?.months;
+  return {
+    ...((always || values.dateWritten || record.dateWritten) && {
+      dateWritten: values.dateWritten || null,
+    }),
+    ...((always || values.endDateWritten || record.endDateWritten) && {
+      endDateWritten: values.endDateWritten || null,
+    }),
+  };
+}
+
 const CONFLICT_LABELS = {
   name: "Name",
   date: "Date",
   endDate: "End date",
   dateValue: "Start value",
   endDateValue: "End value",
+  dateWritten: "Start date",
+  endDateWritten: "End date",
   description: "Description",
   significance: "Significance",
   eraSlug: "Era",
@@ -126,6 +153,8 @@ export function EditTimelineEventSheet({
   const [endDate, setEndDate] = useState("");
   const [dateValue, setDateValue] = useState("");
   const [endDateValue, setEndDateValue] = useState("");
+  const [dateWritten, setDateWritten] = useState("");
+  const [endDateWritten, setEndDateWritten] = useState("");
   const [description, setDescription] = useState(EMPTY_SECTIONED_TEXT);
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
@@ -154,6 +183,8 @@ export function EditTimelineEventSheet({
     endDate,
     dateValue,
     endDateValue,
+    dateWritten,
+    endDateWritten,
     description,
     significance,
     eraSlug,
@@ -162,13 +193,17 @@ export function EditTimelineEventSheet({
     entitySlugs,
     secret,
   };
-  const standard = config?.timelineMode === "standard";
+  const calendar = config && chartCalendar(config);
+  // Null in a custom calendar that counts in plain numbers.
+  const months = calendar && monthsOf(calendar) ? calendar : null;
   const setFields = (from: EventSheetFields) => {
     setName(from.name);
     setDate(from.date);
     setEndDate(from.endDate);
     setDateValue(from.dateValue);
     setEndDateValue(from.endDateValue);
+    setDateWritten(from.dateWritten);
+    setEndDateWritten(from.endDateWritten);
     setDescription(from.description);
     setSignificance(from.significance);
     setEraSlug(from.eraSlug);
@@ -198,7 +233,7 @@ export function EditTimelineEventSheet({
     stored !== null &&
     (JSON.stringify(fields) !== JSON.stringify(stored) ||
       grants !== null ||
-      (standard && (unreadable.start || unreadable.end)));
+      (months !== null && (unreadable.start || unreadable.end)));
 
   const resetFields = (from: EventSheetFields) => {
     setFields(from);
@@ -237,11 +272,11 @@ export function EditTimelineEventSheet({
   if (!event) return null;
 
   const handleSave = async () => {
-    if (standard && (unreadable.start || unreadable.end)) {
+    if (months && (unreadable.start || unreadable.end)) {
       // The field keeps its last date while its text is not one; saving that
       // date would drop what the author typed.
       const field = unreadable.start ? "start" : "end";
-      setError(unreadableDateMessage(`${field} date`));
+      setError(unreadableDateMessage(`${field} date`, months));
       document
         .getElementById(field === "start" ? "edit-te-date" : "edit-te-end-date")
         ?.focus();
@@ -260,7 +295,10 @@ export function EditTimelineEventSheet({
           endDate: values.endDate.trim() || null,
           endDateValue: values.endDateValue
             ? parseFloat(values.endDateValue)
-            : undefined,
+            : months?.months
+              ? null
+              : undefined,
+          ...writtenFields(values, record, months),
           description: values.description.text.trim() || null,
           ...sectionsToSave("description", values.description),
           significance: values.significance,
@@ -335,30 +373,23 @@ export function EditTimelineEventSheet({
                     onChange={(e) => setName(e.target.value)}
                   />
                 </div>
-                {standard ? (
+                {months ? (
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="edit-te-date">Start date</Label>
-                      <DatePicker
+                      <EventDateInput
                         id="edit-te-date"
-                        value={isoDateToPickerValue(date)}
-                        onChange={(d) =>
-                          setDate(d ? formatIsoDate(d.getTime()) : "")
-                        }
+                        value={{ date, dateValue, dateWritten }}
+                        calendar={months}
+                        onChange={(next) => {
+                          setDate(next.date);
+                          setDateValue(next.dateValue);
+                          setDateWritten(next.dateWritten);
+                        }}
                         onUnreadableChange={(start) =>
                           setUnreadable((current) => ({ ...current, start }))
                         }
-                        className="w-full"
-                        minYear={
-                          config?.timelineStart != null
-                            ? config.timelineStart
-                            : undefined
-                        }
-                        maxYear={
-                          config?.timelineEnd != null
-                            ? config.timelineEnd
-                            : undefined
-                        }
+                        openAtYear={config?.timelineStart}
                       />
                     </div>
                     <div className="space-y-2">
@@ -368,27 +399,24 @@ export function EditTimelineEventSheet({
                           (optional)
                         </span>
                       </Label>
-                      <DatePicker
+                      <EventDateInput
                         id="edit-te-end-date"
-                        value={isoDateToPickerValue(endDate)}
-                        onChange={(d) =>
-                          setEndDate(d ? formatIsoDate(d.getTime()) : "")
-                        }
+                        value={{
+                          date: endDate,
+                          dateValue: endDateValue,
+                          dateWritten: endDateWritten,
+                        }}
+                        calendar={months}
+                        onChange={(next) => {
+                          setEndDate(next.date);
+                          setEndDateValue(next.dateValue);
+                          setEndDateWritten(next.dateWritten);
+                        }}
                         onUnreadableChange={(end) =>
                           setUnreadable((current) => ({ ...current, end }))
                         }
-                        className="w-full"
                         placeholder="Single point"
-                        minYear={
-                          config?.timelineStart != null
-                            ? config.timelineStart
-                            : undefined
-                        }
-                        maxYear={
-                          config?.timelineEnd != null
-                            ? config.timelineEnd
-                            : undefined
-                        }
+                        openAtYear={config?.timelineStart}
                       />
                     </div>
                   </>

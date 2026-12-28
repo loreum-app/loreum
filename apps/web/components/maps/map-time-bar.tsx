@@ -7,6 +7,7 @@ import { Slider } from "@loreum/ui/slider";
 import type { GalaxyCalendar, GalaxyEra, MapEvent } from "@loreum/types";
 import { eraAt } from "@/lib/galaxy/time";
 import { formatMapTime } from "@/lib/maps/time";
+import { nearestStop, sliderTime, steppedTime } from "@/lib/story-steps";
 import { cn } from "@/lib/utils";
 
 /** How long playing takes to cross the whole range, in seconds. */
@@ -79,10 +80,19 @@ export function MapTimeBar({
 
   const step = (direction: 1 | -1) => {
     if (!range) return;
-    onAt(
-      Math.min(range.end, Math.max(range.start, at + direction * steps.small)),
-    );
+    const next =
+      steppedTime(
+        at,
+        direction,
+        { step: steps.small, large: false },
+        calendar,
+      ) ?? at + direction * steps.small;
+    onAt(Math.min(range.end, Math.max(range.start, next)));
   };
+  const timeText = (value: number) =>
+    calendar.timelineCalendar
+      ? sliderTime(value, steps.small, calendar)
+      : formatMapTime(value, calendar);
 
   const era = range ? eraAt(eras, at) : null;
   const shownEras = range
@@ -136,7 +146,7 @@ export function MapTimeBar({
         {range ? (
           <>
             <p className="truncate font-display text-xl leading-none font-semibold whitespace-nowrap tabular-nums">
-              {formatMapTime(at, calendar)}
+              {timeText(at)}
             </p>
             <p className="mt-1 truncate text-xs text-muted-foreground">
               {era ? era.name : "Between eras"}
@@ -173,13 +183,25 @@ export function MapTimeBar({
           step={steps.small}
           largeStep={steps.large}
           disabled={range === null}
-          onValueChange={(value) => {
-            if (typeof value === "number") onAt(value);
+          onValueChange={(value, { reason }) => {
+            if (typeof value !== "number" || !range) return;
+            // Months have uneven lengths, so keys move to the next one.
+            const move = value - at;
+            const large = Math.abs(move) > steps.small * 1.5;
+            const next =
+              (reason === "keyboard"
+                ? steppedTime(
+                    at,
+                    move < 0 ? -1 : 1,
+                    { step: steps.small, large },
+                    calendar,
+                  )
+                : null) ?? nearestStop(value, steps.small, calendar);
+            onAt(Math.min(range.end, Math.max(range.start, next)));
           }}
           thumbProps={{
             "aria-label": "Story time",
-            getAriaValueText: (_formatted, value) =>
-              formatMapTime(value, calendar),
+            getAriaValueText: (_formatted, value) => timeText(value),
           }}
           className="absolute inset-x-0 top-3 py-1.5"
         />

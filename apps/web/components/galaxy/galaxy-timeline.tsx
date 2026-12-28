@@ -13,6 +13,7 @@ import {
   type GalaxyState,
 } from "@/lib/galaxy/state";
 import { eraAt, eventsAt } from "@/lib/galaxy/time";
+import { nearestStop, sliderTime, steppedTime } from "@/lib/story-steps";
 import { formatEraBound } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
 
@@ -91,7 +92,7 @@ export function GalaxyTimeline({
 
   const era = range ? eraAt(eras, year) : null;
   // Half a small step either way, as the details panel's events use.
-  const current = range ? eventsAt(events, year, steps.small / 2) : [];
+  const current = range ? eventsAt(events, year, steps.small, calendar) : [];
   const shownEras = range
     ? eras.filter((e) => e.end > range.start && e.start < range.end)
     : [];
@@ -182,7 +183,7 @@ export function GalaxyTimeline({
     >
       {range ? (
         <p className="font-display text-xl leading-none font-semibold tabular-nums">
-          {formatEraBound(year, calendar)}
+          {sliderTime(year, steps.small, calendar)}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">No timeline yet</p>
@@ -236,15 +237,31 @@ export function GalaxyTimeline({
         step={steps.small}
         largeStep={steps.large}
         disabled={range === null}
-        onValueChange={(value) => {
-          if (typeof value === "number") {
-            dispatch({ type: "setYear", year: value });
-          }
+        onValueChange={(value, { reason }) => {
+          if (typeof value !== "number") return;
+          // Months have uneven lengths, so keys move to the next one.
+          const move = value - year;
+          const next =
+            reason === "keyboard"
+              ? steppedTime(
+                  year,
+                  move < 0 ? -1 : 1,
+                  {
+                    step: steps.small,
+                    large: Math.abs(move) > steps.small * 1.5,
+                  },
+                  calendar,
+                )
+              : null;
+          dispatch({
+            type: "setYear",
+            year: next ?? nearestStop(value, steps.small, calendar),
+          });
         }}
         thumbProps={{
           "aria-label": "Story year",
           getAriaValueText: (_formatted, value) =>
-            formatEraBound(value, calendar),
+            sliderTime(value, steps.small, calendar),
         }}
         className="absolute inset-x-0 top-3 py-1.5"
       />

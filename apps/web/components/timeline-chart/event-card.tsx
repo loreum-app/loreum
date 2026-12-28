@@ -41,7 +41,10 @@ import { DEFAULT_ERA_COLOR, SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import {
   durationLabel,
   formatPlacement,
+  endDateOf,
+  placementOf,
   placementPatch,
+  startDateOf,
   withKind,
   type ChartCalendar,
   type Placement,
@@ -49,10 +52,11 @@ import {
 import { samePlacement } from "@/lib/timeline-chart/drag";
 import type { EventUpdate } from "./use-timeline-editor";
 import { StatusChangeList } from "./status-changes";
+import { lastPosition } from "@/lib/world-dates";
 import {
   CalendarDateField,
   dateDraftOf,
-  dateDraftValue,
+  draftDate,
   unreadableDateMessage,
   type DateDraft,
 } from "@/components/calendar-date-field";
@@ -352,6 +356,7 @@ function formValues(
   calendar: ChartCalendar,
   eras: Era[],
 ): EventFormValues {
+  const end = placement && endDateOf(placement);
   return {
     name: event.name,
     description: sectionedText(event.description, sectionsOf(event)),
@@ -360,8 +365,8 @@ function formValues(
     significance: event.significance,
     entitySlugs: event.entities.map((link) => link.entity.slug),
     dates: placement && {
-      start: dateDraftOf(placement.start, calendar),
-      end: placement.end === null ? null : dateDraftOf(placement.end, calendar),
+      start: dateDraftOf(startDateOf(placement), calendar),
+      end: end && dateDraftOf(end, calendar),
     },
   };
 }
@@ -383,10 +388,10 @@ function formPlacement(
   calendar: ChartCalendar,
 ): Placement | null {
   if (!dates) return null;
-  const start = dateDraftValue(dates.start, calendar);
-  const end = dates.end ? dateDraftValue(dates.end, calendar) : null;
+  const start = draftDate(dates.start, calendar);
+  const end = dates.end ? draftDate(dates.end, calendar) : null;
   if (start === null || (dates.end && end === null)) return null;
-  return { start, end };
+  return placementOf(start, end);
 }
 
 /** The problem to fix before the form can be saved, or null. */
@@ -397,21 +402,28 @@ function formProblem(
   if (!values.name.trim()) return "Enter a name.";
   const { dates } = values;
   if (!dates) return null;
-  const start = dateDraftValue(dates.start, calendar);
+  const start = draftDate(dates.start, calendar);
   if (start === null) {
     const field = dates.end ? "start date" : "date";
     return dates.start.unreadable
-      ? unreadableDateMessage(field)
+      ? unreadableDateMessage(field, calendar)
       : `Enter a ${field}.`;
   }
   if (!dates.end) return null;
-  const end = dateDraftValue(dates.end, calendar);
+  const end = draftDate(dates.end, calendar);
   if (end === null) {
     return dates.end.unreadable
-      ? unreadableDateMessage("end date")
+      ? unreadableDateMessage("end date", calendar)
       : "Enter an end date.";
   }
-  if (end <= start) return "The end must come after the start.";
+  // "1182 to Harvest 1182" is a span too: only its last day has to be later.
+  if (
+    end.value < start.value ||
+    lastPosition(end, calendar) <= start.value ||
+    (end.value === start.value && end.written === start.written)
+  ) {
+    return "The end must come after the start.";
+  }
   return null;
 }
 
@@ -448,7 +460,7 @@ function changedFields(
   const placement = formPlacement(after.dates, calendar);
   const opened = formPlacement(before.dates, calendar);
   if (placement && !(opened && samePlacement(placement, opened))) {
-    Object.assign(update, placementPatch(placement, calendar));
+    Object.assign(update, placementPatch(placement, calendar, opened));
   }
   return update;
 }
@@ -863,14 +875,11 @@ function DateFields({
       return;
     }
     if (dates.end) return;
-    const start = dateDraftValue(dates.start, calendar);
-    const end =
-      start === null
-        ? { text: dates.start.text, side: dates.start.side }
-        : dateDraftOf(
-            withKind({ start, end: null }, "span", calendar).end ?? start,
-            calendar,
-          );
+    const start = draftDate(dates.start, calendar);
+    const span = start && withKind(placementOf(start, null), "span", calendar);
+    const end = span
+      ? dateDraftOf(endDateOf(span) ?? start, calendar)
+      : { text: dates.start.text, side: dates.start.side };
     onChange({ start: dates.start, end });
   };
 
