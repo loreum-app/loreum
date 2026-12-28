@@ -686,6 +686,8 @@ model EntityFormerSlug {
 
 // ── Extension tables ──
 
+/// An index over an expression, which Prisma can't write here, finds the
+/// characters of a species by customFields' `species` (characters_species_idx).
 model Character {
   entityId     String  @id
   /// Deprecated: replaced by EntityStatus. Kept for existing API callers and

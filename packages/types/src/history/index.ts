@@ -140,13 +140,19 @@ export interface HistoryImport {
   isUndo: boolean;
   /** Entities and lore articles that it saved, or that the undo took back. */
   records: number;
-  /** Nothing of the import is left to undo. */
-  undone: boolean;
+  /** How much of what the import changed was undone since. */
+  undone: "none" | "partly" | "all";
   /**
-   * The reader can undo the whole import with POST /me/imports/:id/undo: they
-   * made it, it is still kept, and no part of the work on it is running.
+   * The reader can undo what is left with POST /me/imports/:id/undo: they
+   * made the import, it is still kept, and no part of the work on it is
+   * running.
    */
   canUndo: boolean;
+  /**
+   * The entries whose undo, in this order, takes back what is left of a
+   * partly undone import that `canUndo` is false for. Empty on others.
+   */
+  left: string[];
 }
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */

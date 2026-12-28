@@ -13,8 +13,9 @@ import { Button } from "@loreum/ui/button";
 import { Undo2 } from "lucide-react";
 import { UndoImportDialog } from "@/components/imports/undo-import-dialog";
 import { api, ApiError } from "@/lib/api";
-import { fetchHistory } from "@/lib/history";
+import { fetchHistory, undoHistoryEntry } from "@/lib/history";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { undoFailureText } from "@/lib/undo-failure";
 import { cn } from "@/lib/utils";
 import { actorDisplay, entryTimes } from "./history-entry";
 
@@ -34,6 +35,7 @@ export function ImportEntryItem({
   targetModel,
   refreshKey,
   renderEntry,
+  onUndone,
 }: {
   projectSlug: string;
   /** The entry that stands for the import. */
@@ -44,19 +46,29 @@ export function ImportEntryItem({
   /** Changes when the history is read again, so the open list is too. */
   refreshKey: number;
   renderEntry: (entry: HistoryEntry) => React.ReactNode;
+  /**
+   * Called when entries of the import were undone here, with a sentence for
+   * each thing that is no longer shared with players.
+   */
+  onUndone: (notices: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
 
   return (
-    <div className={cn("min-w-0", data.undone && !data.isUndo && "opacity-60")}>
+    <div
+      className={cn(
+        "min-w-0",
+        data.undone === "all" && !data.isUndo && "opacity-60",
+      )}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium break-words">
             {entry.summary}
-            {data.undone && !data.isUndo && (
+            {data.undone !== "none" && !data.isUndo && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
-                (undone)
+                {data.undone === "all" ? "(undone)" : "(partly undone)"}
               </span>
             )}
           </p>
@@ -64,7 +76,16 @@ export function ImportEntryItem({
             {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        {data.canUndo && <UndoImport importId={data.id} />}
+        {data.canUndo && (
+          <UndoImport importId={data.id} partly={data.undone === "partly"} />
+        )}
+        {data.left.length > 0 && (
+          <UndoRest
+            projectSlug={projectSlug}
+            entryIds={data.left}
+            onUndone={onUndone}
+          />
+        )}
       </div>
       {!data.isUndo && (
         <>
@@ -185,8 +206,70 @@ function ImportedRecords({
 const failureText = (err: unknown) =>
   err instanceof ApiError ? err.message : "Couldn't load the changes.";
 
+const UNDO_REST = "Undo the rest";
+
+/**
+ * Undoes what is left of an import that is no longer kept, or that someone
+ * else made, one part after the other with the history's own undo.
+ */
+function UndoRest({
+  projectSlug,
+  entryIds,
+  onUndone,
+}: {
+  projectSlug: string;
+  entryIds: readonly string[];
+  onUndone: (notices: string[]) => void;
+}) {
+  const readOnly = useWorldReadOnly();
+  const [confirming, setConfirming] = useState(false);
+  if (readOnly) return null;
+
+  const undo = async () => {
+    const notices: string[] = [];
+    let done = 0;
+    try {
+      for (const id of entryIds) {
+        notices.push(...(await undoHistoryEntry(projectSlug, id)));
+        done += 1;
+      }
+    } catch (err) {
+      // The dialog shows the reason, and the list what was undone until then.
+      if (done) onUndone(notices);
+      throw new Error(undoFailureText(err));
+    }
+    onUndone(notices);
+  };
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="shrink-0"
+        onClick={() => setConfirming(true)}
+      >
+        <Undo2 className="mr-1 size-3.5" />
+        {UNDO_REST}
+      </Button>
+      <UndoImportDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        parts={[]}
+        onUndo={undo}
+      />
+    </>
+  );
+}
+
 /** Undoes the import as its own page does, and shows the progress there. */
-function UndoImport({ importId }: { importId: string }) {
+function UndoImport({
+  importId,
+  partly,
+}: {
+  importId: string;
+  partly: boolean;
+}) {
   const readOnly = useWorldReadOnly();
   const router = useRouter();
   const [parts, setParts] = useState<ImportPart[] | null>(null);
@@ -224,7 +307,7 @@ function UndoImport({ importId }: { importId: string }) {
         onClick={() => void ask()}
       >
         <Undo2 className="mr-1 size-3.5" />
-        Undo this import
+        {partly ? UNDO_REST : "Undo this import"}
       </Button>
       {error && (
         <p role="alert" className="text-xs text-destructive">

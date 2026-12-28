@@ -1135,6 +1135,7 @@ export class AuditLedgerService {
             described,
             standing,
             options.foldImports.userId,
+            retained,
           )
         : described.map((entry) => ({ ...entry, import: null })),
       total,

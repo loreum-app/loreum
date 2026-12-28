@@ -622,8 +622,9 @@ describe("Imports (integration)", () => {
         id: read.id,
         isUndo: false,
         records: PART_SIZE + 20,
-        undone: false,
+        undone: "none",
         canUndo: true,
+        left: [],
       };
       const edit = {
         summary: "Added description",
@@ -661,7 +662,7 @@ describe("Imports (integration)", () => {
       await undoImport(read.id).expect(202);
       await settled(read.id);
 
-      const undone = { ...saved, undone: true, canUndo: false };
+      const undone = { ...saved, undone: "all", canUndo: false };
       expect(await rows()).toEqual([
         3,
         {
@@ -675,6 +676,43 @@ describe("Imports (integration)", () => {
       // The import is deleted a week later, and its history stays one entry.
       await prisma.worldImport.delete({ where: { id: read.id } });
       expect((await history()).total).toBe(3);
+    }, 90_000);
+
+    it("shows as partly undone, with the entries that take back the rest, to an author who can't undo the whole import", async () => {
+      const read = await start(twoParts);
+      await save(read.id);
+      const coAuthor = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      const history = async (query = "", by = owner) =>
+        (
+          await people
+            .as(by, "get", `/v1/projects/saltmere/history${query}`)
+            .expect(200)
+        ).body as HistoryListResponse;
+      const shown = async (by = owner) =>
+        (await history("?limit=200", by)).entries.flatMap(({ import: data }) =>
+          data ? [data] : [],
+        );
+      const inside = await history(`?import=${read.id}&limit=200`);
+      const [newest, oldest] = inside.entries.filter(
+        ({ undoes }) => undoes! > 1,
+      );
+      const partly = {
+        id: read.id,
+        isUndo: false,
+        records: PART_SIZE + 20,
+        undone: "partly",
+      };
+
+      await undo(newest!.id).expect(200);
+
+      expect(await shown()).toEqual([{ ...partly, canUndo: true, left: [] }]);
+      const rest = { ...partly, canUndo: false, left: [oldest!.id] };
+      expect(await shown(coAuthor)).toEqual([rest]);
+      await prisma.worldImport.delete({ where: { id: read.id } });
+      expect(await shown()).toEqual([rest]);
+      await undo(rest.left[0]!).expect(200);
+      expect(await shown()).toEqual([{ ...rest, undone: "all", left: [] }]);
+      expect(await countPeople()).toBe(0);
     }, 90_000);
 
     it("can't be undone from the history once it was deleted there", async () => {

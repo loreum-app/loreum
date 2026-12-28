@@ -1,14 +1,18 @@
 import { ConflictException } from "@nestjs/common";
 import { SPECIES_FIELD_KEY } from "@loreum/types";
-import type { Prisma } from "../../generated/prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
 import {
   readFieldSchema,
   type FieldDefinition,
 } from "../entity-field-schemas/field-schema";
-import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
-import { inShownNameOrder, shownName } from "../projects/story-cutoff";
+import {
+  characterSheetsSeen,
+  entitySheetSeenBy,
+  isSummaryField,
+} from "../entity-field-schemas/wiki-sheet";
+import { shownName } from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
 
 /*
@@ -183,6 +187,15 @@ export async function linkSpeciesText(
   return true;
 }
 
+/**
+ * A character's species link, as the index characters_species_idx has it. The
+ * key is written into the query, because Postgres uses an index over an
+ * expression only for the same expression.
+ */
+const LINKED_SPECIES = Prisma.raw(
+  `c."customFields" ->> '${SPECIES_FIELD_KEY}'`,
+);
+
 /** How many characters of a species one read lists. */
 export const SPECIES_CHARACTERS_PAGE = 50;
 
@@ -200,38 +213,32 @@ export async function charactersOfSpecies(
   offset = 0,
 ) {
   const characterType = await characterTypeOf(db, projectId);
-  if (!speciesField(readFieldSchema(characterType?.fieldSchema))) return null;
-  const linked = await db.entity.findMany({
-    where: {
-      projectId,
-      character: {
-        customFields: { path: [SPECIES_FIELD_KEY], equals: speciesId },
-      },
-    },
-    orderBy: [{ name: "asc" }, { id: "asc" }],
-    select: { id: true, name: true, secret: true, kind: true },
-  });
-  const shown = linked.filter((character) => {
-    if (!reader.shows(character)) return false;
-    const { fields, values } = entitySheetSeenBy(
-      {
-        ...character,
-        type: "CHARACTER",
-        character: { customFields: { [SPECIES_FIELD_KEY]: speciesId } },
-      },
-      characterType,
-      reader,
-    );
-    return speciesField(fields) && speciesLinkOf(values);
-  });
-  if (!shown.length) return null;
-  const page = inShownNameOrder(reader.hidden, shown)
-    .slice(offset, offset + SPECIES_CHARACTERS_PAGE)
-    .map(({ id }) => id);
+  const field = speciesField(readFieldSchema(characterType?.fieldSchema));
+  if (!field) return null;
+  const goesBy = [...(reader.hidden?.asOf ?? [])];
+  const from = Prisma.sql`
+    FROM "characters" c
+    JOIN "entities" e ON e."id" = c."entityId"
+    LEFT JOIN unnest(
+      ${goesBy.map(([id]) => id)}::text[],
+      ${goesBy.map(([, { name }]) => name)}::text[]
+    ) AS "goesBy"("id", "name") ON "goesBy"."id" = e."id"
+    WHERE ${LINKED_SPECIES} = ${speciesId}
+      AND e."projectId" = ${projectId}
+      ${shownTo(reader)}
+      ${speciesShownTo(reader, field, characterType?.showSheetOnWiki ?? true)}`;
+  const [counted] = await db.$queryRaw<{ total: number }[]>`
+    SELECT count(*)::int AS "total" ${from}`;
+  const { total } = counted!;
+  if (!total) return null;
+  const page = await db.$queryRaw<{ id: string }[]>`
+    SELECT e."id" ${from}
+    ORDER BY COALESCE("goesBy"."name", e."name"), e."id"
+    LIMIT ${SPECIES_CHARACTERS_PAGE} OFFSET ${offset}`;
   const characters = new Map(
     (
       await db.entity.findMany({
-        where: { projectId, id: { in: page } },
+        where: { projectId, id: { in: page.map(({ id }) => id) } },
         select: {
           id: true,
           name: true,
@@ -244,9 +251,43 @@ export async function charactersOfSpecies(
     ).map((character) => [character.id, character]),
   );
   return {
-    total: shown.length,
-    characters: page.flatMap((id) => characters.get(id) ?? []),
+    total,
+    characters: page.flatMap(({ id }) => characters.get(id) ?? []),
   };
+}
+
+/** The entities `e` that the reader sees; see Visibility.shows. */
+function shownTo(reader: Visibility): Prisma.Sql {
+  const { hidden, shownSecrets } = reader;
+  if (!hidden) return Prisma.empty;
+  const secretsShown = [
+    ...(typeof shownSecrets === "object" ? shownSecrets : []),
+    ...reader.ownCharacters,
+  ];
+  return Prisma.sql`
+    AND e."id" <> ALL(${[...hidden.entities]}::text[])
+    AND (NOT e."secret"
+      OR e."id" = ANY(${secretsShown}::text[]))`;
+}
+
+/**
+ * The characters `e` on whose sheet the reader sees the species field; the
+ * same rule as entitySheetSeenBy, for all characters at once.
+ */
+function speciesShownTo(
+  reader: Visibility,
+  field: FieldDefinition,
+  sheetShown: boolean,
+): Prisma.Sql {
+  const ofKind =
+    field.kind === undefined
+      ? Prisma.empty
+      : Prisma.sql`AND e."kind" = ${field.kind}`;
+  if (isSummaryField(field)) return ofKind;
+  const { shown, except } = characterSheetsSeen(reader, sheetShown);
+  return shown
+    ? Prisma.sql`${ofKind} AND e."id" <> ALL(${except}::text[])`
+    : Prisma.sql`${ofKind} AND e."id" = ANY(${except}::text[])`;
 }
 
 /** The characters' schema row, as entitySheetSeenBy reads it. */

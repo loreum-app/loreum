@@ -60,9 +60,39 @@ const countedRecords = (count: number) =>
   count === 1 ? "1 record" : `${count.toLocaleString("en")} records`;
 
 /**
+ * The entries whose undo takes back what is left of each import, newest
+ * first: the entry that opens a part takes back all that is left of the part
+ * (see EntriesToUndo). `retained` leaves out the parts that the history no
+ * longer shows.
+ */
+async function entriesLeft(
+  prisma: PrismaService,
+  projectId: string,
+  importIds: readonly string[],
+  retained: Prisma.LedgerEntryWhereInput | null,
+): Promise<{ id: string; importId: string | null }[]> {
+  return prisma.ledgerEntry.findMany({
+    where: {
+      AND: [
+        retained ?? {},
+        {
+          projectId,
+          importId: { in: [...importIds] },
+          operationId: { equals: prisma.ledgerEntry.fields.id },
+          operation: { not: "UNDO" },
+          undoneByEntryId: null,
+        },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+    select: { id: true, importId: true },
+  });
+}
+
+/**
  * The entries with what the history shows of an import on those in `standing`,
  * by entry id. Such an entry shows no change or undo of its own. `userId` is
- * the reader.
+ * the reader, and `retained` finds the entries that the world's plan keeps.
  */
 export async function withImports<T extends FoldableEntry>(
   prisma: PrismaService,
@@ -70,25 +100,28 @@ export async function withImports<T extends FoldableEntry>(
   entries: readonly T[],
   standing: ReadonlyMap<string, FoldedImport>,
   userId: string,
+  retained: Prisma.LedgerEntryWhereInput | null,
 ) {
   const ids = [
     ...new Set([...standing.values()].map(({ importId }) => importId)),
   ];
-  const [counts, undoable] = ids.length
+  const [counts, undoable, left] = ids.length
     ? await Promise.all([
         prisma.$queryRaw<
           {
             importId: string;
             isUndo: boolean;
             records: number;
-            undone: boolean;
+            undone: HistoryImport["undone"];
           }[]
         >`
           SELECT "importId", "operation" = 'UNDO' AS "isUndo",
                  (count(DISTINCT ("targetModel", "targetId")) FILTER
                    (WHERE "targetModel" IN ('Entity', 'LoreArticle')))::int
                    AS "records",
-                 bool_and("undoneByEntryId" IS NOT NULL) AS "undone"
+                 CASE WHEN bool_and("undoneByEntryId" IS NOT NULL) THEN 'all'
+                      WHEN bool_or("undoneByEntryId" IS NOT NULL) THEN 'partly'
+                      ELSE 'none' END AS "undone"
           FROM "ledger_entries"
           WHERE "projectId" = ${projectId} AND "importId" = ANY(${ids})
           GROUP BY 1, 2`,
@@ -96,13 +129,14 @@ export async function withImports<T extends FoldableEntry>(
           where: { id: { in: ids }, projectId, userId, state: "DONE" },
           select: { id: true },
         }),
+        entriesLeft(prisma, projectId, ids, retained),
       ])
-    : [[], []];
+    : [[], [], []];
   const mine = new Set(undoable.map(({ id }) => id));
-  const undoneImports = new Set(
-    counts.flatMap(({ importId, isUndo, undone }) =>
-      !isUndo && undone ? [importId] : [],
-    ),
+  const undoneOf = new Map(
+    counts
+      .filter(({ isUndo }) => !isUndo)
+      .map(({ importId, undone }) => [importId, undone]),
   );
 
   return entries.map((entry) => {
@@ -113,13 +147,19 @@ export async function withImports<T extends FoldableEntry>(
       counts.find(
         (count) => count.importId === importId && count.isUndo === isUndo,
       )?.records ?? 0;
-    const undone = undoneImports.has(importId);
+    // Without the entries of the import, its undo is all the history holds.
+    const undone = undoneOf.get(importId) ?? "all";
+    const ofImport = isUndo
+      ? []
+      : left.filter((entry) => entry.importId === importId);
+    const canUndo = mine.has(importId) && ofImport.length > 0;
     const shown: HistoryImport = {
       id: importId,
       isUndo,
       records,
       undone,
-      canUndo: !isUndo && !undone && mine.has(importId),
+      canUndo,
+      left: undone === "partly" && !canUndo ? ofImport.map(({ id }) => id) : [],
     };
     return {
       ...entry,
@@ -135,7 +175,7 @@ export async function withImports<T extends FoldableEntry>(
       // The entry's own undo would take back only its part of the import.
       reversible: false,
       undoes: null,
-      undoneByEntryId: undone ? entry.undoneByEntryId : null,
+      undoneByEntryId: undone === "all" ? entry.undoneByEntryId : null,
       lastChangedAt: lastMade > entry.createdAt ? lastMade : null,
     };
   });
