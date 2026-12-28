@@ -1,10 +1,11 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { STANDARD_CALENDAR, type WorldCalendar } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
-import { heldTransaction, sessionsWait } from "../test/held-transaction";
+import { heldTransaction } from "../test/held-transaction";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { TEST_CALENDAR } from "../test/invented-calendar";
 import { worldMembersFixture, type Session } from "../test/world-members";
@@ -1190,9 +1191,13 @@ describe("Changing a world's calendar (integration)", () => {
     });
 
     const saving = event("Siege", { dateWritten: "14 Frostfall 1182" });
-    await sessionsWait(prisma);
+    let isSaved = false;
+    const saved = saving.then(() => (isSaved = true));
+    // Long enough that it finds the calendar held at least once.
+    await sleep(500);
+    expect(isSaved).toBe(false);
     await change.commit();
-    await saving;
+    await saved;
 
     expect((await storedDates()).Siege!.dateValue).toBe(1182.864);
   });

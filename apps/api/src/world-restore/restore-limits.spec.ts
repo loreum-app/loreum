@@ -143,7 +143,7 @@ describe("The limits of a restore (integration)", () => {
       const preview = await previewBefore(await latest());
       const restoreWorld = vi
         .spyOn(module.get(AuditLedgerService), "restoreWorld")
-        .mockRejectedValue(new WorldBusy());
+        .mockRejectedValue(new WorldBusy(world.projectId));
 
       expect(await confirm(preview)).toMatchObject({
         status: "failed",

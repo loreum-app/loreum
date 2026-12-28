@@ -55,6 +55,7 @@ import { omit } from "../common/utils/omit";
 import {
   shouldRerunTransaction,
   whenWorldIsFree,
+  WorldBusy,
 } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -183,7 +184,7 @@ import {
   reachOf,
 } from "./world-moments";
 import { leftDigest } from "./left-rows";
-import { stopStatementsAfter } from "./world-pause";
+import { assertNotPaused, stopStatementsAfter } from "./world-pause";
 import {
   type GainedReading,
   gainedReadings,
@@ -454,7 +455,8 @@ export class AuditLedgerService {
    * try again at once, so the timeout still caps how long a request waits.
    * While a change to the whole world or another rename holds the world, the
    * transaction ends and `work` runs again after a pause, for up to
-   * worldWaitMs (see whenWorldIsFree). A caller that holds something others
+   * worldWaitMs (see whenWorldIsFree); while the world is restored, the write
+   * is refused at once. A caller that holds something others
    * need meanwhile, such as a turn at the database, passes `waitForWorld:
    * false` and waits itself; it then gets the WorldBusy at once.
    */
@@ -550,7 +552,26 @@ export class AuditLedgerService {
     run: () => Promise<T>,
     worldWaitMs = this.worldWaitMs,
   ): Promise<T> {
-    return this.retryConflicts(() => whenWorldIsFree(run, worldWaitMs));
+    const attempt = async () => {
+      try {
+        return await run();
+      } catch (error) {
+        // A restore holds the world for longer than a write waits.
+        if (error instanceof WorldBusy) {
+          await this.assertNotBeingRestored(error.projectId);
+        }
+        throw error;
+      }
+    };
+    return this.retryConflicts(() => whenWorldIsFree(attempt, worldWaitMs));
+  }
+
+  private async assertNotBeingRestored(projectId: string): Promise<void> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { restoringUntil: true },
+    });
+    if (project) assertNotPaused(project);
   }
 
   /** One run of a batch; see batch. */

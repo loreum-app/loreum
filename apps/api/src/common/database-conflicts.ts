@@ -11,7 +11,7 @@ export const WORLD_BUSY_MESSAGE =
  * another rename in it, holds. whenWorldIsFree runs the transaction again.
  */
 export class WorldBusy extends Error {
-  constructor() {
+  constructor(readonly projectId: string) {
     super(WORLD_BUSY_MESSAGE);
   }
 }

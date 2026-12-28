@@ -34,7 +34,11 @@ import {
   type StatusCalendar,
 } from "../timeline/era-calendar";
 import type { RewrittenDate } from "../timeline/calendar-dates";
-import { calendarKey, lockCalendar } from "../timeline/calendar-lock";
+import {
+  calendarKey,
+  lockCalendar,
+  lockCalendarInTurn,
+} from "../timeline/calendar-lock";
 import {
   DATE_LABELS,
   emptyDates,
@@ -1699,7 +1703,7 @@ export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
   await lockCalendar(tx, projectId, "shared");
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
     SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
-  if (!row?.locked) throw new WorldBusy();
+  if (!row?.locked) throw new WorldBusy(projectId);
 }
 
 /**
@@ -1739,15 +1743,17 @@ export async function lockRecords(
   }
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
     WITH calendar AS MATERIALIZED (
-      SELECT pg_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)}))::text
+      SELECT pg_try_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)})) AS free
     ), world AS MATERIALIZED (
-      SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+      SELECT CASE WHEN free
+        THEN pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)}))
+        ELSE false END AS free
       FROM calendar
     )
     SELECT free,
       CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
     FROM world, unnest(${keys}::text[]) WITH ORDINALITY AS named (key, at)`;
-  if (!row?.free) throw new WorldBusy();
+  if (!row?.free) throw new WorldBusy(projectId);
 }
 
 /**
@@ -1786,7 +1792,7 @@ export async function lockWorldForRestore(
     SELECT current_setting('lock_timeout') AS timeout`;
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${RESTORE_LOCK_TIMEOUT}, true)`;
   // A restore can replace the calendar.
-  await lockCalendar(tx, projectId, "alone");
+  await lockCalendarInTurn(tx, projectId);
   await lockWorld(tx, projectId);
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${before!.timeout}, true)`;
 }
@@ -1800,7 +1806,7 @@ export async function lockWorldForRestore(
 export async function shareWorld(tx: Tx, projectId: string): Promise<void> {
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
     SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free`;
-  if (!row?.free) throw new WorldBusy();
+  if (!row?.free) throw new WorldBusy(projectId);
 }
 
 function worldKey(projectId: string): string {
