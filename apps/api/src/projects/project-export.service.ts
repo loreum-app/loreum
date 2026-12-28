@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
 import type { Response } from "express";
-import type { FullExportAllowance } from "@loreum/types";
+import type { FullExportAllowance, ManuscriptDownload } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type {
   LedgerModel,
@@ -24,6 +24,17 @@ import {
 } from "./export/markdown-export";
 import { ZipStream } from "./export/zip-stream";
 import { readUnsavedTexts } from "./unsaved-texts";
+import {
+  buildManuscript,
+  ManuscriptTooLarge,
+} from "./manuscript/build-manuscript";
+import {
+  loadPictures,
+  ManuscriptRefused,
+  readManuscript,
+  tooLarge,
+} from "./manuscript/manuscript-source";
+import type { Visibility } from "../world-access/visibility";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
@@ -55,10 +66,32 @@ export const MAX_FULL_EXPORT_STARTS = 3;
  * The archives a project can start in the same interval, completed or not.
  * Each format has its own count, apart from the full export's, so reading a
  * world as files never uses up a backup client's daily export. Game data is
- * exported again after each change a game's designer tries out.
+ * exported again after each change a game's designer tries out, and a
+ * manuscript for each layout and set of chapters.
  */
-export const MAX_ARCHIVE_STARTS = { markdown: 10, "game-data": 50 } as const;
-export type ArchiveFormat = keyof typeof MAX_ARCHIVE_STARTS;
+export const MAX_ARCHIVE_STARTS = {
+  markdown: 10,
+  "game-data": 50,
+  manuscript: 50,
+} as const;
+type LimitedDownload = keyof typeof MAX_ARCHIVE_STARTS;
+export type ArchiveFormat = Exclude<LimitedDownload, "manuscript">;
+const DOWNLOAD_NAMES: Record<LimitedDownload, string> = {
+  markdown: "Markdown",
+  "game-data": "game data",
+  manuscript: "a Word or EPUB file",
+};
+const MANUSCRIPT_TYPES: Record<ManuscriptDownload["format"], string> = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  epub: "application/epub+zip",
+};
+/**
+ * How long a manuscript may take to make. Nothing is sent until it is
+ * finished, and proxies give up on a silent response after about 100 s.
+ */
+const MANUSCRIPT_LIMIT_MS = 75_000;
+/** The finished file is sent in parts of this size. */
+const SEND_BYTES = 256 * 1024;
 // Wall-clock limit for a whole export, including time waiting on a slow
 // reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
@@ -80,6 +113,7 @@ export type ExportRefusalCode =
   | "full_export_starts_used"
   | "download_limit_used"
   | "too_many_files"
+  | ManuscriptRefused["code"]
   | "cursor_too_old"
   | "cursor_invalid";
 
@@ -843,17 +877,108 @@ export class ProjectExportService {
   }
 
   /**
-   * Runs one export and ends its response: takes a slot of its kind and the
-   * caller's and the project's leases, and calls `body` in a snapshot with a writer that
-   * stops at the time limit. Returns what `body` did, or undefined for an
-   * export that failed after its response began, whose connection is closed.
+   * Writes a work's text to `res` as a Word or EPUB file, in the archives'
+   * slots. The whole file is made before the response begins, so whatever
+   * fails until then is an ordinary error, and it is sent with its length,
+   * so a client can tell one that was cut off.
    */
-  private async stream<T>(
+  async writeManuscript(
+    projectId: string,
+    download: ManuscriptDownload,
+    options: {
+      caller: string;
+      reader: Visibility;
+      /** Overrides MANUSCRIPT_LIMIT_MS. */
+      limitMs?: number;
+    },
+    res: Response,
+  ): Promise<void> {
+    await this.run(this.archives, projectId, options, res, async (out) => {
+      const gone = new AbortController();
+      res.once("close", () => gone.abort());
+      // The client may have left while the lease was taken.
+      if (res.destroyed) gone.abort();
+      const deadline = Date.now() + (options.limitMs ?? MANUSCRIPT_LIMIT_MS);
+      try {
+        gone.signal.throwIfAborted();
+        // The snapshot ends before the slow work, which needs no database.
+        const source = await this.prisma.$transaction(
+          (tx) => readManuscript(tx, projectId, download, options.reader),
+          { isolationLevel: "RepeatableRead", timeout: 30_000 },
+        );
+        gone.signal.throwIfAborted();
+        const limits = await this.startLimits(
+          projectId,
+          archiveLimit(projectId, "manuscript"),
+          Date.now(),
+          { claimStart: true },
+        );
+        if (limits.state === "refused") {
+          throw archiveRefused(res, "manuscript", limits.waitMs);
+        }
+        const pictures = await loadPictures(
+          this.images,
+          source,
+          deadline,
+          gone.signal,
+        );
+        const file = await buildManuscript(
+          {
+            format: download.format,
+            layout: download.layout,
+            manuscript: { ...source.manuscript, pictures },
+          },
+          { limitMs: deadline - Date.now(), signal: gone.signal },
+        );
+        res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
+        res
+          .status(200)
+          .setHeader("Content-Type", MANUSCRIPT_TYPES[download.format])
+          .setHeader("Content-Length", file.length)
+          .setHeader("Cache-Control", "private, no-store")
+          .setHeader(
+            "Content-Disposition",
+            attachment(source.workSlug, null, download.format),
+          );
+        for (let sent = 0; sent < file.length; sent += SEND_BYTES) {
+          await out.write(file.subarray(sent, sent + SEND_BYTES));
+        }
+      } catch (error) {
+        throw manuscriptError(error);
+      }
+    });
+  }
+
+  /** Runs an export whose `body` streams from one snapshot; see `run`. */
+  private stream<T>(
     running: RunningExports,
     projectId: string,
     options: { caller: string; deadlineMs?: number },
     res: Response,
     body: (tx: Tx, out: ExportWriter) => Promise<T>,
+  ): Promise<T | undefined> {
+    return this.run(running, projectId, options, res, (out, limitMs) => {
+      res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
+      return this.prisma.$transaction((tx) => body(tx, out), {
+        isolationLevel: "RepeatableRead",
+        timeout: limitMs + 5_000,
+        maxWait: 10_000,
+      });
+    });
+  }
+
+  /**
+   * Runs one export and ends its response: takes a slot of its kind and the
+   * caller's and the project's leases, and calls `body` with a writer that
+   * stops at the time limit. Returns what `body` did, or undefined for an
+   * export that failed after its response began, whose connection is closed.
+   */
+  private async run<T>(
+    running: RunningExports,
+    projectId: string,
+    options: { caller: string; deadlineMs?: number },
+    res: Response,
+    body: (out: ExportWriter, limitMs: number) => Promise<T>,
   ): Promise<T | undefined> {
     if (
       running.callers.has(options.caller) ||
@@ -886,12 +1011,7 @@ export class ProjectExportService {
         running.leasePrefix,
       );
       const out = new ExportWriter(res, Date.now() + limitMs);
-      res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
-      outcome = await this.prisma.$transaction((tx) => body(tx, out), {
-        isolationLevel: "RepeatableRead",
-        timeout: limitMs + 5_000,
-        maxWait: 10_000,
-      });
+      outcome = await body(out, limitMs);
     } catch (error) {
       failure = { error };
     } finally {
@@ -918,7 +1038,11 @@ export class ProjectExportService {
 
   /** Answers an export that failed: an error, or a cut-off body. */
   private endFailed(projectId: string, res: Response, error: unknown) {
-    if (!res.headersSent) throw error;
+    if (!res.headersSent) {
+      // Nobody is left to answer.
+      if (res.destroyed) return;
+      throw error;
+    }
     // The status line is gone; ending the connection early is the only way
     // left to tell the client the body is incomplete.
     if (error instanceof ExportStopped) {
@@ -1892,7 +2016,7 @@ function fullExportRefused(
 }
 
 /** Nothing sets an archive's completed key, so only its starts are limited. */
-function archiveLimit(projectId: string, format: ArchiveFormat): StartLimit {
+function archiveLimit(projectId: string, format: LimitedDownload): StartLimit {
   return {
     completedKey: `export:archive-completed:${format}:${projectId}`,
     startsKey: `export:archive-starts:${format}:${projectId}`,
@@ -1902,15 +2026,28 @@ function archiveLimit(projectId: string, format: ArchiveFormat): StartLimit {
 
 function archiveRefused(
   res: Response,
-  format: ArchiveFormat,
+  format: LimitedDownload,
   waitMs: number,
 ): HttpException {
   res.setHeader("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
   return exportRefusal(
     HttpStatus.TOO_MANY_REQUESTS,
     "download_limit_used",
-    `A project can be exported as ${format === "markdown" ? "Markdown" : "game data"} ${MAX_ARCHIVE_STARTS[format]} times a day, and this one has used them.`,
+    `A project can be exported as ${DOWNLOAD_NAMES[format]} ${MAX_ARCHIVE_STARTS[format]} times a day, and this one has used them.`,
   );
+}
+
+/** The answer to a manuscript that couldn't be made. */
+function manuscriptError(error: unknown): unknown {
+  const refusal =
+    error instanceof ManuscriptTooLarge ? tooLarge("text", "parts") : error;
+  return refusal instanceof ManuscriptRefused
+    ? exportRefusal(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        refusal.code,
+        refusal.message,
+      )
+    : error;
 }
 
 /** Whether an archive was refused because its project used the day's. */

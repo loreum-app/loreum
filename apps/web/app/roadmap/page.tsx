@@ -598,7 +598,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Manuscript download",
         description: "Save a book or script as a Word document or an EPUB",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story checker",

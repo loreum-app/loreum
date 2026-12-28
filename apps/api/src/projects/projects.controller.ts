@@ -25,7 +25,6 @@ import { ProjectsService } from "./projects.service";
 import {
   isArchiveLimitRefusal,
   ProjectExportService,
-  type ArchiveFormat,
 } from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
@@ -41,6 +40,7 @@ import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
 import { ExportImageLinksDto } from "./dto/export-image-links.dto";
 import { GameDataExportQueryDto } from "./dto/game-data-export-query.dto";
+import { ManuscriptDownloadDto } from "./dto/manuscript-download.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -104,20 +104,10 @@ export class ProjectsController {
    * Archives have a daily limit of their own, so only a request past it
    * counts as possible abuse: using what a project is allowed never does.
    */
-  private async sendArchive(
-    user: AuthUser,
-    viewer: WorldViewer,
-    options: { format: ArchiveFormat; secrets: boolean },
-    req: Request,
-    res: Response,
-  ) {
+  private async sendLimited(req: Request, send: () => Promise<void>) {
     this.metrics.exports.inc();
     try {
-      await this.exportService.writeArchive(
-        viewer.project.id,
-        { ...options, caller: user.id },
-        res,
-      );
+      await send();
     } catch (error) {
       if (isArchiveLimitRefusal(error)) {
         void this.abuse.record("export", trackerOf(req));
@@ -140,12 +130,12 @@ export class ProjectsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    await this.sendArchive(
-      user,
-      viewer,
-      { format: "markdown", secrets: true },
-      req,
-      res,
+    await this.sendLimited(req, () =>
+      this.exportService.writeArchive(
+        viewer.project.id,
+        { format: "markdown", secrets: true, caller: user.id },
+        res,
+      ),
     );
   }
 
@@ -164,12 +154,45 @@ export class ProjectsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    await this.sendArchive(
-      user,
-      viewer,
-      { format: "game-data", secrets: query.secrets !== "omit" },
-      req,
-      res,
+    await this.sendLimited(req, () =>
+      this.exportService.writeArchive(
+        viewer.project.id,
+        {
+          format: "game-data",
+          secrets: query.secrets !== "omit",
+          caller: user.id,
+        },
+        res,
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @UseGuards(WorldAccessGuard)
+  @Post(":slug/export/manuscript")
+  // A POST so the author name and the chapters stay out of access logs.
+  @ReadRoute()
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a work's text, or chosen chapters of it, as a Word document or an EPUB",
+  })
+  async exportManuscript(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: ManuscriptDownloadDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const reader = await viewer.visibility();
+    await this.sendLimited(req, () =>
+      this.exportService.writeManuscript(
+        viewer.project.id,
+        dto,
+        { caller: user.id, reader },
+        res,
+      ),
     );
   }
 

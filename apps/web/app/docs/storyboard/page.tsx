@@ -8,6 +8,7 @@ import {
   H3,
   List,
   P,
+  Ui,
 } from "@/components/docs/prose";
 
 export const metadata = { title: "Storyboard" };
@@ -153,6 +154,22 @@ export default function StoryboardDocsPage() {
         Markdown symbols are not counted. Read manuscript on a work, or Read
         chapter on a chapter, shows the scenes as one continuous text with
         chapter headings and totals.
+      </P>
+      <H3 id="download">Download as Word or EPUB</H3>
+      <P>
+        <Ui>Download</Ui> on a work&apos;s page makes a Word document or an EPUB
+        of the whole work, or of the chapters you choose. A Word file has a
+        standard manuscript layout, double spaced with your name, the title, and
+        the page number on each page, or a plain one. The world&apos;s owner and
+        Authors/GMs can download it.
+      </P>
+      <P>
+        The file has the scenes&apos; text and the pictures you uploaded to the
+        world. Links become plain words. Summaries, scene titles, style notes,
+        and comments are left out, and so are chapters without text and pictures
+        from other websites, which leave their captions. Text between{" "}
+        <Code>{"<!--"}</Code> and <Code>{"-->"}</Code> is left out too. The file
+        names an author only if you type one.
       </P>
       <H3 id="manuscript-privacy">Manuscripts and the public wiki</H3>
       <P>
