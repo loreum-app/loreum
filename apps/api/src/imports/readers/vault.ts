@@ -135,6 +135,12 @@ async function readNotes(
   return notes;
 }
 
+/**
+ * An indent that nobody writes. The YAML reader's time grows with the square
+ * of one, so front matter with such a line is kept as text.
+ */
+const ENDLESS_INDENT = /^[ \t]{200}/m;
+
 function splitFrontMatter(
   text: string,
 ): Pick<Note, "front" | "unread" | "body"> {
@@ -142,6 +148,9 @@ function splitFrontMatter(
     /^---[ \t]*\n([\s\S]*?)(?:^|\n)(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
   if (!block) return { front: [], unread: null, body: text };
   const body = text.slice(block[0].length);
+  if (ENDLESS_INDENT.test(block[1]!)) {
+    return { front: [], unread: block[1]!.trim(), body };
+  }
   try {
     const front: unknown = parseYaml(block[1]!, {
       maxAliasCount: 20,

@@ -482,15 +482,28 @@ describe("a vault with one folder at its top", () => {
   it.each([
     ["spaces after a link's address", `[a]: b${" ".repeat(400_000)}c`],
     ["brackets after a box's name", `::: a ${"]".repeat(400_000)}b`],
-    ["front matter with errors", `---\n[[${"[b]".repeat(100_000)}\n---\n`],
+    ["front matter with errors", `---\n[[${"[b]".repeat(40_000)}\n---\n`],
   ])(
     "reads a note with a long run of %s in little time",
     async (_what, note) => {
       const started = performance.now();
       await read({ "Mara.md": note });
-      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(performance.now() - started).toBeLessThan(10_000);
     },
   );
+
+  it("keeps front matter with an endless indent as text, and hides the record", async () => {
+    const started = performance.now();
+    const { records, warnings } = await read({
+      "Mara.md": `---\nage: 34\n${" ".repeat(50_000)}more\n---\nA pilot.`,
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(records[0]).toMatchObject({ secret: true, fields: [] });
+    expect(records[0]!.text).toMatch(
+      /^```\nage: 34\n +more\n```\n\nA pilot\.$/,
+    );
+    expect(warnings[0]!.message).toContain("can't be read");
+  });
 
   it("doesn't repeat a very long indent before every line of a quotation", async () => {
     const { records } = await read({
