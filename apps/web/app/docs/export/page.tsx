@@ -101,7 +101,7 @@ export default function ExportDocsPage() {
           ],
           [
             "RecordLinks",
-            "What needs what, such as a skill tree, and what is strong against what",
+            "What needs what, such as a skill tree, what is strong against what, and who is family",
           ],
         ]}
       />

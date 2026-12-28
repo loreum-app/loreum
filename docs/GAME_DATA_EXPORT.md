@@ -38,7 +38,7 @@ schemas/Sheet_Creatures.schema.json
 | `Outcomes`                | Fact that a step, path, or line changes                                             |
 | `Facts`                   | Story fact, also one that nothing uses yet                                          |
 | `Records`                 | Character, place, organization, or entry of your own types                          |
-| `RecordLinks`             | Record that needs another one, or is strong against it                              |
+| `RecordLinks`             | Record that needs another one or is strong against it, and family relationship      |
 | `Sheet_<Type>`            | Record of that type, with a column for each field                                   |
 | `Sheet_<Type>_<Field>`    | Row of a table field on that type's sheet, such as a creature's attacks             |
 | `Fields`                  | Column of a sheet in this export that comes from one of your fields, with its label |
@@ -96,14 +96,30 @@ Read `Type` and `Operator` as names and not as an enum, so an added value still 
 
 ### Skill trees, tech trees, and strengths
 
-`RecordLinks` holds the relationships you put in the chart.
+`RecordLinks` holds the relationships you put in the chart, and those in the [family tree](#families).
 
 | `Kind`          | Meaning                                   | Example                              |
 | --------------- | ----------------------------------------- | ------------------------------------ |
 | `Needs`         | A player must have `ToId` to get `FromId` | The spell Blaze needs Ember          |
 | `StrongAgainst` | `FromId` beats `ToId`                     | The school Fire beats the school Ice |
+| `Family`        | The two are family, and nothing else      | Mira is a parent of Tam              |
 
 A record with several `Needs` rows needs all of them. Records can need each other in a circle, which nobody can meet. The chart in Loreum names such circles. Later exports may add kinds, so skip a row whose `Kind` your game doesn't know.
+
+### Families
+
+`RecordLinks.Family` says what `FromId` is to `ToId` in the world's family tree. It is empty for a relationship that isn't in the tree.
+
+| `Family`                                                                | Meaning                                                       |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `Parent`, `AdoptiveParent`, `StepParent`, `FosterParent`, `OtherParent` | `FromId` is that kind of parent of `ToId`                     |
+| `Child`, `AdoptiveChild`, `StepChild`, `FosterChild`, `OtherChild`      | `FromId` is a child of `ToId`, who is the same kind of parent |
+| `Partner`                                                               | The two are partners                                          |
+| `Sibling`                                                               | The two are siblings                                          |
+
+A relationship is written in the direction you made it, so look for a character's parents both ways: rows with a `Parent` value where the character is `ToId`, and rows with a `Child` value where it is `FromId`. The value is the one you chose for the relationship, or else what its labels mean, such as "Father of". A relationship that also has a place in the chart keeps its `Needs` or `StrongAgainst` in `Kind`, so read `Family` and not `Kind` to find the family.
+
+### Link fields
 
 The school of a spell, the culture of a character, and other link fields are columns of the sheet, such as `SchoolId`.
 
@@ -411,6 +427,8 @@ struct FLoreumRecordLinksRow : public FTableRowBase
 	FName ToId;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName Kind;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Family;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FText Label;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)

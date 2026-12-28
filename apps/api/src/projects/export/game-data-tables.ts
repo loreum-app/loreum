@@ -350,16 +350,28 @@ export const RECORDS: GameTable = {
 export const RECORD_LINKS: GameTable = {
   name: "RecordLinks",
   description:
-    "One row per relationship that says what needs what, as in a skill tree, or what is strong against what. A relationship that only has labels is not here.",
+    "One row per relationship that says what needs what, as in a skill tree, or what is strong against what, and per relationship in the family tree. A relationship without any of these meanings is not here.",
   columns: [
     rowId("The relationship's id."),
-    id("FromId", "Records", "The record that needs, or is strong against."),
-    id("ToId", "Records", "The record that is needed, or is weak."),
+    id(
+      "FromId",
+      "Records",
+      "The record that needs, or is strong against. The first person of a family relationship.",
+    ),
+    id(
+      "ToId",
+      "Records",
+      "The record that is needed, or is weak. The second person of a family relationship.",
+    ),
     choice(
       "Kind",
-      ["Needs", "StrongAgainst"],
-      "Needs: a player has to have ToId before FromId. All of them, when there are several. Later exports may add kinds.",
+      ["Needs", "StrongAgainst", "Family"],
+      "Needs: a player has to have ToId before FromId. All of them, when there are several. Family: a family relationship that has neither of the other meanings. Later exports may add kinds.",
       true,
+    ),
+    textColumn(
+      "Family",
+      "What FromId is to ToId in the family tree: Parent, AdoptiveParent, StepParent, FosterParent, OtherParent, Child, AdoptiveChild, StepChild, FosterChild, OtherChild, Partner, or Sibling. Empty when it isn't in the tree.",
     ),
     textColumn("Label", "The writer's words for it, read from FromId."),
     textColumn("Note", "The relationship's description. Markdown."),
