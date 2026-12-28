@@ -231,7 +231,7 @@ export function registerChatGptTools(
             e.statuses
               .map(
                 (c) =>
-                  `- ${c.status} at ${c.eventName ?? "a deleted event"}${c.eventDate ? ` (${c.eventDate})` : ""}${c.secret ? " (secret)" : ""}`,
+                  `- ${c.status} at ${c.eventName ?? "a deleted event"}${c.eventDate ? ` (${exactDateText(c.eventDate, c.eventDateWritten)})` : ""}${c.secret ? " (secret)" : ""}`,
               )
               .join("\n"),
           ) +

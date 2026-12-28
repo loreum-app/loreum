@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { EntitiesModule } from "../entities/entities.module";
+import { FamilyTreeModule } from "../family-tree/family-tree.module";
 import { GalaxyModule } from "../galaxy/galaxy.module";
 import { LoreModule } from "../lore/lore.module";
 import { RelationshipsModule } from "../relationships/relationships.module";
@@ -26,6 +27,7 @@ import { RoomDocuments } from "./room-documents";
 @Module({
   imports: [
     EntitiesModule,
+    FamilyTreeModule,
     GalaxyModule,
     LoreModule,
     RelationshipsModule,

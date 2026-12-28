@@ -4,7 +4,8 @@ import {
   relativesOf,
   siblingLinks,
 } from "./graph";
-import type { FamilyPerson } from "@loreum/types";
+import type { FamilyPerson, RelationshipBound } from "@loreum/types";
+import { eventDateText, exactDateText } from "../timeline-dates";
 import { CHILD_WORDS, countOf, PARENT_WORDS, SIBLING_WORDS } from "./words";
 
 /** "1180 to 1230", "Born 1180", "Died 1230", or null without dates. */
@@ -17,7 +18,7 @@ export function lifeText({ born, died }: FamilyPerson): string | null {
 
 /** A calendar date's year on its own, and any other date as written. */
 function yearOf(date: string): string {
-  const iso = /^(\d{4,})-\d{2}-\d{2}$/.exec(date);
+  const iso = /^(\d{4,})(?:-\d{2}){1,2}$/.exec(date);
   return iso ? String(Number(iso[1])) : date;
 }
 
@@ -83,9 +84,12 @@ function periodText(start: string | null, end: string | null): string | null {
   return null;
 }
 
-const boundText = (
-  bound: { date: string | null; eventDate: string | null } | null,
-) => bound?.date ?? bound?.eventDate ?? null;
+function boundText(bound: RelationshipBound | null): string | null {
+  if (!bound) return null;
+  return bound.date === null
+    ? eventDateText(bound)
+    : exactDateText(bound.date, bound.dateWritten);
+}
 
 /**
  * A person's close relatives, in the order the panel and the list show, or

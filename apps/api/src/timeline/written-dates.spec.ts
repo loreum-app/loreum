@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import { strFromU8, unzipSync } from "fflate";
 import type { WorldCalendar } from "@loreum/references";
+import type { EntityName, FamilyPerson, WorldBible } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -659,5 +661,179 @@ describe("Dates written in a world's own calendar (integration)", () => {
 
     const read = await call("get", `/timeline/${month.id}`).expect(200);
     expect(read.body.dateWritten).toBe("1183/m3");
+  });
+
+  describe("documents and trees", () => {
+    beforeEach(async () => {
+      const { id: born } = await event("The storm", {
+        dateWritten: "Harvest 1150",
+      });
+      const { id: died } = await event("The siege", {
+        dateWritten: "14 Frostfall 1182",
+        endDateWritten: "Thaw 1183",
+      });
+      for (const [name, statuses] of [
+        [
+          "Orrin",
+          [
+            { status: "Born", eventId: born },
+            { status: "Deceased", eventId: died },
+          ],
+        ],
+        ["Tam", []],
+      ] as const) {
+        await call("post", "/entities", {
+          type: "CHARACTER",
+          name,
+          statuses,
+          names: [{ name: `${name} the Bold`, end: { dateWritten: "1181" } }],
+        }).expect(201);
+      }
+      await call("post", "/relationships", {
+        sourceEntitySlug: "orrin",
+        targetEntitySlug: "tam",
+        label: "Father of",
+        targetLabel: "Son of",
+        start: { dateWritten: "Thaw 1175" },
+      }).expect(201);
+      await call("post", "/timeline/eras", {
+        name: "Age of Salt",
+        startWritten: "1100",
+        endWritten: "Harvest 1190",
+      }).expect(201);
+    });
+
+    it("say when someone lived in the family tree as exactly as it was written", async () => {
+      const tree = await call("get", "/family-tree").expect(200);
+
+      expect(
+        tree.body.people.map((one: FamilyPerson) => [
+          one.name,
+          one.born,
+          one.died,
+          one.bornAt,
+        ]),
+      ).toEqual([
+        ["Orrin", "Harvest 1150 AR", "14 Frostfall 1182 AR", 1150.4],
+        ["Tam", null, null, null],
+      ]);
+    });
+
+    it("write dates in the world's words in the world bible, in the order they happen", async () => {
+      const bible = await call("get", "/world-bible").expect(200);
+
+      const lines = (bible.body as WorldBible).chapters
+        .flatMap(({ records }) => records)
+        .flatMap(({ name, line }) => (line ? [`${name}: ${line}`] : []));
+      expect(lines).toEqual([
+        "Orrin: Character",
+        "Tam: Character",
+        "Age of Salt: 1100 AR to Harvest 1190 AR",
+        "The storm: Harvest 1150 AR",
+        "The siege: 14 Frostfall 1182 AR to Thaw 1183 AR",
+      ]);
+    });
+
+    it("write dates in the world's words in the Markdown export", async () => {
+      const { body } = await call("get", "/export/markdown")
+        .buffer(true)
+        .parse((res, done) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+      const archive = unzipSync(body as Buffer);
+      const file = (name: string) => strFromU8(archive[name]!);
+
+      expect(file("timeline.md")).toBe(`# Timeline
+
+## Era: Age of Salt
+
+- **Dates:** 1100 AR to Harvest 1190 AR
+
+## The storm
+
+- **Date:** Harvest 1150 AR
+
+## The siege
+
+- **Date:** 14 Frostfall 1182 AR to Thaw 1183 AR
+
+`);
+      expect(file("relationships.md")).toContain("from Thaw 1175 AR");
+      expect(file("characters/orrin.md")).toContain(
+        "- Orrin the Bold (until 1181 AR)",
+      );
+    });
+  });
+
+  describe("a name that a player dates", () => {
+    let player: Member;
+    let siegeId: string;
+    const add = (name: string, period: object) =>
+      call(
+        "patch",
+        "/entities/kael",
+        { namesPatch: { add: [{ name, ...period }] } },
+        player,
+      );
+
+    beforeEach(async () => {
+      player = await members.join(owner, slug, "PLAYER", "Mira");
+      const kael = await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Kael",
+      }).expect(201);
+      await prisma.characterAssignment.create({
+        data: {
+          projectId,
+          entityId: kael.body.id,
+          memberId: player.memberId,
+        },
+      });
+      siegeId = (
+        await event("The siege", {
+          dateWritten: "Harvest 1182",
+          endDateWritten: "1190",
+        })
+      ).id;
+      await call("put", "/timeline-config", {
+        publicUntil: { dateWritten: "Frostfall 1182" },
+      }).expect(200);
+    });
+
+    it("can't start or end after the story cutoff, however the date is sent", async () => {
+      for (const start of [
+        { dateWritten: "Thaw 1183" },
+        { dateWritten: "1183/m1" },
+        { date: "Thaw 1183" },
+        { dateValue: 1183 },
+        // Winter runs into the next year.
+        { dateWritten: "Winter 1182" },
+      ]) {
+        const refused = await add("The Heron", { start }).expect(400);
+        expect(refused.body.message).toBe(
+          "A name's period can't start or end after the date this world's story is shown up to. Choose an earlier date.",
+        );
+      }
+      await add("The Heron", { start: { dateWritten: "Frostfall 1182" } });
+      const kael = await call("get", "/entities/kael").expect(200);
+      expect(
+        kael.body.names.map((one: EntityName) => [one.name, one.start?.date]),
+      ).toEqual([["The Heron", "Frostfall 1182 AR"]]);
+    });
+
+    it("ends in the month that an event they read as open starts in", async () => {
+      await add("The Warden", { end: { eventId: siegeId } }).expect(200);
+
+      const kael = await call("get", "/entities/kael").expect(200);
+      expect(kael.body.names[0].end).toMatchObject({
+        eventId: null,
+        date: "Harvest 1182 AR",
+        dateValue: 1182.4,
+        dateWritten: "1182/m2",
+      });
+    });
   });
 });

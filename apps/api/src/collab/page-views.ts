@@ -5,10 +5,12 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { EntitiesService } from "../entities/entities.service";
+import { FamilyTreeService } from "../family-tree/family-tree.service";
 import { GalaxyService } from "../galaxy/galaxy.service";
 import { LoreService } from "../lore/lore.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { ReaderStoryService } from "../storyboard/reader-story.service";
+import { statusCalendarOf } from "../timeline/era-calendar";
 import { ErasService } from "../timeline/eras.service";
 import { TimelineService } from "../timeline/timeline.service";
 import { WorldAccessService } from "../world-access/world-access.service";
@@ -26,6 +28,7 @@ export class PageViews {
     private readonly eras: ErasService,
     private readonly relationships: RelationshipsService,
     private readonly galaxy: GalaxyService,
+    private readonly familyTree: FamilyTreeService,
     private readonly story: ReaderStoryService,
   ) {}
 
@@ -80,11 +83,14 @@ export class PageViews {
         return [
           await this.timeline.findAllByProject(project.id, {}, visibility),
           await this.eras.findAllByProject(project.id, visibility),
+          // Its weeks, seasons, and moons change no date.
+          statusCalendarOf(project),
         ];
       case "Relationships":
         return [
           await this.relationships.findAllByProject(project.id, {}, visibility),
           await this.galaxy.build(project, visibility),
+          await this.familyTree.build(project, visibility),
         ];
       case "Storyboard":
         return this.story.overview(project.id, visibility);

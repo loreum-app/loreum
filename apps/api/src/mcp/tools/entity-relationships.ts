@@ -6,6 +6,7 @@ import type {
   RelationshipKind,
   TimelinePeriod,
 } from "@loreum/types";
+import { exactDateText } from "../../timeline/era-calendar";
 
 interface OtherEntity {
   id: string;
@@ -69,10 +70,10 @@ export function relationshipFromSide(
 function boundText(bound: RelationshipBound): string | null {
   if (bound.eventName) {
     return bound.eventDate
-      ? `${bound.eventName} (${bound.eventDate})`
+      ? `${bound.eventName} (${exactDateText(bound.eventDate, bound.eventDateWritten)})`
       : bound.eventName;
   }
-  return bound.date;
+  return bound.date && exactDateText(bound.date, bound.dateWritten);
 }
 
 /**

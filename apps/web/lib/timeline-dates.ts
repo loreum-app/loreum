@@ -122,6 +122,17 @@ export function exactDateText(date: string, written?: string | null): string {
   return written && parseIsoDate(date) !== null ? written : date;
 }
 
+/** The date of the event that a status or an end of a period names. */
+export function eventDateText({
+  eventDate,
+  eventDateWritten,
+}: {
+  eventDate: string | null;
+  eventDateWritten: string | null;
+}): string | null {
+  return eventDate && exactDateText(eventDate, eventDateWritten);
+}
+
 /** The local calendar day an instant falls on, as YYYY-MM-DD. */
 export function formatIsoDate(ms: number): string {
   const date = new Date(ms);

@@ -9,5 +9,6 @@ import { PublicFamilyTreeController } from "./public-family-tree.controller";
   imports: [ProjectsModule, ImageStorageModule],
   controllers: [FamilyTreeController, PublicFamilyTreeController],
   providers: [FamilyTreeService],
+  exports: [FamilyTreeService],
 })
 export class FamilyTreeModule {}
