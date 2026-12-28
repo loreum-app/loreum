@@ -50,6 +50,7 @@ import { duringSliderTime } from "@/lib/story-steps";
 import { formatEraBound } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
 import { EntityPortrait } from "./entity-portrait";
+import { useEntityHighlight } from "./use-entity-highlight";
 
 /** The page's relationship dialogs; given only in the workspace. */
 export interface GalaxyEditing {
@@ -83,7 +84,7 @@ const STATE_TEXT = { active: null, ended: "Ended", later: "Later" } as const;
 const rowButton =
   "flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50";
 
-function relationshipCount(count: number): string {
+export function relationshipCount(count: number): string {
   return `${count} relationship${count === 1 ? "" : "s"}`;
 }
 
@@ -384,6 +385,10 @@ function Connections({
   const groups = groupConnections(model, focus.id, year);
   const rows = groups.flatMap(({ entries }) => entries);
   const active = rows.filter((entry) => entry.state === "active").length;
+  const highlight = useEntityHighlight(
+    dispatch,
+    new Set(rows.map(({ row }) => row.other.id)),
+  );
 
   return (
     <section aria-labelledby={headingId} className="space-y-2">
@@ -408,6 +413,7 @@ function Connections({
             label={heading}
             entries={entries}
             dispatch={dispatch}
+            highlight={highlight}
             editing={editing}
             scene={scene}
           />
@@ -421,12 +427,14 @@ function ConnectionGroup({
   label,
   entries,
   dispatch,
+  highlight,
   editing,
   scene,
 }: {
   label: string;
   entries: ConnectionRow[];
   dispatch: (action: GalaxyAction) => void;
+  highlight: ReturnType<typeof useEntityHighlight>;
   editing?: GalaxyEditing;
   scene: SceneTheme;
 }) {
@@ -458,6 +466,7 @@ function ConnectionGroup({
                 data-connection
                 className={cn(rowButton, state !== "active" && "opacity-60")}
                 onClick={() => dispatch({ type: "focus", id: row.other.id })}
+                {...highlight(row.other.id)}
               >
                 <EntityPortrait
                   entity={row.other}

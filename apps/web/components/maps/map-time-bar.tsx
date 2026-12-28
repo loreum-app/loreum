@@ -154,9 +154,11 @@ export function MapTimeBar({
             >
               {timeText(at)}
             </p>
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {era ? era.name : "Between eras"}
-            </p>
+            {eras.length > 0 && (
+              <p className="mt-1 truncate text-xs text-muted-foreground">
+                {era ? era.name : "Between eras"}
+              </p>
+            )}
           </>
         ) : (
           <p className="text-sm text-muted-foreground">No timeline yet</p>

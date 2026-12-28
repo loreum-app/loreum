@@ -19,6 +19,7 @@ import {
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
+import { installScreen } from "./test-helpers";
 import { warmUpGalaxyMap } from "./test-warm-up";
 
 vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL: () => true }));
@@ -62,19 +63,16 @@ const props: GalaxyViewProps = {
   list: <p>The list</p>,
 };
 
+/** A touch screen of this size, for the media queries the map asks. */
+function setScreen(width: number, height: number) {
+  installScreen({ width, height, touch: true });
+}
+
 // The first map in a worker pays one-time loading costs; see warmUpGalaxyMap.
 beforeAll(warmUpGalaxyMap);
 
 beforeEach(() => {
-  // A phone: every max-width query matches, and the pointer is coarse.
-  window.matchMedia = (query: string) =>
-    ({
-      matches:
-        query.includes("max-width") || query.includes("(pointer: coarse)"),
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }) as unknown as MediaQueryList;
+  setScreen(390, 844);
   Object.defineProperty(document, "fonts", {
     configurable: true,
     value: { load: vi.fn(() => Promise.resolve([])) },
@@ -107,7 +105,7 @@ async function renderPhone(url = "/x") {
 describe("GalaxyView on a phone", () => {
   it("puts the timeline at the top and Browse and Details in the bottom dock", async () => {
     await renderPhone();
-    expect(region("Timeline").compareDocumentPosition(region("Map"))).toBe(
+    expect(region("Timeline").compareDocumentPosition(dock())).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(dockButtons()).toEqual(["Browse", "Details"]);
@@ -263,6 +261,20 @@ describe("GalaxyView on a phone", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("shows the details from their top after the browser was scrolled", async () => {
+    await renderPhone();
+    fireEvent.click(dockButton("Browse"));
+    const card = within(drawer("Entity browser")).getByRole("button", {
+      name: /^Luke Skywalker/,
+    });
+    const scroller = card.closest<HTMLElement>(".overflow-y-auto")!;
+    scroller.scrollTop = 120;
+    fireEvent.click(card);
+    expect(drawer("Details").querySelector(".overflow-y-auto")!.scrollTop).toBe(
+      0,
+    );
+  });
+
   it("moves focus into the drawer when the dock opens it", async () => {
     await renderPhone();
     dockButton("Browse").focus();
@@ -340,6 +352,29 @@ describe("GalaxyView on a phone", () => {
     expect(
       screen.getByRole("button", { name: "Show legend" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps zoom and the arrangement over the map, out of the top bar, and gives their place to an open drawer", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.queryByRole("button", { name: "Zoom in" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(drawer("Details")).getByRole("button", { name: "Close details" }),
+    );
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Arrangement" }),
+    ).toBeInTheDocument();
+    const bar = screen.getByRole("toolbar", { name: "Map controls" });
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Reset view", "Full screen"]);
   });
 
   it("hides the legend while a drawer is open and shows it again once the drawer closes", async () => {
@@ -426,5 +461,81 @@ describe("GalaxyView on a phone", () => {
 
     fireEvent.click(dockButton("Browse"));
     expect(freeArea()).toEqual({ left: 0, top: 140, right: 390, bottom: 140 });
+  });
+});
+
+describe("GalaxyView on a short screen", () => {
+  // 740 by 360, a phone on its side.
+  beforeEach(() => setScreen(740, 360));
+
+  it("puts Browse, Details, the timeline, and the remaining controls in one row", async () => {
+    await renderPhone();
+    const row = dock().parentElement!;
+    expect(row).toContainElement(region("Timeline"));
+    expect(row).toContainElement(
+      screen.getByRole("toolbar", { name: "Map controls" }),
+    );
+    expect(dockButtons()).toEqual(["Browse", "Details"]);
+  });
+
+  it("keeps the page's actions behind More actions, and closes them once one is used", async () => {
+    render(
+      <GalaxyView {...props} toolbar={<button>New relationship</button>} />,
+    );
+    await screen.findByTestId("galaxy-scene");
+    expect(screen.queryByText("New relationship")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByText("New relationship"));
+    await waitFor(() =>
+      expect(screen.queryByText("New relationship")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("frames the map beside the open drawer and below the row", async () => {
+    await renderPhone("/x?focus=luke");
+    expect(drawer("Details")).toHaveTextContent("Luke Skywalker");
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        switch (this.dataset.galaxyPanel) {
+          case "top":
+            return new DOMRect(0, 0, 740, 52);
+          case "right":
+            return new DOMRect(420, 52, 320, 308);
+          default:
+            return new DOMRect(0, 0, 740, 360);
+        }
+      },
+    );
+    const measured = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Measure the free area" }),
+      );
+      return JSON.parse(screen.getByLabelText("Free area").textContent!);
+    };
+    expect(measured()).toEqual({ left: 0, top: 52, right: 420, bottom: 360 });
+    fireEvent.click(dockButton("Details"));
+    expect(measured()).toEqual({ left: 0, top: 52, right: 740, bottom: 360 });
+  });
+
+  it("says over the map what connect mode waits for", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        audience="workspace"
+        editing={{ onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+    fireEvent.click(
+      within(drawer("Details")).getByRole("button", { name: "Connect" }),
+    );
+    const notice = screen.getByText(
+      "Pick an entity to connect to Luke Skywalker, or tap Cancel",
+    );
+    fireEvent.click(
+      within(notice.parentElement!).getByRole("button", { name: "Cancel" }),
+    );
+    expect(notice).not.toBeInTheDocument();
   });
 });

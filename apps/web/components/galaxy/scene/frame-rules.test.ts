@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  INACTIVE_NODE_OPACITY,
+  LABEL_OPACITY,
+  PICKABLE_OPACITY,
+  UNLINKED_LINE_FADE,
   curveControlPoint,
   curvePoint,
   easeFactor,
   edgeOpacityTarget,
   flightEase,
-  frameDistance,
   isTap,
   nodeBaseSize,
   nodeOpacityTarget,
@@ -31,6 +34,8 @@ function node(overrides: Partial<NodeOpacityInput> = {}): NodeOpacityInput {
     neighbor: null,
     matches: true,
     hovered: false,
+    pointing: false,
+    linked: false,
     ...overrides,
   };
 }
@@ -97,6 +102,39 @@ describe("nodeOpacityTarget", () => {
   });
 });
 
+describe("pointing at an entity with nothing focused", () => {
+  it("dims the entities it isn't connected to and leaves its connections alone", () => {
+    expect({
+      hovered: nodeOpacityTarget(
+        node({ pointing: true, linked: true, hovered: true }),
+      ),
+      connection: nodeOpacityTarget(node({ pointing: true, linked: true })),
+      stranger: nodeOpacityTarget(node({ pointing: true })),
+    }).toEqual({ hovered: 1, connection: 1, stranger: 0.35 });
+  });
+
+  it("leaves a dimmed entity bright enough to point at, brighter than the lines between such entities, and without a name", () => {
+    const stranger = nodeOpacityTarget(node({ pointing: true }));
+    expect(stranger).toBeGreaterThan(PICKABLE_OPACITY);
+    expect(stranger).toBeGreaterThan(UNLINKED_LINE_FADE);
+    expect(stranger).toBeLessThan(LABEL_OPACITY);
+  });
+
+  it("keeps the name of a focus's connection that doesn't hold at the slider year", () => {
+    const inactive = nodeOpacityTarget(
+      node({ focused: true, neighbor: "inactive" }),
+    );
+    expect(inactive).toBe(INACTIVE_NODE_OPACITY);
+    expect(inactive).toBeGreaterThan(LABEL_OPACITY);
+  });
+
+  it("keeps a connection that hasn't started hidden", () => {
+    expect(
+      nodeOpacityTarget(node({ pointing: true, linked: true, started: false })),
+    ).toBe(0);
+  });
+});
+
 describe("nodeScale", () => {
   it("sizes nodes by their connection count", () => {
     expect([0, 4, 9].map(nodeBaseSize)).toEqual([15, 28, 34.5]);
@@ -122,29 +160,36 @@ describe("edgeOpacityTarget", () => {
   const base = 0.34;
 
   it("draws an active relationship at the theme's base opacity with nothing focused", () => {
-    expect(edgeOpacityTarget(true, false, false, true, false, base)).toBe(0.34);
+    expect(
+      edgeOpacityTarget(true, false, false, true, false, false, base),
+    ).toBe(0.34);
   });
 
   it("hides a relationship that is not active at the slider year", () => {
-    expect(edgeOpacityTarget(false, true, true, true, true, base)).toBe(0);
+    expect(edgeOpacityTarget(false, false, false, true, true, true, base)).toBe(
+      0,
+    );
   });
 
   it("brings the focus's relationships forward and nearly hides the rest", () => {
     expect([
-      edgeOpacityTarget(true, true, true, true, false, base),
-      edgeOpacityTarget(true, true, false, true, false, base),
+      edgeOpacityTarget(true, true, true, true, false, false, base),
+      edgeOpacityTarget(true, true, false, true, false, false, base),
     ]).toEqual([0.95, 0.05]);
   });
 
   it("fades a relationship whose end the filters leave out, unless it is the focus's", () => {
     expect([
-      edgeOpacityTarget(true, false, false, false, false, base),
-      edgeOpacityTarget(true, true, true, false, false, base),
+      edgeOpacityTarget(true, false, false, false, false, false, base),
+      edgeOpacityTarget(true, true, true, false, false, false, base),
     ]).toEqual([0.34 * 0.15, 0.95]);
   });
 
-  it("shows the hovered entity's active relationships when nothing is focused", () => {
-    expect(edgeOpacityTarget(true, false, false, false, true, base)).toBe(0.9);
+  it("brings the hovered entity's active relationships forward and dims the rest when nothing is focused", () => {
+    expect([
+      edgeOpacityTarget(true, false, false, false, true, true, base),
+      edgeOpacityTarget(true, false, false, true, true, false, base),
+    ]).toEqual([0.9, expect.closeTo(0.102, 10)]);
   });
 });
 
@@ -191,27 +236,6 @@ describe("easing", () => {
 
   it("eases flights out on a cubic curve", () => {
     expect([0, 0.5, 1].map(flightEase)).toEqual([0, 0.875, 1]);
-  });
-});
-
-describe("frameDistance", () => {
-  it("backs the camera off far enough to fit the radius in the free area's width or height", () => {
-    // 50 degree field of view: tan(25 degrees) = 0.46630765815.
-    // Width bound: 200 / (0.46630765815 * 800 / 800) = 428.901...
-    // Height bound: 150 / (0.46630765815 * 400 / 800) = 643.352...
-    expect(
-      frameDistance(200, 50, { width: 800, height: 400 }, 800),
-    ).toBeCloseTo(643.3524, 3);
-    expect(
-      frameDistance(200, 50, { width: 400, height: 800 }, 800),
-    ).toBeCloseTo(857.803, 3);
-  });
-
-  it("treats a free area under 120 px as 120 px so a squeezed view stays finite", () => {
-    expect(frameDistance(200, 50, { width: 0, height: 0 }, 800)).toBeCloseTo(
-      2859.3426,
-      3,
-    );
   });
 });
 

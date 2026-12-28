@@ -58,7 +58,7 @@ export interface SceneRuntime {
   setDiscBasis(basis: RingBasis): void;
   /** Bumped whenever a node's `faded` changes, so labels are placed again. */
   fadeVersion: number;
-  /** Bumped on every OrbitControls change: a drag, zoom, damping, auto-rotation, or flight. */
+  /** Bumped on every OrbitControls change: a drag, zoom, damping, or flight. */
   viewVersion: number;
   /** Bumped when the user lets go of the view (OrbitControls end). */
   viewEndVersion: number;

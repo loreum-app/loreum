@@ -24,7 +24,7 @@ function box(
 }
 
 describe("orderLabelCandidates", () => {
-  it("ranks the focus, then its connections, then the hovered entity, then the rest by connections", () => {
+  it("ranks the focus, then the hovered entity, then the focus's connections, then the rest by connections", () => {
     const ctx = {
       focusId: "luke",
       connectionIds: new Set(["anakin", "leia", "tatooine"]),
@@ -36,7 +36,7 @@ describe("orderLabelCandidates", () => {
         ["padme", "rebels", "tatooine", "leia", "anakin", "luke"],
         ctx,
       ),
-    ).toEqual(["luke", "anakin", "leia", "tatooine", "rebels", "padme"]);
+    ).toEqual(["luke", "rebels", "anakin", "leia", "tatooine", "padme"]);
   });
 
   it("keeps input order between entities with equal connection counts", () => {

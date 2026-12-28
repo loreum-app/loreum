@@ -1,4 +1,6 @@
 import {
+  intersectsViewport,
+  overlaps,
   placeEdgeLabel,
   placeLabels,
   type LabelBox,
@@ -90,6 +92,19 @@ export interface EdgeLabelCandidate {
   pointAt: (t: number) => { x: number; y: number };
 }
 
+/**
+ * How many of the most connected entities are landmarks in a canvas of this
+ * size, while nothing is focused: one for each patch of about 170 px square,
+ * between 4 and 12.
+ */
+export function landmarkCount(viewport: {
+  width: number;
+  height: number;
+}): number {
+  const patches = Math.round((viewport.width * viewport.height) / 30_000);
+  return Math.min(12, Math.max(4, patches));
+}
+
 export interface LabelPlanInput {
   entities: EntityLabelCandidate[];
   /**
@@ -98,8 +113,15 @@ export interface LabelPlanInput {
    * label whose id is not listed is not shown.
    */
   ranked: readonly string[];
-  /** The node icons (and rings) on screen; labels never cover them. */
+  /** The node icons (and rings) on screen; only a landmark's label covers any. */
   icons: LabelBox[];
+  /**
+   * Entities that keep their label even where it has to cover the icons of
+   * others: the focus, the hovered entity, and with nothing focused the most
+   * connected ones. In a dense middle every place beside a hub has some icon
+   * in it, so without this the hubs were the entities left unnamed.
+   */
+  landmarks?: ReadonlySet<string>;
   edges: EdgeLabelCandidate[];
   viewport: { width: number; height: number };
 }
@@ -128,10 +150,12 @@ export interface LabelPlan {
 
 /**
  * Keeps each entity label, in rank order, below its node, else above it,
- * else (for the focus's connections) beside it away from the focus, wherever
- * it covers no icon and no better-ranked label. Then each relationship
- * label, in its other end's rank order, takes the first stop along its line
- * that clears every icon and label placed so far, or is left out.
+ * else (where `outward` is set) beside it, wherever it covers no icon and no
+ * better-ranked label. Landmarks' labels go first, each on the side where it
+ * covers the fewest icons, and never over another landmark's icon. Then each
+ * relationship label, in its other end's rank order, takes the first stop
+ * along its line that clears every icon and label placed so far, or is left
+ * out.
  */
 export function planLabels(input: LabelPlanInput): LabelPlan {
   // Each label's possible boxes, made once, so a kept box tells its side.
@@ -156,14 +180,22 @@ export function planLabels(input: LabelPlanInput): LabelPlan {
       }),
     );
   }
+  const landmarks = input.landmarks ?? new Set<string>();
+  const landmarkLabels = placeLandmarks(input, landmarks, boxesOf);
   const ordered: LabelBox[] = [];
   for (const id of input.ranked) {
     const boxes = boxesOf.get(id);
-    if (boxes) ordered.push(boxes[0]!);
+    if (boxes && !landmarks.has(id)) ordered.push(boxes[0]!);
   }
-  const kept = placeLabels(ordered, input.viewport, input.icons, (box) =>
-    boxesOf.get(box.id)!.slice(1),
-  );
+  const kept = [
+    ...landmarkLabels,
+    ...placeLabels(
+      ordered,
+      input.viewport,
+      [...input.icons, ...landmarkLabels],
+      (box) => boxesOf.get(box.id)!.slice(1),
+    ),
+  ];
   const entities = kept.map((box): PlacedEntityLabel => ({
     id: box.id,
     side: sideOf.get(box)!,
@@ -188,6 +220,45 @@ export function planLabels(input: LabelPlanInput): LabelPlan {
     edges.push({ otherId: edge.otherId, ...spot });
   }
   return { entities, edges };
+}
+
+/**
+ * The landmarks' labels, in rank order. An icon with a label of its own can be
+ * covered; a landmark's icon, a label already placed, and any other box in
+ * `icons` (the pointed line's label) can't.
+ */
+function placeLandmarks(
+  input: LabelPlanInput,
+  landmarks: ReadonlySet<string>,
+  boxesOf: ReadonlyMap<string, LabelBox[]>,
+): LabelBox[] {
+  const coverable = (icon: LabelBox) =>
+    boxesOf.has(icon.id) && !landmarks.has(icon.id);
+  const blocking = input.icons.filter((icon) => !coverable(icon));
+  const minor = input.icons.filter(coverable);
+  const kept: LabelBox[] = [];
+  for (const id of input.ranked) {
+    if (!landmarks.has(id)) continue;
+    let best: LabelBox | null = null;
+    let fewest = Infinity;
+    for (const box of boxesOf.get(id) ?? []) {
+      const blocked = (other: LabelBox) => overlaps(box, other);
+      if (
+        !intersectsViewport(box, input.viewport) ||
+        blocking.some(blocked) ||
+        kept.some(blocked)
+      ) {
+        continue;
+      }
+      const covered = minor.filter(blocked).length;
+      if (covered < fewest) {
+        best = box;
+        fewest = covered;
+      }
+    }
+    if (best) kept.push(best);
+  }
+  return kept;
 }
 
 /**

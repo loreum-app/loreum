@@ -2,7 +2,14 @@
 
 import { OrbitControls } from "@react-three/drei";
 import { useFrame, useThree, type RootState } from "@react-three/fiber";
-import { useEffect, useLayoutEffect, useRef, type ComponentRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
 import { FogExp2, PerspectiveCamera, Vector3 } from "three";
 import {
   FOCUS_RADIUS,
@@ -14,9 +21,31 @@ import {
 } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import {
+  createCameraHold,
+  createSizeWatch,
+  distanceLimit,
+  flightEnd,
+  flightPlace,
+  framedDistance,
+  locateMove,
+  MIN_DISTANCE,
+  planFlight,
+  zoomedDistance,
+  zoomLimitAt,
+  type CameraHold,
+  type CameraPlace,
+  type Flight,
+  type FreeArea,
+  type SizeWatch,
+  type ViewSize,
+} from "./camera-moves";
+import {
   cameraBasis,
   focusFrameDistance,
+  freeTangents,
   leastOccludedDirection,
+  overviewFitDistance,
+  type FramedPoint,
 } from "./focus-view";
 import {
   curveControlPoint,
@@ -25,12 +54,11 @@ import {
   EASE,
   easeFactor,
   FLIGHT_RATE,
-  flightEase,
-  frameDistance,
   isTap,
   lineMayBeInReach,
   lineReach,
   nodeBaseSize,
+  PICKABLE_OPACITY,
   pickPointerTarget,
   type LineCandidate,
   type PickCandidate,
@@ -40,21 +68,28 @@ import {
 import { iconReach } from "./label-plan";
 import type { SceneRuntime } from "./scene-runtime";
 
-type FreeRect = () => {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-};
+type FreeRect = () => FreeArea;
 
 export interface CameraRigProps {
   model: GalaxyModel;
   home: Map<string, Vec3>;
+  /** The entities the overview keeps in view; null for the whole world. */
+  framedIds: Set<string> | null;
   year: number;
   focusId: string | null;
+  /** An entity the reader asked to be shown; the camera turns to it when it is out of view. */
+  locateId: string | null;
+  /** Grows each time the reader asks (GalaxyState.locateRequest). */
+  locateRequest: number;
   arrangement: FocusArrangement;
   /** Each increase turns the camera to face the disc (GalaxyState.faceViewRequest). */
   faceViewRequest: number;
+  /** Each increase frames the focus, or the whole galaxy, again (GalaxyState.frameRequest). */
+  frameRequest: number;
+  /** The camera moves by the change in this count (GalaxyState.zoomSteps). */
+  zoomSteps: number;
+  /** Called when the camera reaches or leaves the end of its range. */
+  onZoomLimit: (limit: "in" | "out" | null) => void;
   reducedMotion: boolean;
   freeRect: FreeRect;
   /** The theme's fog density at the overview distance. */
@@ -72,31 +107,19 @@ export interface CameraRigProps {
   onPickLine?: (key: string, at: { x: number; y: number }) => void;
 }
 
-// How far the camera sits to frame the whole galaxy, and at least how far
-// from a focused entity.
-const OVERVIEW_RADIUS = 400;
-const OVERVIEW_MIN_DISTANCE = 560;
+// Where the overview looks from.
+const OVERVIEW_DIRECTION: Vec3 = [0, 90, 560];
+// The overview of a few entities close together still leaves space around them.
+const OVERVIEW_MIN_DISTANCE = 300;
+// Room for the names at the edges of the overview, in px.
+const OVERVIEW_MARGIN = { x: 44, y: 28 };
+// The distance the theme's fog density is set for.
+const FOG_DISTANCE = 560;
+// How far the camera is at least from a focused entity.
 const FOCUS_MIN_DISTANCE = 240;
 // The camera looks down on a focus at least this much (the direction's
 // height as a share of its length).
 const FOCUS_LIFT = 0.12;
-// Nodes fainter than this cannot be picked or hovered.
-const PICKABLE_OPACITY = 0.25;
-
-/**
- * A camera move to the origin. The camera's direction from its target turns
- * by `angle` about `axis` while its distance changes from `fromLength` to
- * `toLength`, so it swings around the focus without passing through it.
- */
-interface Flight {
-  t: number;
-  fromTarget: Vector3;
-  fromDirection: Vector3;
-  axis: Vector3;
-  angle: number;
-  fromLength: number;
-  toLength: number;
-}
 
 /** Mutable camera state the frame loop advances. */
 interface CameraMotion {
@@ -104,40 +127,49 @@ interface CameraMotion {
   /** The eased view offset, in px. */
   offset: { x: number; y: number };
   offsetTarget: { x: number; y: number };
-  scratch: Vector3;
+  scratch: CameraPlace;
+  hold: CameraHold;
+  sizes: SizeWatch;
+  size: ViewSize;
+  /** The furthest the camera may be from its target. */
+  limit: number;
+  zoomLimit: "in" | "out" | null;
 }
 
 type Controls = ComponentRef<typeof OrbitControls>;
 
 /**
- * Orbit controls, camera flights on focus changes, the view offset that
- * centres the galaxy in the area the panels leave free, fog that thins as the
- * camera backs away, and picking: a tap focuses the entity under the pointer
- * or picks the relationship line under it, and a mouse move reports the
- * hovered entity or line. An entity wins over a line under it.
+ * Orbit controls, camera flights on focus changes and on request, the view
+ * offset that centres the galaxy in the area the panels leave free, fog that
+ * thins as the camera backs away, and picking: a tap focuses the entity under
+ * the pointer or picks the relationship line under it, and a mouse move
+ * reports the hovered entity or line. An entity wins over a line under it.
  */
 export function CameraRig(props: CameraRigProps) {
-  const { focusId, arrangement, reducedMotion, runtime } = props;
+  const { focusId, arrangement, runtime } = props;
+  const { locateId, locateRequest, frameRequest, framedIds, zoomSteps } = props;
   const get = useThree((state) => state.get);
   const controls = useRef<Controls>(null);
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
   });
-  const motion = useRef<CameraMotion>({
-    flight: null,
-    offset: { x: 0, y: 0 },
-    offsetTarget: { x: 0, y: 0 },
-    scratch: new Vector3(),
-  });
+  const [initialMotion] = useState(createMotion);
+  const motion = useRef(initialMotion);
 
-  // Starts at the overview distance for the canvas the scene opens in.
+  // Starts at the overview for the canvas the scene opens in.
   useLayoutEffect(() => {
+    const orbit = controls.current;
     const { camera, gl } = get();
-    if (!(camera instanceof PerspectiveCamera)) return;
-    camera.position.setLength(
-      overviewDistance(camera, gl.domElement, latest.current.freeRect),
+    if (!orbit || !(camera instanceof PerspectiveCamera)) return;
+    const distance = overviewDistance(
+      latest.current,
+      OVERVIEW_DIRECTION,
+      camera,
+      gl.domElement,
     );
+    camera.position.set(...OVERVIEW_DIRECTION).setLength(distance);
+    noteFraming(motion.current, orbit, distance, latest.current, gl.domElement);
   }, [get]);
 
   // Choosing the disc lays it out facing the camera as it is now. Declared
@@ -151,37 +183,147 @@ export function CameraRig(props: CameraRigProps) {
     runtime.setDiscBasis(cameraBasis([direction.x, direction.y, direction.z]));
   }, [arrangement, get, runtime]);
 
+  // Frames the focus or the whole galaxy, from the camera's own side unless
+  // `reset` returns it to where the view opens. A new focus's shells (or disc)
+  // are oriented toward where the camera was heading; with shells, the camera
+  // then turns to the nearby direction where connections cover the focus and
+  // each other least. `keepShells` leaves them as they are and returns to the
+  // view they were made for.
+  const frame = useCallback(
+    ({ reset = false, keepShells = false }) => {
+      const orbit = controls.current;
+      const { camera, gl } = get();
+      if (!orbit || !(camera instanceof PerspectiveCamera)) return;
+      const canvas = gl.domElement;
+      const current = latest.current;
+      const { focusId: focus } = current;
+      const { offset: toward } = flightEnd(motion.current.flight, {
+        target: orbit.target,
+        position: camera.position,
+      });
+      let distance: number;
+      if (focus === null) {
+        if (reset) toward.set(...OVERVIEW_DIRECTION);
+        distance = overviewDistance(
+          current,
+          [toward.x, toward.y, toward.z],
+          camera,
+          canvas,
+        );
+      } else {
+        let basis =
+          current.arrangement === "disc" ? runtime.discBasis : runtime.basis;
+        if (!keepShells) {
+          toward.y = Math.max(toward.y, toward.length() * FOCUS_LIFT);
+          basis = cameraBasis([toward.x, toward.y, toward.z]);
+          runtime.setBasis(basis);
+          if (current.arrangement === "disc") runtime.setDiscBasis(basis);
+        }
+        const view = focusView(current, focus, basis, camera, canvas);
+        distance = view.distance;
+        toward.set(...view.direction);
+      }
+      noteFraming(motion.current, orbit, distance, current, canvas);
+      startFlight(
+        motion.current,
+        orbit,
+        camera,
+        toward.setLength(distance),
+        current.reducedMotion,
+      );
+    },
+    [get, runtime],
+  );
+
   // Each focus change flies the camera to frame the focus (or the whole
-  // galaxy). A focus's shells (or disc) are oriented toward where the camera
-  // was heading; with shells, the camera then turns to the nearby direction
-  // where connections cover the focus and each other least.
+  // galaxy), and so does each request to frame it again.
+  const framed = useRef({ focusId, frameRequest });
+  useEffect(() => {
+    const reset = framed.current.frameRequest !== frameRequest;
+    const keepShells = reset && framed.current.focusId === focusId;
+    framed.current = { focusId, frameRequest };
+    frame({ reset, keepShells });
+  }, [focusId, frameRequest, frame]);
+
+  // Entities that a search adds to a large world can be outside the view, so
+  // the camera backs away to show them unless the reader has moved it.
   useEffect(() => {
     const orbit = controls.current;
     const { camera, gl } = get();
-    if (!orbit || !(camera instanceof PerspectiveCamera)) return;
-    const canvas = gl.domElement;
     const current = latest.current;
-    const toward = camera.position.clone().sub(orbit.target);
-    let distance: number;
-    if (focusId === null) {
-      distance = overviewDistance(camera, canvas, current.freeRect);
-    } else {
-      toward.y = Math.max(toward.y, toward.length() * FOCUS_LIFT);
-      const basis = cameraBasis([toward.x, toward.y, toward.z]);
-      runtime.setBasis(basis);
-      if (current.arrangement === "disc") runtime.setDiscBasis(basis);
-      const view = focusView(current, focusId, basis, camera, canvas);
-      distance = view.distance;
-      toward.set(...view.direction);
-    }
+    if (!orbit || !(camera instanceof PerspectiveCamera)) return;
+    if (current.focusId !== null || motion.current.hold.held) return;
+    const { offset } = flightEnd(motion.current.flight, {
+      target: orbit.target,
+      position: camera.position,
+    });
+    const needed = overviewDistance(
+      current,
+      [offset.x, offset.y, offset.z],
+      camera,
+      gl.domElement,
+    );
+    if (needed > offset.length() + 1) frame({});
+  }, [framedIds, frame, get]);
+
+  // An entity the reader locates outside the free area is brought into view,
+  // again each time they ask.
+  useEffect(() => {
+    const orbit = controls.current;
+    const { camera, gl } = get();
+    if (locateId === null || !orbit) return;
+    if (!(camera instanceof PerspectiveCamera)) return;
+    const current = latest.current;
+    const position = placeOf(current, locateId);
+    if (!position) return;
+    const canvas = gl.domElement;
+    const offset = locateMove(
+      { position, radius: iconRadiusOf(current.model, locateId) },
+      camera,
+      { width: canvas.clientWidth, height: canvas.clientHeight },
+      current.freeRect(),
+      OVERVIEW_MARGIN,
+      FOCUS_MIN_DISTANCE,
+    );
+    if (!offset) return;
+    motion.current.hold.take();
+    const toOffset = new Vector3(...offset);
     startFlight(
       motion.current,
       orbit,
       camera,
-      toward.setLength(distance),
+      toOffset.setLength(
+        zoomedDistance(toOffset.length(), 0, motion.current.limit),
+      ),
       current.reducedMotion,
     );
-  }, [focusId, get, runtime]);
+  }, [locateId, locateRequest, get]);
+
+  // Zoom steps move the camera along its line of sight, counted from where a
+  // flight under way will end, so quick presses add up.
+  const zoomed = useRef(zoomSteps);
+  useEffect(() => {
+    const steps = zoomSteps - zoomed.current;
+    zoomed.current = zoomSteps;
+    const orbit = controls.current;
+    const { camera } = get();
+    if (steps === 0 || !orbit) return;
+    const { target, offset } = flightEnd(motion.current.flight, {
+      target: orbit.target,
+      position: camera.position,
+    });
+    motion.current.hold.take();
+    startFlight(
+      motion.current,
+      orbit,
+      camera,
+      offset.setLength(
+        zoomedDistance(offset.length(), steps, motion.current.limit),
+      ),
+      latest.current.reducedMotion,
+      target,
+    );
+  }, [zoomSteps, get]);
 
   // A face-view request turns the camera in front of the disc, keeping its
   // distance.
@@ -207,16 +349,24 @@ export function CameraRig(props: CameraRigProps) {
     );
   }, [props.faceViewRequest, get, runtime]);
 
-  // Grabbing the view ends a flight, so the user's drag is not fought.
+  // Grabbing the view ends a flight, so the user's drag is not fought, and
+  // moving it makes the view theirs.
   useEffect(() => {
     const orbit = controls.current;
     if (!orbit) return;
     const state = motion.current;
-    const stop = () => {
+    const start = () => {
       state.flight = null;
+      state.hold.pressed();
     };
-    orbit.addEventListener("start", stop);
-    return () => orbit.removeEventListener("start", stop);
+    orbit.addEventListener("start", start);
+    orbit.addEventListener("change", state.hold.moved);
+    orbit.addEventListener("end", state.hold.released);
+    return () => {
+      orbit.removeEventListener("start", start);
+      orbit.removeEventListener("change", state.hold.moved);
+      orbit.removeEventListener("end", state.hold.released);
+    };
   }, []);
 
   // Tells the label layer when the view moves and when the user lets go.
@@ -247,6 +397,11 @@ export function CameraRig(props: CameraRigProps) {
       Math.min(delta, 0.05),
       latest.current,
     );
+    // The view is framed again when the panels or the window change size.
+    const { size, sizes, hold } = motion.current;
+    if (sizes.due(size, state.clock.elapsedTime) && !hold.held) {
+      frame({ keepShells: true });
+    }
   }, -4);
 
   // A tap (released within a few px of where it went down, with one
@@ -425,17 +580,48 @@ export function CameraRig(props: CameraRigProps) {
       makeDefault
       enableDamping
       dampingFactor={0.07}
-      minDistance={80}
-      maxDistance={1600}
-      autoRotate={focusId === null && !reducedMotion}
-      autoRotateSpeed={0.3}
+      minDistance={MIN_DISTANCE}
     />
   );
 }
 
+function createMotion(): CameraMotion {
+  return {
+    flight: null,
+    offset: { x: 0, y: 0 },
+    offsetTarget: { x: 0, y: 0 },
+    scratch: { target: new Vector3(), offset: new Vector3() },
+    hold: createCameraHold(),
+    sizes: createSizeWatch(),
+    size: { width: 0, height: 0, canvas: 0 },
+    limit: distanceLimit(0),
+    zoomLimit: null,
+  };
+}
+
+/** Records that Loreum framed the view, from `distance` and for the free area as it is now. */
+function noteFraming(
+  motion: CameraMotion,
+  orbit: Controls,
+  distance: number,
+  { freeRect }: CameraRigProps,
+  canvas: HTMLCanvasElement,
+): void {
+  motion.hold.framed();
+  motion.sizes.framed({ ...freeSize(freeRect), canvas: canvas.clientHeight });
+  motion.limit = distanceLimit(distance);
+  // The controls pull a camera beyond their limit in at once, so on its way
+  // in from further out it keeps the room it has.
+  orbit.maxDistance = Math.max(
+    motion.limit,
+    orbit.object.position.distanceTo(orbit.target),
+  );
+}
+
 /**
- * Flies the camera to `toOffset` from the origin, or with reduced motion
- * puts it there at once.
+ * Flies the camera to `toOffset` from `toTarget` (the origin, where the focus
+ * or the galaxy's centre is, unless given), or with reduced motion puts it
+ * there at once.
  */
 function startFlight(
   motion: CameraMotion,
@@ -443,36 +629,22 @@ function startFlight(
   camera: { position: Vector3 },
   toOffset: Vector3,
   reducedMotion: boolean,
+  toTarget: Vector3 = new Vector3(),
 ): void {
   if (reducedMotion) {
     motion.flight = null;
-    orbit.target.set(0, 0, 0);
-    camera.position.copy(toOffset);
+    orbit.target.copy(toTarget);
+    camera.position.copy(toTarget).add(toOffset);
     orbit.update();
     return;
   }
-  const fromOffset = camera.position.clone().sub(orbit.target);
-  const fromDirection = fromOffset.clone().normalize();
-  const toDirection = toOffset.clone().normalize();
-  const axis = fromDirection.clone().cross(toDirection);
-  if (axis.lengthSq() < 1e-12) {
-    // Straight ahead or straight behind: turn about the camera's up.
-    const [x, y, z] = cameraBasis([
-      fromDirection.x,
-      fromDirection.y,
-      fromDirection.z,
-    ]).up;
-    axis.set(x, y, z);
-  }
-  motion.flight = {
-    t: 0,
-    fromTarget: orbit.target.clone(),
-    fromDirection,
-    axis: axis.normalize(),
-    angle: fromDirection.angleTo(toDirection),
-    fromLength: fromOffset.length(),
-    toLength: toOffset.length(),
-  };
+  motion.flight = planFlight(
+    {
+      target: orbit.target,
+      offset: camera.position.clone().sub(orbit.target),
+    },
+    { target: toTarget, offset: toOffset },
+  );
 }
 
 /**
@@ -492,22 +664,19 @@ function focusView(
   const { model, home, year, arrangement } = props;
   const neighbors = focusNeighbors(model, focusId, year);
   const ids = [...neighbors.keys()].filter((id) => home.has(id));
-  const iconRadius = (id: string) =>
-    nodeBaseSize(model.degree.get(id) ?? 0) *
-    (id === focusId ? 1.3 : 1) *
-    iconReach(id, focusId, null);
+  const iconRadius = (id: string) => iconRadiusOf(model, id, focusId);
   const outer = ids.some((id) => neighbors.get(id) === "inactive")
     ? FOCUS_RADIUS.inactive
     : FOCUS_RADIUS.active;
   const largestIcon = Math.max(0, ...ids.map(iconRadius));
-  const distance = Math.max(
-    FOCUS_MIN_DISTANCE,
+  const distance = framedDistance(
     focusFrameDistance(
       outer + largestIcon,
       camera.fov,
       freeSize(props.freeRect),
       canvas.clientHeight,
     ),
+    FOCUS_MIN_DISTANCE,
   );
   if (arrangement === "disc" || ids.length === 0) {
     return { direction: basis.back, distance };
@@ -528,20 +697,60 @@ function freeSize(freeRect: FreeRect): { width: number; height: number } {
   return { width: free.right - free.left, height: free.bottom - free.top };
 }
 
+/** An entity's icon radius in world units, larger with its ring when it is the focus. */
+function iconRadiusOf(
+  model: GalaxyModel,
+  id: string,
+  focusId: string | null = null,
+): number {
+  return (
+    nodeBaseSize(model.degree.get(id) ?? 0) *
+    (id === focusId ? 1.3 : 1) *
+    iconReach(id, focusId, null)
+  );
+}
+
+/** The distance that keeps the overview's entities in the free area, from any side. */
 function overviewDistance(
+  { model, home, framedIds, freeRect }: CameraRigProps,
+  direction: Vec3,
   camera: PerspectiveCamera,
   canvas: HTMLCanvasElement,
-  freeRect: FreeRect,
 ): number {
-  return Math.max(
-    OVERVIEW_MIN_DISTANCE,
-    frameDistance(
-      OVERVIEW_RADIUS,
+  const points: FramedPoint[] = [];
+  for (const [id, position] of home) {
+    if (framedIds && !framedIds.has(id)) continue;
+    points.push({ position, radius: iconRadiusOf(model, id) });
+  }
+  const distance = overviewFitDistance(
+    points,
+    direction,
+    freeTangents(
       camera.fov,
       freeSize(freeRect),
       canvas.clientHeight,
+      OVERVIEW_MARGIN,
     ),
   );
+  return framedDistance(distance, OVERVIEW_MIN_DISTANCE);
+}
+
+/** Where an entity is, or is easing to, with the current focus. */
+function placeOf(
+  { model, home, focusId, year, arrangement, runtime }: CameraRigProps,
+  id: string,
+): Vec3 | undefined {
+  if (focusId === null) return home.get(id);
+  return focusTargets(
+    model,
+    home,
+    focusId,
+    year,
+    runtime.basis,
+    null,
+    arrangement,
+    runtime.discBasis,
+  ).get(id);
 }
 
 /** Advances a flight, the view offset, and the fog for one frame. */
@@ -558,18 +767,9 @@ function stepCamera(
   const flight = motion.flight;
   if (flight) {
     flight.t = Math.min(1, flight.t + dt * FLIGHT_RATE);
-    const k = flightEase(flight.t);
-    // Every flight ends at the origin, where the focus (or the galaxy's
-    // centre) is.
-    orbit.target.copy(flight.fromTarget).multiplyScalar(1 - k);
-    camera.position.copy(orbit.target).add(
-      motion.scratch
-        .copy(flight.fromDirection)
-        .applyAxisAngle(flight.axis, flight.angle * k)
-        .multiplyScalar(
-          flight.fromLength + (flight.toLength - flight.fromLength) * k,
-        ),
-    );
+    const { target, offset } = flightPlace(flight, motion.scratch);
+    orbit.target.copy(target);
+    camera.position.copy(target).add(offset);
     if (flight.t >= 1) motion.flight = null;
   }
 
@@ -577,7 +777,11 @@ function stepCamera(
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width > 0 && height > 0) {
-    viewOffsetTarget(props.freeRect(), width, height, motion.offsetTarget);
+    const free = props.freeRect();
+    motion.size.width = free.right - free.left;
+    motion.size.height = free.bottom - free.top;
+    motion.size.canvas = height;
+    viewOffsetTarget(free, width, height, motion.offsetTarget);
     const step = props.reducedMotion ? 1 : easeFactor(EASE.viewOffset, dt);
     motion.offset.x += (motion.offsetTarget.x - motion.offset.x) * step;
     motion.offset.y += (motion.offsetTarget.y - motion.offset.y) * step;
@@ -591,11 +795,20 @@ function stepCamera(
     );
   }
 
+  const distance = motion.flight
+    ? motion.flight.toLength
+    : camera.position.distanceTo(orbit.target);
+  const zoomLimit = zoomLimitAt(distance, motion.limit);
+  if (zoomLimit !== motion.zoomLimit) {
+    motion.zoomLimit = zoomLimit;
+    props.onZoomLimit(zoomLimit);
+  }
+
   // Fog thins as the camera backs away, so a far camera (on a small screen)
   // does not wash the galaxy out.
   if (scene.fog instanceof FogExp2) {
     scene.fog.density =
-      (props.fogDensity * OVERVIEW_MIN_DISTANCE) /
-      Math.max(OVERVIEW_MIN_DISTANCE, camera.position.distanceTo(orbit.target));
+      (props.fogDensity * FOG_DISTANCE) /
+      Math.max(FOG_DISTANCE, camera.position.distanceTo(orbit.target));
   }
 }

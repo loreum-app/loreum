@@ -715,7 +715,7 @@ const phases: RoadmapPhase[] = [
         title: "Relationship map refinements",
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Optional in-app AI",

@@ -9,7 +9,7 @@ import {
   type GalaxyAction,
 } from "@/lib/galaxy/state";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
-import { GalaxyTimeline } from "./galaxy-timeline";
+import { GalaxyTimeline, type GalaxyTimelineProps } from "./galaxy-timeline";
 
 function timelineProps(
   payload: GalaxyPayload,
@@ -114,6 +114,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The timeline with its range shown and hidden by its own button. */
+function RangedTimeline(
+  props: Omit<GalaxyTimelineProps, "rangeOpen" | "onRangeOpenChange">,
+) {
+  const [rangeOpen, setRangeOpen] = useState(false);
+  return (
+    <GalaxyTimeline
+      {...props}
+      rangeOpen={rangeOpen}
+      onRangeOpenChange={setRangeOpen}
+    />
+  );
+}
+
 describe("GalaxyTimeline", () => {
   it("shows the year, the current era, and the events at the slider", () => {
     render(<GalaxyTimeline {...at(-19)} />);
@@ -149,7 +163,7 @@ describe("GalaxyTimeline", () => {
 
   it("zooms the slider to the range the reader types", () => {
     const onViewRange = vi.fn();
-    render(<GalaxyTimeline {...at(-19)} onViewRange={onViewRange} />);
+    render(<RangedTimeline {...at(-19)} onViewRange={onViewRange} />);
     expect(screen.getByRole("button", { name: "Show all" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Time range" }));
@@ -163,8 +177,38 @@ describe("GalaxyTimeline", () => {
     expect(onViewRange.mock.calls).toEqual([[{ start: -20, end: -10 }]]);
   });
 
+  it("moves focus to Play when Show all leaves a tight row", () => {
+    const zoomedIn = at(-19);
+    const model = buildGalaxyModel(galaxyFixture(), { start: -20, end: -10 });
+    const { rerender } = render(
+      <GalaxyTimeline
+        {...zoomedIn}
+        model={model}
+        compact
+        row="tight"
+        onViewRange={() =>
+          rerender(
+            <GalaxyTimeline
+              {...zoomedIn}
+              compact
+              row="tight"
+              onViewRange={vi.fn()}
+            />,
+          )
+        }
+      />,
+    );
+    const showAll = screen.getByRole("button", { name: "Show all" });
+    showAll.focus();
+    fireEvent.click(showAll);
+    expect(showAll).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toBe(
+      document.activeElement,
+    );
+  });
+
   it("won't zoom to a range that ends before it starts", () => {
-    render(<GalaxyTimeline {...at(-19)} onViewRange={vi.fn()} />);
+    render(<RangedTimeline {...at(-19)} onViewRange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Time range" }));
     fireEvent.change(screen.getByLabelText("To"), {
       target: { value: "-50" },
@@ -196,7 +240,7 @@ describe("GalaxyTimeline", () => {
       );
       const { state, dispatch } = timelineProps(galaxyFixture(), -19);
       return (
-        <GalaxyTimeline
+        <RangedTimeline
           model={model}
           state={state}
           dispatch={dispatch}
@@ -241,6 +285,13 @@ describe("GalaxyTimeline", () => {
     expect(
       screen.getByRole("list", { name: "Events at this year" }),
     ).toBeEmptyDOMElement();
+  });
+
+  it("says nothing about eras in a world that has none", () => {
+    const model = buildGalaxyModel(galaxyFixture({ eras: [] }));
+    render(<GalaxyTimeline {...at(-40)} model={model} />);
+    expect(screen.getByText("40 BBY")).toBeInTheDocument();
+    expect(screen.queryByText("Between eras")).not.toBeInTheDocument();
   });
 
   it("disables play, step, and the slider in a world with no timeline", () => {
