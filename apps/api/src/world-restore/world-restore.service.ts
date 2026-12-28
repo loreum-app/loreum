@@ -829,6 +829,18 @@ export class WorldRestoreService {
     await resumeWorld(this.prisma, projectId, id);
   }
 
+  /** Ends a restore, unless it has gone on since this row was read. */
+  private async endUnchanged(
+    { id, projectId, status, updatedAt }: WorldRestore,
+    data: Pick<WorldRestore, "status" | "message">,
+  ): Promise<void> {
+    const { count } = await this.prisma.worldRestore.updateMany({
+      where: { id, status, updatedAt },
+      data: { ...data, preview: Prisma.DbNull },
+    });
+    if (count) await this.forget(projectId, id);
+  }
+
   /** Ends previews that expired, and restores whose job was lost. */
   private async closeStale(projectId?: string): Promise<void> {
     const now = this.clock.now();
@@ -854,9 +866,14 @@ export class WorldRestoreService {
     );
     for (const row of stale) {
       await this.orLog(row, () =>
-        row.status === "READY"
-          ? this.cancel(row.projectId, row.id)
-          : this.end(row, "FAILED", MESSAGE.failed),
+        // Its job can have finished since the row was read, or its author
+        // gone on with it.
+        this.endUnchanged(
+          row,
+          row.status === "READY"
+            ? { status: "CANCELED", message: row.message }
+            : { status: "FAILED", message: MESSAGE.failed },
+        ),
       );
     }
   }

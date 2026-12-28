@@ -21,6 +21,7 @@ import { cleanDatabase, createTestApp } from "../test/helpers";
 import { allowIncompleteEntries } from "../test/history-coverage";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import { latestChange, restoresOf, setPause } from "../test/restores";
+import { RestoreJobs } from "./restore-jobs";
 import { WorldRestoreService } from "./world-restore.service";
 
 const FLAGS = [
@@ -192,6 +193,32 @@ describe("The jobs of a restore (integration)", () => {
           "Something went wrong at Loreum, and it was reported to us. Nothing in the world was changed.",
       });
       await world.entity("CHARACTER", "Kael");
+    });
+
+    it("that finishes its preview while the queue is read keeps the preview", async () => {
+      await world.entity("CHARACTER", "Mira");
+      const { id } = await previewBefore(await latest());
+      await prisma.$executeRaw`
+        UPDATE "world_restores"
+           SET "status" = 'PLANNING', "preview" = NULL,
+               "updatedAt" = now() - interval '61 seconds'`;
+      vi.spyOn(module.get(RestoreJobs), "underWay").mockImplementationOnce(
+        async () => {
+          await restores.runPlan(id);
+          return new Set();
+        },
+      );
+
+      const { body } = await world.call("get", `/restores/${id}`).expect(200);
+
+      expect(body).toMatchObject({
+        status: "ready",
+        message: null,
+        preview: { counts: [{ heading: "away", kind: "character", count: 1 }] },
+      });
+      expect(
+        await prisma.worldRestoreRecord.findMany({ where: { restoreId: id } }),
+      ).toMatchObject([{ name: "Mira" }]);
     });
 
     it("that takes long keeps its restore open", async () => {
