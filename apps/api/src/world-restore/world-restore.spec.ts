@@ -313,6 +313,56 @@ describe("Restoring a world (integration)", () => {
   });
 
   describe("the preview", () => {
+    describe("when an operator has deleted a picture", () => {
+      const images = () => prisma.entityImage.count();
+      let imageId: string;
+
+      beforeEach(async () => {
+        await world.entity("CHARACTER", "Mira");
+        imageId = await world.picture();
+        await save("post", "/entities/mira/images", { imageId });
+      });
+
+      it("counts the character that comes back without it", async () => {
+        const from = await change("delete", "/entities/mira");
+        await prisma.image.delete({ where: { id: imageId } });
+
+        const preview = await previewBefore(from);
+        expect(preview.preview!.flagged.lostPictures).toBe(1);
+        await confirm(preview);
+
+        expect(await prisma.entity.findMany()).toMatchObject([
+          { name: "Mira" },
+        ]);
+        expect(await images()).toBe(0);
+      });
+
+      it("names the character it was taken from by hand until the character is saved again", async () => {
+        const from = await change("patch", "/entities/mira", {
+          summary: "A diver.",
+        });
+        await prisma.entityImage.deleteMany({ where: { imageId } });
+        await prisma.image.delete({ where: { id: imageId } });
+
+        const refused = await previewBefore(from);
+        expect(refused.preview!.unexplained).toMatchObject([{ name: "Mira" }]);
+        await world
+          .call("post", `/restores/${refused.id}/apply`, {
+            seen: refused.preview!.seen,
+          })
+          .expect(409);
+        await save("delete", `/restores/${refused.id}`);
+        await save("patch", "/entities/mira", { summary: "A pearl diver." });
+        await restoreBefore(from);
+
+        expect(await prisma.entity.findFirstOrThrow()).toMatchObject({
+          name: "Mira",
+          summary: null,
+        });
+        expect(await images()).toBe(0);
+      });
+    });
+
     it("lists what comes back, goes away and changes", async () => {
       await world.entity("CHARACTER", "Mira");
       await world.entity("LOCATION", "Harbor", {

@@ -99,12 +99,12 @@ Dates that a restore leaves as they are now, which are the story cutoff, the pla
 The earliest moment is the latest of these. A world can't be restored to before it was made.
 
 1. just before the oldest entry the plan keeps (`retainedFilter`);
-2. just after the newest entry whose `rowsVersion` is null or can't be read any more;
+2. just after the newest entry whose `rowsVersion` is null, can't be read any more, or is lower than that of an earlier entry of the world;
 3. `projects.historyCompleteFrom`, a new nullable `sequence` that is raised by pruning, and by any script that writes recorded tables without entries (`markHistoryIncomplete`).
 
 Point 3 is needed because pruning keeps an old sitting whose last save is recent while it deletes entries around it, so the oldest kept entry alone doesn't prove that nothing is missing.
 
-This removes the need to support old entry formats. Plans keep 7, 30 or 60 days, or a minimum number of entries for quiet worlds. An active world's older entries expire within that time; a quiet world gets a restorable history from its first change after the release. If an older release runs again after a rollback, its entries have no `rowsVersion`, and the earliest moment moves forward by itself.
+This removes the need to support old entry formats. Plans keep 7, 30 or 60 days, or a minimum number of entries for quiet worlds. An active world's older entries expire within that time; a quiet world gets a restorable history from its first change after the release. If an older release runs again after a rollback, its entries have no `rowsVersion` or a lower one, and the earliest moment moves forward by itself. Such an entry lacks columns that the newer release had already filled, so a restore that read it with their defaults would lose what they held and couldn't say so. Pruning writes its place to `historyCompleteFrom`, because the newer entries before it, which show that it lacks something, are deleted first.
 
 The History page shows the earliest time, and says so when point 2 or 3 sets the limit. Entries before the limit have no restore action, and the API answers an earlier moment with 400 and the earliest one. The plan's limit is checked again when the restore is applied, and pruning skips a world while a restore of it is open, for at most 24 hours.
 
@@ -165,9 +165,9 @@ The `world-restore` queue runs the jobs, one at a time per server, in a process 
 
 `assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
 
-The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
+The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). It does the same when a restore or a change of the calendar holds the calendar's lock, which every write takes first. While the world is restored it refuses the change at once. So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
 
-`restoringUntil` passes by itself, so a crash can't leave a world closed. A restore keeps the time it set in its own row (`pausedUntil`) and ends only that pause, so a canceled restore can't open a world that another one has closed. A job without progress for 30 minutes is ended as failed.
+`restoringUntil` passes by itself, so a crash can't leave a world closed. A restore keeps the time it set in its own row (`pausedUntil`) and ends only that pause, so a canceled restore can't open a world that another one has closed. A job without progress for 30 minutes is ended as failed. So is a restore that no job of the queue works on for a minute: when a worker is killed twice during one job, BullMQ fails the job, and only a worker that runs at that moment is told.
 
 ### Writing the rows
 
@@ -251,7 +251,7 @@ The preview is for admins only, and authors can already read all secrets of the 
 
 ## 6. Images, links and search
 
-- **Images.** The sweep keeps an image while a ledger entry or text mentions it, so pictures that history can restore still have their files. The sweep is the only code that deletes images. An image that is gone anyway, for example after an operator removed it, is left out of the gallery and the preview counts the record. The restore's own entries keep pictures added since then available for its undo.
+- **Images.** The sweep keeps an image while a ledger entry or text mentions it, so pictures that history can restore still have their files. The sweep is the only code that deletes images. An image that is gone anyway, for example after an operator removed it, is left out of the gallery and the preview counts the record. If the operator also took it out of a gallery or map that still showed it, the record no longer matches its newest entry, and is named as changed without one until somebody saves it again. The restore's own entries keep pictures added since then available for its undo.
 - **Quota.** Such images already count, so a restore needs no additional space and can't fail because of the quota. Pictures that go out of use are freed when the restore's history expires.
 - **Addresses.** A renamed record gets its earlier slug back, and its current slug becomes a former slug, so addresses shared since then still work. If another returning record needs that slug, the record wins.
 - **Name rules.** Records come back with names that were unique together then, and records made since then go away. A conflict can only come from the current slugs kept as former ones, which give way.

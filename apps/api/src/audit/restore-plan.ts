@@ -630,10 +630,12 @@ class Planner {
           : { model: "Entity", targetId: String(after.entityId) };
       const lost = this.lostPictures.get(ownerKey(ref)) ?? 0;
       this.lostPictures.set(ownerKey(ref), lost + 1);
-      change.after =
-        table === "map"
-          ? { ...after, imageId: change.before?.imageId ?? null }
-          : null;
+      if (table === "map") {
+        change.after = { ...after, imageId: change.before?.imageId ?? null };
+      } else {
+        // Its key holds the picture, so the gallery has no such row now.
+        this.changes.get(table)!.delete(rowKey(table, after));
+      }
     }
   }
 
