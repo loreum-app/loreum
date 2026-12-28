@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BookOpen, Network, Clock, ScrollText, Map } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMembership } from "@/lib/members";
+import { useProject } from "@/lib/project-context";
 
 interface BottomNavProps {
   projectSlug: string;
@@ -15,8 +16,8 @@ const navItems = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: ScrollText, label: "Lore", href: "lore" },
-  // The API refuses the storyboard to players.
-  { icon: Map, label: "Story", href: "storyboard", authorsOnly: true },
+  // Players have it only while the world lets them see its storyboard.
+  { icon: Map, label: "Story", href: "storyboard", story: true },
 ];
 
 export function BottomNav({ projectSlug }: BottomNavProps) {
@@ -24,12 +25,16 @@ export function BottomNav({ projectSlug }: BottomNavProps) {
   const basePath = `/projects/${projectSlug}`;
   // A player, or an author viewing the world as one.
   const playerView = useMembership()?.role === "PLAYER";
+  const { project } = useProject();
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background md:hidden">
       <div className="flex h-14 items-center justify-around">
         {navItems
-          .filter((item) => !(playerView && item.authorsOnly))
+          .filter(
+            (item) =>
+              !(playerView && item.story && !project.playersSeeStoryboard),
+          )
           .map((item) => {
             const href = `${basePath}/${item.href}`;
             const isActive =

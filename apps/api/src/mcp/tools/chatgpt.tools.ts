@@ -9,6 +9,7 @@ import { EntitiesService } from "../../entities/entities.service";
 import { LoreService } from "../../lore/lore.service";
 import { TimelineService } from "../../timeline/timeline.service";
 import { StoryboardService } from "../../storyboard/storyboard.service";
+import { ReaderStoryService } from "../../storyboard/reader-story.service";
 import { ConversationsService } from "../../quests/conversations.service";
 import { QuestsService } from "../../quests/quests.service";
 import { conversationText, questText } from "./quest-text";
@@ -91,6 +92,7 @@ export function registerChatGptTools(
     lore: LoreService;
     timeline: TimelineService;
     storyboard: StoryboardService;
+    readerStory: ReaderStoryService;
     quests: QuestsService;
     conversations: ConversationsService;
     webUrl: string;
@@ -326,9 +328,11 @@ export function registerChatGptTools(
         });
       }
 
-      const s = await visibility.redact(
-        await deps.storyboard.findSceneById(ctx.projectId, key),
-      );
+      const s = visibility.restricted
+        ? await visibility.redact(
+            await deps.readerStory.scene(ctx.projectId, key, visibility),
+          )
+        : await deps.storyboard.findSceneById(ctx.projectId, key);
       const title = s.title ?? `Scene ${s.sequenceNumber}`;
       const text =
         `# ${title}\n\n${s.chapter.work.title} › ${s.chapter.title}` +

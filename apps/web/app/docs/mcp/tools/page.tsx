@@ -500,9 +500,13 @@ export default function McpToolsDocsPage() {
         A connection acts as the person who made it, with their role in the
         world. Comments and notes are kept out of the change history, and the
         server offers their tools only where world members are turned on. A
-        player&apos;s connection sees what the player sees and has no storyboard
-        or style guide tools. It can change only the characters assigned to the
-        player and their pictures, and undo the player&apos;s own changes. See{" "}
+        player&apos;s connection sees what the player sees and has no style
+        guide tools. It has <Code>get_storyboard</Code>,{" "}
+        <Code>get_plotline</Code>, <Code>get_work</Code>, and{" "}
+        <Code>get_scene_manuscript</Code> only while the world lets its players
+        see the storyboard, and they read what the public wiki shows. It can
+        change only the characters assigned to the player and their pictures,
+        and undo the player&apos;s own changes. See{" "}
         <DocLink href="/docs/members">Members and players</DocLink>.
       </P>
 

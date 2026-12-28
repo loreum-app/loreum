@@ -122,15 +122,16 @@ const builtInTypes: {
 ];
 
 /**
- * `authorsOnly`: the API refuses the section to players. `quests`: only some
- * worlds have the section (see useQuestsAvailable).
+ * `story`: players have the section only while the world lets them see its
+ * storyboard. `quests`: only some worlds have the section (see
+ * useQuestsAvailable).
  */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
-  { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
+  { icon: Map, label: "Storyboard", href: "storyboard", story: true },
   { icon: QuestIcon, label: "Quests", href: "quests", quests: true },
 ];
 
@@ -436,7 +437,11 @@ export function ProjectSidebar({
             {otherNav
               .filter(
                 (item) =>
-                  !(playerView && item.authorsOnly) &&
+                  !(
+                    playerView &&
+                    item.story &&
+                    !project.playersSeeStoryboard
+                  ) &&
                   (hasQuests || !item.quests),
               )
               .map((item) => {

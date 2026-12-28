@@ -47,15 +47,18 @@ export const COLLAB_MODELS = [
 export type CollabModel = (typeof COLLAB_MODELS)[number];
 
 /**
- * The pages a player can be told to load again: an entity's and a lore
- * article's by the record's id, and the timeline and the relationships of the
- * world, which have none.
+ * The pages a player can be told to load again: an entity's, a lore
+ * article's, a plotline's, and a work's by the record's id, and the timeline,
+ * the relationships, and the storyboard of the world, which have none.
  */
 export const COLLAB_PAGES = [
   "Entity",
   "LoreArticle",
   "Timeline",
   "Relationships",
+  "Storyboard",
+  "Plotline",
+  "Work",
 ] as const;
 
 export type CollabPageKind = (typeof COLLAB_PAGES)[number];

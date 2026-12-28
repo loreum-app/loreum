@@ -418,6 +418,12 @@ export function registerProjectWriteTools(
           .describe(
             "In a TABLETOP world, whether players see the whole sheet of characters no player has (NPCs). Off by default; while off they see only the summary fields. To hide an NPC altogether, mark it secret. A plain setting with no history entry.",
           ),
+        playersSeeStoryboard: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the world's players or readers can open the storyboard. Off by default. While on, they read what the public wiki shows of the story: plotlines, works, chapters, and scene summaries, without anything secret or past the story cutoff, and a scene's text only where its work publishes the manuscript. A plain setting with no history entry.",
+          ),
       }),
     },
     async (input) =>

@@ -42,6 +42,7 @@ function world(
     kind,
     playersSeePartySheets: true,
     playersSeeNpcSheets: false,
+    playersSeeStoryboard: false,
     creditKind: "NONE",
     creditName: null,
     creditUrl: null,

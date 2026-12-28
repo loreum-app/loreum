@@ -1969,6 +1969,7 @@ describe("What players can derive (integration)", () => {
         "ownerId",
         "playersSeeNpcSheets",
         "playersSeePartySheets",
+        "playersSeeStoryboard",
         "publicUntilDate",
         "publicUntilValue",
         "readOnlySince",

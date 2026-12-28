@@ -116,37 +116,56 @@ export class WorldAccessService {
     at?: StoryMoment,
   ): Promise<Visibility> {
     if (grant.role !== "PLAYER") return Visibility.all();
-    const [ownCharacterIds, playerSheets] = await Promise.all([
+    const [ownCharacterIds, settings] = await Promise.all([
       grant.member ? this.characterIdsOf(grant.member.id) : [],
-      this.playerSheetsOf(projectId),
+      this.playerSettingsOf(projectId),
     ]);
     return Visibility.load(this.prisma, projectId, {
       audience: "player",
       memberId: grant.member?.id ?? null,
       ownCharacterIds,
       at,
-      playerSheets,
+      ...settings,
     });
   }
 
+  /** Whether a grant lets its holder open the storyboard at all. */
+  async readsStoryboard(
+    projectId: string,
+    grant: WorldAccessGrant,
+  ): Promise<boolean> {
+    if (grant.role !== "PLAYER") return true;
+    const project = await this.prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { playersSeeStoryboard: true },
+    });
+    return project.playersSeeStoryboard;
+  }
+
   /**
-   * Which characters' sheets a tabletop game's players see, or null in other
-   * worlds, whose readers follow each type's wiki switch. Read on every request and
-   * never cached with the world's hidden records: assigning a character and
+   * What the world's settings let its players see: the storyboard, and which
+   * characters' sheets in a tabletop game, or null in other worlds, whose
+   * readers follow each type's wiki switch. Read on every request and never
+   * cached with the world's hidden records: assigning a character and
    * changing these settings don't move the world's version.
    */
-  private async playerSheetsOf(
-    projectId: string,
-  ): Promise<PlayerSheetSettings | null> {
+  private async playerSettingsOf(projectId: string): Promise<{
+    playerSheets: PlayerSheetSettings | null;
+    storyboard: boolean;
+  }> {
     const project = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
       select: {
         kind: true,
         playersSeePartySheets: true,
         playersSeeNpcSheets: true,
+        playersSeeStoryboard: true,
       },
     });
-    if (!WORLD_KIND_RULES[project.kind].playedAtTable) return null;
+    const storyboard = project.playersSeeStoryboard;
+    if (!WORLD_KIND_RULES[project.kind].playedAtTable) {
+      return { playerSheets: null, storyboard };
+    }
     const assigned = await this.prisma.characterAssignment.findMany({
       where: {
         projectId,
@@ -155,9 +174,12 @@ export class WorldAccessService {
       select: { entityId: true },
     });
     return {
-      partyCharacterIds: new Set(assigned.map((row) => row.entityId)),
-      party: project.playersSeePartySheets,
-      npcs: project.playersSeeNpcSheets,
+      playerSheets: {
+        partyCharacterIds: new Set(assigned.map((row) => row.entityId)),
+        party: project.playersSeePartySheets,
+        npcs: project.playersSeeNpcSheets,
+      },
+      storyboard,
     };
   }
 

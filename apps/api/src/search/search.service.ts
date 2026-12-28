@@ -370,7 +370,12 @@ export class SearchService {
                 ...matching<Prisma.SceneWhereInput>([
                   { title: contains },
                   { description: contains },
-                  { content: contains },
+                  {
+                    content: contains,
+                    ...(restricted && {
+                      chapter: { work: { publishManuscript: true } },
+                    }),
+                  },
                 ]),
               },
               select: {
@@ -383,7 +388,13 @@ export class SearchService {
                   select: {
                     id: true,
                     title: true,
-                    work: { select: { title: true, slug: true } },
+                    work: {
+                      select: {
+                        title: true,
+                        slug: true,
+                        publishManuscript: true,
+                      },
+                    },
                   },
                 },
               },
@@ -511,7 +522,13 @@ export class SearchService {
         id: s.id,
         name: s.title ?? `Scene ${s.sequenceNumber}`,
         detail: `${s.chapter.work.title} › ${s.chapter.title}`,
-        excerpt: excerpt(s.content ?? s.description, q),
+        // A restricted reader reads a scene's text only once it is published.
+        excerpt: excerpt(
+          (restricted && !s.chapter.work.publishManuscript
+            ? null
+            : s.content) ?? s.description,
+          q,
+        ),
       })),
       ...quests.map((quest) => ({
         kind: "quest" as const,

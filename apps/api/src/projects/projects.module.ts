@@ -22,6 +22,6 @@ import { ProjectExportService } from "./project-export.service";
     PublicWikiService,
     PublicWorldsService,
   ],
-  exports: [ProjectsService],
+  exports: [ProjectsService, PublicWikiService],
 })
 export class ProjectsModule {}

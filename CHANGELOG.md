@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- You can let a world's players or readers see its storyboard, without secrets, notes, or drafts.
+
 ## [0.17.0] - 2026-12-27
 
 Authors can write in the same text at the same time, and texts save by themselves.

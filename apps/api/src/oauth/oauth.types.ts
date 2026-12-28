@@ -33,6 +33,11 @@ export interface McpAuthContext {
   /** That user's role in the world, decided when the request arrived. */
   role: WorldRole;
   /**
+   * Whether that role may open the storyboard now: always, except for a
+   * player whose world doesn't let its players.
+   */
+  readsStoryboard: boolean;
+  /**
    * The owner proved their address. McpAuthGuard refuses the credential
    * when they have not.
    */
@@ -51,7 +56,7 @@ export interface McpAuthContext {
  * A credential as stored, before WorldAccessService decides its user's role
  * in the world. McpCredentials turns it into an McpAuthContext.
  */
-export type McpCredential = Omit<McpAuthContext, "role"> & {
+export type McpCredential = Omit<McpAuthContext, "role" | "readsStoryboard"> & {
   projectOwnerId: string;
 };
 

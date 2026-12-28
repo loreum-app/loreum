@@ -8,6 +8,7 @@ import { EntitiesService } from "../entities/entities.service";
 import { GalaxyService } from "../galaxy/galaxy.service";
 import { LoreService } from "../lore/lore.service";
 import { RelationshipsService } from "../relationships/relationships.service";
+import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { ErasService } from "../timeline/eras.service";
 import { TimelineService } from "../timeline/timeline.service";
 import { WorldAccessService } from "../world-access/world-access.service";
@@ -25,6 +26,7 @@ export class PageViews {
     private readonly eras: ErasService,
     private readonly relationships: RelationshipsService,
     private readonly galaxy: GalaxyService,
+    private readonly story: ReaderStoryService,
   ) {}
 
   /**
@@ -84,21 +86,41 @@ export class PageViews {
           await this.relationships.findAllByProject(project.id, {}, visibility),
           await this.galaxy.build(project, visibility),
         ];
+      case "Storyboard":
+        return this.story.overview(project.id, visibility);
+      case "Plotline":
+        return this.story.plotline(project.id, { id: page.id! }, visibility);
+      case "Work":
+        return this.story.work(project.id, { id: page.id! }, visibility);
     }
   }
 }
 
 /**
- * Whether the page shows a text that is written together of one of these
- * records. Every answer of PageViews.read has the texts of at most the page's
- * own record: other records come with their names, dates, and summaries, and
- * none of those is such a text (COLLAB_TEXT_FIELDS).
+ * The pages that show texts of records other than their own: the storyboard
+ * has the descriptions of its plotlines and works, and a work's page the
+ * texts of its scenes, once they are published.
+ */
+const TEXTS_SHOWN: Partial<Record<Page["kind"], readonly string[]>> = {
+  Storyboard: ["Plotline", "Work"],
+  Work: ["Scene"],
+};
+
+/**
+ * Whether the page may show a text that is written together of one of these
+ * records. Every other answer of PageViews.read has the texts of at most the
+ * page's own record: other records come with their names, dates, and
+ * summaries, and none of those is such a text (COLLAB_TEXT_FIELDS).
  */
 export function showsTextOf(
   page: Page,
   records: readonly { model: string; id: string }[],
 ): boolean {
-  return records.some(({ model, id }) => model === page.kind && id === page.id);
+  return records.some(
+    ({ model, id }) =>
+      (model === page.kind && id === page.id) ||
+      TEXTS_SHOWN[page.kind]?.includes(model),
+  );
 }
 
 /**

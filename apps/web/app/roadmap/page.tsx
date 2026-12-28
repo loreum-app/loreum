@@ -567,6 +567,12 @@ const phases: RoadmapPhase[] = [
     description: "Better ways to find, check, and export your work.",
     items: [
       {
+        title: "Storyboard for readers",
+        description:
+          "Let a world's players or readers follow its plotlines, chapters, and scene summaries, without secrets, notes, or drafts",
+        status: "done",
+      },
+      {
         title: "PDF world bible",
         description:
           "A campaign sourcebook with entity cards, chapters, and lore, ready to print",

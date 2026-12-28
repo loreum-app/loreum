@@ -17,6 +17,7 @@ import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-
 import { EntityTypesService } from "../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
+import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { PlotStructuresService } from "../storyboard/plot-structures.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
@@ -49,6 +50,7 @@ import { registerRelationshipTools } from "./tools/relationship.tools";
 import { registerLoreTools } from "./tools/lore.tools";
 import { registerTimelineTools } from "./tools/timeline.tools";
 import { registerStoryboardTools } from "./tools/storyboard.tools";
+import { registerReaderStoryTools } from "./tools/reader-story.tools";
 import { registerStyleGuideTools } from "./tools/style-guide.tools";
 import { registerChatGptTools } from "./tools/chatgpt.tools";
 import { registerHistoryTools } from "./tools/history.tools";
@@ -97,6 +99,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private plotStructuresService: PlotStructuresService,
+    private readerStoryService: ReaderStoryService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
     private loreCategoriesService: LoreCategoriesService,
@@ -261,6 +264,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       lore: this.loreService,
       timeline: this.timelineService,
       storyboard: this.storyboardService,
+      readerStory: this.readerStoryService,
       quests: this.questsService,
       conversations: this.conversationsService,
       webUrl: this.config.webUrl,
@@ -273,7 +277,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       tags: this.tagsService,
       worldAccess: this.worldAccess,
     });
-    // The style guide and the storyboard are the authors' preparation.
+    // The style guide is the authors' preparation.
     if (!isPlayer) registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
       reg,
@@ -302,6 +306,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
         this.storyboardService,
         this.plotStructuresService,
       );
+    } else if (ctx.readsStoryboard) {
+      registerReaderStoryTools(reg, ctx, this.readerStoryService);
     }
     registerMapTools(reg, ctx, {
       maps: this.mapsService,

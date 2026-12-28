@@ -326,6 +326,9 @@ model Project {
   /// Tabletop games only: whether players see the whole sheet of characters no player
   /// has (NPCs).
   playersSeeNpcSheets   Boolean            @default(false)
+  /// Whether players or readers can open the storyboard, as far as the public
+  /// wiki shows it. A plain setting: not recorded in history.
+  playersSeeStoryboard  Boolean            @default(false)
 
   timelineMode             String  @default("standard")
   timelineStart            Float?

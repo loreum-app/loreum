@@ -303,6 +303,9 @@ function jsonObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/** A plotline or work by its slug, or by its id. */
+export type StoryAddress = { slug: string } | { id: string };
+
 const PLOT_POINT_ORDER = [
   { sequenceNumber: "asc" as const },
   { id: "asc" as const },
@@ -941,9 +944,17 @@ export class PublicWikiService {
 
   async storyboard(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    return this.storyboardOf(project.id);
+  }
+
+  /**
+   * The storyboard page of any world. The world needn't be published: the
+   * workspace shows this to its players and readers (see ReaderStoryService).
+   */
+  async storyboardOf(projectId: string) {
     const [plotlines, works] = await Promise.all([
       this.prisma.plotline.findMany({
-        where: { projectId: project.id },
+        where: { projectId },
         orderBy: { sortOrder: "asc" },
         select: {
           id: true,
@@ -965,7 +976,7 @@ export class PublicWikiService {
         },
       }),
       this.prisma.work.findMany({
-        where: { projectId: project.id },
+        where: { projectId },
         orderBy: { releaseOrder: "asc" },
         select: {
           id: true,
@@ -1006,7 +1017,7 @@ export class PublicWikiService {
     ]);
     const cutoff = await loadHiddenForReader(
       this.prisma,
-      project.id,
+      projectId,
       PUBLIC_READER,
     );
     return this.imageUrls.resolve({
@@ -1035,8 +1046,13 @@ export class PublicWikiService {
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    return this.plotlineOf(project.id, { slug: plotlineSlug });
+  }
+
+  /** The page of one plotline of any world; see storyboardOf. */
+  async plotlineOf(projectId: string, address: StoryAddress) {
     const plotline = await this.prisma.plotline.findFirst({
-      where: { projectId: project.id, slug: plotlineSlug },
+      where: { projectId, ...address },
       select: {
         id: true,
         name: true,
@@ -1067,7 +1083,7 @@ export class PublicWikiService {
     if (!plotline) throw new NotFoundException("Plotline not found");
     const cutoff = await loadHiddenForReader(
       this.prisma,
-      project.id,
+      projectId,
       PUBLIC_READER,
     );
     return this.imageUrls.resolve({
@@ -1079,15 +1095,24 @@ export class PublicWikiService {
     });
   }
 
-  /**
-   * A work with its chapters and scenes. Scene style notes and chapter notes
-   * are never selected; scene prose and word counts only when the work
-   * publishes its manuscript.
-   */
   async workArticle(slug: string, workSlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    return this.workOf(project.id, { slug: workSlug });
+  }
+
+  /**
+   * A work of any world (see storyboardOf) with its chapters and scenes.
+   * Scene style notes and chapter notes are never selected; scene prose and
+   * word counts only when the work publishes its manuscript, and with
+   * `textOf` only for these scenes.
+   */
+  async workOf(
+    projectId: string,
+    address: StoryAddress,
+    { textOf }: { textOf?: readonly string[] } = {},
+  ) {
     const work = await this.prisma.work.findFirst({
-      where: { projectId: project.id, slug: workSlug },
+      where: { projectId, ...address },
       select: {
         id: true,
         title: true,
@@ -1147,7 +1172,7 @@ export class PublicWikiService {
     if (!work) throw new NotFoundException("Work not found");
     const cutoff = await loadHiddenForReader(
       this.prisma,
-      project.id,
+      projectId,
       PUBLIC_READER,
     );
     const chapters = work.chapters.map((chapter) => ({
@@ -1164,7 +1189,7 @@ export class PublicWikiService {
     // names and status changes only, and none the cutoff hides.
     const scenes = await withCastNamesAndAges(
       this.prisma,
-      project.id,
+      projectId,
       chapters.flatMap((chapter) => chapter.scenes),
       { includeSecret: false, cutoff },
     );
@@ -1195,10 +1220,13 @@ export class PublicWikiService {
     const prose = new Map(
       (
         await this.prisma.scene.findMany({
-          where: { chapter: { workId: work.id } },
+          where: {
+            chapter: { workId: work.id },
+            ...(textOf && { id: { in: [...textOf] } }),
+          },
           select: { id: true, content: true, wordCount: true },
         })
-      ).map((scene) => [scene.id, scene]),
+      ).map(({ id, ...text }) => [id, text]),
     );
     return this.imageUrls.resolve({
       ...listed,
@@ -1206,8 +1234,7 @@ export class PublicWikiService {
         ...chapter,
         scenes: chapter.scenes.map((scene) => ({
           ...scene,
-          content: prose.get(scene.id)?.content ?? null,
-          wordCount: prose.get(scene.id)?.wordCount ?? 0,
+          ...prose.get(scene.id),
         })),
       })),
     });

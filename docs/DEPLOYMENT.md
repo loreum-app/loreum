@@ -338,6 +338,10 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.18.0, the storyboard for readers:** Nothing to do. Migration
+  `20270219000000_players_see_storyboard` adds `playersSeeStoryboard` to
+  `projects`, off for every world. 0.17.0 runs against the new table unchanged.
+
 - **0.17.0, deploying it:** No maintenance window and one backfill. The
   entries below describe the backfill and the migrations. The release needs Node 22.19 or later
   (0.16 needed 22.12); check `node --version` as the user that runs PM2.

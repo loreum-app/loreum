@@ -57,7 +57,7 @@ function messageOf(err: unknown, fallback: string): string {
 /**
  * Everything that decides what a world's players (or readers) see and
  * may do, on one page: the world's type, whose sheets
- * players see, which sheets the public wiki shows, the players' present,
+ * players see, the storyboard, which sheets the public wiki shows, the players' present,
  * secrets and the story cutoff, and each player's switches. Every switch
  * saves at once.
  */
@@ -140,6 +140,15 @@ export function WorldSetupPanel() {
         </SignalPanel>
       )}
 
+      <SignalPanel label="The story">
+        <SettingSwitch
+          setting="playersSeeStoryboard"
+          label={`${player}s can see the storyboard`}
+          hint={`When this is on, ${players} can read your plotlines, works, chapters, and scene summaries, the same as the public wiki shows them. Secrets and anything past the story cutoff stay hidden. They can read a scene's text only if you publish the manuscript, and they never see your notes or drafts.`}
+          disabled={!canAdminister}
+        />
+      </SignalPanel>
+
       <TypeSheets canChange={canAuthor} players={players} game={game} />
       {game && <PlayersPresent canChange={canAuthor} />}
       <HiddenThings players={players} />
@@ -211,7 +220,7 @@ function SettingSwitch({
 }: {
   setting: Extract<
     PlainProjectSetting,
-    "playersSeePartySheets" | "playersSeeNpcSheets"
+    "playersSeePartySheets" | "playersSeeNpcSheets" | "playersSeeStoryboard"
   >;
   label: string;
   hint: string;

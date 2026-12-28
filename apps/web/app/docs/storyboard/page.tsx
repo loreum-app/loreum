@@ -162,6 +162,11 @@ export default function StoryboardDocsPage() {
         work&apos;s text, use Publish manuscript on the work page. References
         inside published prose are not listed in the wiki&apos;s backlinks.
       </P>
+      <P>
+        You can also let the world&apos;s players or readers open the storyboard
+        in the app, where they read what the wiki shows. See{" "}
+        <DocLink href="/docs/members#storyboard">Members and players</DocLink>.
+      </P>
 
       <H2 id="ai">From an AI client</H2>
       <List
