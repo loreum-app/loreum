@@ -347,25 +347,55 @@ describe("What history entries hold (integration)", () => {
       expect(await completeFrom()).toBe(newest!.sequence);
     });
 
-    it("says from when it is complete after the plan's limit removed entries", async () => {
-      const mira = await world.entity("CHARACTER", "Mira");
-      const old = await entriesOf();
+    /** Ages every entry, and adds later ones. Free keeps the newest 100. */
+    async function addAfterYears(count: number, targetId: string) {
       await prisma.ledgerEntry.updateMany({
-        where: { id: { in: old.map(({ id }) => id) } },
         data: { createdAt: new Date("2020-01-01") },
       });
-      // Free keeps the newest 100 however old they are.
       await prisma.ledgerEntry.createMany({
-        data: Array.from({ length: 100 }, () => ({
+        data: Array.from({ length: count }, () => ({
           projectId: world.projectId,
           operation: "UPDATE" as const,
           targetModel: "Entity",
-          targetId: mira.id,
+          targetId,
           actorType: "user",
           actorId: world.owner.userId,
         })),
       });
       process.env.BILLING_ENABLED = "true";
+    }
+
+    it("says from when it is complete after the plan's limit removed entries", async () => {
+      const mira = await world.entity("CHARACTER", "Mira");
+      const old = await entriesOf();
+      await addAfterYears(100, mira.id);
+
+      expect(await ledger.pruneForProject(world.projectId)).toBe(old.length);
+
+      expect(await completeFrom()).toBe(old[0]!.sequence);
+    });
+
+    it("says so about an entry of an earlier release that ran again, whose place among the others goes with them", async () => {
+      const mira = await world.entity("CHARACTER", "Mira");
+      await save("patch", `/entities/${mira.slug}`, { summary: "Dives." });
+      const [ofEarlier, ...old] = await entriesOf();
+      await prisma.ledgerEntry.update({
+        where: { id: ofEarlier!.id },
+        data: { rowsVersion: 1 },
+      });
+      await addAfterYears(99, mira.id);
+
+      expect(await ledger.pruneForProject(world.projectId)).toBe(old.length);
+
+      expect(await completeFrom()).toBe(ofEarlier!.sequence);
+    });
+
+    it("leaves the first entries of an earlier release out of that", async () => {
+      const mira = await world.entity("CHARACTER", "Mira");
+      await save("patch", `/entities/${mira.slug}`, { summary: "Dives." });
+      const [, ...old] = await entriesOf();
+      await prisma.ledgerEntry.updateMany({ data: { rowsVersion: 1 } });
+      await addAfterYears(99, mira.id);
 
       expect(await ledger.pruneForProject(world.projectId)).toBe(old.length);
 
