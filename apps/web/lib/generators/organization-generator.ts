@@ -1,0 +1,398 @@
+import { drawName } from "./names";
+import { SETTING_OPTION, inventedName, settingOf } from "./settings";
+import { linePart, linesOf } from "./templates";
+import { titleCase } from "./text";
+import type { Generator } from "./types";
+
+/**
+ * Kinds of group, without words that armies, parties, and extremist groups
+ * are named with, such as legion, guard, front, and league.
+ */
+const NOUNS: Record<string, readonly string[]> = {
+  trade: [
+    "company",
+    "exchange",
+    "cooperative",
+    "partnership",
+    "traders",
+    "brokers",
+    "carriers",
+    "trading house",
+  ],
+  order: [
+    "fellowship",
+    "vigil",
+    "chapter",
+    "pilgrims",
+    "keepers",
+    "choir",
+    "covenant",
+    "sanctuary",
+  ],
+  crime: [
+    "ring",
+    "crew",
+    "collectors",
+    "night market",
+    "cousins",
+    "syndicate",
+    "borrowers",
+    "back room",
+  ],
+  power: [
+    "council",
+    "assembly",
+    "wardens",
+    "office",
+    "tribunal",
+    "garrison",
+    "ministry",
+    "stewards",
+  ],
+  learning: [
+    "society",
+    "college",
+    "archive",
+    "institute",
+    "circle",
+    "surveyors",
+    "observatory",
+    "school",
+  ],
+};
+
+const PURPOSES: Record<string, readonly string[]> = {
+  trade: [
+    "to control every route that carries {goods}",
+    "to buy up {site} one share at a time",
+    "to insure travelers against {danger}",
+    "to move {goods} faster than {authority} can tax it",
+    "to break {authority}'s hold on {goods}",
+    "to find new markets beyond {site}",
+    "to be the only honest scale between here and {site}",
+    "to buy {goods} from people nobody else will deal with",
+    "to keep {crew} out of the trade in {goods}",
+    "to rebuild the roads that {event} destroyed",
+    "to sell {authority} everything, on credit",
+    "to make sure no buyer ever meets a seller",
+    "to bring {thing} to auction one day",
+    "to pay fair wages and still outlast its rivals",
+  ],
+  order: [
+    "to guard {thing} until it is needed",
+    "to make sure {event} never happens again",
+    "to care for anyone who lost a home in {event}",
+    "to keep a watch at {site}",
+    "to carry out the last wish of {name}",
+    "to forgive debts that nobody else will",
+    "to remember everyone lost in {event} by name",
+    "to keep one lamp lit for travelers to {site}",
+    "to live by a promise made to {name}",
+    "to keep {thing} from ever being used again",
+    "to stand between {crew} and anyone they threaten",
+    "to find the words that {name} never wrote down",
+    "to walk to {site} once in every lifetime",
+    "to wait, patiently, for something they won't describe",
+  ],
+  crime: [
+    "to steal from {authority} and get invited back",
+    "to sell secrets to whoever pays in {goods}",
+    "to smuggle people out past {authority}",
+    "to own every debt in the city",
+    "to recover {thing}, which they consider theirs",
+    "to run the trade in {goods} that {authority} pretends not to see",
+    "to make {event} profitable",
+    "to rob only people who have robbed others",
+    "to put one of their own inside {authority}",
+    "to forge papers good enough for {authority}",
+    "to win back {site}, where they started",
+    "to take a small cut of everything and a large cut of {goods}",
+    "to make {name} pay for an old insult",
+    "to retire rich, all of them, on the same day",
+  ],
+  power: [
+    "to keep order after {event}",
+    "to replace {authority} without anyone noticing",
+    "to defend {site} from {danger}",
+    "to collect what is owed to {authority}",
+    "to unite people who agree only about {event}",
+    "to decide who may enter {site}",
+    "to keep {crew} from the gates",
+    "to share out {goods} fairly, or at least loudly",
+    "to finish what {authority} was too careful to start",
+    "to make sure nobody speaks of {event}",
+    "to hold the peace that {name} signed",
+    "to count everyone and everything, twice",
+    "to settle disputes before anyone reaches for a weapon",
+    "to look after {site} until its owners return",
+  ],
+  learning: [
+    "to learn what really happened during {event}",
+    "to catalog everything found at {site}",
+    "to understand {thing}, whatever the cost",
+    "to teach what {authority} has banned",
+    "to predict the next disaster like {event}",
+    "to collect every story about {name}",
+    "to find {site} on a map older than {event}",
+    "to prove that {thing} is not what people think",
+    "to copy every book before it is lost",
+    "to cure whatever came after {event}",
+    "to teach anyone who can carry {goods} up the stairs",
+    "to settle whether {name} ever existed",
+    "to measure everything, and argue about the results",
+    "to open {thing} without breaking it",
+  ],
+};
+
+const ADJECTIVES =
+  "borrowed careful crooked distant drowsy eleventh fallow folded honest humble leaning mended modest narrow ninth outer patient quiet reluctant rented salted seventh slanted sleepless spare steady stubborn tidal tilted twofold uncounted unhurried unpaid unsigned upright wandering watchful weathered winding".split(
+    " ",
+  );
+const EMBLEMS =
+  "anchor anvil awning basket bell bridge candle canal compass door feather ferry gate harbor harvest hearth heron kettle key ladder lantern ledger lens loom mirror needle oar orchard parcel quill ropewalk seal shore spiral spoon thimble thread threshold umbrella weathervane".split(
+    " ",
+  );
+
+export const organizationGenerator: Generator = {
+  slug: "organizations",
+  title: "Organization generator",
+  noun: "organization",
+  lede: "Guilds, orders, gangs, governments, and schools with a purpose, a leader, and a split forming inside.",
+  metaTitle: "Faction and Guild Generator",
+  metaDescription:
+    "Free faction and guild generator for computer RPGs, novels, and tabletop games, with a name, purpose, leader, symbol, and secret. No account needed.",
+  options: [
+    SETTING_OPTION,
+    {
+      key: "kind",
+      label: "Kind",
+      choices: [
+        { value: "any", label: "Any" },
+        { value: "trade", label: "Guild or company" },
+        { value: "order", label: "Order or faith" },
+        { value: "crime", label: "Criminal" },
+        { value: "power", label: "Government or army" },
+        { value: "learning", label: "Scholars" },
+      ],
+    },
+  ],
+  parts: [
+    {
+      key: "name",
+      label: "Name",
+      follows: "purpose",
+      write: ({ random, options, followed }) => {
+        const draw = () => {
+          const noun = random.pick(linesOf(NOUNS, followed.kind));
+          const adjective = random.pick(ADJECTIVES);
+          const emblem = random.pick(EMBLEMS);
+          const plural = noun.endsWith("s");
+          return titleCase(
+            random.pick([
+              `the ${adjective} ${noun}`,
+              `the ${emblem} ${noun}`,
+              `the ${noun} of the ${adjective} ${emblem}`,
+              plural
+                ? `the ${adjective} ${emblem} ${noun}`
+                : `the ${inventedName(settingOf(options), random)} ${noun}`,
+            ]),
+          );
+        };
+        return { text: drawName(draw) };
+      },
+    },
+    {
+      key: "purpose",
+      label: "Purpose",
+      write: (context) => {
+        const { random, options } = context;
+        const kind = PURPOSES[options.kind!]
+          ? options.kind!
+          : random.pick(Object.keys(PURPOSES));
+        const { text, line } = linePart(
+          { key: "purpose", label: "Purpose" },
+          PURPOSES[kind]!,
+        ).write(context);
+        return { text, line, facts: { kind } };
+      },
+    },
+    linePart({ key: "leader", label: "Leader" }, [
+      "{name}, who never wanted the post",
+      "{name}, who founded it after {event}",
+      "{name}, once {person}",
+      "nobody has seen the leader since {event}",
+      "{name}, chosen because each side thought the other would hate it",
+      "a council of three who have not agreed on anything in years",
+      "{name}, who is much kinder in person than in writing",
+      "{name}, who inherited the seat and the enemies",
+      "whoever holds {thing}, which is currently {name}",
+      "{name}, elected every year without an opponent",
+      "{person}, and nobody outside is told",
+      "{name}, who took over by paying everyone's debts",
+      "{name}, who has resigned twice and been refused",
+      "{person}, appointed by mistake and very good at it",
+      "{name} and {name}, who take turns and disagree in letters",
+      "{name}, the only founder still speaking to the others",
+      "someone who signs as {name}, though the handwriting changes",
+      "{name}, who came from {authority} and was never quite forgiven",
+      "{name}, whose first order was to close {site}",
+      "the oldest member present, which is usually {name}",
+      "{name}, who knows every member's birthday and every member's secret",
+      "{person}, standing in for {name} for the sixth year",
+    ]),
+    linePart(
+      { key: "symbol", label: "Symbol" },
+      [
+        "{shape} on {ground}",
+        "{shape}, worn {worn}",
+        "{shape}, drawn in one line so that anyone can copy it",
+        "{shape}, always slightly wrong on forgeries",
+      ],
+      {
+        shape: [
+          "an open hand",
+          "a key with no teeth",
+          "two circles that almost touch",
+          "a candle burning at both ends",
+          "a broken chain",
+          "a bird facing backward",
+          "an eye half closed",
+          "a ladder with a missing rung",
+          "a knot with no loose end",
+          "a wave under a line",
+          "a seven pointed star",
+          "an empty chair",
+          "a door standing open",
+          "a tree with its roots showing",
+        ],
+        ground: [
+          "deep green",
+          "undyed cloth",
+          "a black field",
+          "faded yellow",
+          "sea blue",
+          "rust red",
+          "plain steel",
+          "white, kept very clean",
+        ],
+        worn: [
+          "inside the collar",
+          "as a ring",
+          "on the left sleeve",
+          "as a small tattoo",
+          "on a coin kept in the shoe",
+          "over the heart",
+          "only at funerals",
+          "on the back, where the wearer can't see it",
+        ],
+      },
+    ),
+    linePart({ key: "method", label: "How they work" }, [
+      "favors now, repayment later, and everything written down",
+      "small groups that never learn each other's names",
+      "public kindness and private threats",
+      "endless meetings and then one sudden decision",
+      "members give up their old names",
+      "they hire outsiders for anything dangerous",
+      "they buy {goods} in bad years and sell in worse ones",
+      "messages hidden in shipments of {goods}",
+      "they let {authority} take the credit",
+      "every member has to spend a winter at {site}",
+      "they answer violence with paperwork",
+      "they place friends inside {authority} and wait",
+      "a free meal for anyone who will listen",
+      "they never break a contract, so read it twice",
+      "one person in every town, who owes them a favor",
+      "they pay in {goods}, always early",
+      "open doors, long tables, and careful listening",
+      "they ask three questions and act on the silence",
+      "nothing happens without a vote, and votes take weeks",
+      "they send the newest member first, to see what happens",
+      "rumors, started early and denied late",
+      "they work only at night and only near {site}",
+      "everything is done twice, by people who don't know about each other",
+      "they fix what {authority} ignores and send a bill",
+    ]),
+    linePart({ key: "rival", label: "Rival" }, [
+      "{authority}, who created them and regrets it",
+      "{crew}, over control of {site}",
+      "a splinter group that left after {event}",
+      "{authority}, though the leaders dine together",
+      "{crew}, over a symbol they both use",
+      "{name}, a former member with a long memory",
+      "{authority}, over who owns {thing}",
+      "their own younger members, who want to move faster",
+      "{crew}, over who pays better",
+      "{person} who keeps winning in court",
+      "{name}, who was promised the leader's seat",
+      "{crew}, since a wedding that went badly",
+      "{authority}, over which of them copied the other",
+      "a newer group with the same purpose and better manners",
+      "{name}, who left with the only good map of {site}",
+      "{crew}, in public, though they trade {goods} in private",
+      "{authority}, over a form that nobody will sign",
+      "everyone who lost money after {event}",
+      "{person}, who is writing a book about them",
+      "nobody, now, and it is making them careless",
+    ]),
+    linePart({ key: "trouble", label: "Trouble inside" }, [
+      "the money for {goods} is gone, and three people had the key",
+      "half of them want peace with {crew}",
+      "new members joined for the wrong reason",
+      "{name} and {name} both claim to be next in line",
+      "the oldest members remember {event} differently",
+      "somebody is selling their plans to {authority}",
+      "they promised {thing} to two different people",
+      "their safest meeting place is now {site}, which is not safe",
+      "nobody can find the founding agreement",
+      "they have grown too large to stay secret",
+      "{name} has not come back from {site}, and two people know why",
+      "the newest members were all sent by {crew}",
+      "the leader has begun giving the same order twice",
+      "they are quietly running out of {goods}",
+      "someone voted against everything last month, and it was not a mistake",
+      "{name} wants to apologize for {event}, and the rest do not",
+      "the youngest members have never heard the true story",
+      "a friend of {authority} now keeps their records",
+      "the best of them are leaving, one at a time",
+      "they won, and nobody planned for that",
+    ]),
+    linePart({ key: "secret", label: "Secret", secret: true }, [
+      "they caused {event}",
+      "they lost {thing} years ago and guard an empty box",
+      "their founder is alive and hiding at {site}",
+      "{crew} works for them",
+      "they are funded entirely by {authority}",
+      "their leader is an impostor, and the inner circle knows",
+      "the real purpose is to keep people away from {site}",
+      "every member's file includes a way to ruin them",
+      "they have already made a deal with {crew}",
+      "they plan to disband once {thing} is found",
+      "the first members were all prisoners",
+      "they know when {goods} will next run short, because they plan it",
+      "the founder's story was borrowed from {crew}",
+      "{name} was never a member, and they need it kept quiet",
+      "they have a second set of rules that only five people have read",
+      "{authority} asked them to fail, and they agreed",
+      "their symbol is a map to {site}",
+      "they saved everyone during {event} and are ashamed of how",
+      "half of the members are one large family",
+      "they have been waiting for someone to ask about {thing}",
+    ]),
+  ],
+  targets: ["ORGANIZATION"],
+  uses: [
+    {
+      title: "Computer RPGs",
+      text: "Give two organizations the same rival and different methods, and the player has a real reason to join one over the other.",
+    },
+    {
+      title: "Novels",
+      text: "The trouble inside gives a character divided loyalty: someone can love the purpose and still have to leave.",
+    },
+    {
+      title: "Tabletop games",
+      text: "Let the party find the symbol first, in three unrelated places, before anyone tells them who uses it.",
+    },
+  ],
+};

@@ -2166,6 +2166,51 @@ describe("Canary leak test (integration)", () => {
     expect(leaks).toEqual([]);
   }, 600_000);
 
+  it("makes an author's world bible for players or the public without the canary, and the authors' own with it", async () => {
+    // A tabletop game's bible has quests as well.
+    const setKind = (kind: "TABLETOP" | "STORY") =>
+      prisma.project.update({ where: { id: projectId }, data: { kind } });
+    const bible = (query: string) =>
+      as(
+        owner,
+        "get",
+        `/v1/projects/${slug}/world-bible?pictures=all&${query}`,
+      ).expect(200);
+    const toOne = [
+      REVEALED.character,
+      REVEALED.member,
+      REVEALED.now,
+      SECTION_WORD,
+    ];
+
+    await setKind("TABLETOP");
+    const [unasked, players, wiki, authors] = await Promise.all([
+      bible(""),
+      bible("audience=players"),
+      bible("audience=public"),
+      bible("audience=authors"),
+    ]).finally(() => setKind("STORY"));
+
+    for (const [who, res] of [
+      ["unasked", unasked],
+      ["players", players],
+    ] as const) {
+      const words = [CANARY, PREP, MARKER, ...toOne];
+      record(`bible for ${who}`, res.text, [], words);
+      expect(res.text).toContain(REVEALED.everyone);
+      expect(res.text).not.toContain(String(SECRET_DAMAGE));
+    }
+    record(
+      "bible for the public",
+      wiki.text,
+      [],
+      [CANARY, MARKER, SECTION_WORD, ...Object.values(REVEALED)],
+    );
+    expect(wiki.text).not.toContain(String(SECRET_DAMAGE));
+    expect(leaks).toEqual([]);
+    expect(authors.text).toContain(CANARY);
+  });
+
   it("shows the player's AI connection no canary through any read tool", async () => {
     const { key } = await module
       .get(ApiKeysService)

@@ -133,6 +133,7 @@ describe("ProjectSidebar", () => {
       "Lore",
       "Storyboard",
       "History",
+      "World bible",
       "Style Guide",
       "Settings",
       "Notes",
@@ -155,6 +156,7 @@ describe("ProjectSidebar", () => {
       "Maps",
       "Lore",
       "History",
+      "World bible",
       "Notes",
       "Members",
     ]);

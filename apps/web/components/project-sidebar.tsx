@@ -57,6 +57,7 @@ import {
   MapPinned,
   ChevronRight,
   Plus,
+  Printer,
   Check,
   X,
   Settings,
@@ -477,6 +478,20 @@ export function ProjectSidebar({
               >
                 <History className="h-4 w-4" />
                 History
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("world-bible")}
+                render={
+                  <Link
+                    href={`${basePath}/world-bible`}
+                    onClick={handleNavClick}
+                  />
+                }
+              >
+                <Printer className="h-4 w-4" />
+                World bible
               </SidebarMenuButton>
             </SidebarMenuItem>
             {!playerView && (

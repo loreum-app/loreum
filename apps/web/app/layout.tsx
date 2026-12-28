@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SITE_URL } from "@/lib/site";
 import { AuthProvider } from "@/lib/auth-context";
 import { AppBar } from "@/components/app-bar";
 import { SiteChrome } from "@/components/site-chrome";
@@ -10,6 +11,8 @@ import { fontVariables } from "./fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  // Resolves the relative canonical and preview addresses pages give.
+  metadataBase: new URL(SITE_URL),
   title: "Loreum",
   description: "Structured worldbuilding for AI-assisted writing",
 };

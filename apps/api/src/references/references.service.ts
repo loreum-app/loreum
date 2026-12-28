@@ -47,7 +47,7 @@ export const TARGET_MODELS: TargetModel[] = [
   "TimelineEvent",
   "Quest",
 ];
-const MAX_RESOLVE = 200;
+export const MAX_RESOLVE = 200;
 
 @Injectable()
 export class ReferencesService {

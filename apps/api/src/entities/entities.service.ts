@@ -1200,20 +1200,63 @@ export class EntitiesService {
     entity: EntityFieldsSource,
     reader: Visibility,
   ): Promise<DescribedField[]> {
-    const sheet = await this.sheetSeenBy(
-      this.prisma,
-      projectId,
-      entity,
-      reader,
+    const sheets = await this.describeSheets(projectId, [entity], reader);
+    return sheets.get(entity.id)!.described;
+  }
+
+  /**
+   * The sheets of many entities as describeFieldValues gives them, by entity
+   * id, each with the fields of its type that the reader sees. The number of
+   * queries doesn't grow with the number of entities.
+   */
+  async describeSheets(
+    projectId: string,
+    rows: readonly EntityFieldsSource[],
+    reader: Visibility,
+  ): Promise<
+    Map<string, { fields: FieldDefinition[]; described: DescribedField[] }>
+  > {
+    const builtInTypes = [...new Set(rows.map((row) => row.type))].filter(
+      (type) => type !== "ITEM",
     );
+    const builtIn = new Map(
+      builtInTypes.length
+        ? (
+            await this.prisma.entityFieldSchema.findMany({
+              where: { projectId, entityType: { in: builtInTypes } },
+              select: {
+                entityType: true,
+                fieldSchema: true,
+                showSheetOnWiki: true,
+              },
+            })
+          ).map((schema) => [schema.entityType, schema] as const)
+        : [],
+    );
+    const sheets = rows.map((row) => ({
+      id: row.id,
+      ...fieldsFrom(row, builtIn.get(row.type) ?? null, reader),
+    }));
+    const linked = sheets.map((sheet) => linkedIds(sheet.fields, sheet.values));
     const { links, entities } = await loadLinkedRecords(
       this.prisma,
       projectId,
-      sheet.fields,
-      linkedIds(sheet.fields, sheet.values),
+      sheets.flatMap((sheet) => sheet.fields),
+      {
+        entities: [...new Set(linked.flatMap((ids) => ids.entities))],
+        quests: [...new Set(linked.flatMap((ids) => ids.quests))],
+      },
       reader,
     );
-    return describeFields(sheet.fields, sheet.values, entities, { links });
+    return new Map(
+      sheets.map(({ id, fields, values }) => [
+        id,
+        {
+          fields,
+          described: describeFields(fields, values, entities, { links }),
+        },
+      ]),
+    );
   }
 
   /**
