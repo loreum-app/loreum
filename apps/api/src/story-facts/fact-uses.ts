@@ -155,7 +155,9 @@ export async function writeUses(
 ): Promise<void> {
   if (!rows.length) return;
   const ids = rows.map((row) => row.id);
-  await tx.storyFactUse.deleteMany({ where: { [owner]: { in: ids } } });
+  await tx.storyFactUse.deleteMany({
+    where: { projectId, [owner]: { in: ids } },
+  });
   await tx.storyFactUse.createMany({
     data: rows.flatMap(({ id, conditions, outcomes }) =>
       [conditions, outcomes].flatMap((list) =>
@@ -168,7 +170,7 @@ export async function writeUses(
       ),
     ),
   });
-  await refreshWords(tx, { [owner]: { id: { in: ids } } });
+  await refreshWords(tx, { [owner]: { projectId, id: { in: ids } } });
 }
 
 /**

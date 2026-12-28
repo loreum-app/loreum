@@ -23,7 +23,7 @@
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
 
-## [0.18.0] - 2026-12-27
+## [0.18.0] - 2026-12-28
 
 Search a whole world, check its story, and take it with you as documents or game data.
 
@@ -45,6 +45,7 @@ Search a whole world, check its story, and take it with you as documents or game
 - Deleting a type together with its records works for types with many records, and so does undoing it.
 - Renaming a record that a great many texts link to works, and so does undoing it.
 - Authors get a note when a player's AI app is refused a name for their character.
+- Undo changes only the world it belongs to.
 
 ## [0.17.0] - 2026-12-27
 

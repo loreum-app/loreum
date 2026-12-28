@@ -967,6 +967,14 @@ async function insertSnapshotRows(
   }
 }
 
+/**
+ * Keeps a filter by id within a world. A row of a table without a projectId
+ * belongs to one through its record, and the server made its id.
+ */
+function ofWorld(table: Table, projectId: string): Row {
+  return columnsOf(table).has("projectId") ? { projectId } : {};
+}
+
 /** The rows that point at any of the targets, one pointer for each target. */
 async function pointersTo(
   tx: Tx,
@@ -1544,7 +1552,7 @@ async function captureDependents(
         // A journey's routes go with its event.
         cascade: { mapRoute: await rowsWhere(tx, "mapRoute", { eventId: id }) },
         pointers,
-        linkedRows: await eventLinksOf(tx, pointers),
+        linkedRows: await eventLinksOf(tx, ref.projectId, pointers),
       };
     }
     case "Era":
@@ -1798,15 +1806,17 @@ type LabelledRows = Pick<Captured, "rows" | "cascade">;
 
 async function collectLabels(
   tx: Tx,
+  projectId: string,
   captured: LabelledRows,
 ): Promise<Record<string, string>> {
-  const [labels] = await collectLabelsOfEach(tx, [captured]);
+  const [labels] = await collectLabelsOfEach(tx, projectId, [captured]);
   return labels!;
 }
 
 /** The labels of each snapshot, read together. */
 async function collectLabelsOfEach(
   tx: Tx,
+  projectId: string,
   snapshots: readonly LabelledRows[],
 ): Promise<Record<string, string>[]> {
   const wanted = snapshots.map(({ rows, cascade }) => {
@@ -1837,7 +1847,7 @@ async function collectLabelsOfEach(
     );
     const nameField = NAME_SOURCE[source]![1];
     const found = await db(tx, source).findMany({
-      where: { id: { in: [...ids] } },
+      where: { ...ofWorld(source, projectId), id: { in: [...ids] } },
       select: { id: true, [nameField]: true },
     });
     for (const row of found) {
@@ -1890,7 +1900,7 @@ export async function captureRecord(
     model: ref.model,
     targetId: ref.targetId,
     ...captured,
-    labels: await collectLabels(tx, captured),
+    labels: await collectLabels(tx, ref.projectId, captured),
   };
 }
 
@@ -1931,7 +1941,9 @@ export async function captureRecords(
       }
     }
   }
-  const labels = await collectLabelsOfEach(tx, together);
+  const labels = refs.length
+    ? await collectLabelsOfEach(tx, refs[0]!.projectId, together)
+    : [];
   together.forEach((snapshot, index) => {
     captured.set(keyOf(snapshot), { ...snapshot, labels: labels[index]! });
   });
@@ -1945,6 +1957,7 @@ export async function captureRecords(
  */
 export async function captureEntitiesDeletedWith(
   tx: Tx,
+  projectId: string,
   into: RecordSnapshot,
   entityIds: readonly string[],
 ): Promise<void> {
@@ -1963,7 +1976,10 @@ export async function captureEntitiesDeletedWith(
   // Merged, because a relationship between two batches is found by both.
   const cascade = mergeRows(...removed);
   into.cascade = mergeRows(into.cascade, cascade);
-  Object.assign(into.labels, await collectLabels(tx, { rows: {}, cascade }));
+  Object.assign(
+    into.labels,
+    await collectLabels(tx, projectId, { rows: {}, cascade }),
+  );
 }
 
 // ── Display view ──────────────────────────────────────────────────────────
@@ -2678,6 +2694,7 @@ function listPhrase(items: string[]): string {
  */
 async function assertDependencies(
   tx: Tx,
+  projectId: string,
   toWrite: TableRows,
   labels: Record<string, string>,
 ): Promise<void> {
@@ -2697,7 +2714,10 @@ async function assertDependencies(
       ];
       if (!needed.length) continue;
       const found = await db(tx, target).findMany({
-        where: { [targetKey]: { in: needed } },
+        where: {
+          ...ofWorld(target, projectId),
+          [targetKey]: { in: needed },
+        },
         select: { [targetKey]: true },
       });
       const present = new Set(found.map((r) => String(r[targetKey])));
@@ -2897,7 +2917,9 @@ async function insertRows(
       // These come back with the grants of the change that is undone. What was
       // kept for another way back (see removed-sections.ts) is out of date.
       for (const ids of inBatches(list.map((row) => String(row.id)))) {
-        await tx.removedSection.deleteMany({ where: { id: { in: ids } } });
+        await tx.removedSection.deleteMany({
+          where: { projectId, id: { in: ids } },
+        });
       }
     }
     try {
@@ -3065,7 +3087,7 @@ async function dropGrantsOfGoneMembers(
 export async function restorableGrants(
   tx: Tx,
   toWrite: TableRows,
-  recordedAt: Date,
+  { projectId, createdAt }: Pick<LedgerPlace, "projectId" | "createdAt">,
 ): Promise<Row[]> {
   const grants = toWrite.knowledgeGrant ?? [];
   const idsOf = (column: string) => [
@@ -3079,7 +3101,7 @@ export async function restorableGrants(
         where: {
           id: { in: memberIds },
           status: { not: "REMOVED" },
-          OR: [{ rejoinedAt: null }, { rejoinedAt: { lte: recordedAt } }],
+          OR: [{ rejoinedAt: null }, { rejoinedAt: { lte: createdAt } }],
         },
         select: { id: true },
       })
@@ -3087,7 +3109,7 @@ export async function restorableGrants(
   const sectionIds = idsOf("sectionId");
   const sections = sectionIds.length
     ? await tx.textSection.findMany({
-        where: { id: { in: sectionIds } },
+        where: { projectId, id: { in: sectionIds } },
         select: { id: true },
       })
     : [];
@@ -3216,6 +3238,7 @@ function copiedDates(event: Row, link: EventLink): Row {
 /** The columns that a deleted event's rows change besides the pointer. */
 async function eventLinksOf(
   tx: Tx,
+  projectId: string,
   pointers: readonly PointerRestore[],
 ): Promise<TableRows> {
   const linked: TableRows = {};
@@ -3225,7 +3248,7 @@ async function eventLinksOf(
     const key = singleKey(table);
     const columns = [link.date, link.dateValue, link.detached];
     const rows = await db(tx, table).findMany({
-      where: { [key]: { in: keys } },
+      where: { ...ofWorld(table, projectId), [key]: { in: keys } },
       select: Object.fromEntries(
         [key, ...columns].flatMap((column) => (column ? [[column, true]] : [])),
       ),
@@ -3364,6 +3387,7 @@ async function reconcileEventLinks(
  */
 async function restorePointers(
   tx: Tx,
+  projectId: string,
   pointers: readonly PointerRestore[],
 ): Promise<TableRows> {
   const replaced: TableRows[] = [];
@@ -3386,6 +3410,9 @@ async function restorePointers(
       keys.map((key) => ({ key, value })),
     );
     const key = singleKey(table);
+    const within = columnsOf(table).has("projectId")
+      ? Prisma.sql`AND holder."projectId" = ${projectId}`
+      : Prisma.empty;
     const written = await tx.$queryRaw<{ key: string }[]>`
       UPDATE ${tableSql(table)} AS holder
       SET ${column} = held."value"${changed}
@@ -3395,6 +3422,7 @@ async function restorePointers(
       ) AS held("key", "value")
       WHERE holder.${columnOf(table, key)} = held."key"
         AND holder.${column} IS NOT DISTINCT FROM ${expect}::text
+        ${within}
       RETURNING held."key"`;
     replaced.push({
       [table]: written.map((row) => ({ [key]: row.key, [field]: expect })),
@@ -3404,7 +3432,12 @@ async function restorePointers(
     if (!when) continue;
     const key = singleKey(table);
     const written = await db(tx, table).updateManyAndReturn({
-      where: { ...when, [key]: { in: keys }, [field]: expect },
+      where: {
+        ...when,
+        ...ofWorld(table, projectId),
+        [key]: { in: keys },
+        [field]: expect,
+      },
       data: { [field]: value },
       select: { [key]: true },
     });
@@ -3452,7 +3485,10 @@ async function recordsOfGrants(
       grant[column] ? String(grant[column]) : [],
     );
     if (!partIds.length) continue;
-    for (const row of await rowsWhere(tx, table, { id: { in: partIds } })) {
+    for (const row of await rowsWhere(tx, table, {
+      ...ofWorld(table, projectId),
+      id: { in: partIds },
+    })) {
       parts.set(row.id, row);
     }
   }
@@ -3714,7 +3750,7 @@ async function sectionWordsKept(
   if (!first) return true;
   if (!isSectionModel(ref.model)) return false;
   const section = await tx.textSection.findUnique({
-    where: { id: sectionId },
+    where: { id: sectionId, projectId: ref.projectId },
     select: { body: true },
   });
   const model = ref.model;
@@ -3843,7 +3879,7 @@ export async function grantsOfDeleted(
   rows: TableRows,
   unshared: ReadonlySet<string>,
 ): Promise<ReturningGrants> {
-  const restorable = await restorableGrants(tx, rows, entry.createdAt);
+  const restorable = await restorableGrants(tx, rows, entry);
   return grantsStillGiven(
     tx,
     entry,
@@ -3896,7 +3932,7 @@ export async function restoreDeleted(
     toWrite.knowledgeGrant = returning.kept;
     notices = returning.notices;
   }
-  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertDependencies(tx, projectId, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, projectId, toWrite);
@@ -3913,6 +3949,7 @@ export async function restoreDeleted(
   const replaced = [
     await restorePointers(
       tx,
+      projectId,
       snapshot.pointers.filter((pointer) => !EVENT_LINK_SCOPE[pointer.table]),
     ),
   ];
@@ -3966,7 +4003,7 @@ async function matchUsesAndWords(
     (rows.storyFactUse ?? []).flatMap((use) =>
       use[column] ? [String(use[column])] : [],
     );
-  const where = (ids: string[]) => ({ id: { in: ids } });
+  const where = (ids: string[]) => ({ projectId, id: { in: ids } });
   await refreshWords(tx, {
     nodeId: where([...idsOf("questNode"), ...owners("nodeId")]),
     pathId: where([...idsOf("questPath"), ...owners("pathId")]),
@@ -4096,11 +4133,11 @@ export async function restoreUpdated(
     : await grantsToKeep(tx, snapshot, toWrite);
   if (toWrite.knowledgeGrant) {
     toWrite.knowledgeGrant = (
-      await restorableGrants(tx, toWrite, entry.createdAt)
+      await restorableGrants(tx, toWrite, entry)
     ).filter((grant) => !unshared.has(grantKey(grant)));
   }
 
-  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertDependencies(tx, projectId, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, []);
   await assertNamesAvailable(tx, toWrite);
   const { model, targetId } = snapshot;

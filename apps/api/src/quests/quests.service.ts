@@ -49,6 +49,7 @@ import {
   playerQuest,
   playerQuestSelect,
   questSelect,
+  withinWorld,
   questSummaries,
   questSummarySelect,
   questView,
@@ -320,7 +321,10 @@ export class QuestsService {
       select: questSelect,
     });
     if (!row) throw new NotFoundException("Quest not found");
-    return this.imageUrls.resolve(await questView(db, row), db);
+    return this.imageUrls.resolve(
+      await questView(db, projectId, withinWorld(row)),
+      db,
+    );
   }
 
   private async written(
@@ -551,11 +555,14 @@ async function writeFlow(
   });
   for (const node of nodes.updated) {
     const { id, characterIds: _, ...data } = withoutUses(node);
-    await tx.questNode.update({ where: { id }, data });
+    await tx.questNode.update({ where: { id, ...owner }, data });
   }
   const written = [...nodes.created, ...nodes.updated];
   await tx.questNodeCharacter.deleteMany({
-    where: { nodeId: { in: nodes.updated.map((node) => node.id) } },
+    where: {
+      projectId: owner.projectId,
+      nodeId: { in: nodes.updated.map((node) => node.id) },
+    },
   });
   await tx.questNodeCharacter.createMany({
     data: written.flatMap(({ id, characterIds }) =>
@@ -572,7 +579,7 @@ async function writeFlow(
   });
   for (const path of paths.updated) {
     const { id, ...data } = withoutUses(path);
-    await tx.questPath.update({ where: { id }, data });
+    await tx.questPath.update({ where: { id, ...owner }, data });
   }
 
   const nodeUses = ({ id, outcomes }: FlowNode) => ({
