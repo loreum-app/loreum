@@ -138,12 +138,14 @@ An export with secrets has everything the world's owner can read. Without them, 
 - secret sections of text
 - the descriptions of story facts
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
-- `Fields` rows of sheets that have no rows left
+- the tables, schemas, and `Fields` rows of sheets that have no rows left, so also the names of types that only secret records have
+- the names of kinds that only secret records have, and the columns and `Fields` rows of their fields
 
-An id that would name a left-out record is empty. A line whose speaker was left out has `SpeakerLeftOut` set. These stay in the export:
+The names of tables and columns that stay are the same as in an export with secrets. An id that would name a left-out record is empty. A line whose speaker was left out has `SpeakerLeftOut` set. These stay in the export:
 
 - quests and conversations, also those not shown to players
 - sheets that you hide from players
+- fields that every record of a type has, also when only secret records have a value for one
 - words you wrote about a secret in other text. A link to a secret record there still shows that record's current name.
 
 ## Unreal Engine

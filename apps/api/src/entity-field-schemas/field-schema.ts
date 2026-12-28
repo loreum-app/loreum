@@ -1978,6 +1978,18 @@ export function fieldsForKind(
 }
 
 /**
+ * The fields to show someone who sees only records of these kinds: the name
+ * of a kind only hidden records have, such as "Traitor", or of a field of
+ * that kind, could describe them.
+ */
+export function fieldsForKinds(
+  schema: readonly FieldDefinition[],
+  kinds: ReadonlySet<string | null>,
+): FieldDefinition[] {
+  return schema.filter((f) => !f.kind?.trim() || kinds.has(f.kind.trim()));
+}
+
+/**
  * A type's kinds as they should be stored: trimmed, at most MAX_KINDS, each
  * 1 to KIND_MAX_LENGTH characters, and no two the same ignoring case.
  */

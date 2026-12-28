@@ -2,6 +2,7 @@ import { calculatedValues } from "@loreum/references";
 import type { Prisma } from "../../../generated/prisma/client";
 import {
   fieldsForKind,
+  fieldsForKinds,
   linkedIds,
   readFieldSchema,
   type FieldDefinition,
@@ -130,8 +131,9 @@ class TableFile {
 /**
  * Writes a world's quests, conversations, and sheets as the tables of
  * docs/GAME_DATA_EXPORT.md. Without `secrets`, records marked secret, secret
- * sections, secrets, and notes are left out, and an id that would name a
- * secret record is empty.
+ * sections, secrets, and notes are left out, an id that would name a secret
+ * record is empty, and nothing names a type or kind that only secret records
+ * have, or a field of such a kind.
  */
 export async function writeGameData(
   tx: Tx,
@@ -160,16 +162,28 @@ export async function writeGameData(
     names.complete(type.schema);
     return names;
   };
-  const sheets = types.map((type) => ({
-    type,
-    ...sheetTables({
-      name: type.sheet,
-      label: type.label,
-      typeKey: typeKeyOf(type),
-      schema: type.schema,
-      names: fieldNames(type),
-    }),
-  }));
+  /** Keys of the fields that no exported record can have. */
+  const leftOutKeys = new Set<string>();
+  const sheets: ({ type: RecordType } & ReturnType<typeof sheetTables>)[] = [];
+  for (const type of types) {
+    const schema = secrets
+      ? type.schema
+      : await openFields(tx, projectId, type);
+    for (const field of type.schema) {
+      if (!schema.includes(field)) leftOutKeys.add(field.key);
+    }
+    sheets.push({
+      type,
+      ...sheetTables({
+        name: type.sheet,
+        label: type.label,
+        typeKey: typeKeyOf(type),
+        schema,
+        // Named with every field, so a name is the same in every export.
+        names: fieldNames(type),
+      }),
+    });
+  }
 
   const written: Record<string, unknown>[] = [];
   const writeTable = async (
@@ -222,7 +236,14 @@ export async function writeGameData(
   let warningCount = 0;
   const warn = (warning: GameDataWarning) => {
     warningCount += 1;
-    if (warnings.length < MAX_WARNINGS) warnings.push(warning);
+    if (warnings.length >= MAX_WARNINGS) return;
+    // A formula's error can name the field it looks for in a linked record.
+    const words = warning.message.match(/\w+/g) ?? [];
+    warnings.push(
+      words.some((word) => leftOutKeys.has(word))
+        ? { ...warning, message: "The formula has no result for this record." }
+        : warning,
+    );
   };
   for (const { type, tables } of sheets) {
     for (const table of tables) {
@@ -243,7 +264,16 @@ export async function writeGameData(
     sheets.map(({ fields }) => fields.filter((row) => isWritten(row.Table))),
   );
   for (const { type, clashes: columns } of sheets) {
-    if (type.clashes) {
+    // Without secrets, the older type is mentioned only if it is there too.
+    const hasOlder =
+      secrets ||
+      types
+        .slice(0, types.indexOf(type))
+        .some(
+          (older) =>
+            plainSheet(older) === plainSheet(type) && isWritten(older.sheet),
+        );
+    if (type.clashes && hasOlder) {
       clashes.push({
         table: type.sheet,
         row: "",
@@ -270,6 +300,25 @@ export async function writeGameData(
 
 /** What a type's field names are stored under. */
 const typeKeyOf = ({ typeId, where }: RecordType) => typeId ?? `${where.type}`;
+
+/** A type's table name without the code, as names are compared. */
+const plainSheet = ({ sheet }: RecordType) =>
+  sheet.replace(/_[0-9a-f]{8}$/, "").toLowerCase();
+
+/** A type's fields without those of kinds that only secret records have. */
+async function openFields(
+  tx: Tx,
+  projectId: string,
+  { schema, where }: RecordType,
+): Promise<FieldDefinition[]> {
+  if (!schema.some((field) => field.kind)) return schema;
+  const open = await tx.entity.findMany({
+    where: { ...where, projectId, secret: false },
+    distinct: ["kind"],
+    select: { kind: true },
+  });
+  return fieldsForKinds(schema, new Set(open.map((row) => row.kind)));
+}
 
 async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
   const builtIn = new Map(

@@ -855,6 +855,14 @@ describe("Markdown and game data exports (integration)", () => {
       ]);
     });
 
+    const withoutTime = (archive: Record<string, string>) => ({
+      ...archive,
+      "manifest.json": archive["manifest.json"]!.replace(
+        /"exportedAt": "[^"]*"/,
+        "",
+      ),
+    });
+
     it("shows a type whose records are all secret as it shows one with none", async () => {
       const type = await prisma.itemType.create({
         data: {
@@ -863,13 +871,6 @@ describe("Markdown and game data exports (integration)", () => {
           slug: "phantoms",
           fieldSchema: [{ key: "chill", label: "Chill", type: "number" }],
         },
-      });
-      const withoutTime = (archive: Record<string, string>) => ({
-        ...archive,
-        "manifest.json": archive["manifest.json"]!.replace(
-          /"exportedAt": "[^"]*"/,
-          "",
-        ),
       });
       const none = await files("game-data?secrets=omit");
       await entity("ITEM", "wraith", {
@@ -888,6 +889,216 @@ describe("Markdown and game data exports (integration)", () => {
           (field) => !tables.includes(field.Table),
         ),
       ).toEqual([]);
+    });
+
+    describe("with a kind that only a secret record has", () => {
+      const BOND = { key: "bond", label: "Bond", type: "text" };
+      /** Mira's fields: her own, and those of the kinds given. */
+      const setCharacterFields = (fieldSchema: object[]) =>
+        prisma.entityFieldSchema.updateMany({
+          where: { projectId, entityType: "CHARACTER" },
+          data: { fieldSchema },
+        });
+      const TRAITOR_FIELDS = [
+        { key: "bon_d", label: "True bond", type: "text", kind: "Traitor" },
+        { key: "paymaster", label: "Paymaster", type: "text", kind: "Traitor" },
+        {
+          key: "betrayals",
+          label: "Betrayals",
+          type: "table",
+          kind: "Traitor",
+          columns: [{ key: "victim", label: "Victim", type: "text" }],
+        },
+      ];
+      const addTraitor = () =>
+        entity("CHARACTER", "olen", {
+          name: "Olen",
+          kind: "Traitor",
+          secret: true,
+          character: {
+            create: {
+              customFields: {
+                bond: "None",
+                bon_d: "The crown",
+                paymaster: "The abbot",
+                betrayals: [{ id: "rone", cells: { victim: "Mira" } }],
+              },
+            },
+          },
+        });
+
+      it("leaves the kind, its fields, and their tables out without secrets, and keeps them with secrets", async () => {
+        await setCharacterFields([BOND]);
+        const without = await files("game-data?secrets=omit");
+        await setCharacterFields([BOND, ...TRAITOR_FIELDS]);
+        const olen = await addTraitor();
+
+        const open = await files("game-data?secrets=omit");
+        const all = await files("game-data");
+
+        expect(withoutTime(open)).toEqual(withoutTime(without));
+        expect(row(all, "Sheet_Characters", olen)).toEqual({
+          Name: olen,
+          DisplayName: "Olen",
+          Kind: "Traitor",
+          Species: "",
+          Age: "",
+          Role: "",
+          Gender: "",
+          Pronouns: "",
+          Unset: ["Species", "Age", "Role", "Gender", "Pronouns"],
+          Bond: "None",
+          BonD_3d1106e5: "The crown",
+          Paymaster: "The abbot",
+        });
+        expect(table(all, "Sheet_Characters_Betrayals")).toEqual([
+          {
+            Name: `${olen}_rone`,
+            RecordId: olen,
+            SortOrder: 0,
+            Unset: [],
+            Victim: "Mira",
+          },
+        ]);
+        expect(
+          table(all, "Fields")
+            .filter((field) => field.Kind === "Traitor")
+            .map((field) => field.Name),
+        ).toEqual([
+          "Sheet_Characters_BonD_3d1106e5",
+          "Sheet_Characters_Paymaster",
+          "Sheet_Characters_Betrayals_Victim",
+        ]);
+      });
+
+      it("gives a field that stays the same column with and without secrets, though a field left out has the plain name", async () => {
+        await setCharacterFields([...TRAITOR_FIELDS, BOND]);
+        await addTraitor();
+
+        const open = await files("game-data?secrets=omit");
+        const all = await files("game-data");
+
+        const columns = (archive: Record<string, string>) =>
+          Object.keys(row(archive, "Sheet_Characters", ids.mira!)!);
+        const own = [
+          "Name",
+          "DisplayName",
+          "Kind",
+          "Species",
+          "Age",
+          "Role",
+          "Gender",
+          "Pronouns",
+          "Unset",
+        ];
+        expect(columns(all)).toEqual([
+          ...own,
+          "BonD",
+          "Paymaster",
+          "Bond_f21dea74",
+        ]);
+        expect(columns(open)).toEqual([...own, "Bond_f21dea74"]);
+      });
+
+      it("keeps the kind's fields without secrets once an open record has the kind", async () => {
+        await setCharacterFields([BOND, ...TRAITOR_FIELDS]);
+        await addTraitor();
+        await prisma.entity.update({
+          where: { id: ids.mira },
+          data: { kind: "Traitor" },
+        });
+
+        const open = await files("game-data?secrets=omit");
+
+        expect(
+          table(open, "Fields")
+            .filter((field) => field.Table === "Sheet_Characters")
+            .map((field) => field.FieldKey),
+        ).toEqual(["bond", "bon_d", "paymaster"]);
+      });
+
+      it("doesn't name the kind's field in the error of a formula that looks for it in a linked record", async () => {
+        await setCharacterFields([
+          {
+            key: "rival",
+            label: "Rival",
+            type: "entity_ref",
+            entityTypeId: "CHARACTER",
+          },
+          {
+            key: "price",
+            label: "Price",
+            type: "calculated",
+            formula: "rival.bounty",
+          },
+          { key: "bounty", label: "Bounty", type: "number", kind: "Traitor" },
+        ]);
+        const tam = await entity("CHARACTER", "tam", {
+          character: { create: {} },
+        });
+        await prisma.character.update({
+          where: { entityId: ids.mira },
+          data: { customFields: { rival: tam } },
+        });
+
+        const warningsOf = async (path: string) =>
+          JSON.parse((await files(path))["manifest.json"]!).warnings;
+        const warning = {
+          table: "Sheet_Characters",
+          row: ids.mira,
+          column: "Price",
+        };
+
+        expect(await warningsOf("game-data")).toContainEqual({
+          ...warning,
+          message: "Rival links to a record without a field bounty.",
+        });
+        const open = await warningsOf("game-data?secrets=omit");
+        expect(open).toContainEqual({
+          ...warning,
+          message: "The formula has no result for this record.",
+        });
+        expect(JSON.stringify(open)).not.toContain("bounty");
+      });
+    });
+
+    it("doesn't say without secrets that a type's name has a code because of a type left out", async () => {
+      const add = async (name: string, slug: string, secret: boolean) => {
+        const { id } = await prisma.itemType.create({
+          data: {
+            projectId,
+            name,
+            slug,
+            createdAt: new Date(secret ? "2026-01-01" : "2026-01-02"),
+          },
+        });
+        await entity("ITEM", `one-of-${slug}`, {
+          secret,
+          item: { create: { itemTypeId: id } },
+        });
+      };
+      await add("Sea things", "sea-things", true);
+      await add("Seathings", "seathings", false);
+      const typeTables = async (path: string) => {
+        const manifest = JSON.parse((await files(path))["manifest.json"]!);
+        return {
+          names: (manifest.tables as { name: string }[])
+            .map(({ name }) => name)
+            .filter((name) => /^Sheet_Sea/.test(name)),
+          warned: (manifest.warnings as { table: string }[])
+            .map((warning) => warning.table)
+            .filter((name) => /^Sheet_Sea/.test(name)),
+        };
+      };
+
+      const all = await typeTables("game-data");
+      const open = await typeTables("game-data?secrets=omit");
+
+      const [older, newer] = all.names;
+      expect(older).toBe("Sheet_SeaThings");
+      expect(newer).toMatch(/^Sheet_Seathings_[0-9a-f]{8}$/);
+      expect(all.warned).toEqual([newer]);
+      expect(open).toEqual({ names: [newer], warned: [] });
     });
 
     it("refuses a secrets value it doesn't know", async () => {
