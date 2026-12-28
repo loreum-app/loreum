@@ -32,6 +32,8 @@ export const THROTTLE_TIERS = {
   export: tier(2, 5, 10),
   /** World bible: reads up to a few hundred whole records at a time. */
   worldBible: tier(2, 10, 30),
+  /** Consistency check: reads every record of a world and works on them. */
+  worldCheck: tier(2, 5, 15),
   /**
    * Story check: reads every quest and conversation of a world and works on
    * them for a while. People run it again after each fix.

@@ -62,6 +62,7 @@ import {
   X,
   Settings,
   History,
+  ListChecks,
   BookOpen,
   MoreHorizontal,
   PackageOpen,
@@ -508,6 +509,20 @@ export function ProjectSidebar({
                   >
                     <BookOpen className="h-4 w-4" />
                     Style Guide
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={isActive("consistency")}
+                    render={
+                      <Link
+                        href={`${basePath}/consistency`}
+                        onClick={handleNavClick}
+                      />
+                    }
+                  >
+                    <ListChecks className="h-4 w-4" />
+                    Consistency
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>

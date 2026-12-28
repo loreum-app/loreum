@@ -135,6 +135,7 @@ describe("ProjectSidebar", () => {
       "History",
       "World bible",
       "Style Guide",
+      "Consistency",
       "Settings",
       "Notes",
       "Members",

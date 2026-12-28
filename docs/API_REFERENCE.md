@@ -1290,6 +1290,20 @@ A story fact is something the story remembers, such as whether the player has th
 
 ---
 
+### Consistency
+
+What may be wrong in a world, for its authors: problems can tell secrets, so a player gets 403, and so does an author viewing the world as one.
+
+#### `GET /projects/:projectSlug/consistency` - Built
+
+Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. Limited to a few checks a minute, and 409 while a check of the world is running.
+
+#### `POST /projects/:projectSlug/consistency/dismissals` and `DELETE /projects/:projectSlug/consistency/dismissals/:key` - Built
+
+`{ key }` dismisses a problem, and the second shows it again. A key changes with the facts behind it, so a dismissed problem comes back once one of them changes. **Response:** 204.
+
+---
+
 ### Who knows what
 
 A grant shows something marked secret to a character (and so to the players who have that character), to one player, or to all players. It can be about an entity, a lore article, a timeline event, an era, a relationship, another name, a status change, a quest, or a secret section. A grant changes only what players see and never the public wiki, the [story cutoff](#story-cutoff), or the `secrets` field. A relationship stays hidden while either of its ends is hidden from the reader. What a secret event hides with it is shown once the event is granted, unless it is marked secret itself. Making a record public keeps its grants for when it is secret again.

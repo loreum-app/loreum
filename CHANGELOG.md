@@ -12,6 +12,7 @@
 - You can download a work, or chosen chapters of it, as a Word document or an EPUB.
 - Free generators for names, characters, places, organizations, items, creatures, and quests, with no account needed.
 - A world bible to print or save as a PDF, for authors, players, or the public.
+- A Consistency page that lists dates, ages, names, relationships, and links that don't fit together.
 
 ### Fixes
 

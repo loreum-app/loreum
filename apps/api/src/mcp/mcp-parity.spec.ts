@@ -224,6 +224,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: who plays which character.",
   "DELETE projects/:projectSlug/members/:memberId":
     "Membership, session-only: removing a member.",
+  "POST projects/:projectSlug/consistency/dismissals":
+    "A mark on the web app's list of problems, not world data.",
+  "DELETE projects/:projectSlug/consistency/dismissals/:key":
+    "A mark on the web app's list of problems, not world data.",
   "PUT notification-settings/:projectId":
     "Account-level: which emails a person gets about a world.",
   "POST unsubscribe/:token":

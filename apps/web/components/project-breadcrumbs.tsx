@@ -34,6 +34,7 @@ const labelMap: Record<string, string> = {
   "story-checker": "Story checker",
   tags: "Tags",
   "world-bible": "World bible",
+  consistency: "Consistency",
 };
 
 /** A readable label from a URL segment, for pages that register no name. */

@@ -415,6 +415,8 @@ model Project {
 
   fieldExportNames FieldExportName[]
 
+  dismissedProblems DismissedProblem[]
+
   // Style guide
   styleGuide StyleGuide?
 
@@ -2009,6 +2011,19 @@ model StoryFactUse {
   @@index([pathId])
   @@index([lineId])
   @@map("story_fact_uses")
+}
+
+/// A problem of the consistency check that the authors chose to leave as it
+/// is. The key is a hash of the facts it rests on, so it holds no text.
+model DismissedProblem {
+  projectId   String
+  key         String
+  dismissedAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, key])
+  @@map("dismissed_problems")
 }
 
 // ============================================================================

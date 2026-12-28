@@ -612,6 +612,12 @@ const phases: RoadmapPhase[] = [
           "Track values such as a companion's approval, use them in conditions, and see every fact on one page",
         status: "done",
       },
+      {
+        title: "Consistency page",
+        description:
+          "Find dates, ages, names, relationships, and links that don't fit together, and dismiss what you intend",
+        status: "done",
+      },
     ],
   },
   {
@@ -723,8 +729,8 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Consistency checking",
-        description: "AI-powered contradiction and timeline conflict detection",
+        title: "Consistency checking with AI",
+        description: "Find texts in your world that contradict each other",
         status: "planned",
       },
       {
