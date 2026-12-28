@@ -32,8 +32,26 @@ export const ROWS_VERSION = 2;
  * own months, and dates as they were written, which were empty then: a deleted
  * row is read with none, and an updated one keeps what it has. The number of
  * such a date was recorded, and a written date counts only beside its number.
+ *
+ * That holds for the entries before the world's first one of version 2, the
+ * only kind that fills those columns. A later entry of version 1 is from when
+ * 0.19 ran again, and what it lacks is lost.
  */
 const OLDEST_READ_VERSION = 1;
+
+/**
+ * The highest version among an entry and those before it, for a query of one
+ * world's entries.
+ */
+export const NEWEST_VERSION = Prisma.sql`
+  max("rowsVersion") OVER (ORDER BY "sequence")`;
+
+/**
+ * Whether an earlier release recorded this entry when it ran again, for a query
+ * that has NEWEST_VERSION as "newestVersion". Only the entries before it show
+ * that.
+ */
+export const IS_OF_RETURNED_RELEASE = Prisma.sql`"rowsVersion" < "newestVersion"`;
 
 /** What ledger_entries.replacedRows holds besides restoreData. */
 export interface ReplacedRows {

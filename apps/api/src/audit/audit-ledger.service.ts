@@ -166,7 +166,9 @@ import { RecordChanges } from "./record-changes";
 import {
   alsoReplaced,
   hasAllRows,
+  IS_OF_RETURNED_RELEASE,
   markHistoryIncomplete,
+  NEWEST_VERSION,
   type ReplacedRows,
   rowsOfChange,
   rowsOfUndo,
@@ -2278,9 +2280,15 @@ export class AuditLedgerService {
       if (newest.sequence === null) return 0;
       // A sitting that is kept can be older than entries that are deleted, so
       // the oldest entry left doesn't show from when the history has no gap.
+      // Nor do the entries left show any more which of them are from an
+      // earlier release that ran again.
       await tx.$executeRaw`
-        UPDATE "projects" SET "historyCompleteFrom" =
-          GREATEST("historyCompleteFrom", ${newest.sequence})
+        UPDATE "projects" SET "historyCompleteFrom" = GREATEST(
+          "historyCompleteFrom", ${newest.sequence}, (
+            SELECT max("sequence") FROM (
+              SELECT *, ${NEWEST_VERSION} AS "newestVersion"
+              FROM "ledger_entries" WHERE "projectId" = ${projectId}
+            ) e WHERE ${IS_OF_RETURNED_RELEASE}))
          WHERE "id" = ${projectId}`;
       return (await tx.ledgerEntry.deleteMany({ where })).count;
     });
