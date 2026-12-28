@@ -343,7 +343,7 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **Unreleased, imports:** Two expand-only migrations, no environment variables
+- **0.19.0, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
   `imports` table, and `20270411000100_import_history` the nullable `importId`
   to `ledger_entries`. Each gives up after waiting 5 seconds for a lock, and
@@ -365,7 +365,7 @@ note and needs a maintenance window.
   until this release runs again. Meanwhile 0.18.0 logs "Unknown maintenance job:
   import-sweep" every hour, which does no harm.
 
-- **Unreleased, unlinked names:** Expand-only, with no environment variables,
+- **0.19.0, unlinked names:** Expand-only, with no environment variables,
   backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
   adds a table. It gives up after waiting 5 seconds for a lock, and then changes
   nothing. If it fails with "canceling statement due to lock timeout", run
@@ -373,14 +373,14 @@ note and needs a maintenance window.
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
 
-- **Unreleased, characters of a species:** Expand only, and no maintenance
+- **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with
   `CREATE INDEX CONCURRENTLY`. If it fails, run
   `DROP INDEX CONCURRENTLY IF EXISTS "characters_species_idx";` and
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_characters_species_index`,
   and then the migrations again.
 
-- **Unreleased, ready-made types and the relationship chart:** Expand only, and
+- **0.19.0, ready-made types and the relationship chart:** Expand only, and
   no maintenance window. `20270403000000_ready_made_types_and_meanings` adds
   `readyMade` to `item_types` and `meaning` to `relationships`, both empty in
   every row. It gives up after waiting 5 seconds for a lock, and then changes
@@ -396,7 +396,7 @@ note and needs a maintenance window.
   meaning, such as "needs" or "strong against". It shows a
   character's species record in their fields, and not beside their role.
 
-- **Unreleased, voice scripts and translations:** Expand only, and no
+- **0.19.0, voice scripts and translations:** Expand only, and no
   maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
   and `script_texts` tables, which the previous release doesn't read. It gives
   up after waiting 5 seconds for a lock, and then changes nothing. If it fails
@@ -407,7 +407,7 @@ note and needs a maintenance window.
   these records out, and an incremental export fails for a world whose marks or
   translations changed after its cursor.
 
-- **Unreleased, complete history:** An expand-only migration and no
+- **0.19.0, complete history:** An expand-only migration and no
   maintenance window. `20270402000000_complete_history` adds `replacedRows`,
   `rowsVersion`, `rowsXactId`, and `restoreId` to `ledger_entries` and
   `historyCompleteFrom` and `restoringUntil` to `projects`, without rewriting

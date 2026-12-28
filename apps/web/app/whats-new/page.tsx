@@ -7,6 +7,19 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.19.0",
+    date: "December 2026",
+    title: "Bring your notes with you",
+    highlights: [
+      "Import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved",
+      "Find names in your texts that aren't linked to their records yet, and link them all at once",
+      "See which scenes each character, plotline, or place appears in on the story grid",
+      "Add ready-made types for species, cultures, languages, magic systems, spells, and technologies",
+      "Say what needs what and what is strong against what, and see it as a skill tree or tech tree",
+      "Download voice scripts and translation sheets, and upload the finished translations",
+    ],
+  },
+  {
     version: "0.18.0",
     date: "December 2026",
     title: "Search, exports, and game stories",

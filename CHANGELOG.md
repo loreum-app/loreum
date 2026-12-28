@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
+Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
+
 ### Features
 
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
