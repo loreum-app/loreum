@@ -32,6 +32,7 @@ const labelMap: Record<string, string> = {
   search: "Search",
   "story-facts": "Story facts",
   "story-checker": "Story checker",
+  "script-sheets": "Voice and translation",
   tags: "Tags",
   "world-bible": "World bible",
   consistency: "Consistency",

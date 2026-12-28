@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
+
 ## [0.18.0] - 2026-12-27
 
 Search a whole world, check its story, and take it with you as documents or game data.

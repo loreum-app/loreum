@@ -10,9 +10,19 @@ import pg from "pg";
  */
 const WRITES_STORY_FACTS = "-c loreum.story_facts=on";
 
+/**
+ * Tells the database that this connection's writer can undo changes to voice
+ * scripts and translations. A trigger refuses it to every other connection,
+ * which is the previous release (migration 20270401000000_script_sheets). Goes
+ * away with that trigger.
+ */
+const KNOWS_SCRIPT_TRACKS = "-c loreum.script_tracks=on";
+
 const poolConfig = (config: pg.PoolConfig): pg.PoolConfig => ({
   ...config,
-  options: [config.options, WRITES_STORY_FACTS].filter(Boolean).join(" "),
+  options: [config.options, WRITES_STORY_FACTS, KNOWS_SCRIPT_TRACKS]
+    .filter(Boolean)
+    .join(" "),
   Client: SerializedQueryClient,
 });
 

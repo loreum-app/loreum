@@ -3,6 +3,10 @@ import { Request } from "express";
 import { AppConfig } from "../config/app.config";
 import { VIEW_AS_AT_HEADER, VIEW_AS_HEADER } from "@loreum/types";
 import { HISTORY_ENTRY_HEADER } from "../audit/history-entry-header";
+import {
+  SHEET_TEXTS_HEADER,
+  SHEET_VERSION_HEADER,
+} from "../script-sheets/sheet-version-header";
 
 /** Paths that browser-based MCP/OAuth clients call cross-origin without cookies. */
 const OPEN_CORS_PATHS = [
@@ -56,7 +60,11 @@ export function corsOptionsDelegate(
         VIEW_AS_HEADER,
         VIEW_AS_AT_HEADER,
       ],
-      exposedHeaders: [HISTORY_ENTRY_HEADER],
+      exposedHeaders: [
+        HISTORY_ENTRY_HEADER,
+        SHEET_VERSION_HEADER,
+        SHEET_TEXTS_HEADER,
+      ],
     });
   };
 }

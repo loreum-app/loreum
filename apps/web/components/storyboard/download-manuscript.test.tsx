@@ -46,7 +46,7 @@ const downloads = () =>
 
 beforeEach(() => {
   vi.mocked(downloadFile).mockReset();
-  vi.mocked(downloadFile).mockResolvedValue(undefined);
+  vi.mocked(downloadFile).mockResolvedValue(new Headers());
 });
 
 describe("downloading a manuscript", () => {

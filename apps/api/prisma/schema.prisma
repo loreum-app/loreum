@@ -427,6 +427,7 @@ model Project {
   storyFactUses   StoryFactUse[]
 
   fieldExportNames FieldExportName[]
+  scriptTracks     ScriptTrack[]
 
   dismissedProblems DismissedProblem[]
 
@@ -1933,6 +1934,66 @@ model ConversationLine {
   @@index([conversationId, goesToId])
   @@index([speakerId])
   @@map("conversation_lines")
+}
+
+enum ScriptSource {
+  QUEST
+  CONVERSATION
+}
+
+/// What was last recorded, or last sent to translators in one language, from
+/// one quest or conversation, and its translations. Its texts are part of its
+/// state, as a conversation's lines are. For authors only.
+model ScriptTrack {
+  id        String       @id @default(cuid())
+  projectId String
+  source    ScriptSource
+  /// The quest's or conversation's id. Has no foreign key: after a deletion,
+  /// the next sheet lists the texts as removed, and undoing the deletion
+  /// connects them again.
+  sourceId  String
+  /// Its name when the track was last written, for after it is deleted.
+  name      String
+  /// A BCP 47 code such as "pt-BR", or empty for the voice recordings.
+  language  String       @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  texts   ScriptText[]
+
+  @@unique([projectId, language, sourceId])
+  @@map("script_tracks")
+}
+
+/// One text of a track. A row whose line or other text is gone is kept until
+/// the next mark that covers it, and only the sheets read it.
+model ScriptText {
+  trackId        String
+  /// As the game data export names it: a line's id, or the id of a quest,
+  /// step, or path with its column, such as "<id>_Summary".
+  textId         String
+  /// Who says it: a record's id, "narrator", "player", or empty for a text
+  /// nobody says. Also empty when the line went to another speaker and only
+  /// the first one's script was marked since.
+  speakerKey     String    @default("")
+  /// The speaker's name when it was last sent.
+  speaker        String    @default("")
+  direction      String    @default("") @db.Text
+  /// The original as it was last recorded or sent to translators. A text that
+  /// was translated without a mark counts as sent then.
+  sentText       String    @db.Text
+  sentAt         DateTime
+  translation    String?   @db.Text
+  /// The original that the translation was made from.
+  translatedFrom String?   @db.Text
+  translatedAt   DateTime?
+
+  track ScriptTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, textId])
+  @@map("script_texts")
 }
 
 enum StoryFactType {

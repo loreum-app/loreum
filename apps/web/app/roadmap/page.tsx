@@ -635,7 +635,7 @@ const phases: RoadmapPhase[] = [
         title: "Voice scripts and translation sheets",
         description:
           "One spreadsheet row for each line of dialogue, with lines that changed since the last recording or translation marked",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Import from other tools",

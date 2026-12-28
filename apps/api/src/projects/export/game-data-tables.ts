@@ -367,6 +367,30 @@ export const FIELDS: GameTable = {
   ],
 };
 
+/** The table of one language's translations. */
+export const translationsTable = (language: string): GameTable => ({
+  name: `Translations_${language.replaceAll("-", "_")}`,
+  description:
+    "One row per translated text, for the language the manifest names.",
+  columns: [
+    rowId(
+      "The text's id in voice scripts and translation sheets: a line's id, or a row's id and its column joined with _.",
+    ),
+    choice(
+      "Table",
+      ["ConversationLines", "Quests", "QuestSteps", "QuestPaths"],
+      "The table that has the original.",
+    ),
+    { name: "RowId", type: "id", description: "The row it is in." },
+    textColumn("Column", "The column it is in."),
+    textColumn("Text", "The translation."),
+    boolean(
+      "UpToDate",
+      "Whether it was made from the original as it is now. When false, the original changed since.",
+    ),
+  ],
+});
+
 /** The tables every world has the same columns in. */
 export const FIXED_TABLES: readonly GameTable[] = [
   QUESTS,

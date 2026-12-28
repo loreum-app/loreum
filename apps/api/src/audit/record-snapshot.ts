@@ -47,6 +47,7 @@ export type LedgerModel =
   | "PlotPoint"
   | "PlotStructure"
   | "StoryFact"
+  | "ScriptTrack"
   | "Work"
   | "Chapter"
   | "Scene"
@@ -132,6 +133,8 @@ export type Table =
   | "questPath"
   | "storyFact"
   | "storyFactUse"
+  | "scriptTrack"
+  | "scriptText"
   | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
@@ -243,6 +246,8 @@ const INSERT_ORDER: Table[] = [
   "storyFact",
   // After the cards, paths, and lines that hold them.
   "storyFactUse",
+  "scriptTrack",
+  "scriptText",
   // After everything a grant can be about.
   "knowledgeGrant",
 ];
@@ -298,6 +303,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   questPath: ["id"],
   storyFact: ["id"],
   storyFactUse: ["id"],
+  scriptTrack: ["id"],
+  scriptText: ["trackId", "textId"],
   knowledgeGrant: ["id"],
 };
 
@@ -471,6 +478,9 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["pathId", "questPath", "id"],
     ["lineId", "conversationLine", "id"],
   ],
+  // A track has no foreign key to its quest or conversation (see ScriptTrack
+  // in schema.prisma).
+  scriptText: [["trackId", "scriptTrack", "id"]],
   // Grants whose member or section is gone are left out of a restore first;
   // see restorableGrants.
   knowledgeGrant: [
@@ -536,6 +546,8 @@ const DATABASE_NAME: Record<Table, string> = {
   quest: "quests",
   storyFact: "story_facts",
   storyFactUse: "story_fact_uses",
+  scriptTrack: "script_tracks",
+  scriptText: "script_texts",
   questNode: "quest_nodes",
   questNodeCharacter: "quest_node_characters",
   questPath: "quest_paths",
@@ -612,6 +624,11 @@ const NOUN: Record<Table, [string, string]> = {
   questPath: ["quest path", "quest paths"],
   storyFact: ["story fact", "story facts"],
   storyFactUse: ["condition or outcome", "conditions and outcomes"],
+  scriptTrack: [
+    "voice script or translation",
+    "voice scripts and translations",
+  ],
+  scriptText: ["marked text", "marked texts"],
   knowledgeGrant: ["reveal", "reveals"],
 };
 
@@ -626,6 +643,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   PlotPoint: "plotPoint",
   PlotStructure: "plotStructure",
   StoryFact: "storyFact",
+  ScriptTrack: "scriptTrack",
   Work: "work",
   Chapter: "chapter",
   Scene: "scene",
@@ -780,6 +798,8 @@ function linkSets(
         conversationLine: { conversationId: targetId },
         storyFactUse: { line: { conversationId: targetId } },
       };
+    case "ScriptTrack":
+      return { scriptText: { trackId: targetId } };
     default:
       return {};
   }
@@ -1099,6 +1119,7 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
     ["questPath", "questId"],
   ],
   Conversation: [["conversationLine", "conversationId"]],
+  ScriptTrack: [["scriptText", "trackId"]],
 };
 
 /**
@@ -2190,6 +2211,7 @@ export function updateViews(
 const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
   Quest: ["questNode", "questNodeCharacter", "questPath", "storyFactUse"],
   Conversation: ["conversationLine", "storyFactUse"],
+  ScriptTrack: ["scriptText"],
 };
 
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
@@ -2210,7 +2232,7 @@ function changedParts(
 }
 
 /**
- * The card, path, or line that a row is, or is part of: a card also changes
+ * The card, path, line, or marked text that a row is, or is part of: a card also changes
  * with the characters that appear on it, and with its conditions.
  */
 function partOf(table: Table, row: Row): string {
@@ -2219,6 +2241,8 @@ function partOf(table: Table, row: Row): string {
       return String(row.nodeId);
     case "storyFactUse":
       return String(row.nodeId ?? row.pathId ?? row.lineId);
+    case "scriptText":
+      return String(row.textId);
     default:
       return String(row.id);
   }
@@ -2307,6 +2331,9 @@ export function viewOf(
   }
   if (snapshot.model === "Conversation") {
     Object.assign(view, linesView(snapshot, parts));
+  }
+  if (snapshot.model === "ScriptTrack") {
+    Object.assign(view, scriptView(snapshot, parts));
   }
 
   // A relationship's period reads as one phrase, like an other name's, in
@@ -2504,6 +2531,37 @@ function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
       ]),
     ),
     conditions: usesDigest(snapshot, lines),
+  };
+}
+
+/** What was recorded or sent, and the translations, by the start of each. */
+function scriptView(
+  snapshot: RecordSnapshot,
+  parts?: ReadonlySet<string>,
+): Row {
+  const texts = (snapshot.rows.scriptText ?? [])
+    .filter((row) => !parts || parts.has(String(row.textId)))
+    .sort((a, b) => String(a.textId).localeCompare(String(b.textId)));
+  const list = (column: "sentText" | "translation") =>
+    texts.flatMap((row) =>
+      row[column] === null ? [] : excerptOf(String(row[column])),
+    );
+  return {
+    marked: list("sentText"),
+    // A change past the end of an excerpt, or of another column, shows only
+    // here.
+    markedTexts: digestOf(
+      texts.map((row) => [
+        row.textId,
+        row.sentText,
+        row.speakerKey,
+        row.direction,
+      ]),
+    ),
+    translations: list("translation"),
+    translatedTexts: digestOf(
+      texts.map((row) => [row.textId, row.translation, row.translatedFrom]),
+    ),
   };
 }
 
@@ -2848,6 +2906,11 @@ async function insertRows(
     } catch (err) {
       const violated = originalSqlState(err);
       if (violated === UNIQUE_VIOLATION) {
+        if (table === "scriptTrack") {
+          throw new ConflictException(
+            "This change can't be undone: the same quest or conversation was marked or translated again since. Undo that change first.",
+          );
+        }
         throw new ConflictException(
           CLIENT_ID_TABLES.has(table)
             ? `This change can't be undone: another ${NOUN[table][0]} now has the same id. Delete it first.`

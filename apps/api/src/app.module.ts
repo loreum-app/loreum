@@ -41,6 +41,7 @@ import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
+import { ScriptSheetsModule } from "./script-sheets/script-sheets.module";
 import { StoryFactsModule } from "./story-facts/story-facts.module";
 import { WorldBibleModule } from "./world-bible/world-bible.module";
 import { ConsistencyModule } from "./consistency/consistency.module";
@@ -100,6 +101,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     StoryFactsModule,
     WorldBibleModule,
     ConsistencyModule,
+    ScriptSheetsModule,
     KnowledgeModule,
     MembersModule,
     CommentsModule,

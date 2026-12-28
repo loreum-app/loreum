@@ -948,6 +948,46 @@ One condition or outcome of a quest card, a quest path, or a conversation line.
 
 ---
 
+### ScriptTrack `script_tracks` - Built
+
+What was last recorded, or sent to translators in one language, from one quest or conversation, and its translations. Authors only.
+
+| Field       | Type          | Notes                                                                         |
+| ----------- | ------------- | ----------------------------------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                                            |
+| `projectId` | String        | FK -> Project, deleted with it                                                |
+| `source`    | ScriptSource  | `QUEST` or `CONVERSATION`                                                     |
+| `sourceId`  | String        | The quest's or conversation's id. No FK, so an undone deletion connects again |
+| `name`      | String        | Its name when the track was last written                                      |
+| `language`  | String        | A code such as `pt-BR`, or empty for the voice recordings                     |
+| `createdAt` | DateTime      |                                                                               |
+| `updatedAt` | DateTime      |                                                                               |
+
+**Unique:** `[projectId, language, sourceId]`
+
+---
+
+### ScriptText `script_texts` - Built
+
+One text of a track. A row whose text is gone stays until the next mark that covers it.
+
+| Field            | Type      | Notes                                           |
+| ---------------- | --------- | ----------------------------------------------- |
+| `trackId`        | String    | FK -> ScriptTrack, deleted with it              |
+| `textId`         | String    | As the game data export names it                |
+| `speakerKey`     | String    | A record's id, `narrator`, `player`, or empty   |
+| `speaker`        | String    | The speaker's name when it was last sent        |
+| `direction`      | String    |                                                 |
+| `sentText`       | String    | The original as it was last recorded or sent    |
+| `sentAt`         | DateTime  |                                                 |
+| `translation`    | String?   |                                                 |
+| `translatedFrom` | String?   | The original that the translation was made from |
+| `translatedAt`   | DateTime? |                                                 |
+
+**Primary key:** `[trackId, textId]`
+
+---
+
 ### DismissedProblem `dismissed_problems` - Built
 
 A problem on the Consistency page that the authors chose to leave as it is. It is a preference, so it has no history entry and is not in a backup.

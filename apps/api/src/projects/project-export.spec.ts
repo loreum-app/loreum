@@ -285,6 +285,7 @@ describe("Project export (integration)", () => {
         "works",
         "chapters",
         "scenes",
+        "scriptTracks",
         "storyFacts",
         "storyFactUses",
         "quests",
@@ -666,6 +667,7 @@ describe("Project export (integration)", () => {
         "scenes",
         "quests",
         "conversations",
+        "scriptTracks",
       ];
       const WHOLE = [
         "project",

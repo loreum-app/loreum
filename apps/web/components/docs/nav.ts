@@ -101,6 +101,12 @@ export const docSections: DocSection[] = [
         summary:
           "Download a backup, readable files, or data for Unreal Engine, Unity, and Godot.",
       },
+      {
+        title: "Voice scripts and translations",
+        href: "/docs/voice-and-translation",
+        summary:
+          "Spreadsheets for voice actors and translators, and translations back in.",
+      },
     ],
   },
   {

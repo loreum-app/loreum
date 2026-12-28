@@ -343,6 +343,17 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, voice scripts and translations:** Expand only, and no
+  maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
+  and `script_texts` tables, which the previous release doesn't read. It gives
+  up after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270401000000_script_sheets`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a mark or an upload there. After a rollback, its full export leaves
+  these records out, and an incremental export fails for a world whose marks or
+  translations changed after its cursor.
+
 - **Unreleased, complete history:** An expand-only migration and no
   maintenance window. `20270402000000_complete_history` adds `replacedRows`,
   `rowsVersion`, `rowsXactId`, and `restoreId` to `ledger_entries` and

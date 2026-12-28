@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   factId,
   FIXED_TABLES,
+  translationsTable,
   namesByAge,
   type GameColumn,
 } from "./game-data-tables";
@@ -100,19 +101,19 @@ describe("the Unreal Engine row structs in docs/GAME_DATA_EXPORT.md", () => {
     choice: ["FName"],
   };
 
-  it.each(FIXED_TABLES.map((table) => [table.name, table] as const))(
-    "has every column of %s with a type that holds it",
-    (name, table) => {
-      const fields = structFields(name);
-      // The row name is the table's key, so a struct has no field for it.
-      const columns = table.columns.filter((column) => column.name !== "Name");
+  it.each([
+    ...FIXED_TABLES.map((table) => [table.name, table] as const),
+    ["Translations", translationsTable("pt-BR")] as const,
+  ])("has every column of %s with a type that holds it", (name, table) => {
+    const fields = structFields(name);
+    // The row name is the table's key, so a struct has no field for it.
+    const columns = table.columns.filter((column) => column.name !== "Name");
 
-      expect(Object.keys(fields)).toEqual(columns.map(({ name }) => name));
-      expect(
-        columns.filter(
-          (column) => !TYPES[column.type].includes(fields[column.name]!),
-        ),
-      ).toEqual([]);
-    },
-  );
+    expect(Object.keys(fields)).toEqual(columns.map(({ name }) => name));
+    expect(
+      columns.filter(
+        (column) => !TYPES[column.type].includes(fields[column.name]!),
+      ),
+    ).toEqual([]);
+  });
 });
