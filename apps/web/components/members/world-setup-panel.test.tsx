@@ -35,6 +35,7 @@ const SALTMERE: Project = {
   kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -174,6 +175,7 @@ describe("WorldSetupPanel", () => {
     expect(await switches()).toEqual({
       "Each other's character sheets": true,
       "NPC sheets": false,
+      "Players can see the storyboard": false,
       "Characters, on the public wiki only": true,
       Locations: true,
       Organizations: true,
@@ -198,6 +200,29 @@ describe("WorldSetupPanel", () => {
     expect(mockedApi).toHaveBeenCalledWith("/projects/saltmere", {
       method: "PATCH",
       body: JSON.stringify({ playersSeeNpcSheets: true }),
+    });
+  });
+
+  it("saves whether readers can see the storyboard as soon as it is turned on", async () => {
+    serve({
+      "/projects/saltmere": (body) => ({ ...SALTMERE, ...body }),
+    });
+    render(<Setup world={{ kind: "STORY" }} admin />);
+    const name = "Readers can see the storyboard";
+    expect(
+      screen.getByRole("switch", { name, checked: false }),
+    ).toHaveAccessibleDescription(
+      "When this is on, readers can read your plotlines, works, chapters, and scene summaries, the same as the public wiki shows them. Secrets and anything past the story cutoff stay hidden. They can read a scene's text only if you publish the manuscript, and they never see your notes or drafts.",
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name }));
+
+    expect(
+      await screen.findByRole("switch", { name, checked: true }),
+    ).toBeInTheDocument();
+    expect(mockedApi).toHaveBeenCalledWith("/projects/saltmere", {
+      method: "PATCH",
+      body: JSON.stringify({ playersSeeStoryboard: true }),
     });
   });
 
@@ -236,6 +261,7 @@ describe("WorldSetupPanel", () => {
         screen.getByRole("heading", { name: "Reader setup" }),
       ).toBeInTheDocument();
       expect(Object.keys(await switches())).toEqual([
+        "Readers can see the storyboard",
         "Characters",
         "Locations",
         "Organizations",
@@ -273,6 +299,7 @@ describe("WorldSetupPanel", () => {
           visibility: "PUBLIC",
           playersSeePartySheets: false,
           playersSeeNpcSheets: true,
+          playersSeeStoryboard: false,
         }}
         admin
       />,

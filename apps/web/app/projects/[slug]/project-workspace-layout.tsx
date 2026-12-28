@@ -22,6 +22,7 @@ import { BreadcrumbLabelsProvider } from "@/lib/breadcrumb-labels";
 import { ProjectSidebar } from "@/components/project-sidebar";
 import { BottomNav } from "@/components/bottom-nav";
 import { ProjectBreadcrumbs } from "@/components/project-breadcrumbs";
+import { WorkspaceSearch } from "@/components/search/workspace-search";
 import { Separator } from "@loreum/ui/separator";
 import { RichTextImagesProvider } from "@/components/references/image-context";
 import { imageSrc, uploadImage } from "@/lib/images";
@@ -222,6 +223,7 @@ export function ProjectWorkspaceLayout({
                                   projectSlug={project.slug}
                                 />
                                 {headerSlot}
+                                <WorkspaceSearch />
                               </header>
                               {membership && (
                                 <ViewAsBar

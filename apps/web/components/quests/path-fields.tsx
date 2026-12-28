@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import type { Quest, QuestNodeKind } from "@loreum/types";
+import type { Quest, QuestNodeKind, QuestPathInput } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
@@ -9,9 +9,10 @@ import { AddCardMenu } from "@/components/quests/add-card-menu";
 import { cardKind, CardIcon } from "@/components/quests/icons";
 import { QuestChip } from "@/components/quests/quest-rows";
 import {
-  PhraseField,
-  type PhraseContext,
-} from "@/components/quests/phrase-field";
+  ConditionsField,
+  OutcomesField,
+  type FactsContext,
+} from "@/components/quests/fact-uses-field";
 import { cardTitle, type PathRow } from "@/lib/quests/flow";
 
 /** A label in the panel's narrow left column, with its field beside it. */
@@ -105,37 +106,49 @@ export function LeadsTo({
   );
 }
 
-/** What an option needs, and what becomes true when it is picked. */
-export function OptionPhrases({
+/** What an option needs, and what picking it changes. */
+export function OptionFacts({
   row,
   onChange,
   readOnly,
   context,
 }: {
   row: PathRow;
-  onChange: (phrases: { onlyIf?: string[]; makesTrue?: string[] }) => void;
+  onChange: (change: Pick<QuestPathInput, "conditions" | "outcomes">) => void;
   readOnly: boolean;
-  context: PhraseContext;
+  context: FactsContext;
 }) {
-  return (["onlyIf", "makesTrue"] as const)
-    .filter((kind) => !readOnly || row[kind].length > 0)
-    .map((kind) => {
-      const id = `${kind}-${row.nodeId}-${row.key}`;
-      return (
+  const idOf = (part: string) => `${part}-${row.nodeId}-${row.key}`;
+  return (
+    <>
+      {(!readOnly || row.conditions.length > 0) && (
         <SideField
-          key={kind}
-          label={kind === "onlyIf" ? "Only if" : "Makes true"}
-          htmlFor={readOnly ? undefined : id}
+          label="Only if"
+          htmlFor={readOnly ? undefined : idOf("only-if")}
         >
-          <PhraseField
-            id={id}
-            kind={kind}
-            value={row[kind]}
-            onChange={(phrases) => onChange({ [kind]: phrases })}
+          <ConditionsField
+            id={idOf("only-if")}
+            value={row.conditions}
+            onChange={(conditions) => onChange({ conditions })}
             readOnly={readOnly}
             context={context}
           />
         </SideField>
-      );
-    });
+      )}
+      {(!readOnly || row.outcomes.length > 0) && (
+        <SideField
+          label="Changes"
+          htmlFor={readOnly ? undefined : idOf("changes")}
+        >
+          <OutcomesField
+            id={idOf("changes")}
+            value={row.outcomes}
+            onChange={(outcomes) => onChange({ outcomes })}
+            readOnly={readOnly}
+            context={context}
+          />
+        </SideField>
+      )}
+    </>
+  );
 }

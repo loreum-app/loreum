@@ -39,6 +39,7 @@ const SALTMERE: Project = {
   kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

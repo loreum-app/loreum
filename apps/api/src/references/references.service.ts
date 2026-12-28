@@ -47,7 +47,7 @@ export const TARGET_MODELS: TargetModel[] = [
   "TimelineEvent",
   "Quest",
 ];
-const MAX_RESOLVE = 200;
+export const MAX_RESOLVE = 200;
 
 @Injectable()
 export class ReferencesService {
@@ -491,13 +491,22 @@ export class ReferencesService {
     );
   }
 
+  /** The records by "Model:id", with what a link to each needs. */
+  sourcesOf(
+    records: readonly { model: string; id: string }[],
+  ): Promise<Map<string, SourceInfo>> {
+    return this.loadSources(
+      records.map(({ model, id }) => ({ sourceModel: model, sourceId: id })),
+    );
+  }
+
   /**
    * Display and link data for the records the references were written in.
    * While quests are off, theirs are left out, and so are quests and
    * conversations from every list built from it.
    */
   private async loadSources(
-    refs: { sourceModel: string; sourceId: string }[],
+    refs: readonly { sourceModel: string; sourceId: string }[],
   ): Promise<Map<string, SourceInfo>> {
     const shown = (model: SourceModel) =>
       this.config.quests.enabled ||

@@ -5,7 +5,9 @@ import { MembershipProvider } from "./membership-context";
 import {
   EditableWhen,
   ProjectProvider,
+  useCanAuthor,
   useCanEditCharacter,
+  useIsAuthor,
   useProject,
   useWorldReadOnly,
 } from "./project-context";
@@ -21,6 +23,7 @@ const project: Project = {
   kind: "STORY",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -132,5 +135,38 @@ describe("useCanEditCharacter", () => {
     });
     expect(inWorld(() => useCanEditCharacter("kael"), preview)).toBe(true);
     expect(inWorld(() => useCanEditCharacter("orrin"), preview)).toBe(false);
+  });
+});
+
+describe("useIsAuthor", () => {
+  const inProject = (
+    value: { readOnlySince?: string; viewerReadOnly?: boolean },
+    membership: MyWorldMembership | null = null,
+  ) =>
+    renderHook(() => [useIsAuthor(), useCanAuthor()], {
+      wrapper: ({ children }) => (
+        <ProjectProvider
+          value={{
+            project: { ...project, readOnlySince: value.readOnlySince ?? null },
+            setProject: vi.fn(),
+            viewerReadOnly: value.viewerReadOnly,
+          }}
+        >
+          <MembershipProvider value={membership}>{children}</MembershipProvider>
+        </ProjectProvider>
+      ),
+    }).result.current;
+
+  it("stays true for an author whose world is read-only, though they can't edit it", () => {
+    expect(inProject({})).toEqual([true, true]);
+    expect(inProject({ readOnlySince: "2026-10-01T00:00:00.000Z" })).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("is false for a player and for a member over the plan's limits", () => {
+    expect(inProject({}, member())).toEqual([false, false]);
+    expect(inProject({ viewerReadOnly: true })).toEqual([false, false]);
   });
 });

@@ -45,7 +45,7 @@ import {
 } from "@/components/quests/panel-row";
 import { SideField } from "@/components/quests/path-fields";
 import { PersonAvatar } from "@/components/quests/person-avatar";
-import { PhraseField } from "@/components/quests/phrase-field";
+import { OutcomesField } from "@/components/quests/fact-uses-field";
 import { ShowQuestDialog } from "@/components/quests/show-quest-dialog";
 import type { KnowledgeStore } from "@/lib/knowledge-store";
 import { audienceLabel, playedAtTable, roleLabel } from "@/lib/members";
@@ -181,7 +181,7 @@ export function CardPanel({
   onDelete: () => void;
   onClose: () => void;
 }) {
-  const { node, onChange, readOnly, phrases } = paths;
+  const { node, onChange, readOnly, facts } = paths;
   const { icon, label } = cardKind(node.kind);
   const change = (fields: Omit<QuestNodeInput, "id">) =>
     onChange({ nodes: [{ id: node.id, ...fields }] });
@@ -223,7 +223,7 @@ export function CardPanel({
       )}
       {node.conversation && (
         <Link
-          href={conversationHref(phrases.projectSlug, node.conversation.slug)}
+          href={conversationHref(facts.projectSlug, node.conversation.slug)}
           className={cn(buttonVariants({ variant: "outline" }), "w-full")}
         >
           <MessagesSquare />
@@ -233,7 +233,7 @@ export function CardPanel({
       <DraftText
         id={`description-${node.id}`}
         label="What happens"
-        projectSlug={phrases.projectSlug}
+        projectSlug={facts.projectSlug}
         value={node.description}
         readOnly={readOnly}
         rows={2}
@@ -266,18 +266,17 @@ export function CardPanel({
           onChange={(timelineEventId) => change({ timelineEventId })}
         />
       </div>
-      {node.kind === "STEP" && (!readOnly || node.makesTrue.length > 0) && (
+      {node.kind === "STEP" && (!readOnly || node.outcomes.length > 0) && (
         <SideField
-          label="Makes true"
-          htmlFor={readOnly ? undefined : `makes-true-${node.id}`}
+          label="Changes"
+          htmlFor={readOnly ? undefined : `changes-${node.id}`}
         >
-          <PhraseField
-            id={`makes-true-${node.id}`}
-            kind="makesTrue"
-            value={node.makesTrue}
-            onChange={(makesTrue) => change({ makesTrue })}
+          <OutcomesField
+            id={`changes-${node.id}`}
+            value={node.outcomes}
+            onChange={(outcomes) => change({ outcomes })}
             readOnly={readOnly}
-            context={phrases}
+            context={facts}
           />
         </SideField>
       )}

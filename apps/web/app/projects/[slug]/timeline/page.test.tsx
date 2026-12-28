@@ -6,7 +6,9 @@ import { ProjectProvider } from "@/lib/project-context";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import TimelinePage from "./page";
 
+let address = "";
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(address),
   useParams: () => ({ slug: "reach" }),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/projects/reach/timeline",
@@ -65,6 +67,7 @@ const project: Project = {
   kind: "STORY",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -83,6 +86,53 @@ function renderPage(world: Project = project) {
     </ProjectProvider>,
   );
 }
+
+const drownedAge: Era = {
+  secret: false,
+  id: "era-1",
+  name: "Drowned age",
+  slug: "drowned-age",
+  description: null,
+  color: null,
+  startDate: 30,
+  endDate: 50,
+  sortOrder: 0,
+};
+
+describe("a link to one record on the timeline", () => {
+  beforeEach(() => {
+    address = "";
+    Element.prototype.scrollIntoView = () => {};
+    return () => {
+      address = "";
+    };
+  });
+
+  it("opens the event's card on the chart, also in a world that can't be edited", async () => {
+    address = "event=event-1";
+    serve({ events: [bellRings], eras: [] });
+    renderPage({ ...project, readOnlySince: "2026-02-01T00:00:00.000Z" });
+
+    expect(
+      await screen.findByRole("heading", { name: "The bell rings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the era in the list, scrolled into view", async () => {
+    const scrolledTo: string[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolledTo.push(this.getAttribute("aria-labelledby") ?? "");
+    };
+    address = "era=era-1";
+    serve({ events: [bellRings], eras: [drownedAge] });
+    renderPage();
+
+    expect(
+      await screen.findByRole("region", { name: "Drowned age" }),
+    ).toBeInTheDocument();
+    expect(scrolledTo).toEqual(["era-era-1"]);
+  });
+});
 
 /** The chart's outermost element, which covers the window in full window. */
 function chartRoot() {

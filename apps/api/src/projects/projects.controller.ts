@@ -22,22 +22,25 @@ import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
-import { ProjectExportService } from "./project-export.service";
+import {
+  isArchiveLimitRefusal,
+  ProjectExportService,
+} from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { trackerOf } from "../common/utils/tracker";
-import {
-  SEARCH_KINDS,
-  SearchKind,
-  SearchService,
-} from "../search/search.service";
+import { untilClientLeaves } from "../common/utils/until-client-leaves";
+import { SEARCH_KINDS, type SearchKind } from "@loreum/types";
+import { SearchService } from "../search/search.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
 import { ExportImageLinksDto } from "./dto/export-image-links.dto";
+import { GameDataExportQueryDto } from "./dto/game-data-export-query.dto";
+import { ManuscriptDownloadDto } from "./dto/manuscript-download.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -97,6 +100,102 @@ export class ProjectsController {
     );
   }
 
+  /**
+   * Archives have a daily limit of their own, so only a request past it
+   * counts as possible abuse: using what a project is allowed never does.
+   */
+  private async sendLimited(req: Request, send: () => Promise<void>) {
+    this.metrics.exports.inc();
+    try {
+      await send();
+    } catch (error) {
+      if (isArchiveLimitRefusal(error)) {
+        void this.abuse.record("export", trackerOf(req));
+      }
+      throw error;
+    }
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/markdown")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project as Markdown files in a ZIP archive, secrets included",
+  })
+  async exportMarkdown(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    await this.sendLimited(req, () =>
+      this.exportService.writeArchive(
+        viewer.project.id,
+        { format: "markdown", secrets: true, caller: user.id },
+        res,
+      ),
+    );
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/game-data")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project's quests, conversations, and sheets as JSON tables for a game engine, in a ZIP archive",
+  })
+  async exportGameData(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Query() query: GameDataExportQueryDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    await this.sendLimited(req, () =>
+      this.exportService.writeArchive(
+        viewer.project.id,
+        {
+          format: "game-data",
+          secrets: query.secrets !== "omit",
+          caller: user.id,
+        },
+        res,
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @UseGuards(WorldAccessGuard)
+  @Post(":slug/export/manuscript")
+  // A POST so the author name and the chapters stay out of access logs.
+  @ReadRoute()
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a work's text, or chosen chapters of it, as a Word document or an EPUB",
+  })
+  async exportManuscript(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: ManuscriptDownloadDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const reader = await viewer.visibility();
+    await this.sendLimited(req, () =>
+      this.exportService.writeManuscript(
+        viewer.project.id,
+        dto,
+        { caller: user.id, reader },
+        res,
+      ),
+    );
+  }
+
   @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Get(":slug/export/allowance")
@@ -129,11 +228,16 @@ export class ProjectsController {
 
   @WorldAccess("read")
   @UseGuards(WorldAccessGuard)
+  @Throttle(THROTTLE_TIERS.search)
   @Get(":slug/search")
   @ApiOperation({
-    summary: "Search entities, lore, timeline events, and scenes in a project",
+    summary: "Search the names and texts of a project's records",
   })
-  async search(@Viewer() viewer: WorldViewer, @Query() query: SearchQueryDto) {
+  async search(
+    @Viewer() viewer: WorldViewer,
+    @Query() query: SearchQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const { project } = viewer;
     const kinds = (query.types ?? "")
       .split(",")
@@ -150,8 +254,11 @@ export class ProjectsController {
         entityType: query.entityType,
         itemType: query.itemType,
         limit: query.limit,
+        offset: query.offset,
+        signal: untilClientLeaves(res),
       },
       await viewer.visibility(),
+      viewer,
     );
     return { ...result, query: q };
   }

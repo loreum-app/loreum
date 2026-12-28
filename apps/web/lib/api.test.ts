@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, api, mcpUrlForProject } from "./api";
+import {
+  API_URL,
+  ApiError,
+  api,
+  downloadFile,
+  mcpUrlForProject,
+  onWorldWrite,
+  send,
+} from "./api";
 
 function mockFetch(status: number, body: string, contentType = "text/plain") {
   return vi.fn(
@@ -174,5 +182,56 @@ describe("mcpUrlForProject", () => {
 
   it("leaves an ASCII slug as it is", () => {
     expect(mcpUrlForProject("star-wars")).toBe(`${API_URL}/mcp/star-wars`);
+  });
+});
+
+describe("send", () => {
+  it("counts a request as done when the API confirmed it but the answer broke off", async () => {
+    vi.stubGlobal("fetch", mockFetch(200, '{"id": "entry', "application/json"));
+
+    await expect(
+      send("/projects/x/history/e1/undo", { method: "POST" }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("raises the server's message when the API refuses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(409, JSON.stringify({ message: "Already undone" })),
+    );
+
+    await expect(
+      send("/projects/x/history/e1/undo", { method: "POST" }),
+    ).rejects.toThrow("Already undone");
+  });
+});
+
+describe("downloadFile", () => {
+  it("saves the answer to a POST without announcing a change to the world", async () => {
+    const clicked: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.download);
+    });
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => "blob:file",
+        revokeObjectURL: () => undefined,
+      }),
+    );
+    vi.stubGlobal("fetch", mockFetch(200, "file", "application/epub+zip"));
+    const announced = vi.fn();
+    const stop = onWorldWrite(announced);
+
+    await downloadFile("/projects/saltmere/export/manuscript", "low.epub", {
+      method: "POST",
+      body: "{}",
+    });
+    stop();
+
+    expect(clicked).toEqual(["low.epub"]);
+    expect(announced).not.toHaveBeenCalled();
   });
 });

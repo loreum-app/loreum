@@ -1,6 +1,7 @@
 import { countWords } from "@loreum/references";
 import { SPACE_CODE, withoutEdgeSpaceCodes } from "@loreum/rich-text";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import { whenWorldIsFree } from "../common/database-conflicts";
 import {
   lockRecord,
   type LedgerModel,
@@ -118,16 +119,18 @@ export async function backfillSpaceCodes(
   const total: SpaceCodeResult = { records: 0, entries: 0, failed: [] };
   for (const ref of await recordsWithCodes(prisma)) {
     try {
-      const cleaned = await prisma.$transaction(
-        async (tx) => {
-          await lockRecord(tx, ref);
-          return {
-            record: await cleanRecord(tx, ref, options.apply),
-            entries: await cleanHistory(tx, ref, options.apply),
-          };
-        },
-        { timeout: TIMEOUT_MS },
-      );
+      const clean = () =>
+        prisma.$transaction(
+          async (tx) => {
+            await lockRecord(tx, ref);
+            return {
+              record: await cleanRecord(tx, ref, options.apply),
+              entries: await cleanHistory(tx, ref, options.apply),
+            };
+          },
+          { timeout: TIMEOUT_MS },
+        );
+      const cleaned = await whenWorldIsFree(clean, Infinity);
       if (cleaned.record) total.records += 1;
       total.entries += cleaned.entries;
     } catch (error) {

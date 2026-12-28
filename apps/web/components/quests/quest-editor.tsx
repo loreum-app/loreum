@@ -42,7 +42,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { audienceLabel } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
-import { conversationHref, questHref, questsHref } from "@/lib/quests/api";
+import {
+  conversationHref,
+  createStoryFact,
+  partToOpen,
+  questHref,
+  questsHref,
+} from "@/lib/quests/api";
 import { typedIn } from "@/lib/quests/changes";
 import {
   addCard,
@@ -58,16 +64,17 @@ import {
   type PathRow,
 } from "@/lib/quests/flow";
 import { QUEST_STATUS_LABELS } from "@/lib/quests/list";
-import { withQuestPhrases } from "@/lib/quests/phrases";
 import {
   NOTHING_SELECTED,
   openPath,
   openPathOf,
   selectCards,
+  selectPart,
   selectPath,
   toggleCards,
   type Selection,
 } from "@/lib/quests/selection";
+import { questUser, withCurrentUses } from "@/lib/quests/story-facts";
 import { useQuestChoices } from "@/lib/quests/use-quest-choices";
 import {
   confirmNavigation,
@@ -183,8 +190,12 @@ export function QuestEditor({
   );
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
   const listed = mobile || view === "list";
-  const [selection, setSelection] = useState<Selection>(NOTHING_SELECTED);
-  const [reveal, setReveal] = useState<{ nodeId: string } | null>(null);
+  // A link from another page can name the card or path to open.
+  const [opened] = useState(() => selectPart(initial, partToOpen()));
+  const [selection, setSelection] = useState<Selection>(
+    opened?.selection ?? NOTHING_SELECTED,
+  );
+  const [reveal, setReveal] = useState<{ nodeId: string } | null>(opened);
   const [newCardId, setNewCardId] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingCard | null>(null);
   const [trying, setTrying] = useState(false);
@@ -261,21 +272,10 @@ export function QuestEditor({
     setReveal({ nodeId: next.nodeId });
   };
   const showPart = (partId: string) => {
-    const path = quest.paths.find(
-      (other) => other.id === partId || other.endingLineId === partId,
-    );
-    const nodeId = path?.fromNodeId ?? partId;
-    const row = path
-      ? pathRows(quest, nodeId).find(
-          (other) =>
-            other.pathId === path.id &&
-            other.endingLineId === path.endingLineId,
-        )
-      : undefined;
-    setSelection(
-      row ? openPath(row) : { kind: "cards", ids: [nodeId], openPath: null },
-    );
-    setReveal({ nodeId });
+    const part = selectPart(quest, partId);
+    if (!part) return;
+    setSelection(part.selection);
+    setReveal(part);
   };
 
   // An undo can remove a card that is still selected.
@@ -356,9 +356,9 @@ export function QuestEditor({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [readOnly, undo, redo]);
 
-  const phrases = useMemo(
-    () => withQuestPhrases(choices.phrases ?? [], quest),
-    [choices.phrases, quest],
+  const facts = useMemo(
+    () => withCurrentUses(choices.facts ?? [], questUser(quest)),
+    [choices.facts, quest],
   );
 
   const card = selectedCards.length === 1 ? selectedCards[0] : undefined;
@@ -402,12 +402,17 @@ export function QuestEditor({
         onClose={close}
         readOnly={readOnly}
         choices={choices}
-        phrases={{
+        facts={{
           projectSlug,
-          questId: quest.id,
-          phrases,
-          complete: choices.phrases !== null,
+          recordId: quest.id,
+          facts,
+          complete: choices.facts !== null,
           onShowPart: showPart,
+          createFact: async (request) => {
+            const fact = await createStoryFact(projectSlug, request);
+            choices.addFact(fact);
+            return fact;
+          },
         }}
       />
     );

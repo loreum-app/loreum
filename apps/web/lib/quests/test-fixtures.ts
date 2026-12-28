@@ -4,6 +4,10 @@ import type {
   QuestNode,
   QuestNodeKind,
   QuestPath,
+  StoryCondition,
+  StoryFact,
+  StoryFactRef,
+  StoryOutcome,
 } from "@loreum/types";
 
 export function entityRef(id: string, name: string): QuestEntityRef {
@@ -13,6 +17,48 @@ export function entityRef(id: string, name: string): QuestEntityRef {
 export const FENN = entityRef("odo-fenn", "Odo Fenn");
 export const SABLE = entityRef("sable-orr", "Sable Orr");
 export const RELAY_NINE = entityRef("relay-nine", "Relay Nine");
+
+/** A yes/no fact, whose id is its name. */
+export const yesNo = (name: string): StoryFactRef => ({
+  id: name,
+  name,
+  type: "BOOLEAN",
+  startValue: false,
+});
+
+export const APPROVAL: StoryFactRef = {
+  id: "approval",
+  name: "Approval",
+  type: "NUMBER",
+  startValue: 0,
+};
+
+/** The condition that a yes/no fact is true. */
+export const holds = (name: string): StoryCondition => ({
+  fact: yesNo(name),
+  operator: "EQUALS",
+  value: true,
+});
+
+/** The outcome that a yes/no fact becomes true. */
+export const makes = (name: string): StoryOutcome => ({
+  fact: yesNo(name),
+  operator: "SET",
+  value: true,
+});
+
+/** A fact as the world's list has it. */
+export const listedFact = (
+  fact: StoryFactRef,
+  uses: Partial<Pick<StoryFact, "checkedBy" | "changedBy">> = {},
+): StoryFact => ({
+  ...fact,
+  description: null,
+  checkedBy: [],
+  changedBy: [],
+  updatedAt: "2026-12-23T00:00:00.000Z",
+  ...uses,
+});
 
 export function card(
   id: string,
@@ -31,7 +77,7 @@ export function card(
     characters: [],
     timelineEvent: null,
     conversation: null,
-    makesTrue: [],
+    outcomes: [],
     ...more,
   };
 }
@@ -47,8 +93,8 @@ export function path(
     fromNodeId,
     toNodeId,
     label: "",
-    onlyIf: [],
-    makesTrue: [],
+    conditions: [],
+    outcomes: [],
     sortOrder: 0,
     endingLineId: null,
     ...more,
@@ -177,11 +223,11 @@ export function quietRelay(): Quest {
       path("p-takes", "fenn", "fly", {
         label: "Takes the job",
         endingLineId: "line-takes",
-        makesTrue: ["The party has Sable’s cipher"],
+        outcomes: [makes("The party has Sable’s cipher")],
       }),
       path("p-double", "fenn", "fly", {
         label: "Asks for double pay",
-        onlyIf: ["Persuasion 14 or higher"],
+        conditions: [holds("Persuasion 14 or higher")],
         sortOrder: 1,
         endingLineId: "line-double",
       }),
@@ -194,7 +240,7 @@ export function quietRelay(): Quest {
       path("p-cut", "airlock", "board", { label: "Cut the power" }),
       path("p-answer", "airlock", "sable", {
         label: "Answer the signal",
-        onlyIf: ["The party has Sable’s cipher"],
+        conditions: [holds("The party has Sable’s cipher")],
         sortOrder: 1,
       }),
       path("p-board", "board", "restored"),

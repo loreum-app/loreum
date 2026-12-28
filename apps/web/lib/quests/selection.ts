@@ -1,4 +1,5 @@
-import { samePath, type PathKey } from "./flow";
+import type { Quest } from "@loreum/types";
+import { pathRows, samePath, type PathKey } from "./flow";
 
 /** What the panel beside the flowchart shows. */
 export type Selection =
@@ -55,4 +56,32 @@ export function selectPath(current: Selection, path: PathKey): Selection {
   return current.kind === "path" && samePath(current.path, path)
     ? current
     : { kind: "path", path };
+}
+
+/**
+ * Selects the card or path that has an id, or a conversation card's path by
+ * the id of the ending it follows. Null when the quest has no such part.
+ */
+export function selectPart(
+  quest: Quest,
+  partId: string | null,
+): { selection: Selection; nodeId: string } | null {
+  if (partId === null) return null;
+  if (quest.nodes.some((node) => node.id === partId)) {
+    const selection = selectCards(NOTHING_SELECTED, [partId]);
+    return { selection, nodeId: partId };
+  }
+  const path = quest.paths.find(
+    (other) => other.id === partId || other.endingLineId === partId,
+  );
+  if (!path) return null;
+  const nodeId = path.fromNodeId;
+  const row = pathRows(quest, nodeId).find(
+    (other) =>
+      other.pathId === path.id && other.endingLineId === path.endingLineId,
+  );
+  return {
+    selection: row ? openPath(row) : selectCards(NOTHING_SELECTED, [nodeId]),
+    nodeId,
+  };
 }

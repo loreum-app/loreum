@@ -7,11 +7,17 @@ import type {
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { factUsesSelect, usesView } from "../story-facts/fact-uses";
 import {
   conversationOutlines,
   type ConversationOutline,
 } from "./conversation-outlines";
-import { entityRef, entityRefSelect } from "./linked-records";
+import {
+  entityRef,
+  entityRefSelect,
+  inWorld,
+  scopedRefSelect,
+} from "./linked-records";
 
 /** Everything about a quest that its players may read. */
 export const playerQuestSelect = {
@@ -78,8 +84,10 @@ export async function questSummaries(
   }));
 }
 
+/** Read its rows with withinWorld. */
 export const questSelect = {
   ...questSummarySelect,
+  projectId: true,
   notes: true,
   nodes: {
     orderBy: [{ y: "asc" }, { x: "asc" }, { id: "asc" }],
@@ -90,9 +98,9 @@ export const questSelect = {
       description: true,
       x: true,
       y: true,
-      makesTrue: true,
-      location: { select: entityRefSelect },
-      timelineEvent: { select: { id: true, name: true } },
+      factUses: factUsesSelect,
+      location: { select: scopedRefSelect },
+      timelineEvent: { select: { id: true, name: true, projectId: true } },
       characters: {
         orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
         select: { entity: { select: entityRefSelect } },
@@ -107,15 +115,30 @@ export const questSelect = {
       fromNodeId: true,
       toNodeId: true,
       label: true,
-      onlyIf: true,
-      makesTrue: true,
+      factUses: factUsesSelect,
       sortOrder: true,
       endingLineId: true,
     },
   },
 } satisfies Prisma.QuestSelect;
 
-type QuestRow = Prisma.QuestGetPayload<{ select: typeof questSelect }>;
+/** A quest whose cards show only records of its own world. */
+export type QuestRow = ReturnType<typeof withinWorld>;
+
+export function withinWorld({
+  projectId,
+  nodes,
+  ...quest
+}: Prisma.QuestGetPayload<{ select: typeof questSelect }>) {
+  return {
+    ...quest,
+    nodes: nodes.map((node) => ({
+      ...node,
+      location: inWorld(projectId, node.location),
+      timelineEvent: inWorld(projectId, node.timelineEvent),
+    })),
+  };
+}
 
 type Outlines = ReadonlyMap<string, ConversationOutline>;
 
@@ -123,9 +146,12 @@ function questNode(
   row: QuestRow["nodes"][number],
   outlines: Outlines,
 ): QuestNode {
-  const { conversation, location, characters, ...node } = row;
+  const { conversation, location, characters, factUses, ...node } = row;
+  const { outcomes, makesTrue } = usesView(factUses);
   return {
     ...node,
+    outcomes,
+    makesTrue,
     title: conversation?.name ?? node.title,
     location: entityRef(location),
     characters: characters.map(({ entity }) => entityRef(entity)),
@@ -144,12 +170,14 @@ function questNode(
  * conversation that ends any other way, comes last. It is always listed while
  * the conversation has no endings, so the card can lead somewhere.
  */
-function pathsFrom(
+export function pathsFrom(
   node: QuestRow["nodes"][number],
   rows: QuestRow["paths"],
   outlines: Outlines,
 ): QuestPath[] {
-  const stored = rows.filter((path) => path.fromNodeId === node.id);
+  const stored = rows
+    .filter((path) => path.fromNodeId === node.id)
+    .map(({ factUses, ...path }) => ({ ...path, ...usesView(factUses) }));
   if (!node.conversation) return stored;
   const endings = (outlines.get(node.conversation.id)?.endings ?? []).map(
     (ending, index) => {
@@ -159,6 +187,8 @@ function pathsFrom(
         fromNodeId: node.id,
         toNodeId: row?.toNodeId ?? null,
         label: ending.text,
+        conditions: ending.conditions,
+        outcomes: ending.outcomes,
         onlyIf: ending.onlyIf,
         makesTrue: ending.makesTrue,
         sortOrder: index,
@@ -175,6 +205,8 @@ function pathsFrom(
       fromNodeId: node.id,
       toNodeId: otherwise?.toNodeId ?? null,
       label: "",
+      conditions: [],
+      outcomes: [],
       onlyIf: [],
       makesTrue: [],
       sortOrder: endings.length,
@@ -183,11 +215,16 @@ function pathsFrom(
   ];
 }
 
-export async function questView(db: Tx, row: QuestRow): Promise<Quest> {
+export async function questView(
+  db: Tx,
+  projectId: string,
+  row: QuestRow,
+): Promise<Quest> {
   const { notes, nodes, paths, ...summaryRow } = row;
   const [summary] = await questSummaries(db, [summaryRow]);
   const outlines = await conversationOutlines(
     db,
+    projectId,
     nodes.flatMap((node) => node.conversation?.id ?? []),
     { endings: true },
   );

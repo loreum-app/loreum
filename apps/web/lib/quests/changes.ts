@@ -17,6 +17,7 @@ import {
   type ChangeRows,
 } from "./change-rows";
 import { applyFlowChange, type FlowLookups } from "./flow";
+import { factInputs } from "./story-facts";
 
 /** One edit to a quest, saved with one request as one history entry. */
 export type QuestChange =
@@ -97,9 +98,17 @@ export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
         timelineEventId: node.timelineEvent?.id,
         conversationId: node.conversation?.id,
         characterIds: node.characters.map((character) => character.id),
+        outcomes: factInputs(node.outcomes),
       };
     }
-    return quest.paths.find((path) => path.id === id);
+    const path = quest.paths.find((other) => other.id === id);
+    return (
+      path && {
+        ...path,
+        conditions: factInputs(path.conditions),
+        outcomes: factInputs(path.outcomes),
+      }
+    );
   },
   refersTo: (input) => {
     const { fromNodeId, toNodeId } = input as FlowInput;

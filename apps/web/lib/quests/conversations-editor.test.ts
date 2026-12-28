@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Conversation } from "@loreum/types";
+import type { Conversation, StoryOutcomeInput } from "@loreum/types";
 import { ApiError } from "@/lib/api";
 import {
   createConversationEditor,
   type ConversationEditor,
   type ConversationStorage,
 } from "./conversations-editor";
+import type { LineLookups } from "./conversations-tree";
+import { yesNo } from "./test-fixtures";
 import type { UnsavedChange } from "./change-queue";
 import {
   applyConversationChange,
@@ -18,6 +20,11 @@ import {
   conversationFixture,
   lineFixture,
 } from "./conversations-test-fixtures";
+
+const lookups: LineLookups = {
+  speakerOf: (id) => (id === SABLE.id ? SABLE : FENN),
+  factOf: yesNo,
+};
 
 /** An API that applies changes in memory and answers when told to. */
 function fakeServer(start: Conversation = conversationFixture()) {
@@ -39,9 +46,7 @@ function fakeServer(start: Conversation = conversationFixture()) {
       const historyEntryId = `entry-${sent.length}`;
       before.set(historyEntryId, conversation);
       conversation = {
-        ...applyConversationChange(conversation, change, (id) =>
-          id === SABLE.id ? SABLE : FENN,
-        ),
+        ...applyConversationChange(conversation, change, lookups),
         updatedAt: `after ${historyEntryId}`,
       };
       return { data: conversation, historyEntryId };
@@ -94,13 +99,19 @@ function setup(
   const editor = createConversationEditor({
     conversation: server.saved(),
     storage: server.storage,
-    speakerOf: (id) => (id === SABLE.id ? SABLE : FENN),
+    lookups,
     draft,
   });
   const textOf = (id: string) =>
     editor.getSnapshot().lines.find((line) => line.id === id)?.text;
   return { editor, server, textOf };
 }
+
+const paid: StoryOutcomeInput = {
+  factId: "Paid",
+  operator: "SET",
+  value: true,
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -219,7 +230,7 @@ describe("a new line", () => {
       conversationFixture({ lines: [lineFixture("REPLY", "r", "x", "Hm")] }),
     );
     const id = editor.addLine("LINE", { parentId: "r" })!;
-    editor.update(id, { speakerId: "sable", makesTrue: ["Paid"] });
+    editor.update(id, { speakerId: "sable", outcomes: [paid] });
     editor.type(id, { text: "Fine.", direction: "sighing" });
     editor.leave();
     await editor.idle();
@@ -232,7 +243,7 @@ describe("a new line", () => {
             text: "Fine.",
             speakerId: "sable",
             direction: "sighing",
-            makesTrue: ["Paid"],
+            outcomes: [paid],
             parentId: "r",
             sortOrder: 0,
           },
@@ -402,7 +413,7 @@ describe("saving", () => {
     expect(editor.getSnapshot().failed).toEqual([]);
   });
 
-  it("doesn't call text and conditions unsaved when the API stored them trimmed", async () => {
+  it("doesn't call text and conditions in words unsaved when the API stored them trimmed", async () => {
     const { editor, server } = setup();
     server.storage.save = async () => {
       server.setSaved({
@@ -422,6 +433,14 @@ describe("saving", () => {
         { id: "dock", direction: " quietly ", makesTrue: ["Paid ", "paid"] },
       ],
     });
+    await editor.idle();
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+
+  it("doesn't call changes to facts unsaved when the API has them", async () => {
+    const { editor, server } = setup();
+    server.loseNextAnswer();
+    editor.change({ lines: [{ id: "dock", outcomes: [paid] }] });
     await editor.idle();
     expect(editor.getSnapshot().failed).toEqual([]);
   });
@@ -842,8 +861,8 @@ describe("undo and redo", () => {
       Promise.reject(new TypeError("Failed to fetch"));
     editor.undo();
     await editor.idle();
-    expect(editor.getSnapshot().notice?.message).toBe(
-      "Couldn't undo that change. Check your connection and try again.",
+    expect(editor.getSnapshot().notice?.message).toContain(
+      "may or may not be undone",
     );
     server.storage.undo = undo;
     editor.undo();
@@ -862,7 +881,7 @@ describe("undo and redo", () => {
     const { editor, server } = setup();
     editor.change({ lines: [{ id: "go", text: "One" }] });
     server.storage.undo = () =>
-      Promise.reject(new ApiError(409, null, "It changed since."));
+      Promise.reject(new ApiError(409, {}, "It changed since."));
     editor.undo();
     await editor.idle();
     expect(editor.getSnapshot().notice).toMatchObject({

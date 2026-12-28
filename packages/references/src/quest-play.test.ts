@@ -6,7 +6,6 @@ import {
   playOptions,
   playScript,
   returnsToReplies,
-  samePhrase,
   startPlay,
   type PlayConversation,
   type PlayLine,
@@ -15,6 +14,32 @@ import {
   type PlayScript,
   type PlayState,
 } from "./quest-play";
+import type { FactCondition, FactOutcome, FactRef } from "./story-facts";
+
+/** A yes/no fact, told apart by its name. */
+const fact = (name: string): FactRef => ({
+  id: name.toLowerCase(),
+  name,
+  type: "BOOLEAN",
+  startValue: false,
+});
+const approval: FactRef = {
+  id: "approval",
+  name: "Approval",
+  type: "NUMBER",
+  startValue: 0,
+};
+const needs = (...names: string[]): FactCondition[] =>
+  names.map((name) => ({
+    fact: fact(name),
+    operator: "EQUALS",
+    value: true,
+  }));
+const sets = (...names: string[]): FactOutcome[] =>
+  names.map((name) => ({ fact: fact(name), operator: "SET", value: true }));
+/** The facts that changed, in order. */
+const factNames = (state: PlayState) =>
+  [...state.facts.values()].map((now) => now.fact.name);
 
 type LineFields = Partial<Omit<PlayLine, "id" | "kind">>;
 
@@ -30,8 +55,8 @@ const row = (
   parentId,
   text,
   sortOrder: 0,
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   goesToId: null,
   outcome: null,
   ...fields,
@@ -77,7 +102,7 @@ const node = (
   x: 0,
   y: 0,
   conversation: null,
-  makesTrue: [],
+  outcomes: [],
   ...fields,
 });
 const path = (
@@ -90,8 +115,8 @@ const path = (
   fromNodeId,
   toNodeId,
   label: "",
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   sortOrder: 0,
   endingLineId: null,
   ...fields,
@@ -102,12 +127,12 @@ const FENN = conversation("fenn", [
   line("relay", null, "Relay Nine stopped answering."),
   reply("ask", "relay", "What do you think happened?", { sortOrder: 0 }),
   line("sable", "ask", "Sable Orr happened.", {
-    makesTrue: ["The party has Sable's cipher"],
+    outcomes: sets("The party has Sable's cipher"),
   }),
   jump("back", "sable", "relay"),
   reply("double", "relay", "Double the pay.", {
     sortOrder: 1,
-    onlyIf: ["Persuasion 14 or higher"],
+    conditions: needs("Persuasion 14 or higher"),
   }),
   line("half", "double", "Half now."),
   ending("asks-double", "half", "Asks for double pay"),
@@ -134,7 +159,7 @@ const QUEST_PATHS = [
   path("p-signal", "airlock", "restored", {
     label: "Answer the signal",
     sortOrder: 1,
-    onlyIf: ["the party has sable's cipher "],
+    conditions: needs("The party has Sable's cipher"),
   }),
 ];
 const quest = (
@@ -143,8 +168,11 @@ const quest = (
   conversations: PlayConversation[] = [FENN],
 ) => playScript({ quest: { nodes, paths }, conversations });
 
-const talk = (lines: PlayLine[], madeTrueElsewhere: string[] = []) =>
-  playScript({ conversation: conversation("c", lines), madeTrueElsewhere });
+const talk = (lines: PlayLine[], names: string[] = []) =>
+  playScript({
+    conversation: conversation("c", lines),
+    changedElsewhere: names.map((name) => fact(name).id),
+  });
 
 const labels = (script: PlayScript, state: PlayState) =>
   playOptions(script, state).map((option) => option.label);
@@ -163,7 +191,11 @@ const said = (state: PlayState) =>
       ? `[${entry.nodeId}]`
       : entry.kind === "check"
         ? entry.outcome
-        : entry.text,
+        : entry.kind === "fact"
+          ? entry.fact.name
+          : entry.kind === "decision"
+            ? `${entry.text}: ${entry.holds}`
+            : entry.text,
   );
 
 describe("trying a conversation", () => {
@@ -219,7 +251,7 @@ describe("trying a conversation", () => {
       "What do you think happened?",
       "What do you think happened?",
     );
-    assert.deepEqual(state.facts, ["The party has Sable's cipher"]);
+    assert.deepEqual(factNames(state), ["The party has Sable's cipher"]);
     assert.equal(state.transcript.filter((e) => e.kind === "fact").length, 1);
   });
 
@@ -227,9 +259,9 @@ describe("trying a conversation", () => {
     const script = talk([
       line("a", null, "Hello."),
       reply("r", "a", "Again"),
-      { ...jump("j", "r", "a"), makesTrue: ["Greeted twice"] },
+      { ...jump("j", "r", "a"), outcomes: sets("Greeted twice") },
     ]);
-    assert.deepEqual(play(script, "Again").facts, ["Greeted twice"]);
+    assert.deepEqual(factNames(play(script, "Again")), ["Greeted twice"]);
   });
 
   it("finishes at an ending and names it", () => {
@@ -284,7 +316,7 @@ describe("opening lines", () => {
   const openings = [
     line("friend", null, "You came back.", {
       sortOrder: 0,
-      onlyIf: ["Fenn trusts the party"],
+      conditions: needs("Fenn trusts the party"),
     }),
     line("stranger", null, "Who are you?", { sortOrder: 1 }),
   ];
@@ -294,22 +326,77 @@ describe("opening lines", () => {
     assert.deepEqual(said(startPlay(script)), ["Who are you?"]);
   });
 
-  it("speaks a line with a note, and shows the note with it", () => {
-    const state = startPlay(talk(openings));
-    assert.deepEqual(state.transcript, [
-      {
-        kind: "line",
-        conversationId: "c",
-        lineId: "friend",
-        text: "You came back.",
-        notes: ["Fenn trusts the party"],
-      },
+  it("asks what the game decides when nothing in the story changes a fact", () => {
+    const script = talk(openings);
+    const state = startPlay(script);
+    assert.deepEqual(state.transcript, []);
+    assert.deepEqual(state.position, {
+      kind: "decide",
+      nodeId: null,
+      conversationId: "c",
+      lineId: null,
+      outcome: null,
+      condition: needs("Fenn trusts the party")[0],
+      decided: [],
+    });
+    assert.deepEqual(
+      playOptions(script, state).map(({ kind, key, open }) => [
+        kind,
+        key,
+        open,
+      ]),
+      [
+        ["decision", "TRUE", true],
+        ["decision", "FALSE", true],
+      ],
+    );
+    const decide = (key: string) => choosePlayOption(script, state, key);
+    assert.deepEqual(said(decide("TRUE")), [
+      "Fenn trusts the party: true",
+      "You came back.",
+    ]);
+    assert.deepEqual(said(decide("FALSE")), [
+      "Fenn trusts the party: false",
+      "Who are you?",
     ]);
   });
 
+  it("doesn't ask what an earlier answer already settles", () => {
+    const persuasion: FactRef = {
+      id: "persuasion",
+      name: "Persuasion",
+      type: "NUMBER",
+      startValue: 0,
+    };
+    const script = talk([
+      line("best", null, "Of course!", {
+        conditions: [{ fact: persuasion, operator: "AT_LEAST", value: 18 }],
+      }),
+      line("worst", null, "Never.", {
+        sortOrder: 1,
+        conditions: [{ fact: persuasion, operator: "LESS_THAN", value: 18 }],
+      }),
+    ]);
+    const state = choosePlayOption(script, startPlay(script), "FALSE");
+    assert.deepEqual(said(state), [
+      "Persuasion is at least 18: false",
+      "Never.",
+    ]);
+  });
+
+  it("stops when the game decides against everything that could be said", () => {
+    const script = talk([openings[0]!]);
+    const state = choosePlayOption(script, startPlay(script), "FALSE");
+    assert.deepEqual(state.position, {
+      kind: "finished",
+      result: { kind: "closed", missing: ["Fenn trusts the party"] },
+    });
+  });
+
   it("tries them in their sort order, whatever order the lines arrive in", () => {
-    const state = startPlay(talk([...openings].reverse()));
-    assert.deepEqual(said(state), ["You came back."]);
+    const script = talk([...openings].reverse());
+    const state = choosePlayOption(script, startPlay(script), "TRUE");
+    assert.equal(said(state).at(-1), "You came back.");
   });
 
   it("stops and says what is missing when none of them can be spoken", () => {
@@ -332,11 +419,11 @@ describe("conditions", () => {
   const lines = [
     line("a", null, "Well?"),
     reply("get", "a", "Take the key"),
-    line("got", "get", "Yours.", { makesTrue: ["Has the key"] }),
+    line("got", "get", "Yours.", { outcomes: sets("Has the key") }),
     jump("j", "got", "a"),
     reply("use", "a", "Open the door", {
       sortOrder: 1,
-      onlyIf: [" has the KEY", "Strength 12"],
+      conditions: needs("Has the key", "Strength 12"),
     }),
     ending("end", "use", "Through"),
   ];
@@ -346,7 +433,7 @@ describe("conditions", () => {
     const before = playOptions(script, startPlay(script))[1]!;
     assert.equal(before.open, false);
     assert.deepEqual(before.unmet, [
-      { text: " has the KEY", tracked: true },
+      { text: "Has the key", tracked: true },
       { text: "Strength 12", tracked: false },
     ]);
     const after = playOptions(script, play(script, "Take the key"))[1]!;
@@ -370,8 +457,8 @@ describe("conditions", () => {
   it("counts what a reply itself makes true for the line that answers it", () => {
     const script = talk([
       line("a", null, "Well?"),
-      reply("r", "a", "Here it is", { makesTrue: ["Paid"] }),
-      line("b", "r", "Thanks.", { onlyIf: ["Paid"] }),
+      reply("r", "a", "Here it is", { outcomes: sets("Paid") }),
+      line("b", "r", "Thanks.", { conditions: needs("Paid") }),
       ending("e", "b", "Settled"),
     ]);
     assert.deepEqual(said(play(script, "Here it is")), [
@@ -381,11 +468,6 @@ describe("conditions", () => {
       "Thanks.",
       "Settled",
     ]);
-  });
-
-  it("compares phrases without regard to case or surrounding spaces", () => {
-    assert.equal(samePhrase(" The Relay is dark ", "the relay IS dark"), true);
-    assert.equal(samePhrase("The relay", "The relays"), false);
   });
 });
 
@@ -690,17 +772,17 @@ describe("trying a quest", () => {
   it("makes a card's phrases true on arrival and a choice's when it is chosen", () => {
     const script = quest(
       [
-        node("STEP", "a", { makesTrue: ["Arrived"] }),
+        node("STEP", "a", { outcomes: sets("Arrived") }),
         node("CHOICE", "b", { x: 1 }),
-        node("ENDING", "c", { x: 2, makesTrue: ["Done"] }),
+        node("ENDING", "c", { x: 2, outcomes: sets("Done") }),
       ],
       [
         path("1", "a", "b"),
-        path("2", "b", "c", { label: "Fight", makesTrue: ["Fought"] }),
+        path("2", "b", "c", { label: "Fight", outcomes: sets("Fought") }),
       ],
     );
-    assert.deepEqual(startPlay(script).facts, ["Arrived"]);
-    assert.deepEqual(play(script, "", "Fight").facts, [
+    assert.deepEqual(factNames(startPlay(script)), ["Arrived"]);
+    assert.deepEqual(factNames(play(script, "", "Fight")), [
       "Arrived",
       "Fought",
       "Done",
@@ -850,7 +932,7 @@ describe("going back", () => {
   it("returns to the state before the latest choice, with what was true then", () => {
     const back = goBack(play(script, "What do you think happened?"));
     assert.deepEqual(back, startPlay(script));
-    assert.deepEqual(back.facts, []);
+    assert.deepEqual(factNames(back), []);
   });
 
   it("stays at the start when there is nothing to go back to", () => {
@@ -879,5 +961,109 @@ describe("whether a jump goes back to replies", () => {
   it("is true only for a line above it that has replies", () => {
     assert.equal(returnsToReplies(lines, "up"), true);
     assert.equal(returnsToReplies(lines, "across"), false);
+  });
+});
+
+describe("facts with numbers and text", () => {
+  const atLeast = (value: number): FactCondition[] => [
+    { fact: approval, operator: "AT_LEAST", value },
+  ];
+  const add = (value: number): FactOutcome[] => [
+    { fact: approval, operator: "ADD", value },
+  ];
+
+  it("opens an option once additions reach the number it needs", () => {
+    const script = talk([
+      line("a", null, "Well?"),
+      reply("nice", "a", "Praise", { outcomes: add(2) }),
+      reply("ask", "a", "Ask a favor", {
+        sortOrder: 1,
+        conditions: atLeast(4),
+      }),
+      ending("e", "ask", "Agrees"),
+      { ...jump("back", "nice", "a") },
+    ]);
+    const once = play(script, "Praise");
+    assert.deepEqual(playOptions(script, once)[1]!.unmet, [
+      { text: "Approval is at least 4", tracked: true },
+    ]);
+    const twice = play(script, "Praise", "Praise");
+    assert.equal(playOptions(script, twice)[1]!.open, true);
+    assert.deepEqual(
+      twice.transcript.filter((entry) => entry.kind === "fact"),
+      [
+        { kind: "fact", fact: approval, value: 2 },
+        { kind: "fact", fact: approval, value: 4 },
+      ],
+    );
+  });
+
+  it("holds a condition that the starting value meets, also when nothing changes the fact", () => {
+    const guild: FactRef = {
+      id: "faction",
+      name: "Faction",
+      type: "TEXT",
+      startValue: "Guild",
+    };
+    const script = talk([
+      line("a", null, "Hello."),
+      reply("in", "a", "Member talk", {
+        conditions: [{ fact: guild, operator: "EQUALS", value: "Guild" }],
+      }),
+      reply("out", "a", "Outsider talk", {
+        sortOrder: 1,
+        conditions: [{ fact: guild, operator: "NOT_EQUALS", value: "Guild" }],
+      }),
+    ]);
+    assert.deepEqual(
+      playOptions(script, startPlay(script)).map((o) => o.unmet),
+      [[], [{ text: 'Faction is not "Guild"', tracked: false }]],
+    );
+  });
+
+  it("can take back a yes/no fact", () => {
+    const script = talk([
+      line("a", null, "Hello.", { outcomes: sets("Has the key") }),
+      reply("give", "a", "Hand it over", {
+        outcomes: [
+          { fact: fact("Has the key"), operator: "SET", value: false },
+        ],
+      }),
+      line("b", "give", "Thanks."),
+      reply("open", "b", "Open the vault", {
+        conditions: needs("Has the key"),
+      }),
+    ]);
+    const state = play(script, "Hand it over");
+    assert.equal(playOptions(script, state)[0]!.open, false);
+  });
+
+  it("speaks lines that count up until their way out opens", () => {
+    const script = talk([
+      line("a", null, "Tick.", { outcomes: add(1) }),
+      ending("done", "a", "Done", { conditions: atLeast(3) }),
+    ]);
+    assert.equal(startPlay(script).position.kind, "finished");
+    const counting = talk([
+      section("s", "Clock"),
+      line("out", "s", "Ding.", { conditions: atLeast(3) }),
+      line("tick", "s", "Tick.", { sortOrder: 1, outcomes: add(1) }),
+      jump("again", "tick", "s"),
+    ]);
+    assert.deepEqual(
+      said(startPlay(counting)).filter((text) => text !== "Approval"),
+      ["Tick.", "Tick.", "Tick.", "Ding."],
+    );
+  });
+
+  it("stops lines that count up for ever", () => {
+    const script = talk([
+      line("a", null, "Tick.", { outcomes: add(1) }),
+      jump("again", "a", "a"),
+    ]);
+    assert.deepEqual(startPlay(script).position, {
+      kind: "finished",
+      result: { kind: "circle", lineId: "a", nodeId: null },
+    });
   });
 });

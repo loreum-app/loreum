@@ -130,7 +130,7 @@ export class TextRestoreService {
           changes,
         );
         await tx.knowledgeGrant.deleteMany({
-          where: { sectionId: { in: reworded(changes) } },
+          where: { projectId, sectionId: { in: reworded(changes) } },
         });
         for (const sectionId of [
           ...reworded(changes),

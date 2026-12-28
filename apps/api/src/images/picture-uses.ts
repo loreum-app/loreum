@@ -1,4 +1,5 @@
 import type { Tx } from "../audit/record-snapshot";
+import { inBatches } from "../prisma/batches";
 
 interface PictureUse {
   /** The fields that tell its rows apart; `id` unless listed. */
@@ -176,12 +177,18 @@ async function useRows(
         )
       ).flat()
     : [];
+  const childrenOf = new Map<string | null, UseRow[]>();
+  for (const child of children) {
+    const others = childrenOf.get(child.parentId);
+    if (others) others.push(child);
+    else childrenOf.set(child.parentId, [child]);
+  }
   return rows.map((row) => ({
     id: JSON.stringify(key.map((field) => row[field])),
     parentId: parentKey ? String(row[parentKey]) : null,
     text: use.mentions.map((field) => String(row[field] ?? "")).join("\n"),
     conditions: JSON.stringify(use.conditions.map((field) => row[field])),
-    children: children.filter((child) => child.parentId === String(row.id)),
+    children: childrenOf.get(String(row.id)) ?? [],
   }));
 }
 
@@ -223,22 +230,39 @@ export async function picturesWithChangedUses(
       compare(row.children, later.children);
     }
   };
-  for (const entry of entries) {
-    if (!(entry.targetModel in PICTURE_USES)) continue;
-    const model = entry.targetModel as UseModel;
-    const [before, after] = await Promise.all([
-      useRows(committed, model, { id: entry.targetId }),
-      useRows(tx, model, { id: entry.targetId }),
-    ]);
-    compare(before, after);
+  const written = new Map<UseModel, Set<string>>();
+  for (const { targetModel, targetId } of entries) {
+    if (!(targetModel in PICTURE_USES)) continue;
+    const model = targetModel as UseModel;
+    const ids = written.get(model);
+    if (ids) ids.add(targetId);
+    else written.set(model, new Set([targetId]));
+  }
+  for (const [model, all] of written) {
+    for (const ids of inBatches([...all])) {
+      const [before, after] = await Promise.all([
+        useRows(committed, model, { id: { in: ids } }),
+        useRows(tx, model, { id: { in: ids } }),
+      ]);
+      compare(before, after);
+    }
   }
   const changed = new Set<string>();
   if (!lost.some(([text]) => text)) return changed;
-  for (const id of await pictureIds()) {
+  const pictures = await pictureIds();
+  if (!pictures.length) return changed;
+  // An id has no spaces, so only words at least as long can hold one. Few
+  // are, which spares looking for every picture in the whole of every text.
+  const shortest = Math.min(...pictures.map((id) => id.length));
+  const longWords = new RegExp(`\\S{${shortest},}`, "g");
+  const candidates = lost.flatMap(([before, after]) => {
+    const words = before.match(longWords);
+    return words ? [{ words: words.join(" "), after }] : [];
+  });
+  for (const id of pictures) {
     if (
-      lost.some(
-        ([before, after]) =>
-          before.includes(id) && !(after !== null && after.includes(id)),
+      candidates.some(
+        ({ words, after }) => words.includes(id) && !after?.includes(id),
       )
     ) {
       changed.add(id);

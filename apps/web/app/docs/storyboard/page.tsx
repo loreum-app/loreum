@@ -8,6 +8,7 @@ import {
   H3,
   List,
   P,
+  Ui,
 } from "@/components/docs/prose";
 
 export const metadata = { title: "Storyboard" };
@@ -154,6 +155,22 @@ export default function StoryboardDocsPage() {
         chapter on a chapter, shows the scenes as one continuous text with
         chapter headings and totals.
       </P>
+      <H3 id="download">Download as Word or EPUB</H3>
+      <P>
+        <Ui>Download</Ui> on a work&apos;s page makes a Word document or an EPUB
+        of the whole work, or of the chapters you choose. A Word file has a
+        standard manuscript layout, double spaced with your name, the title, and
+        the page number on each page, or a plain one. The world&apos;s owner and
+        Authors/GMs can download it.
+      </P>
+      <P>
+        The file has the scenes&apos; text and the pictures you uploaded to the
+        world. Links become plain words. Summaries, scene titles, style notes,
+        and comments are left out, and so are chapters without text and pictures
+        from other websites, which leave their captions. Text between{" "}
+        <Code>{"<!--"}</Code> and <Code>{"-->"}</Code> is left out too. The file
+        names an author only if you type one.
+      </P>
       <H3 id="manuscript-privacy">Manuscripts and the public wiki</H3>
       <P>
         Manuscript text is private by default, even in a public world: the{" "}
@@ -161,6 +178,11 @@ export default function StoryboardDocsPage() {
         and scene titles and descriptions, never the prose. To share a
         work&apos;s text, use Publish manuscript on the work page. References
         inside published prose are not listed in the wiki&apos;s backlinks.
+      </P>
+      <P>
+        You can also let the world&apos;s players or readers open the storyboard
+        in the app, where they read what the wiki shows. See{" "}
+        <DocLink href="/docs/members#storyboard">Members and players</DocLink>.
       </P>
 
       <H2 id="ai">From an AI client</H2>

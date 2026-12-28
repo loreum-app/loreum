@@ -552,7 +552,10 @@ export class AppConfig {
         throttledPerFiveMinutes: int("ABUSE_THROTTLED_PER_5_MIN", 100),
         /** Image bytes served to one client within an hour. */
         imageBytesPerHour: int("ABUSE_IMAGE_GIB_PER_HOUR", 5) * 1024 ** 3,
-        /** Project exports requested by one client within a day. */
+        /**
+         * JSON exports requested by one client within a day, and archives
+         * it requested past their projects' daily limits.
+         */
         exportsPerDay: int("ABUSE_EXPORTS_PER_DAY", 50),
         /** Co-editing sockets refused or closed for one client in 5 minutes. */
         socketRefusalsPerFiveMinutes: int(

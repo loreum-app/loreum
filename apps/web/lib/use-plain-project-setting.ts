@@ -11,7 +11,8 @@ export type PlainProjectSetting =
   | "theme"
   | "kind"
   | "playersSeePartySheets"
-  | "playersSeeNpcSheets";
+  | "playersSeeNpcSheets"
+  | "playersSeeStoryboard";
 
 /**
  * Saves one plain project setting as soon as it changes. `save` sends only

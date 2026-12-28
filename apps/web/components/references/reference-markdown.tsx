@@ -78,6 +78,8 @@ export interface ReferenceMarkdownProps {
   hrefFor: (target: ReferenceTarget) => string;
   /** The URL for an uploaded image, written as ![caption](image:<id>). */
   resolveImageSrc?: (imageId: string) => string;
+  /** Loads each image only when it is scrolled to, for a page with many. */
+  lazyImages?: boolean;
   /**
    * Renders the text as an article: headings get stable ids, levels are
    * normalized to h2 to h4, and a leading heading repeating the title is
@@ -114,6 +116,7 @@ export function ReferenceMarkdown({
   resolutions,
   hrefFor,
   resolveImageSrc,
+  lazyImages,
   outline,
   inline = false,
   sections,
@@ -143,7 +146,12 @@ export function ReferenceMarkdown({
       return (
         <span className="markdown-figure">
           {/* eslint-disable-next-line @next/next/no-img-element -- images from any source, sized by CSS */}
-          <img src={url} alt={caption} title={title ?? undefined} />
+          <img
+            loading={lazyImages ? "lazy" : undefined}
+            src={url}
+            alt={caption}
+            title={title ?? undefined}
+          />
           {caption && (
             <span className="markdown-figure-caption" aria-hidden="true">
               {caption}

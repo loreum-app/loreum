@@ -1,4 +1,4 @@
-import type { Conversation, Quest, QuestPhrase } from "@loreum/types";
+import type { Conversation, Quest } from "@loreum/types";
 import { api, apiWithHistoryEntry } from "@/lib/api";
 import type { ConversationChange } from "./conversations-changes";
 
@@ -26,10 +26,6 @@ export function fetchQuest(projectSlug: string, slug: string): Promise<Quest> {
   return api(`${world(projectSlug)}/quests/${encodeURIComponent(slug)}`);
 }
 
-export function fetchPhrases(projectSlug: string): Promise<QuestPhrase[]> {
-  return api(`${world(projectSlug)}/quests/phrases`);
-}
-
 /** Refused, with the quests' names, while a quest uses the conversation. */
 export function deleteConversation(
   projectSlug: string,
@@ -54,15 +50,6 @@ export function saveConversation(
         method: "PATCH",
         body: JSON.stringify(change),
       });
-}
-
-export async function undoHistoryEntry(
-  projectSlug: string,
-  historyEntryId: string,
-): Promise<void> {
-  await api(`${world(projectSlug)}/history/${historyEntryId}/undo`, {
-    method: "POST",
-  });
 }
 
 /** Workspace pages of quests and conversations. */

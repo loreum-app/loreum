@@ -567,50 +567,62 @@ const phases: RoadmapPhase[] = [
     description: "Better ways to find, check, and export your work.",
     items: [
       {
+        title: "Storyboard for readers",
+        description:
+          "Let a world's players or readers follow its plotlines, chapters, and scene summaries, without secrets, notes, or drafts",
+        status: "done",
+      },
+      {
         title: "PDF world bible",
         description:
-          "A campaign sourcebook with entity cards, chapters, and lore, ready to print",
-        status: "planned",
+          "Records, lore, timeline, maps, story, and quests in chapters to print or save as a PDF, with or without secrets",
+        status: "done",
       },
       {
         title: "Free generators",
         description:
-          "Character, name, location, and monster generators with no account required",
-        status: "planned",
+          "Names, characters, places, organizations, items, creatures, and quests, with no account required",
+        status: "done",
       },
       {
         title: "Workspace search",
         description:
           "Press Ctrl+K to search your whole world, with the best matches first, filters, and room for typos",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Game data export",
         description:
           "Quests, conversations, and the stat sheets of characters, creatures, and items as simple JSON tables with ids that never change, ready to import into Unreal, Unity, Godot, or an engine of your own",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Export from the app",
         description: "Download your whole world as JSON or as Markdown files",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Manuscript download",
         description: "Save a book or script as a Word document or an EPUB",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story checker",
         description:
           "Find lines nobody can reach, conditions nothing makes true, and quests that can get stuck",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story facts with numbers and text",
         description:
           "Track values such as a companion's approval, use them in conditions, and see every fact on one page",
-        status: "planned",
+        status: "done",
+      },
+      {
+        title: "Consistency page",
+        description:
+          "Find dates, ages, names, relationships, and links that don't fit together, and dismiss what you intend",
+        status: "done",
       },
     ],
   },
@@ -723,8 +735,8 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Consistency checking",
-        description: "AI-powered contradiction and timeline conflict detection",
+        title: "Consistency checking with AI",
+        description: "Find texts in your world that contradict each other",
         status: "planned",
       },
       {

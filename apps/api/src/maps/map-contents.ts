@@ -17,6 +17,7 @@ import {
   shapesVersion,
 } from "./map-region-shapes";
 import { storedPoints } from "./map-points";
+import { secretRowsWhere } from "../entities/shown-secrets";
 
 /*
  * What is drawn on a map: its layers, pins, routes, and regions, and which of
@@ -162,6 +163,30 @@ export async function contentsOf(db: Tx, map: MapKey): Promise<MapContents> {
     regionsOf(db, map),
   ]);
   return { layers, pins, routes, regions };
+}
+
+/**
+ * The maps a reader may open: a restricted reader doesn't see the map of a
+ * place that is hidden from them. Whatever is drawn on a map is theirs only
+ * when the map is.
+ */
+export function mapsShownTo(reader: Visibility): Prisma.MapWhereInput {
+  if (!reader.restricted) return {};
+  return {
+    OR: [
+      { locationId: null },
+      // `is` is needed: Prisma matches no map with a place for a bare
+      // `location: {}`, the filter of a reader from whom nothing is hidden.
+      {
+        location: {
+          is: {
+            ...reader.where.entity(),
+            ...secretRowsWhere(reader.shownSecrets),
+          },
+        },
+      },
+    ],
+  };
 }
 
 /** The pins a reader may see, for counts. */

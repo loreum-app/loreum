@@ -29,6 +29,11 @@ export interface Project {
    */
   playersSeeNpcSheets: boolean;
   /**
+   * Whether players or readers can open the storyboard, as far as the public
+   * wiki shows it. A plain setting.
+   */
+  playersSeeStoryboard: boolean;
+  /**
    * How far the players have got in the story: reveals that hold from a later
    * moment are not active yet. Only authors receive these; see PlayersNow.
    */

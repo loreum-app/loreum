@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -26,7 +26,8 @@
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",
-    "images:backfill-sha256": "tsx scripts/backfill-image-sha256.ts"
+    "images:backfill-sha256": "tsx scripts/backfill-image-sha256.ts",
+    "search:rebuild": "tsx scripts/rebuild-search-index.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
@@ -58,8 +59,10 @@
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
     "css-tree": "3.2.1",
+    "docx": "9.17.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "fflate": "0.8.3",
     "helmet": "^8.3.0",
     "image-size": "^2.2.0",
     "ioredis": "^6.0.0",
@@ -71,10 +74,13 @@
     "pg": "^8.23.0",
     "pg-connection-string": "^2.14.0",
     "reflect-metadata": "^0.2.2",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
     "rxjs": "^7.8.2",
     "saxes": "6.0.0",
     "sharp": "0.35.6",
     "stripe": "23.3.0",
+    "unified": "^11.0.5",
     "ws": "8.23.4",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33",
@@ -88,6 +94,7 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/css-tree": "3.2.0",
     "@types/express": "^5.0.6",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^26.4.1",
     "@types/passport-google-oauth20": "^2.0.17",
     "@types/passport-jwt": "^4.0.1",

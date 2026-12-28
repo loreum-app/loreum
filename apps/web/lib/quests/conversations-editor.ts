@@ -24,14 +24,16 @@ import {
 import {
   addLineChange,
   applyLineChange,
+  changedLine,
   deletionOf,
   likelySpeaker,
   lineTree,
   newLineId,
   type LinePlace,
   type LineTree,
-  type SpeakerLookup,
+  type LineLookups,
 } from "./conversations-tree";
+import { factInputs } from "./story-facts";
 
 /*
  * The state of one open conversation editor: a change queue, with the text
@@ -73,7 +75,7 @@ export type ConversationStorage = QueueStorage<
 export interface EditorOptions {
   conversation: Conversation;
   storage: ConversationStorage;
-  speakerOf: SpeakerLookup;
+  lookups: LineLookups;
   /** Unsaved changes from an earlier visit, offered for saving again. */
   draft?: readonly UnsavedChange<ConversationChange>[];
 }
@@ -139,7 +141,7 @@ const isBlank = (text: string | undefined) =>
 export function createConversationEditor({
   conversation,
   storage,
-  speakerOf,
+  lookups,
   draft,
 }: EditorOptions): ConversationEditor {
   let newLine: { line: ConversationLine; place: LinePlace } | null = null;
@@ -147,12 +149,13 @@ export function createConversationEditor({
   let pause: ReturnType<typeof setTimeout> | undefined;
 
   /** Finds a speaker among the characters, or in lines already spoken. */
-  const speakerIn =
-    (lines: readonly ConversationLine[]): SpeakerLookup =>
-    (id) =>
-      speakerOf(id) ??
+  const lookupsIn = (lines: readonly ConversationLine[]): LineLookups => ({
+    ...lookups,
+    speakerOf: (id) =>
+      lookups.speakerOf(id) ??
       lines.find((line) => line.speaker?.id === id)?.speaker ??
-      null;
+      null,
+  });
 
   /** The change that saves the typed text, or null when nothing changed. */
   const typedChange = (
@@ -211,8 +214,12 @@ export function createConversationEditor({
         text: line.text,
         ...(line.speaker && { speakerId: line.speaker.id }),
         ...(line.direction && { direction: line.direction }),
-        ...(line.onlyIf.length > 0 && { onlyIf: line.onlyIf }),
-        ...(line.makesTrue.length > 0 && { makesTrue: line.makesTrue }),
+        ...(line.conditions.length > 0 && {
+          conditions: factInputs(line.conditions),
+        }),
+        ...(line.outcomes.length > 0 && {
+          outcomes: factInputs(line.outcomes),
+        }),
       },
       place,
     );
@@ -227,7 +234,7 @@ export function createConversationEditor({
       saved: conversation,
       rows: CONVERSATION_ROWS,
       apply: (record, change) =>
-        applyConversationChange(record, change, speakerIn(record.lines)),
+        applyConversationChange(record, change, lookupsIn(record.lines)),
       refuse: pastLineLimit,
       storage,
       draft,
@@ -263,7 +270,7 @@ export function createConversationEditor({
       const [{ sortOrder, outcome = null }] = placed.lines as [
         ConversationLineInput,
       ];
-      lines = applyLineChange(lines, placed, speakerIn(lines)).map((l) =>
+      lines = applyLineChange(lines, placed, lookupsIn(lines)).map((l) =>
         l.id === line.id
           ? {
               ...line,
@@ -379,34 +386,21 @@ export function createConversationEditor({
       return added ? id : null;
     },
 
-    update: (lineId, { speakerId, ...fields }) => {
+    update: (lineId, fields) => {
       if (newLine?.line.id === lineId) {
         newLine = {
           ...newLine,
-          line: {
-            ...newLine.line,
-            ...fields,
-            ...(speakerId !== undefined && {
-              speaker:
-                speakerId === null
-                  ? null
-                  : speakerIn(currentLines())(speakerId),
-            }),
-          },
+          line: changedLine(
+            newLine.line,
+            { id: lineId, ...fields },
+            lookupsIn(currentLines()),
+          ),
         };
         queue.emit();
         return;
       }
       flush();
-      queue.change({
-        lines: [
-          {
-            id: lineId,
-            ...fields,
-            ...(speakerId !== undefined && { speakerId }),
-          },
-        ],
-      });
+      queue.change({ lines: [{ id: lineId, ...fields }] });
     },
 
     change: (change) => {
@@ -469,8 +463,8 @@ export function createConversationEditor({
           ? likelySpeaker(lineTree(currentLines()), place.parentId)
           : null,
       direction: null,
-      onlyIf: [],
-      makesTrue: [],
+      conditions: [],
+      outcomes: [],
       goesToId: null,
       difficulty: null,
       outcome: place.outcome ?? null,

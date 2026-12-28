@@ -4,12 +4,12 @@ import {
   accepts,
   interpret,
   loadPrefixes,
-  readSourceTexts,
+  readTextsOfSources,
   RenameableModel,
   SourceModel,
   TargetInfo,
   targetsByKeys,
-  writeSourceTexts,
+  writeTextsOfSources,
 } from "./reference-index";
 
 type Db = Prisma.TransactionClient;
@@ -76,9 +76,7 @@ export interface PlannedChange {
 }
 
 /** A source record and the references in it that a rename changes. */
-export interface PlannedRewrite {
-  model: SourceModel;
-  id: string;
+export interface PlannedRewrite extends SourceRecord {
   /** Per field, reference positions mapped to their planned change. */
   changes: Map<string, Map<number, PlannedChange>>;
 }
@@ -204,29 +202,65 @@ export function sourceOrder(
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/** A record whose text can hold references. */
+export interface SourceRecord {
+  model: SourceModel;
+  id: string;
+}
+
 /**
- * Applies a plan to the record's current text. A reference changes only if it
- * still sits at the planned position with the planned target, so the caller's
- * locks plus a fresh plan guarantee nothing else is rewritten. Returns null
- * when nothing changes.
+ * Rewrites the texts of many records with a few queries for each kind of
+ * record. `rewrite` returns a text's new value, or the same text to keep it.
+ * Resolves to the records that changed, in the order they were given.
  */
-export async function applyRewrite(
+export async function rewriteSources<Source extends SourceRecord>(
   db: Db,
-  rewrite: PlannedRewrite,
-): Promise<Record<string, string> | null> {
-  const texts = await readSourceTexts(db, rewrite.model, rewrite.id);
-  if (!texts) return null;
-  const values: Record<string, string> = {};
-  for (const { field, text } of texts) {
-    const changes = rewrite.changes.get(field);
-    if (!changes) continue;
-    const next = rewriteTargets(text, (ref) => {
+  sources: readonly Source[],
+  rewrite: (source: Source, field: string, text: string) => string,
+): Promise<Source[]> {
+  const byModel = new Map<SourceModel, Source[]>();
+  for (const source of sources) {
+    const alike = byModel.get(source.model);
+    if (alike) alike.push(source);
+    else byModel.set(source.model, [source]);
+  }
+  const changed = new Set<Source>();
+  for (const [model, alike] of byModel) {
+    const texts = await readTextsOfSources(
+      db,
+      model,
+      alike.map(({ id }) => id),
+    );
+    const values = new Map<string, Record<string, string>>();
+    for (const source of alike) {
+      for (const { field, text } of texts.get(source.id) ?? []) {
+        const next = rewrite(source, field, text);
+        if (next === text) continue;
+        values.set(source.id, { ...values.get(source.id), [field]: next });
+        changed.add(source);
+      }
+    }
+    if (values.size) await writeTextsOfSources(db, model, values);
+  }
+  return sources.filter((source) => changed.has(source));
+}
+
+/**
+ * Applies plans to the records' current texts. A reference changes only if it
+ * still sits at the planned position with the planned target, so the caller's
+ * locks plus a fresh plan guarantee nothing else is rewritten. Resolves to the
+ * plans that changed their record.
+ */
+export function applyRewrites(
+  db: Db,
+  plans: readonly PlannedRewrite[],
+): Promise<PlannedRewrite[]> {
+  return rewriteSources(db, plans, (plan, field, text) => {
+    const changes = plan.changes.get(field);
+    if (!changes) return text;
+    return rewriteTargets(text, (ref) => {
       const change = changes.get(ref.start);
       return change && change.from === ref.target ? change.to : null;
     });
-    if (next !== text) values[field] = next;
-  }
-  if (!Object.keys(values).length) return null;
-  await writeSourceTexts(db, rewrite.model, rewrite.id, values);
-  return values;
+  });
 }

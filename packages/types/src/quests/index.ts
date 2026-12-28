@@ -1,3 +1,11 @@
+import type {
+  StoryCondition,
+  StoryConditionInput,
+  StoryFactPlace,
+  StoryOutcome,
+  StoryOutcomeInput,
+} from "./story-facts";
+
 export type QuestStatus =
   "PLANNED" | "ACTIVE" | "COMPLETED" | "FAILED" | "ABANDONED";
 
@@ -14,9 +22,12 @@ export const QUEST_LIMITS = {
   nodes: 300,
   paths: 1000,
   lines: 1000,
+  /** Conditions, or outcomes, of one card, path, or line. */
   phrases: 20,
   phraseLength: 200,
 } as const;
+
+export * from "./story-facts";
 
 /**
  * Ids of cards, paths, and lines come from the client, so an editor can
@@ -81,8 +92,10 @@ export interface QuestNode {
     /** Who speaks in it, in order of first line. */
     speakers: QuestEntityRef[];
   } | null;
-  /** Phrases that become true once the party gets here. */
-  makesTrue: string[];
+  /** What changes once the party gets here. */
+  outcomes: StoryOutcome[];
+  /** The outcomes in words, for clients from before story facts. */
+  makesTrue?: string[];
 }
 
 export interface QuestPath {
@@ -97,8 +110,11 @@ export interface QuestPath {
   /** An option's text, or the ending's name. Empty for a step. */
   label: string;
   /** Read from the ending's line for a CONVERSATION card. */
-  onlyIf: string[];
-  makesTrue: string[];
+  conditions: StoryCondition[];
+  outcomes: StoryOutcome[];
+  /** Conditions and outcomes in words, for clients from before story facts. */
+  onlyIf?: string[];
+  makesTrue?: string[];
   sortOrder: number;
   endingLineId: string | null;
 }
@@ -139,6 +155,12 @@ export interface QuestNodeInput {
   conversationId?: string | null;
   /** Replaces the whole list. */
   characterIds?: string[];
+  /**
+   * Replaces the whole list. Clients from before story facts send makesTrue,
+   * the outcomes in words, and never both. Words that name no fact make a new
+   * yes/no fact.
+   */
+  outcomes?: StoryOutcomeInput[];
   makesTrue?: string[];
 }
 
@@ -148,6 +170,9 @@ export interface QuestPathInput {
   fromNodeId?: string;
   toNodeId?: string | null;
   label?: string;
+  /** Replace the whole lists, in either form (see QuestNodeInput). */
+  conditions?: StoryConditionInput[];
+  outcomes?: StoryOutcomeInput[];
   onlyIf?: string[];
   makesTrue?: string[];
   sortOrder?: number;
@@ -195,8 +220,11 @@ export interface ConversationLine {
   speaker: QuestEntityRef | null;
   /** How it's said, such as "lowering his voice". */
   direction: string | null;
-  onlyIf: string[];
-  makesTrue: string[];
+  conditions: StoryCondition[];
+  outcomes: StoryOutcome[];
+  /** Conditions and outcomes in words, for clients from before story facts. */
+  onlyIf?: string[];
+  makesTrue?: string[];
   /** The LINE or SECTION a JUMP continues at. */
   goesToId: string | null;
   /** What a CHECK has to reach, such as "13". */
@@ -228,6 +256,9 @@ export interface ConversationLineInput {
   text?: string;
   speakerId?: string | null;
   direction?: string | null;
+  /** Replace the whole lists, in either form (see QuestNodeInput). */
+  conditions?: StoryConditionInput[];
+  outcomes?: StoryOutcomeInput[];
   onlyIf?: string[];
   makesTrue?: string[];
   goesToId?: string | null;
@@ -245,21 +276,17 @@ export interface ConversationLineChange {
   deleteLineIds?: string[];
 }
 
-/** A phrase the world uses, and where. */
+/**
+ * A condition or outcome in words and where it is used, for clients from
+ * before story facts.
+ */
 export interface QuestPhrase {
   text: string;
   madeTrueBy: QuestPhraseUse[];
   neededBy: QuestPhraseUse[];
 }
 
-export interface QuestPhraseUse {
-  kind: "quest" | "conversation";
-  id: string;
-  name: string;
-  slug: string;
-  /** The card or line that uses it, and its text. */
-  part: { id: string; text: string };
-}
+export type QuestPhraseUse = StoryFactPlace;
 
 export interface ImportQuestsRequest {
   /** Report what would move, and change nothing. Defaults to false. */

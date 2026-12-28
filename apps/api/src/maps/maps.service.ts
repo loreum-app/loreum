@@ -19,7 +19,7 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { resolveEntitySlug } from "../common/utils/resolve-slugs";
 import { CreateMapDto } from "./dto/create-map.dto";
 import { UpdateMapDto } from "./dto/update-map.dto";
-import { pinsOf, pinsShownTo, routesOf } from "./map-contents";
+import { mapsShownTo, pinsOf, pinsShownTo, routesOf } from "./map-contents";
 import { pointsOnImage, type StoredPoint } from "./map-points";
 
 export const mapSummarySelect = {
@@ -155,24 +155,10 @@ export class MapsService {
     private auditLedger: AuditLedgerService,
   ) {}
 
-  /**
-   * The maps the reader may see: a restricted reader doesn't see the map of
-   * a hidden place, as on the public wiki, and only pins they may see are
-   * counted.
-   */
+  /** The maps the reader may see, each with a count of the pins they may see. */
   async list(projectId: string, reader: Visibility): Promise<MapSummary[]> {
     const rows = await this.prisma.map.findMany({
-      where: {
-        projectId,
-        // `is` is needed: Prisma matches no map with a place for a bare
-        // `location: {}`, the filter of a reader from whom nothing is hidden.
-        ...(reader.restricted && {
-          OR: [
-            { locationId: null },
-            { location: { is: reader.where.entity() } },
-          ],
-        }),
-      },
+      where: { projectId, ...mapsShownTo(reader) },
       orderBy: [{ name: "asc" }, { id: "asc" }],
       select: {
         ...mapSummarySelect,

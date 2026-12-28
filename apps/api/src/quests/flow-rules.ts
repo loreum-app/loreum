@@ -6,8 +6,17 @@ import {
   type QuestNodeKind,
   type QuestPathInput,
 } from "@loreum/types";
-import { storedPhrases } from "./phrases";
+import type { StoredUse, WithStoredUses } from "../story-facts/fact-uses";
 import { assertClientId, assertDistinctIds } from "./row-changes";
+
+type NodeInput = WithStoredUses<QuestNodeInput>;
+type PathInput = WithStoredUses<QuestPathInput>;
+
+/** A request's change, with its conditions and outcomes as they are stored. */
+export type FlowChange = Omit<QuestFlowChange, "nodes" | "paths"> & {
+  nodes?: NodeInput[];
+  paths?: PathInput[];
+};
 
 /** A card as stored, with the characters linked to it, sorted by id. */
 export interface FlowNode {
@@ -20,7 +29,7 @@ export interface FlowNode {
   locationId: string | null;
   timelineEventId: string | null;
   conversationId: string | null;
-  makesTrue: string[];
+  outcomes: StoredUse[];
   characterIds: string[];
 }
 
@@ -30,8 +39,8 @@ export interface FlowPath {
   fromNodeId: string;
   toNodeId: string | null;
   label: string;
-  onlyIf: string[];
-  makesTrue: string[];
+  conditions: StoredUse[];
+  outcomes: StoredUse[];
   sortOrder: number;
   endingLineId: string | null;
 }
@@ -65,7 +74,7 @@ function cardName(node: FlowNode): string {
  */
 export function applyFlowChange(
   flow: Flow,
-  change: QuestFlowChange,
+  change: FlowChange,
   endingsOf: ReadonlyMap<string, ReadonlySet<string>>,
 ): Flow {
   const nodeInputs = change.nodes ?? [];
@@ -134,7 +143,7 @@ export function applyFlowChange(
 }
 
 /** The fields a client sends that hold the same values on every card. */
-function nodeFields(input: QuestNodeInput): Partial<FlowNode> {
+function nodeFields(input: NodeInput): Partial<FlowNode> {
   return {
     ...(input.title !== undefined && { title: input.title.trim() }),
     ...(input.description !== undefined && {
@@ -149,9 +158,7 @@ function nodeFields(input: QuestNodeInput): Partial<FlowNode> {
     ...(input.conversationId !== undefined && {
       conversationId: input.conversationId,
     }),
-    ...(input.makesTrue !== undefined && {
-      makesTrue: storedPhrases(input.makesTrue),
-    }),
+    ...(input.outcomes !== undefined && { outcomes: input.outcomes }),
     ...(input.characterIds !== undefined && {
       characterIds: [...new Set(input.characterIds)].sort(),
     }),
@@ -174,7 +181,7 @@ function checkedNode(node: FlowNode): FlowNode {
   return { ...node, title: "" };
 }
 
-function newNode(input: QuestNodeInput): FlowNode {
+function newNode(input: NodeInput): FlowNode {
   assertClientId("card", input.id);
   if (input.kind === undefined) {
     throw new BadRequestException(`The new card "${input.id}" needs a kind.`);
@@ -189,13 +196,13 @@ function newNode(input: QuestNodeInput): FlowNode {
     locationId: null,
     timelineEventId: null,
     conversationId: null,
-    makesTrue: [],
+    outcomes: [],
     characterIds: [],
     ...nodeFields(input),
   });
 }
 
-function changedNode(current: FlowNode, input: QuestNodeInput): FlowNode {
+function changedNode(current: FlowNode, input: NodeInput): FlowNode {
   if (input.kind !== undefined && input.kind !== current.kind) {
     throw new BadRequestException(
       `${cardName(current)} can't become a ${KIND_LABEL[input.kind]}; a card keeps its kind.`,
@@ -204,19 +211,17 @@ function changedNode(current: FlowNode, input: QuestNodeInput): FlowNode {
   return checkedNode({ ...current, ...nodeFields(input) });
 }
 
-function pathFields(input: QuestPathInput): Partial<FlowPath> {
+function pathFields(input: PathInput): Partial<FlowPath> {
   return {
     ...(input.toNodeId !== undefined && { toNodeId: input.toNodeId }),
     ...(input.label !== undefined && { label: input.label.trim() }),
-    ...(input.onlyIf !== undefined && { onlyIf: storedPhrases(input.onlyIf) }),
-    ...(input.makesTrue !== undefined && {
-      makesTrue: storedPhrases(input.makesTrue),
-    }),
+    ...(input.conditions !== undefined && { conditions: input.conditions }),
+    ...(input.outcomes !== undefined && { outcomes: input.outcomes }),
     ...(input.sortOrder !== undefined && { sortOrder: input.sortOrder }),
   };
 }
 
-function newPath(input: QuestPathInput, paths: readonly FlowPath[]): FlowPath {
+function newPath(input: PathInput, paths: readonly FlowPath[]): FlowPath {
   assertClientId("path", input.id);
   const { fromNodeId } = input;
   if (fromNodeId === undefined) {
@@ -230,15 +235,15 @@ function newPath(input: QuestPathInput, paths: readonly FlowPath[]): FlowPath {
     fromNodeId,
     toNodeId: null,
     label: "",
-    onlyIf: [],
-    makesTrue: [],
+    conditions: [],
+    outcomes: [],
     sortOrder: Math.max(-1, ...siblings.map((path) => path.sortOrder)) + 1,
     endingLineId: input.endingLineId ?? null,
     ...pathFields(input),
   };
 }
 
-function changedPath(current: FlowPath, input: QuestPathInput): FlowPath {
+function changedPath(current: FlowPath, input: PathInput): FlowPath {
   if (
     input.fromNodeId !== undefined &&
     input.fromNodeId !== current.fromNodeId
@@ -292,7 +297,7 @@ function assertPathFits(
     }
     return;
   }
-  if (path.label || path.onlyIf.length || path.makesTrue.length) {
+  if (path.label || path.conditions.length || path.outcomes.length) {
     throw new BadRequestException(
       from.kind === "STEP"
         ? `The path "${path.id}" leaves a step, so it has no label or conditions.`

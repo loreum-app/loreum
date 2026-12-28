@@ -11,7 +11,8 @@ import {
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
-import { failureMessage, undoHistoryEntry } from "@/lib/quests/api";
+import { undoHistoryEntry } from "@/lib/history";
+import { undoFailureText } from "@/lib/undo-failure";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 
 /** A change that was made, and how to take it back. */
@@ -90,7 +91,7 @@ export function StoryboardNoticesProvider({
     } catch (error) {
       show({
         tone: "error",
-        message: failureMessage(error, "undo that change"),
+        message: undoFailureText(error, "Couldn't undo that change. "),
       });
     }
   };

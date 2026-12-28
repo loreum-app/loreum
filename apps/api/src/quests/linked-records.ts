@@ -10,6 +10,22 @@ export const entityRefSelect = {
   imageUrl: true,
 } satisfies Prisma.EntitySelect;
 
+/** For a link that the database doesn't keep within one world; see inWorld. */
+export const scopedRefSelect = {
+  ...entityRefSelect,
+  projectId: true,
+} satisfies Prisma.EntitySelect;
+
+/** The linked record without its world, or null when it is of another world. */
+export function inWorld<T extends { projectId: string }>(
+  projectId: string,
+  row: T | null,
+): Omit<T, "projectId"> | null {
+  if (row?.projectId !== projectId) return null;
+  const { projectId: _, ...linked } = row;
+  return linked;
+}
+
 type EntityRefRow = Prisma.EntityGetPayload<{ select: typeof entityRefSelect }>;
 
 /**

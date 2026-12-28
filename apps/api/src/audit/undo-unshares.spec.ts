@@ -1,4 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { ApiKeysService } from "../api-keys/api-keys.service";
@@ -8,6 +17,7 @@ import { cleanDatabase, createTestApp } from "../test/helpers";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { TestMcpClient } from "../test/mcp-client";
 import { lockRecord } from "./record-snapshot";
+import { EntriesToUndo } from "./undo-entries";
 import {
   type Member,
   type Session,
@@ -1069,6 +1079,40 @@ describe("Undo and who can read something secret (integration)", () => {
     ).toContain("Who knows this");
   });
 
+  it("records it in the entry of each text that the undo of a batch puts back", async () => {
+    const names = ["crown", "harbour", "lantern", "winter"];
+    for (const name of names) {
+      await save("post", "/lore", {
+        title: name,
+        content: marker(name),
+        sections: [{ id: id(name), field: "content", body: OLDER }],
+      });
+      await share({ set: [toAllPlayers] }, name);
+    }
+    const { historyEntryId } = await tool<{ historyEntryId: string }>("lore", {
+      update_articles: names.map((name) => ({
+        articleSlug: name,
+        sections: [{ id: id(name), field: "content", body: NEWER }],
+      })),
+    });
+
+    await undo(historyEntryId);
+
+    expect(await grants()).toBe(0);
+    const undone = await prisma.ledgerEntry.findMany({
+      where: { projectId, operation: "UNDO" },
+      select: { beforeData: true, afterData: true },
+    });
+    const knownBy = (view: unknown) =>
+      (view as { knownBy?: string[] }).knownBy ?? null;
+    expect(
+      undone.map(({ beforeData, afterData }) => [
+        knownBy(beforeData),
+        knownBy(afterData),
+      ]),
+    ).toEqual(names.map(() => [["of a secret section to all players"], null]));
+  });
+
   describe("an older change undone afterwards", () => {
     it("doesn't bring back who knew the section, and says so", async () => {
       await share({ set: [toAllPlayers] });
@@ -1216,6 +1260,27 @@ describe("Undo and who can read something secret (integration)", () => {
       expect(res.body).toEqual({ notices: [WILL_GET_WORDS_BACK] });
       expect(await reads(mira)).toBe(text(OPEN, NEWER));
     });
+
+    it("is answered when reading a large change takes longer than Prisma's usual five seconds", async () => {
+      await share({ set: [toAllPlayers] });
+      await reword(NEWER);
+      const entryId = await latest();
+      const find = EntriesToUndo.find.bind(EntriesToUndo);
+      const slowly = vi
+        .spyOn(EntriesToUndo, "find")
+        .mockImplementationOnce(async (...args) => {
+          await sleep(5_500);
+          return find(...args);
+        });
+
+      const res = await preview(entryId);
+      slowly.mockRestore();
+
+      expect([res.status, res.body]).toEqual([
+        200,
+        { notices: [WILL_GET_WORDS_BACK] },
+      ]);
+    }, 20_000);
 
     it("counts several sections of one record", async () => {
       await save("patch", "/lore/tides", {

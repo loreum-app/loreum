@@ -326,6 +326,9 @@ model Project {
   /// Tabletop games only: whether players see the whole sheet of characters no player
   /// has (NPCs).
   playersSeeNpcSheets   Boolean            @default(false)
+  /// Whether players or readers can open the storyboard, as far as the public
+  /// wiki shows it. A plain setting: not recorded in history.
+  playersSeeStoryboard  Boolean            @default(false)
 
   timelineMode             String  @default("standard")
   timelineStart            Float?
@@ -410,7 +413,14 @@ model Project {
   removedSections RemovedSection[]
   works           Work[]
   quests          Quest[]
+  questNodes      QuestNode[]
   conversations   Conversation[]
+  storyFacts      StoryFact[]
+  storyFactUses   StoryFactUse[]
+
+  fieldExportNames FieldExportName[]
+
+  dismissedProblems DismissedProblem[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -763,6 +773,33 @@ model EntityFieldSchema {
   @@map("entity_field_schemas")
 }
 
+/// The name of a custom field's column, or of the table a table field makes,
+/// in the game data export. It is given once and kept for good, also after the
+/// field or its type is deleted, so no other field ever gets it and undoing the
+/// delete brings it back. See docs/GAME_DATA_EXPORT.md, "Names".
+model FieldExportName {
+  id        String @id @default(cuid())
+  projectId String
+  /// A built-in type, such as "CHARACTER", or an ItemType's id.
+  typeKey   String
+  /// For a column of a table field, that field's key. Empty for a field.
+  tableKey  String @default("")
+  fieldKey  String
+  /// What the field's type adds to the name, such as "Max" for a pool, which
+  /// has two columns. A field that changes its type gets names for the new ones.
+  suffix    String @default("")
+  /// The whole name, with the suffix. A table's comes after its sheet's name.
+  name      String
+  /// The name in lowercase, as Unreal Engine compares names.
+  nameKey   String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, typeKey, tableKey, fieldKey, suffix], map: "field_export_names_field_key")
+  @@unique([projectId, typeKey, tableKey, nameKey], map: "field_export_names_name_key")
+  @@map("field_export_names")
+}
+
 // ── Built-in type appearance (color per built-in type) ──
 // How a project's CHARACTER, LOCATION, and ORGANIZATION icons look. Kept apart
 // from EntityFieldSchema, which holds only the custom field schema. ITEM is
@@ -906,11 +943,11 @@ model TimelineEvent {
   loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts         EntityName[]   @relation("EntityNameStart")
-  nameEnds           EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]     @relation("EntityNameStart")
+  nameEnds           EntityName[]     @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
-  relationshipStarts Relationship[] @relation("RelationshipStart")
-  relationshipEnds   Relationship[] @relation("RelationshipEnd")
+  relationshipStarts Relationship[]   @relation("RelationshipStart")
+  relationshipEnds   Relationship[]   @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
   // Shapes that map regions take on at this event
@@ -1637,9 +1674,9 @@ model MapRegion {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
-  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
-  entity Entity?   @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
+  map    Map              @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer?        @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
+  entity Entity?          @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
   shapes MapRegionShape[]
 
   /// Target of the composite foreign key that keeps a shape inside its map.
@@ -1752,9 +1789,11 @@ model QuestNode {
   timelineEventId String?
   /// Set on CONVERSATION cards only (quest_nodes_conversation_check).
   conversationId  String?
-  /// Phrases that become true once the party gets here.
+  /// The outcomes in words, for the previous release (see StoryFactUse).
   makesTrue       String[]      @default([])
 
+  // Deletes a world's cards before "conversation" is checked.
+  project       Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
   quest         Quest                @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
   location      Entity?              @relation("QuestNodeLocation", fields: [locationId], references: [id], onDelete: SetNull)
   timelineEvent TimelineEvent?       @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
@@ -1763,6 +1802,7 @@ model QuestNode {
   characters    QuestNodeCharacter[]
   pathsOut      QuestPath[]          @relation("QuestPathFrom")
   pathsIn       QuestPath[]          @relation("QuestPathTo")
+  factUses      StoryFactUse[]
 
   @@unique([projectId, id])
   /// Target of the paths' foreign keys, which keep both ends in one quest.
@@ -1799,6 +1839,8 @@ model QuestPath {
   /// An option's text. Empty for a step, and for a conversation's ending,
   /// whose text is its line's.
   label        String   @default("")
+  /// The conditions and outcomes in words, for the previous release (see
+  /// StoryFactUse).
   onlyIf       String[] @default([])
   makesTrue    String[] @default([])
   sortOrder    Int      @default(0)
@@ -1811,6 +1853,8 @@ model QuestPath {
   from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)
   // NoAction: checked when the statement ends, so deleting a quest still works.
   to    QuestNode? @relation("QuestPathTo", fields: [questId, toNodeId], references: [questId, id], onDelete: NoAction)
+
+  factUses StoryFactUse[]
 
   @@unique([fromNodeId, endingLineId])
   @@index([questId, fromNodeId])
@@ -1856,6 +1900,8 @@ model ConversationLine {
   speakerId      String?
   /// How it's said, such as "lowering his voice".
   direction      String?
+  /// The conditions and outcomes in words, for the previous release (see
+  /// StoryFactUse).
   onlyIf         String[]             @default([])
   makesTrue      String[]             @default([])
   /// The LINE or SECTION a JUMP continues at.
@@ -1872,12 +1918,121 @@ model ConversationLine {
   // Deleting a line deletes the jumps to it.
   goesTo       ConversationLine?  @relation("LineJump", fields: [conversationId, goesToId], references: [conversationId, id], onDelete: Cascade)
   jumpsHere    ConversationLine[] @relation("LineJump")
+  factUses     StoryFactUse[]
 
   @@unique([conversationId, id])
   @@index([conversationId, parentId, sortOrder])
   @@index([conversationId, goesToId])
   @@index([speakerId])
   @@map("conversation_lines")
+}
+
+enum StoryFactType {
+  BOOLEAN
+  NUMBER
+  TEXT
+}
+
+/// The first six are conditions and the last three are outcomes.
+enum StoryFactOperator {
+  EQUALS
+  NOT_EQUALS
+  AT_LEAST
+  AT_MOST
+  MORE_THAN
+  LESS_THAN
+  SET
+  ADD
+  SUBTRACT
+}
+
+/// Something the story remembers, such as whether the player has the vault
+/// key. Quests and conversations check it and change it. What a character or
+/// player knows is separate (see KnowledgeGrant).
+/// See docs/superpowers/specs/2026-12-24-story-facts-and-checker.md.
+model StoryFact {
+  id               String        @id @default(cuid())
+  projectId        String
+  name             String
+  /// The name as names are compared: trimmed and in lower case.
+  nameKey          String
+  /// For authors only, like the fact itself.
+  description      String?       @db.Text
+  /// A fact keeps its type.
+  type             StoryFactType @default(BOOLEAN)
+  /// "true" or "false", a number, or the text itself, as every value of a use.
+  startValue       String        @default("false")
+  /// The words the fact's id in the game data export is made from: its first
+  /// name, so a rename doesn't change that id.
+  exportKey        String
+  /// The export keys of facts merged into this one.
+  mergedExportKeys String[]      @default([])
+  /// The other name keys this fact and those merged into it have had, for
+  /// reading the words of history entries and of the previous release.
+  formerNameKeys   String[]      @default([])
+  /// Whether a condition or outcome ever said that this yes/no fact is no. The
+  /// database then reads the previous release's "Has the key: no" as that.
+  /// Triggers set it, and nothing clears it.
+  saidNo           Boolean       @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uses    StoryFactUse[]
+
+  @@unique([projectId, nameKey])
+  @@unique([projectId, exportKey])
+  /// Target of the uses' foreign key, which keeps them inside one world.
+  @@unique([projectId, id])
+  @@map("story_facts")
+}
+
+/// A condition or outcome of a card, a path, or a line: exactly one of nodeId,
+/// pathId, and lineId is set (story_fact_uses_owner_check). It is part of the
+/// state of the quest or conversation that holds it.
+///
+/// The owner's onlyIf and makesTrue hold the same in words. When the previous
+/// release writes those, a trigger writes the uses. They are dropped in a
+/// later release.
+model StoryFactUse {
+  id        String            @id @default(cuid())
+  projectId String
+  factId    String
+  operator  StoryFactOperator
+  value     String
+  /// The place among the owner's conditions, or among its outcomes.
+  sortOrder Int               @default(0)
+  nodeId    String?
+  pathId    String?
+  lineId    String?
+
+  // Deletes a world's uses together with its facts, before "fact" is checked.
+  project Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // NoAction: deleting a fact that is in use is refused.
+  fact    StoryFact         @relation(fields: [projectId, factId], references: [projectId, id], onDelete: NoAction)
+  node    QuestNode?        @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  path    QuestPath?        @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  line    ConversationLine? @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, factId])
+  @@index([nodeId])
+  @@index([pathId])
+  @@index([lineId])
+  @@map("story_fact_uses")
+}
+
+/// A problem of the consistency check that the authors chose to leave as it
+/// is. The key is a hash of the facts it rests on, so it holds no text.
+model DismissedProblem {
+  projectId   String
+  key         String
+  dismissedAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, key])
+  @@map("dismissed_problems")
 }
 
 // ============================================================================
@@ -2851,4 +3006,52 @@ model Comment {
   @@index([projectId, createdAt])
   @@index([parentId])
   @@map("comments")
+}
+
+/// A piece of text the workspace search finds, with what decides who may read
+/// it. One row never holds text that different rules decide about: see
+/// docs/superpowers/specs/2026-12-24-workspace-search.md. Triggers on the
+/// source tables (search_sync, in SQL) write every row in the transaction
+/// that changes the source; the API only reads them. The search's indexes are
+/// partial, one for text and two for names, and are created in SQL, since
+/// Prisma cannot express partial indexes.
+model SearchEntry {
+  /// The table and row the text comes from.
+  source      String
+  partId      String
+  field       String
+  /// Long text is split into overlapping pieces.
+  chunk       Int
+  /// Without a relation: a trigger removes a deleted world's rows, because
+  /// the index a cascade needs would slow searches down.
+  projectId   String
+  kind        String
+  /// The record a result opens.
+  recordId    String
+  /// Other records that hide this text while they are hidden.
+  gates       String[]                @default([])
+  /// The source row's own marker.
+  secret      Boolean                 @default(false)
+  /// Text only authors may read.
+  authorsOnly Boolean                 @default(false)
+  isName      Boolean                 @default(false)
+  /// A name as names are compared: folded, words separated by one space.
+  nameKey     String?
+  text        String
+  /// The words of a text; empty for a name, which nameKey is for.
+  words       Unsupported("tsvector")
+
+  @@id([source, partId, field, chunk])
+  @@map("search_entries")
+}
+
+/// How far the search index has come with the rows a source table had before
+/// the index, or since a rebuild was asked for.
+model SearchFill {
+  source     String    @id
+  /// The last row done, in the order of ids.
+  position   String    @default("")
+  finishedAt DateTime?
+
+  @@map("search_fills")
 }

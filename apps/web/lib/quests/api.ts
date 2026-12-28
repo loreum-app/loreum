@@ -6,8 +6,12 @@ import type {
   PlayerQuest,
   Quest,
   QuestFlowChange,
-  QuestPhrase,
   QuestSummary,
+  CreateStoryFactRequest,
+  StoryCheckResult,
+  StoryFact,
+  StoryFactPlace,
+  UpdateStoryFactRequest,
   UpdateQuestRequest,
 } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
@@ -75,17 +79,54 @@ export function changeFlow(
   );
 }
 
-export function undoHistoryEntry(
-  projectSlug: string,
-  historyEntryId: string,
-): Promise<unknown> {
-  return api(`${worldPath(projectSlug)}/history/${historyEntryId}/undo`, {
-    method: "POST",
-  });
+const factsPath = (projectSlug: string) =>
+  `${worldPath(projectSlug)}/story-facts`;
+
+const factPath = (projectSlug: string, factId: string) =>
+  `${factsPath(projectSlug)}/${encodeURIComponent(factId)}`;
+
+export function listStoryFacts(projectSlug: string): Promise<StoryFact[]> {
+  return api(factsPath(projectSlug));
 }
 
-export function listPhrases(projectSlug: string): Promise<QuestPhrase[]> {
-  return api(`${worldPath(projectSlug)}/quests/phrases`);
+export function createStoryFact(
+  projectSlug: string,
+  request: CreateStoryFactRequest,
+): Promise<StoryFact> {
+  return api(factsPath(projectSlug), send("POST", request));
+}
+
+export function updateStoryFact(
+  projectSlug: string,
+  factId: string,
+  request: UpdateStoryFactRequest,
+): Promise<StoryFact> {
+  return api(factPath(projectSlug, factId), send("PATCH", request));
+}
+
+/** Moves every use of a fact to the kept one, and deletes it. */
+export function mergeStoryFact(
+  projectSlug: string,
+  factId: string,
+  intoFactId: string,
+): Promise<StoryFact> {
+  return api(
+    `${factPath(projectSlug, factId)}/merge`,
+    send("POST", { intoFactId }),
+  );
+}
+
+/** Refused while a condition or outcome uses the fact. */
+export function deleteStoryFact(
+  projectSlug: string,
+  factId: string,
+): Promise<void> {
+  return api(factPath(projectSlug, factId), { method: "DELETE" });
+}
+
+/** Looks for problems in the world's quests and conversations. */
+export function checkStory(projectSlug: string): Promise<StoryCheckResult> {
+  return api(`${worldPath(projectSlug)}/story-check`);
 }
 
 export function listConversations(
@@ -111,11 +152,38 @@ export const questHref = (projectSlug: string, questSlug: string) =>
 export const conversationsHref = (projectSlug: string) =>
   `${questsHref(projectSlug)}/conversations`;
 
+export const storyFactsHref = (projectSlug: string) =>
+  `/projects/${encodeURIComponent(projectSlug)}/story-facts`;
+
+export const storyCheckerHref = (projectSlug: string) =>
+  `/projects/${encodeURIComponent(projectSlug)}/story-checker`;
+
 export const conversationHref = (
   projectSlug: string,
   conversationSlug: string,
 ) =>
   `${conversationsHref(projectSlug)}/${encodeURIComponent(conversationSlug)}`;
+
+/** The search parameter that names the card, path, line, or fact to open. */
+const PART_PARAM = "part";
+
+/** The quest or conversation a place is in, opened at that place. */
+export function placeHref(
+  projectSlug: string,
+  place: Pick<StoryFactPlace, "kind" | "slug"> & { part: { id: string } },
+): string {
+  const href = place.kind === "quest" ? questHref : conversationHref;
+  return `${href(projectSlug, place.slug)}?${PART_PARAM}=${encodeURIComponent(place.part.id)}`;
+}
+
+/** The Story facts page, showing one fact. */
+export const factHref = (projectSlug: string, factId: string) =>
+  `${storyFactsHref(projectSlug)}?${PART_PARAM}=${encodeURIComponent(factId)}`;
+
+/** The card, path, line, or fact that this page was asked to open. */
+export function partToOpen(): string | null {
+  return new URLSearchParams(window.location.search).get(PART_PARAM);
+}
 
 /** Whether the API answered that there is no such record or section. */
 export function isMissing(error: unknown): boolean {

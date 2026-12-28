@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { HttpException, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
+import { FACT_LIMITS } from "@loreum/references";
 import {
   CLIENT_ID_PATTERN,
   QUEST_LIMITS,
@@ -12,6 +13,7 @@ import {
   ConversationLineKind,
   QuestNodeKind,
   QuestStatus,
+  StoryFactType,
 } from "../../../generated/prisma/client";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { PROSE_MAX } from "../../common/prose-limits";
@@ -27,6 +29,10 @@ import {
   QUEST_POSITION_LIMIT,
 } from "../../quests/field-limits";
 import { QuestsService } from "../../quests/quests.service";
+import { STORY_FACT_DESCRIPTION_MAX } from "../../story-facts/dto/story-fact.dto";
+import { StoryCheckService } from "../../story-facts/story-check.service";
+import type { CallLimits } from "../../throttle/call-limits";
+import { StoryFactsService } from "../../story-facts/story-facts.service";
 import {
   ToolRegistrar,
   idArg,
@@ -35,10 +41,63 @@ import {
   textResult,
 } from "../tool-utils";
 
-const PHRASES_NOTE = `at most ${QUEST_LIMITS.phrases} short phrases of ${QUEST_LIMITS.phraseLength} characters each, matched ignoring case. Reuse the wording list_quest_phrases gives.`;
+const FACTS_NOTE = `at most ${QUEST_LIMITS.phrases}. Use the names list_story_facts gives; words that name no fact make a new yes/no fact.`;
 
-const phrases = (what: string) =>
-  z.array(z.string()).max(100).optional().describe(`${what}; ${PHRASES_NOTE}`);
+const factValue = z.union([z.boolean(), z.number(), z.string()]);
+
+const usesById = <const Operators extends [string, ...string[]]>(
+  operators: Operators,
+) =>
+  z
+    .array(
+      z.object({
+        factId: idArg("story fact"),
+        operator: z.enum(operators),
+        value: factValue,
+      }),
+    )
+    .max(100)
+    .optional();
+
+const conditionsById = usesById([
+  "EQUALS",
+  "NOT_EQUALS",
+  "AT_LEAST",
+  "AT_MOST",
+  "MORE_THAN",
+  "LESS_THAN",
+]).describe(
+  "The same as onlyIf with facts by id, which still name them after a rename. Send one of the two. EQUALS takes true, false, a number, or a text; the others are for numbers, and NOT_EQUALS also for texts.",
+);
+
+const outcomesById = usesById(["SET", "ADD", "SUBTRACT"]).describe(
+  "The same as makesTrue with facts by id, which still name them after a rename. Send one of the two. ADD and SUBTRACT are for numbers.",
+);
+
+const conditions = (what: string) =>
+  z
+    .array(z.string())
+    .max(100)
+    .optional()
+    .describe(
+      `${what}, as a list that replaces the current one. All must hold. Write each about a story fact: its name alone for a yes/no fact ("Has the lamp"), or the name with ": no" for the opposite; "Approval is at least 5" for a number, with is, is not, is at least, is at most, is more than, or is less than; and 'Faction is "Guild"' for a text, with is or is not. ${FACTS_NOTE}`,
+    );
+
+const outcomes = (what: string) =>
+  z
+    .array(z.string())
+    .max(100)
+    .optional()
+    .describe(
+      `${what}, as a list that replaces the current one and applies in order. Write each about a story fact: its name alone to make a yes/no fact true ("Has the lamp"), or the name with ": no" to make it false; "Approval goes up by 5", "Approval goes down by 5", or "Approval becomes 0" for a number; and 'Faction becomes "Guild"' for a text. ${FACTS_NOTE}`,
+    );
+
+const factDescription = z
+  .string()
+  .max(STORY_FACT_DESCRIPTION_MAX)
+  .nullable()
+  .optional()
+  .describe("Plain text, for authors only");
 
 const prose = z.string().max(PROSE_MAX).nullable().optional();
 
@@ -143,10 +202,14 @@ export function registerQuestTools(
   deps: {
     quests: QuestsService;
     conversations: ConversationsService;
+    storyFacts: StoryFactsService;
+    storyCheck: StoryCheckService;
+    callLimits: CallLimits;
     prisma: PrismaService;
   },
 ) {
-  const { quests, conversations, prisma } = deps;
+  const { quests, conversations, storyFacts, storyCheck, callLimits, prisma } =
+    deps;
 
   const entityId = (
     slug: string | null | undefined,
@@ -198,7 +261,7 @@ export function registerQuestTools(
     {
       title: "Get quest",
       description:
-        "One quest. Authors also get its notes and flowchart: nodes (cards: a STEP, a CHOICE, a CONVERSATION, or an ENDING, with its place, characters, event, and makesTrue, the phrases that become true there) and paths (what leaves a card and the card it leads to; no toNodeId means it leads nowhere yet). A choice's paths are its options, with a label, and onlyIf, the phrases an option needs. A conversation card has one path per ENDING of its conversation, with the text and conditions of that line; one without an id has never been connected.",
+        "One quest. Authors also get its notes and flowchart: nodes (cards: a STEP, a CHOICE, a CONVERSATION, or an ENDING, with its place, characters, event, and its outcomes, the story facts it changes) and paths (what leaves a card and the card it leads to; no toNodeId means it leads nowhere yet). A choice's paths are its options, with a label, and the conditions an option needs. onlyIf and makesTrue say the same conditions and outcomes in words. A conversation card has one path per ENDING of its conversation, with the text and conditions of that line; one without an id has never been connected.",
       access: "read",
       linkedFrom: "Quest",
       input: z.object({ questSlug: slugArg("quest") }),
@@ -225,7 +288,7 @@ export function registerQuestTools(
     {
       title: "Get conversation",
       description:
-        "One conversation with its notes and lines, parents before children. A LINE is said by a character, or by a narrator when it has no speaker; a REPLY is said by the party or player; an ENDING names a way the conversation ends; a JUMP continues at the LINE or SECTION goesToId; a CHECK is a skill check, and the lines after it have the outcome PASS or FAIL; a SECTION names a part of the conversation. Several lines without a parentId are alternatives: the first whose onlyIf phrases hold is said.",
+        "One conversation with its notes and lines, parents before children. A LINE is said by a character, or by a narrator when it has no speaker; a REPLY is said by the party or player; an ENDING names a way the conversation ends; a JUMP continues at the LINE or SECTION goesToId; a CHECK is a skill check, and the lines after it have the outcome PASS or FAIL; a SECTION names a part of the conversation. Several lines without a parentId are alternatives: the first whose conditions hold is said. onlyIf and makesTrue say a line's conditions and outcomes in words.",
       access: "read",
       roles: "authors",
       input: z.object({ conversationSlug: slugArg("conversation") }),
@@ -235,16 +298,117 @@ export function registerQuestTools(
   );
 
   reg.tool(
-    "list_quest_phrases",
+    "list_story_facts",
     {
-      title: "List quest conditions",
+      title: "List story facts",
       description:
-        "Every condition phrase the world's quests and conversations use, with the cards, options, and lines that make it true and those that need it. A phrase nothing makes true, such as Persuasion 14 or higher, is a note for the GM.",
+        "Every story fact: what the story remembers, such as whether the party met someone (BOOLEAN), a companion's approval (NUMBER), or the faction they joined (TEXT). Each has its id, name, type, startValue, and description, and the cards, options, and lines that check it (checkedBy) and change it (changedBy). A fact nothing changes, such as Persuasion 14 or higher, is decided by the game or the GM.",
       access: "read",
       roles: "authors",
       input: z.object({}),
     },
-    async () => quests.phrases(ctx.projectId),
+    async () => storyFacts.list(ctx.projectId),
+  );
+
+  reg.tool(
+    "check_story",
+    {
+      title: "Check the story for problems",
+      description:
+        "Look for problems in the world's quests and conversations: cards and lines nobody can reach, conditions that can never hold, places where play stops without an ending, loops with no way out, and facts that are checked but never changed or changed but never checked. Changes nothing. A problem with certain false may be intended, so ask before fixing it. cutShort says why the list may be incomplete: story when the world is too large to check in full, problems when there are more than the list holds.",
+      access: "read",
+      roles: "authors",
+      input: z.object({}),
+    },
+    async () => {
+      await callLimits.count("storyCheck", ctx.credentialId);
+      return storyCheck.check(ctx.projectId);
+    },
+  );
+
+  reg.operation(
+    "create_story_fact",
+    {
+      description:
+        "Create a story fact. Conditions and outcomes that use a number or a text need its fact to exist first; a yes/no fact is also made when a condition or outcome first names it.",
+      input: z.object({
+        name: z
+          .string()
+          .min(1)
+          .max(FACT_LIMITS.name)
+          .describe("Unique in the world, such as Has the lamp or Approval"),
+        type: z
+          .enum(StoryFactType)
+          .optional()
+          .describe("BOOLEAN (yes/no) when left out; it can't change later"),
+        startValue: factValue
+          .optional()
+          .describe(
+            "The value when the story starts, of the fact's type: false, 0, or no text when left out",
+          ),
+        description: factDescription,
+      }),
+    },
+    async (input) =>
+      (await storyFacts.create(ctx.projectId, input, auditContextFromMcp(ctx)))
+        .fact,
+  );
+
+  reg.operation(
+    "update_story_fact",
+    {
+      description:
+        "Change a story fact's name, starting value, or description. A new name is used everywhere the fact is.",
+      input: z.object({
+        factId: idArg("story fact"),
+        name: z.string().min(1).max(FACT_LIMITS.name).optional(),
+        startValue: factValue.optional(),
+        description: factDescription,
+      }),
+    },
+    async ({ factId, ...updates }) =>
+      (
+        await storyFacts.update(
+          ctx.projectId,
+          factId,
+          updates,
+          auditContextFromMcp(ctx),
+        )
+      ).fact,
+  );
+
+  reg.operation(
+    "merge_story_facts",
+    {
+      description:
+        "Merge two story facts of the same type that mean the same: every condition and outcome on factId moves to intoFactId, and factId is deleted. Confirm with the user first.",
+      input: z.object({
+        factId: idArg("story fact that goes"),
+        intoFactId: idArg("story fact that is kept"),
+      }),
+    },
+    async ({ factId, intoFactId }) =>
+      (
+        await storyFacts.merge(
+          ctx.projectId,
+          factId,
+          intoFactId,
+          auditContextFromMcp(ctx),
+        )
+      ).fact,
+  );
+
+  reg.operation(
+    "delete_story_fact",
+    {
+      description:
+        "Delete a story fact. Refused while a condition or outcome uses it.",
+      input: z.object({ factId: idArg("story fact") }),
+    },
+    async ({ factId }) => {
+      await storyFacts.delete(ctx.projectId, factId, auditContextFromMcp(ctx));
+      return textResult(`Deleted story fact "${factId}".`);
+    },
   );
 
   reg.operation(
@@ -324,7 +488,8 @@ export function registerQuestTools(
                 .max(100)
                 .optional()
                 .describe("Characters in it; replaces the whole list"),
-              makesTrue: phrases("What becomes true once the party gets here"),
+              makesTrue: outcomes("What changes once the party gets here"),
+              outcomes: outcomesById,
             }),
           )
           .max(QUEST_LIMITS.nodes)
@@ -353,8 +518,10 @@ export function registerQuestTools(
                 .max(QUEST_FIELD_LIMITS.name)
                 .optional()
                 .describe("An option's text; only for paths from a CHOICE"),
-              onlyIf: phrases("What an option needs"),
-              makesTrue: phrases("What choosing the option makes true"),
+              onlyIf: conditions("What an option needs"),
+              conditions: conditionsById,
+              makesTrue: outcomes("What choosing the option changes"),
+              outcomes: outcomesById,
               sortOrder: sortOrder.describe(
                 "Its place among the card's options; last when left out",
               ),
@@ -517,8 +684,10 @@ export function registerQuestTools(
                 .nullable()
                 .optional()
                 .describe("How it's said, such as: lowering their voice"),
-              onlyIf: phrases("What the line needs"),
-              makesTrue: phrases("What the line makes true"),
+              onlyIf: conditions("What the line needs"),
+              conditions: conditionsById,
+              makesTrue: outcomes("What the line changes"),
+              outcomes: outcomesById,
               goesToId: z
                 .string()
                 .min(1)

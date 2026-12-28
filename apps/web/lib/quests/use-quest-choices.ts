@@ -7,12 +7,12 @@ import {
   type Entity,
   type QuestEntityRef,
   type QuestNode,
-  type QuestPhrase,
+  type StoryFact,
   type TimelineEvent,
   type WorkFormat,
 } from "@loreum/types";
 import { api } from "@/lib/api";
-import { failureMessage, listConversations, listPhrases } from "./api";
+import { failureMessage, listConversations, listStoryFacts } from "./api";
 import type { QuestLookups } from "./changes";
 import { charactersFirst, isCharacter, peopleTypeName } from "./people";
 
@@ -39,7 +39,7 @@ interface Loaded {
   entities: Entity[];
   events: TimelineEvent[];
   conversations: ConversationRef[];
-  phrases: QuestPhrase[] | null;
+  facts: StoryFact[] | null;
   /** Null until they load. */
   works: StoryboardOverview["works"] | null;
 }
@@ -48,7 +48,7 @@ const NOTHING: Loaded = {
   entities: [],
   events: [],
   conversations: [],
-  phrases: null,
+  facts: null,
   works: null,
 };
 
@@ -65,13 +65,15 @@ export interface QuestChoices {
   workCount: number | null;
   conversations: ConversationRef[];
   /** Null until they load. */
-  phrases: QuestPhrase[] | null;
+  facts: StoryFact[] | null;
   lookups: QuestLookups;
   /** Why a list is empty, when one couldn't load. */
   error: string | null;
   retry: () => void;
   /** Adds a conversation that was just created. */
   addConversation: (conversation: Conversation) => void;
+  /** Adds a story fact that was just created. */
+  addFact: (fact: StoryFact) => void;
 }
 
 const entityRef = (entity: Entity): QuestEntityRef => ({
@@ -110,18 +112,18 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
       api<Entity[]>(`${base}/entities`),
       api<TimelineEvent[]>(`${base}/timeline`),
       listConversations(projectSlug),
-      listPhrases(projectSlug),
+      listStoryFacts(projectSlug),
       api<StoryboardOverview>(`${base}/storyboard`),
     ]).then((results) => {
       if (!current) return;
-      const [entities, events, conversations, phrases, storyboard] = results;
+      const [entities, events, conversations, facts, storyboard] = results;
       const value = <T>(result: PromiseSettledResult<T>, otherwise: T): T =>
         result.status === "fulfilled" ? result.value : otherwise;
       setLoaded({
         entities: value(entities, []),
         events: value(events, []),
         conversations: value(conversations, []),
-        phrases: value<QuestPhrase[] | null>(phrases, null),
+        facts: value<StoryFact[] | null>(facts, null),
         works:
           storyboard.status === "fulfilled" ? storyboard.value.works : null,
       });
@@ -147,9 +149,16 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
     [],
   );
 
+  const addFact = useCallback(
+    (fact: StoryFact) =>
+      setLoaded((now) => ({ ...now, facts: [...(now.facts ?? []), fact] })),
+    [],
+  );
+
   return useMemo(() => {
-    const { entities, events, conversations, phrases } = loaded;
+    const { entities, events, conversations, facts } = loaded;
     const works = loaded.works ?? [];
+    const factsById = new Map(facts?.map((fact) => [fact.id, fact]));
     return {
       places: choicesOf(entities, "LOCATION"),
       characters: peopleChoices(entities.filter(isCharacter)),
@@ -166,11 +175,12 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
       ),
       workCount: loaded.works?.length ?? null,
       conversations,
-      phrases,
+      facts,
       lookups: {
         entities: new Map(entities.map((e) => [e.id, entityRef(e)])),
         events: new Map(events.map((e) => [e.id, { id: e.id, name: e.name }])),
         conversations: new Map(conversations.map((c) => [c.id, c])),
+        factOf: (id) => factsById.get(id) ?? null,
         parts: new Map(
           works.flatMap((work) =>
             work.chapters.map((chapter) => [
@@ -188,6 +198,7 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
       error,
       retry,
       addConversation,
+      addFact,
     };
-  }, [loaded, error, retry, addConversation]);
+  }, [loaded, error, retry, addConversation, addFact]);
 }

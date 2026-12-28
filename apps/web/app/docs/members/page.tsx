@@ -246,6 +246,12 @@ export default function MembersDocsPage() {
             blank while NPC sheets are off.
           </>,
           <>
+            Whether <Ui>Players can see the storyboard</Ui> (off at first). In a
+            story or a video game the switch is{" "}
+            <Ui>Readers can see the storyboard</Ui>. See{" "}
+            <DocLink href="#storyboard">The storyboard</DocLink>.
+          </>,
+          <>
             Which other types&apos; sheets, such as creatures, players and the
             public wiki see. If the world is published, players can also read
             whatever its wiki shows.
@@ -284,7 +290,7 @@ export default function MembersDocsPage() {
           "Records marked secret are left out, and so is a relationship while either of its ends is hidden.",
           "Secret other names, secret status changes, and every record's Secrets field are left out.",
           "What the story cutoff hides is left out.",
-          "The storyboard, the style guide, and the world's settings are left out, so players see no plotlines, works, chapters, or scenes.",
+          "The style guide and the world's settings are left out, and so is the storyboard unless you turn it on for them.",
           "In a tabletop game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
           "Other types' sheets, and every sheet in other worlds, follow the type's Show the sheet on the public wiki switch.",
         ]}
@@ -294,6 +300,28 @@ export default function MembersDocsPage() {
         characters&apos; Secrets field and whole sheet, even when a character is
         marked secret. A player&apos;s <Ui>History</Ui> shows only their own
         changes.
+      </P>
+
+      <H3 id="storyboard">The storyboard</H3>
+      <P>
+        Players and readers see no plotlines, works, chapters, or scenes until
+        you turn on <Ui>Players can see the storyboard</Ui> (or{" "}
+        <Ui>Readers can see the storyboard</Ui>) in the setup page. They can
+        then read what the public wiki shows of the story, in a private world
+        too, and can&apos;t change any of it:
+      </P>
+      <List
+        items={[
+          "Plotlines with their plot points, works with their chapters, and each scene's summary, characters, places, and event.",
+          "A scene's text, only when you publish the work's manuscript.",
+          "No secret record, and nothing past the story cutoff. This is the same for everyone, so a secret you have told one player still doesn't show in the story.",
+          "None of your notes, style notes, draft statuses, word goals, plot structures, or history.",
+        ]}
+      />
+      <P>
+        Search, links, maps, and a player&apos;s AI apps follow the same switch.
+        When you turn it off, the storyboard is closed from their next request
+        on.
       </P>
 
       <H2 id="what-players-edit">What players edit</H2>

@@ -56,6 +56,7 @@ export async function visiblePictureIds(
     OR: fields.flatMap(mentions),
   });
   const isPublic = reader.audience === "public";
+  const { readsStoryboard } = reader;
 
   const [
     gallery,
@@ -111,16 +112,16 @@ export async function visiblePictureIds(
       where: { projectId, ...reader.where.era(), ...anyMention("description") },
       select: { description: true },
     }),
-    // The public wiki also shows the storyboard's public text, and a
-    // work's manuscript when its author publishes it; players see no
-    // storyboard.
-    isPublic
+    // The public wiki also shows the storyboard's public text, and a work's
+    // manuscript when its author publishes it. Players read the same while
+    // the world lets them open the storyboard.
+    readsStoryboard
       ? db.work.findMany({
           where: { projectId, ...anyMention("synopsis") },
           select: { synopsis: true },
         })
       : [],
-    isPublic
+    readsStoryboard
       ? db.scene.findMany({
           where: {
             projectId,
@@ -136,7 +137,7 @@ export async function visiblePictureIds(
           },
         })
       : [],
-    isPublic
+    readsStoryboard
       ? db.plotline.findMany({
           where: {
             projectId,
@@ -145,7 +146,7 @@ export async function visiblePictureIds(
           select: { description: true, thematicStatement: true },
         })
       : [],
-    isPublic
+    readsStoryboard
       ? db.plotPoint.findMany({
           where: {
             projectId,

@@ -150,7 +150,7 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 - [ ] Wiki-style linking (`[[entity]]`): moved to 0.3 (PR #37)
 - [ ] Search filters (type, tag, date range)
 - [ ] Export as JSON/markdown: moved to 0.4
-- [ ] OpenSearch integration for full-text search
+- [x] Full-text search: built on Postgres in 0.18
 
 ### Phase 2 - Pro + Billing
 
@@ -179,9 +179,9 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 - [ ] AI writing assistance in scene editor
 - [ ] Consistency checking - AI-powered contradiction and timeline conflict detection
 - [ ] AI image generation (Pro) - character portraits, location art, scene illustrations from lore context. Also produces marketing/promo assets for the platform
-- [ ] PDF export (world bible / campaign sourcebook with entity cards, chapters, lore - ready to print)
+- [x] PDF export (world bible / campaign sourcebook with entity cards, chapters, lore - ready to print)
 - [ ] PDF/image import - upload existing notes, campaign PDFs, handwritten scans to bootstrap a project
-- [ ] Free generators (no account required) - character, name, location, monster generators. SEO acquisition funnel
+- [x] Free generators (no account required) - character, name, location, monster generators. SEO acquisition funnel
 - [ ] i18n
 
 ### Phase 6 - Platform

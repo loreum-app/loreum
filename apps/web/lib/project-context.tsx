@@ -55,12 +55,20 @@ export function useWorldKind(): WorldKind | null {
  */
 export function useCanAuthor(): boolean {
   const ctx = useContext(ProjectContext);
+  const isAuthor = useIsAuthor();
+  return isAuthor && (ctx === null || ctx.project.readOnlySince === null);
+}
+
+/**
+ * Whether the signed-in person is one of the world's authors, also while the
+ * world itself is read-only: they may still take their work out of it.
+ */
+export function useIsAuthor(): boolean {
+  const ctx = useContext(ProjectContext);
   const membership = useMembership();
   if (ctx === null) return true;
-  // A read-only world, or a member over the owner's plan limits.
-  if (ctx.project.readOnlySince !== null || ctx.viewerReadOnly === true) {
-    return false;
-  }
+  // A member over the owner's plan limits.
+  if (ctx.viewerReadOnly === true) return false;
   return membership === null || membershipCanAuthor(membership);
 }
 

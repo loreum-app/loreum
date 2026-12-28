@@ -370,6 +370,17 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     ],
   },
   {
+    name: "story_facts",
+    title: "Create and edit story facts",
+    description:
+      "Create, rename, and merge story facts: what the story remembers, such as whether the party met someone, a companion's approval, or the faction they joined. Quests and conversations check facts in conditions and change them with outcomes, so create a number or a text here before a quest or conversation uses it. list_story_facts has the ids. To remove a fact that nothing uses, use the delete tool.",
+    steps: [
+      { key: "create", operation: "create_story_fact" },
+      { key: "update", operation: "update_story_fact" },
+      { key: "merge", operation: "merge_story_facts" },
+    ],
+  },
+  {
     name: "conversations",
     title: "Create and edit conversations",
     description:
@@ -585,6 +596,11 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     needs: ["slug"],
     args: (i) => ({ conversationSlug: i.slug }),
   },
+  story_fact: {
+    operation: "delete_story_fact",
+    needs: ["id"],
+    args: (i) => ({ factId: i.id }),
+  },
 };
 
 const ITEM_FIELDS: (keyof DeleteItem)[] = [
@@ -629,7 +645,8 @@ const deleteDescription = (
   withQuests
     ? `
 - quest (slug): with its flowchart; its conversations stay.
-- conversation (slug): with its lines. Refused while a quest uses it.`
+- conversation (slug): with its lines. Refused while a quest uses it.
+- story_fact (id from list_story_facts). Refused while a condition or outcome uses it.`
     : ""
 }
 ${SLUG_SOURCES} Either every item is deleted or, when one fails, nothing is. The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}. ${ERROR_NOTE}`;
@@ -641,6 +658,8 @@ class CallRefused extends Error {
     readonly at: string,
     readonly reason: string,
     readonly position?: { list: string; index?: number },
+    /** The item that threw while it ran, and what it threw. */
+    readonly thrown?: { item: PlannedItem; error: unknown },
   ) {
     super(reason);
   }
@@ -668,13 +687,20 @@ interface Planned {
 }
 
 /** A refusal naming an item of a call's list. */
-function itemRefused(step: Planned, index: number, reason: string) {
+function itemRefused(
+  step: Planned,
+  index: number,
+  reason: string,
+  thrown?: CallRefused["thrown"],
+) {
   return step.single
-    ? new CallRefused(step.list, reason, { list: step.list })
-    : new CallRefused(`${step.list}[${index}]`, reason, {
-        list: step.list,
-        index,
-      });
+    ? new CallRefused(step.list, reason, { list: step.list }, thrown)
+    : new CallRefused(
+        `${step.list}[${index}]`,
+        reason,
+        { list: step.list, index },
+        thrown,
+      );
 }
 
 /** The values of an item's fields that refer to records of a kind. */
@@ -696,7 +722,9 @@ function referencedValues(args: Record<string, unknown>, fields: string[]) {
  * A call that may rename a record whose references are rewritten takes the
  * world's rename lock, so renames run one at a time; other calls take no
  * lock. When the call collides with concurrent work, the ledger rolls it back
- * and runs it again (see AuditLedgerService.batch).
+ * and runs it again (see AuditLedgerService.batch). What must happen once per
+ * call, whatever the ledger rolls back or repeats, is in the operations'
+ * beforeCall and afterRefusal, which run outside the batch.
  */
 async function runPlan(
   reg: ToolRegistrar,
@@ -713,6 +741,23 @@ async function runPlan(
         item.args[item.step.renameField] !== undefined,
     ),
   );
+
+  const reasonFor = (err: unknown) =>
+    // A player's item gets one "not found" for hidden and missing records
+    // alike.
+    toolErrorMessage(ctx.role === "PLAYER" ? readerNotFound(err) : err, logger);
+
+  for (const step of plan) {
+    for (const [index, { operation, args }] of step.items.entries()) {
+      if (!operation.beforeCall) continue;
+      const earlier = step.items.slice(0, index).map((item) => item.args);
+      try {
+        await operation.beforeCall(args, earlier);
+      } catch (err) {
+        throw itemRefused(step, index, reasonFor(err));
+      }
+    }
+  }
 
   const { result: outputs, historyEntryId } = await ledger
     .batch(
@@ -765,16 +810,10 @@ async function runPlan(
               // A collision with concurrent work rolls the whole call back;
               // the ledger runs it again rather than blaming this item.
               if (isRetryableConflict(err)) throw err;
-              throw itemRefused(
-                step,
-                index,
-                // A player's item gets one "not found" for hidden and
-                // missing records alike.
-                toolErrorMessage(
-                  ctx.role === "PLAYER" ? readerNotFound(err) : err,
-                  logger,
-                ),
-              );
+              throw itemRefused(step, index, reasonFor(err), {
+                item,
+                error: err,
+              });
             }
             results.push(output);
             const rename = item.step?.renames;
@@ -801,7 +840,11 @@ async function runPlan(
       },
       { lockRenames: renames },
     )
-    .catch((err: unknown) => {
+    .catch(async (err: unknown) => {
+      if (err instanceof CallRefused && err.thrown) {
+        const { item, error } = err.thrown;
+        await item.operation.afterRefusal?.(item.args, error);
+      }
       // The ledger refused the call as a whole: a world busy with a rename for
       // too long, more history than the plan keeps, or collisions with
       // concurrent work that outlasted its retries.
@@ -1072,7 +1115,7 @@ export function registerWriteTools(
         .max(64)
         .optional()
         .describe(
-          "Id, for relationship, timeline_event, plot_point, plot_structure, chapter, and scene; the image's id for gallery_image; the route's, region's, or layer's for map_route, map_region, and map_layer",
+          `Id, for relationship, timeline_event, plot_point, plot_structure, chapter, ${withQuests ? "scene, and story_fact" : "and scene"}; the image's id for gallery_image; the route's, region's, or layer's for map_route, map_region, and map_layer`,
         ),
       name: z
         .string()

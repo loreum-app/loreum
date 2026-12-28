@@ -14,6 +14,7 @@ import {
 } from "@loreum/ui/select";
 import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import { undoFailureText } from "@/lib/undo-failure";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
@@ -105,9 +106,7 @@ export default function HistoryPage() {
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setUndoError(
-        err instanceof ApiError ? err.message : "Couldn't undo this change",
-      );
+      setUndoError(undoFailureText(err));
     } finally {
       setUndoing(null);
     }

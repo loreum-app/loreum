@@ -1,5 +1,10 @@
-import type { QuestEntityRef } from "@loreum/types";
+import type {
+  QuestEntityRef,
+  StoryCondition,
+  StoryOutcome,
+} from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
+import { factUsesSelect, usesView } from "../story-facts/fact-uses";
 import { inReadingOrder } from "./line-rules";
 import { entityRef, entityRefSelect } from "./linked-records";
 
@@ -7,6 +12,8 @@ import { entityRef, entityRefSelect } from "./linked-records";
 export interface ConversationEnding {
   id: string;
   text: string;
+  conditions: StoryCondition[];
+  outcomes: StoryOutcome[];
   onlyIf: string[];
   makesTrue: string[];
 }
@@ -41,6 +48,7 @@ export function speakersOf(
  */
 export async function conversationOutlines(
   db: Tx,
+  projectId: string,
   conversationIds: readonly string[],
   { endings: withEndings = false }: { endings?: boolean } = {},
 ): Promise<Map<string, ConversationOutline>> {
@@ -60,8 +68,7 @@ export async function conversationOutlines(
             id: true,
             conversationId: true,
             text: true,
-            onlyIf: true,
-            makesTrue: true,
+            factUses: factUsesSelect,
           },
         })
       : [],
@@ -77,7 +84,7 @@ export async function conversationOutlines(
 
   const [people, lines] = await Promise.all([
     db.entity.findMany({
-      where: { id: { in: ids.flatMap(speakerIdsOf) } },
+      where: { projectId, id: { in: ids.flatMap(speakerIdsOf) } },
       select: entityRefSelect,
     }),
     db.conversationLine.findMany({
@@ -120,7 +127,10 @@ export async function conversationOutlines(
           ),
           endings: endingsOf(id)
             .sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0))
-            .map(({ conversationId: _, ...ending }) => ending),
+            .map(({ conversationId: _, factUses, ...ending }) => ({
+              ...ending,
+              ...usesView(factUses),
+            })),
         },
       ];
     }),

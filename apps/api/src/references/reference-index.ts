@@ -1,4 +1,5 @@
 import { Prisma } from "../../generated/prisma/client";
+import { updateRows, type RowUpdate } from "../prisma/update-rows";
 import type {
   ReferenceResolution,
   ReferenceTarget,
@@ -87,23 +88,40 @@ export async function readSourceTexts(
   model: SourceModel,
   id: string,
 ): Promise<SourceText[] | null> {
-  const texts = await readFieldTexts(db, model, id);
-  if (!texts || !isSectionModel(model)) return texts;
+  return (await readTextsOfSources(db, model, [id])).get(id) ?? null;
+}
+
+/** The texts of each of the source records that exists (see readSourceTexts). */
+export async function readTextsOfSources(
+  db: Db,
+  model: SourceModel,
+  ids: string[],
+): Promise<Map<string, SourceText[]>> {
+  const texts = await readFieldTexts(db, model, ids);
+  if (!isSectionModel(model)) return texts;
+  const column = SECTION_SOURCE[model];
   const sections = await db.textSection.findMany({
-    where: { [SECTION_SOURCE[model]]: id },
-    select: { id: true, field: true, body: true },
+    where: { [column]: { in: ids } },
+    select: {
+      id: true,
+      field: true,
+      body: true,
+      entityId: true,
+      loreArticleId: true,
+      timelineEventId: true,
+    },
     orderBy: { id: "asc" },
   });
-  return [
-    ...texts,
-    ...sections.map((section) => ({
+  for (const section of sections) {
+    texts.get(section[column]!)?.push({
       field: `${SECTION_FIELD}${section.field}.${section.id}`,
       text: section.body,
       // Who reads it is decided per section; see ReferencesService.backlinks.
       isPrivate: true,
       sectionId: section.id,
-    })),
-  ];
+    });
+  }
+  return texts;
 }
 
 const SECTION_FIELD = "section.";
@@ -113,29 +131,27 @@ export function shownReferenceField(field: string): string {
   return field.startsWith(SECTION_FIELD) ? field.split(".")[1]! : field;
 }
 
-/** The text fields of a source record, without its secret sections. */
+/** The text fields of source records, without their secret sections. */
 async function readFieldTexts(
   db: Db,
   model: SourceModel,
-  id: string,
-): Promise<SourceText[] | null> {
-  const fields = (
-    row: Record<string, string | null | undefined> | null,
-    names: string[],
-  ): SourceText[] | null =>
-    row
-      ? names.map((field) => ({
-          field,
-          text: row[field] ?? "",
-          isPrivate: !isPublicReferenceField(model, field),
-        }))
-      : null;
+  ids: string[],
+): Promise<Map<string, SourceText[]>> {
+  const where = { id: { in: ids } };
+  const fields = <Field extends string>(
+    rows: ({ id: string } & Record<Field, string | null>)[],
+    names: readonly Field[],
+  ) =>
+    new Map(
+      rows.map((row) => [row.id, names.map((n) => textOf(model, n, row[n]))]),
+    );
 
   switch (model) {
     case "Entity": {
-      const row = await db.entity.findUnique({
-        where: { id },
+      const rows = await db.entity.findMany({
+        where,
         select: {
+          id: true,
           summary: true,
           description: true,
           backstory: true,
@@ -144,81 +160,94 @@ async function readFieldTexts(
           character: { select: { voiceNotes: true } },
         },
       });
-      if (!row) return null;
-      const { character, ...own } = row;
-      return fields({ ...own, voiceNotes: character?.voiceNotes ?? null }, [
-        "summary",
-        "description",
-        "backstory",
-        "notes",
-        "secrets",
-        "voiceNotes",
-      ]);
+      return fields(
+        rows.map(({ character, ...own }) => ({
+          ...own,
+          voiceNotes: character?.voiceNotes ?? null,
+        })),
+        [
+          "summary",
+          "description",
+          "backstory",
+          "notes",
+          "secrets",
+          "voiceNotes",
+        ],
+      );
     }
     case "LoreArticle": {
-      const row = await db.loreArticle.findUnique({
-        where: { id },
-        select: { content: true, infobox: true },
+      const rows = await db.loreArticle.findMany({
+        where,
+        select: { id: true, content: true, infobox: true },
       });
-      if (!row) return null;
-      // Each infobox value is its own field, "infobox.<index>".
-      const values = Object.fromEntries(
-        infoboxOf(row.infobox).map((fact, index) => [
-          `infobox.${index}`,
-          fact.value,
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            textOf(model, "content", row.content),
+            // Each infobox value is its own field, "infobox.<index>".
+            ...infoboxOf(row.infobox).map((fact, index) =>
+              textOf(model, `${INFOBOX_FIELD}${index}`, fact.value),
+            ),
+          ],
         ]),
       );
-      return fields({ content: row.content, ...values }, [
-        "content",
-        ...Object.keys(values),
-      ]);
     }
     case "TimelineEvent":
       return fields(
-        await db.timelineEvent.findUnique({
-          where: { id },
-          select: { description: true },
+        await db.timelineEvent.findMany({
+          where,
+          select: { id: true, description: true },
         }),
         ["description"],
       );
     case "Plotline":
       return fields(
-        await db.plotline.findUnique({
-          where: { id },
-          select: { description: true, thematicStatement: true },
+        await db.plotline.findMany({
+          where,
+          select: { id: true, description: true, thematicStatement: true },
         }),
         ["description", "thematicStatement"],
       );
     case "PlotPoint":
       return fields(
-        await db.plotPoint.findUnique({
-          where: { id },
-          select: { description: true },
+        await db.plotPoint.findMany({
+          where,
+          select: { id: true, description: true },
         }),
         ["description"],
       );
     case "Work":
       return fields(
-        await db.work.findUnique({ where: { id }, select: { synopsis: true } }),
+        await db.work.findMany({
+          where,
+          select: { id: true, synopsis: true },
+        }),
         ["synopsis"],
       );
     case "Chapter":
       return fields(
-        await db.chapter.findUnique({ where: { id }, select: { notes: true } }),
+        await db.chapter.findMany({ where, select: { id: true, notes: true } }),
         ["notes"],
       );
     case "Scene":
       return fields(
-        await db.scene.findUnique({
-          where: { id },
-          select: { description: true, content: true, styleNotes: true },
+        await db.scene.findMany({
+          where,
+          select: {
+            id: true,
+            description: true,
+            content: true,
+            styleNotes: true,
+          },
         }),
         ["description", "content", "styleNotes"],
       );
     case "Quest": {
-      const row = await db.quest.findUnique({
-        where: { id },
+      const rows = await db.quest.findMany({
+        where,
         select: {
+          id: true,
           summary: true,
           notes: true,
           shownToPlayers: true,
@@ -228,180 +257,175 @@ async function readFieldTexts(
           },
         },
       });
-      if (!row) return null;
-      return [
-        {
-          field: "summary",
-          text: row.summary ?? "",
-          isPrivate: !row.shownToPlayers,
-        },
-        { field: "notes", text: row.notes ?? "", isPrivate: true },
-        // Each card's description is its own field, "card.<id>".
-        ...row.nodes.map((node) => ({
-          field: `${CARD_FIELD}${node.id}`,
-          text: node.description ?? "",
-          isPrivate: true,
-        })),
-      ];
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            {
+              field: "summary",
+              text: row.summary ?? "",
+              isPrivate: !row.shownToPlayers,
+            },
+            { field: "notes", text: row.notes ?? "", isPrivate: true },
+            // Each card's description is its own field, "card.<id>".
+            ...row.nodes.map((node) => ({
+              field: `${CARD_FIELD}${node.id}`,
+              text: node.description ?? "",
+              isPrivate: true,
+            })),
+          ],
+        ]),
+      );
     }
     case "Conversation": {
-      const row = await db.conversation.findUnique({
-        where: { id },
+      const rows = await db.conversation.findMany({
+        where,
         select: {
+          id: true,
           notes: true,
           lines: { select: { id: true, text: true }, orderBy: { id: "asc" } },
         },
       });
-      if (!row) return null;
-      return [
-        { field: "notes", text: row.notes ?? "", isPrivate: true },
-        ...row.lines.map((line) => ({
-          field: `${LINE_FIELD}${line.id}`,
-          text: line.text,
-          isPrivate: true,
-        })),
-      ];
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            { field: "notes", text: row.notes ?? "", isPrivate: true },
+            ...row.lines.map((line) => ({
+              field: `${LINE_FIELD}${line.id}`,
+              text: line.text,
+              isPrivate: true,
+            })),
+          ],
+        ]),
+      );
     }
   }
 }
 
+function textOf(
+  model: SourceModel,
+  field: string,
+  text: string | null,
+): SourceText {
+  return {
+    field,
+    text: text ?? "",
+    isPrivate: !isPublicReferenceField(model, field),
+  };
+}
+
+const INFOBOX_FIELD = "infobox.";
 const CARD_FIELD = "card.";
 const LINE_FIELD = "line.";
 
-/** Writes new values for some of a source record's texts (see readSourceTexts). */
-export async function writeSourceTexts(
-  db: Db,
-  model: SourceModel,
-  id: string,
-  values: Record<string, string>,
-): Promise<void> {
-  const own: Record<string, string> = {};
-  let sectionsWritten = false;
-  for (const [field, text] of Object.entries(values)) {
-    if (!field.startsWith(SECTION_FIELD)) {
-      own[field] = text;
-      continue;
-    }
-    await db.textSection.update({
-      where: { id: field.split(".")[2]! },
-      data: { body: text },
-    });
-    sectionsWritten = true;
-  }
-  if (Object.keys(own).length) await writeFieldTexts(db, model, id, own);
-  if (sectionsWritten) await touchRecord(db, model, id);
-}
+/** The table of each kind of source record. */
+const SOURCE_TABLE: Record<SourceModel, string> = {
+  Entity: "entities",
+  LoreArticle: "lore_articles",
+  TimelineEvent: "timeline_events",
+  Plotline: "plotlines",
+  PlotPoint: "plot_points",
+  Work: "works",
+  Chapter: "chapters",
+  Scene: "scenes",
+  Quest: "quests",
+  Conversation: "conversations",
+};
 
 /**
- * Marks a record as changed, when only a secret section of it was written.
- * Timeline events don't store when they changed.
+ * Writes new values for some of the texts of source records of one kind, by
+ * record and field (see readSourceTexts).
  */
-async function touchRecord(
+export async function writeTextsOfSources(
   db: Db,
   model: SourceModel,
-  id: string,
+  values: ReadonlyMap<string, Readonly<Record<string, string>>>,
 ): Promise<void> {
-  const change = { where: { id }, data: { updatedAt: new Date() } };
-  if (model === "Entity") await db.entity.update(change);
-  if (model === "LoreArticle") await db.loreArticle.update(change);
-}
-
-async function writeFieldTexts(
-  db: Db,
-  model: SourceModel,
-  id: string,
-  values: Record<string, string>,
-): Promise<void> {
-  if (model === "Entity") {
-    const { voiceNotes, ...entityFields } = values;
-    if (Object.keys(entityFields).length) {
-      await db.entity.update({ where: { id }, data: entityFields });
+  const records: RowUpdate[] = [];
+  const characters: RowUpdate[] = [];
+  const sections: RowUpdate[] = [];
+  const cards: RowUpdate[] = [];
+  const lines: RowUpdate[] = [];
+  const infoboxes = new Map<string, Map<number, string>>();
+  for (const [id, texts] of values) {
+    const own: Record<string, unknown> = {};
+    // A change to only a card or a line also changes its quest or
+    // conversation, and one to a secret section its record. Voice notes are
+    // the character's.
+    let changesRecord = model === "Quest" || model === "Conversation";
+    for (const [field, text] of Object.entries(texts)) {
+      const partId = field.slice(field.lastIndexOf(".") + 1);
+      if (field.startsWith(SECTION_FIELD)) {
+        sections.push({ key: partId, values: { body: text } });
+        changesRecord = true;
+      } else if (field.startsWith(CARD_FIELD)) {
+        cards.push({ key: partId, values: { description: text } });
+      } else if (field.startsWith(LINE_FIELD)) {
+        lines.push({ key: partId, values: { text } });
+      } else if (field.startsWith(INFOBOX_FIELD)) {
+        const facts = infoboxes.get(id) ?? new Map<number, string>();
+        infoboxes.set(id, facts.set(Number(partId), text));
+      } else if (field === "voiceNotes") {
+        characters.push({ key: id, values: { voiceNotes: text } });
+      } else {
+        own[field] = text;
+      }
     }
-    if (voiceNotes !== undefined) {
-      await db.character.update({
-        where: { entityId: id },
-        data: { voiceNotes },
-      });
-    }
-    return;
+    if (infoboxes.has(id) || Object.keys(own).length) changesRecord = true;
+    if (changesRecord) records.push({ key: id, values: own });
   }
-  if (model === "LoreArticle") {
-    await writeLoreArticleTexts(db, id, values);
-    return;
-  }
-  if (model === "Quest" || model === "Conversation") {
-    await writeOwnAndPartTexts(db, model, id, values);
-    return;
-  }
-  const delegate = {
-    LoreArticle: db.loreArticle,
-    TimelineEvent: db.timelineEvent,
-    Plotline: db.plotline,
-    PlotPoint: db.plotPoint,
-    Work: db.work,
-    Chapter: db.chapter,
-    Scene: db.scene,
-  }[model] as unknown as {
-    update(args: {
-      where: { id: string };
-      data: Record<string, string>;
-    }): Promise<unknown>;
-  };
-  await delegate.update({ where: { id }, data: values });
-}
 
-/** Writes article content and infobox values ("infobox.<index>"). */
-async function writeLoreArticleTexts(
-  db: Db,
-  id: string,
-  values: Record<string, string>,
-): Promise<void> {
-  const data: Prisma.LoreArticleUpdateInput = {};
-  if (values.content !== undefined) data.content = values.content;
-  const infoboxValues = Object.entries(values).filter(([field]) =>
-    field.startsWith("infobox."),
-  );
-  if (infoboxValues.length) {
-    const row = await db.loreArticle.findUniqueOrThrow({
-      where: { id },
-      select: { infobox: true },
+  if (infoboxes.size) {
+    const stored = await db.loreArticle.findMany({
+      where: { id: { in: [...infoboxes.keys()] } },
+      select: { id: true, infobox: true },
     });
-    const infobox = infoboxOf(row.infobox);
-    for (const [field, value] of infoboxValues) {
-      const fact = infobox[Number(field.slice("infobox.".length))];
-      if (fact) fact.value = value;
+    const infoboxOfArticle = new Map(
+      stored.map(({ id, infobox }) => [id, infoboxOf(infobox)]),
+    );
+    for (const record of records) {
+      const facts = infoboxes.get(record.key);
+      if (!facts) continue;
+      record.values.infobox = infoboxOfArticle
+        .get(record.key)
+        ?.map((fact, index) => ({
+          ...fact,
+          value: facts.get(index) ?? fact.value,
+        }));
     }
-    data.infobox = infobox.map((fact) => ({ ...fact }));
   }
-  await db.loreArticle.update({ where: { id }, data });
-}
 
-/** Writes a quest's or conversation's own texts and those of its parts. */
-async function writeOwnAndPartTexts(
-  db: Db,
-  model: "Quest" | "Conversation",
-  id: string,
-  values: Record<string, string>,
-): Promise<void> {
-  // Set by hand: a change to only a card or a line also changes the record.
-  const own: Record<string, string | Date> = { updatedAt: new Date() };
-  for (const [field, value] of Object.entries(values)) {
-    if (field.startsWith(CARD_FIELD)) {
-      await db.questNode.update({
-        where: { id: field.slice(CARD_FIELD.length) },
-        data: { description: value },
-      });
-    } else if (field.startsWith(LINE_FIELD)) {
-      await db.conversationLine.update({
-        where: { id: field.slice(LINE_FIELD.length) },
-        data: { text: value },
-      });
-    } else {
-      own[field] = value;
-    }
-  }
-  if (model === "Quest") await db.quest.update({ where: { id }, data: own });
-  else await db.conversation.update({ where: { id }, data: own });
+  await updateRows(
+    db,
+    { table: "text_sections", keyColumn: "id", hasUpdatedAt: true },
+    sections,
+  );
+  await updateRows(
+    db,
+    { table: "characters", keyColumn: "entityId", hasUpdatedAt: false },
+    characters,
+  );
+  await updateRows(
+    db,
+    { table: "quest_nodes", keyColumn: "id", hasUpdatedAt: false },
+    cards,
+  );
+  await updateRows(
+    db,
+    { table: "conversation_lines", keyColumn: "id", hasUpdatedAt: false },
+    lines,
+  );
+  await updateRows(
+    db,
+    {
+      table: SOURCE_TABLE[model],
+      keyColumn: "id",
+      // Timeline events don't store when they changed.
+      hasUpdatedAt: model !== "TimelineEvent",
+    },
+    records,
+  );
 }
 
 function keysOf(target: string): { targetKey: string; nameKey: string | null } {
@@ -423,28 +447,37 @@ export async function reindexSource(
   model: SourceModel,
   id: string,
 ): Promise<void> {
-  await db.contentReference.deleteMany({
-    where: { sourceModel: model, sourceId: id },
-  });
-  const texts = await readSourceTexts(db, model, id);
-  if (!texts) return;
+  await reindexSources(db, projectId, model, [id]);
+}
 
+/** Does the same for several records of one kind (see reindexSource). */
+export async function reindexSources(
+  db: Db,
+  projectId: string,
+  model: SourceModel,
+  ids: string[],
+): Promise<void> {
+  await db.contentReference.deleteMany({
+    where: { sourceModel: model, sourceId: { in: ids } },
+  });
   const data: Prisma.ContentReferenceCreateManyInput[] = [];
-  for (const { field, text, isPrivate, sectionId } of texts) {
-    for (const ref of parseReferences(text)) {
-      data.push({
-        projectId,
-        sourceModel: model,
-        sourceId: id,
-        [SOURCE_FK[model]]: id,
-        field,
-        position: ref.start,
-        target: ref.target,
-        label: ref.label,
-        ...keysOf(ref.target),
-        isPrivate,
-        sectionId,
-      });
+  for (const [id, texts] of await readTextsOfSources(db, model, ids)) {
+    for (const { field, text, isPrivate, sectionId } of texts) {
+      for (const ref of parseReferences(text)) {
+        data.push({
+          projectId,
+          sourceModel: model,
+          sourceId: id,
+          [SOURCE_FK[model]]: id,
+          field,
+          position: ref.start,
+          target: ref.target,
+          label: ref.label,
+          ...keysOf(ref.target),
+          isPrivate,
+          sectionId,
+        });
+      }
     }
   }
   if (data.length) await db.contentReference.createMany({ data });

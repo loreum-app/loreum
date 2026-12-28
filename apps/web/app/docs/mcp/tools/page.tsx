@@ -27,7 +27,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "search_project",
         access: "read",
         summary:
-          "Full-text search across entities, lore articles, timeline events, and scenes. Returns slugs and ids for the other tools.",
+          "Finds every kind of record by its names and texts, best match first, and allows for typos in names. Returns slugs and ids for the other tools.",
       },
       {
         name: "list_tags",
@@ -313,10 +313,21 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "One conversation with its lines, replies, checks, and sections. Players' connections don't get this tool.",
       },
       {
-        name: "list_quest_phrases",
+        name: "list_story_facts",
         access: "read",
         summary:
-          "The conditions and results already used in the world's quests and conversations, so a client can word new ones the same way. Players' connections don't get this tool.",
+          "What the story remembers, such as whether the player has a key, with every place that checks or changes it. Players' connections don't get this tool.",
+      },
+      {
+        name: "check_story",
+        access: "read",
+        summary:
+          "Looks for problems in the quests and conversations, such as lines nobody can reach. Players' connections don't get this tool.",
+      },
+      {
+        name: "story_facts",
+        access: "write",
+        summary: "Create, rename, and merge story facts.",
       },
       {
         name: "quests",
@@ -445,7 +456,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "search",
         access: "read",
         summary:
-          "The same search as search_project, in the result shape ChatGPT connectors require.",
+          "The same search as search_project over the records that fetch can open, in the result shape ChatGPT connectors require.",
       },
       {
         name: "fetch",
@@ -500,9 +511,13 @@ export default function McpToolsDocsPage() {
         A connection acts as the person who made it, with their role in the
         world. Comments and notes are kept out of the change history, and the
         server offers their tools only where world members are turned on. A
-        player&apos;s connection sees what the player sees and has no storyboard
-        or style guide tools. It can change only the characters assigned to the
-        player and their pictures, and undo the player&apos;s own changes. See{" "}
+        player&apos;s connection sees what the player sees and has no style
+        guide tools. It has <Code>get_storyboard</Code>,{" "}
+        <Code>get_plotline</Code>, <Code>get_work</Code>, and{" "}
+        <Code>get_scene_manuscript</Code> only while the world lets its players
+        see the storyboard, and they read what the public wiki shows. It can
+        change only the characters assigned to the player and their pictures,
+        and undo the player&apos;s own changes. See{" "}
         <DocLink href="/docs/members">Members and players</DocLink>.
       </P>
 

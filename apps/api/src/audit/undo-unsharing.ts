@@ -1,9 +1,5 @@
 import type { ProjectPrefixes } from "../references/reference-index";
-import {
-  interpret,
-  isRenameableModel,
-  loadPrefixes,
-} from "../references/reference-index";
+import { interpret, loadPrefixes } from "../references/reference-index";
 import { referenceKey, splitTarget } from "@loreum/references";
 import {
   isAuthorsOnlyText,
@@ -14,11 +10,10 @@ import {
 } from "../sections/section-text";
 import {
   broughtBackSince,
-  captureRecord,
+  captureRecords,
   grantKey,
   grantsAbout,
   type LedgerModel,
-  type LedgerPlace,
   mergeRows,
   recordNoun,
   type RecordSnapshot,
@@ -26,6 +21,8 @@ import {
   type TableRows,
   type Tx,
 } from "./record-snapshot";
+import { inBatches } from "../prisma/batches";
+import type { EntriesToUndo, EntryToUndo, RenameEntry } from "./undo-entries";
 import { LINK } from "./view-text";
 
 /*
@@ -40,20 +37,11 @@ import { LINK } from "./view-text";
 
 type Row = Record<string, unknown>;
 
-/** A history entry that an undo reverses. */
-export interface EntryToUndo extends LedgerPlace {
-  operation: string;
-  targetModel: string;
-  targetId: string;
-  beforeData: unknown;
-  afterData: unknown;
-  /** What its reversal writes back. */
-  restore: RecordSnapshot | null;
-}
-
 export interface UnsharingPlan {
   /** The things the undo leaves shared with nobody, as grantKey names them. */
   unshared: ReadonlySet<string>;
+  /** The same by the record, "Model:id", that each thing is or is a part of. */
+  ofRecord: ReadonlyMap<string, readonly string[]>;
   /** Tells the person what stops being shared, one sentence each. */
   notices: (tense: "will" | "did") => string[];
 }
@@ -61,6 +49,7 @@ export interface UnsharingPlan {
 /** For a player's undo, which leaves all sharing as it is. */
 export const NOTHING_UNSHARED: UnsharingPlan = {
   unshared: new Set(),
+  ofRecord: new Map(),
   notices: () => [],
 };
 
@@ -74,9 +63,21 @@ interface Thing {
   label: string;
   record: { model: LedgerModel; id: string; name: string };
   secret: boolean;
+}
+
+/** A thing with its words, which only the comparison of one record needs. */
+interface WordedThing extends Thing {
   /** What a reader it is shared with reads, by where it is. */
   words: ReadonlyMap<string, unknown>;
 }
+
+const withoutWords = ({
+  key,
+  kind,
+  label,
+  record,
+  secret,
+}: WordedThing): Thing => ({ key, kind, label, record, secret });
 
 /** What an undo leaves of a record that grants can be about. */
 interface RecordAfterUndo {
@@ -97,11 +98,11 @@ interface RecordAfterUndo {
  */
 export async function planUnsharing(
   tx: Tx,
-  entries: EntryToUndo[],
+  entries: EntriesToUndo,
+  renames: readonly RenameEntry[],
 ): Promise<UnsharingPlan> {
-  const [opener] = entries.slice(-1);
-  if (!opener) return NOTHING_UNSHARED;
-  const sameWords = await wordComparison(tx, opener.projectId, entries);
+  const { opener } = entries;
+  const sameWords = await wordComparison(tx, opener.projectId, renames);
   const reworded = new Map<string, Thing>();
   const returned = new Map<string, Thing>();
   const again = new Map<string, Thing>();
@@ -111,89 +112,100 @@ export async function planUnsharing(
   };
 
   const revealed: Row[] = [];
-  for (const { restore, createdAt } of entries) {
-    if (!restore) continue;
-    revealed.push(...(restore.cascade.relationship ?? []));
-    // The rows of other records that a delete took with it, such as an
-    // entity's relationships, or a type's entities.
-    for (const thing of deletedAlong(restore)) {
-      if (thing.secret) returned.set(thing.key, thing);
-    }
-    const { knowledgeGrant } = restore.cascade;
-    if (knowledgeGrant) {
-      const rows = mergeRows(restore.rows, restore.cascade);
-      addGrants(
-        await restorableGrants(tx, { ...rows, knowledgeGrant }, createdAt),
-      );
-    }
-  }
-
   const entities = new Map<string, Thing>();
-  for (const record of recordsAfter(entries)) {
-    const current = await captureRecord(tx, record, { dependents: false });
-    const now = current?.rows ?? {};
-    const rows = withRowsKept(now, record.rows);
-    const things = thingsOf(record.model, record.targetId, rows);
-    const before = new Map(
-      thingsOf(record.model, record.targetId, now).map((thing) => [
-        thing.key,
-        thing,
-      ]),
-    );
-    const markers = returningMarkers(record.model, now, rows);
-    const leaving = leavingAuthorsText(record.model, now, rows);
-    if (record.model === "Entity") {
-      revealed.push(
-        ...(await membershipsBroughtBack(
-          tx,
-          record.rows.relationship ?? [],
-          sameWords,
-        )),
-      );
-    }
-    for (const thing of things) {
-      if (thing.kind === "record" && record.model === "Entity") {
-        entities.set(thing.key, thing);
+  for await (const part of entries.partsByRecord()) {
+    for (const { restore, createdAt } of part) {
+      if (!restore) continue;
+      revealed.push(...(restore.cascade.relationship ?? []));
+      // The rows of other records that a delete took with it, such as an
+      // entity's relationships, or a type's entities.
+      for (const thing of deletedAlong(restore)) {
+        if (thing.secret) returned.set(thing.key, withoutWords(thing));
       }
-      if (thing.kind === "record" && record.model === "Relationship") {
+      const { knowledgeGrant } = restore.cascade;
+      if (knowledgeGrant) {
+        const rows = mergeRows(restore.rows, restore.cascade);
+        addGrants(
+          await restorableGrants(
+            tx,
+            { ...rows, knowledgeGrant },
+            { projectId: opener.projectId, createdAt },
+          ),
+        );
+      }
+    }
+
+    const records = recordsAfter(part);
+    const snapshots = await captureRecords(tx, records);
+    for (const [index, record] of records.entries()) {
+      const current = snapshots[index];
+      const now = current?.rows ?? {};
+      const rows = withRowsKept(now, record.rows);
+      const things = thingsOf(record.model, record.targetId, rows);
+      const before = new Map(
+        thingsOf(record.model, record.targetId, now).map((thing) => [
+          thing.key,
+          thing,
+        ]),
+      );
+      const markers = returningMarkers(record.model, now, rows);
+      const leaving = leavingAuthorsText(record.model, now, rows);
+      if (record.model === "Entity") {
+        revealed.push(
+          ...(await membershipsBroughtBack(
+            tx,
+            record.rows.relationship ?? [],
+            sameWords,
+          )),
+        );
+      }
+      for (const thing of things) {
+        if (thing.kind === "record" && record.model === "Entity") {
+          entities.set(thing.key, withoutWords(thing));
+        }
+        if (thing.kind === "record" && record.model === "Relationship") {
+          const stored = before.get(thing.key);
+          if (
+            !stored ||
+            stored.secret ||
+            bringsWordsBack(stored.words, thing.words, sameWords)
+          ) {
+            revealed.push(...(rows.relationship ?? []));
+          }
+        }
+        if (!thing.secret) continue;
         const stored = before.get(thing.key);
-        if (
-          !stored ||
-          stored.secret ||
-          bringsWordsBack(stored.words, thing.words, sameWords)
-        ) {
-          revealed.push(...(rows.relationship ?? []));
+        if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
+          returned.set(thing.key, withoutWords(thing));
+        } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
+          reworded.set(thing.key, withoutWords(thing));
         }
       }
-      if (!thing.secret) continue;
-      const stored = before.get(thing.key);
-      if (!stored || markers.has(thing.key) || leaving.has(thing.key)) {
-        returned.set(thing.key, thing);
-      } else if (bringsWordsBack(stored.words, thing.words, sameWords)) {
-        reworded.set(thing.key, thing);
-      }
-    }
 
-    const held = now.knowledgeGrant ?? [];
-    addGrants(held);
-    if (!record.grants) continue;
-    const { entry } = record.grants;
-    const returning = await restorableGrants(
-      tx,
-      { ...rows, knowledgeGrant: record.grants.rows },
-      entry.createdAt,
-    );
-    const heldIds = new Set(held.map((grant) => grant.id));
-    const added = new Set(
-      returning.filter((grant) => !heldIds.has(grant.id)).map(grantKey),
-    );
-    const since = await broughtBackSince(tx, entry, record.targetId, [
-      ...added,
-    ]);
-    for (const thing of things) {
-      if (since.has(thing.key)) again.set(thing.key, thing);
+      const held = now.knowledgeGrant ?? [];
+      addGrants(held);
+      if (!record.grants) continue;
+      const { entry } = record.grants;
+      const returning = await restorableGrants(
+        tx,
+        { ...rows, knowledgeGrant: record.grants.rows },
+        { projectId: opener.projectId, createdAt: entry.createdAt },
+      );
+      const heldIds = new Set(held.map((grant) => grant.id));
+      const added = new Set(
+        returning.filter((grant) => !heldIds.has(grant.id)).map(grantKey),
+      );
+      const since = await broughtBackSince(
+        tx,
+        entry,
+        [record.targetId],
+        [...added],
+      );
+      for (const thing of things) {
+        if (since.has(thing.key)) again.set(thing.key, withoutWords(thing));
+      }
+      addGrants(returning);
     }
-    addGrants(returning);
   }
 
   // Only those who know a secret record read its open relationships, so one
@@ -214,15 +226,22 @@ export async function planUnsharing(
   const lost = (things: Map<string, Thing>) =>
     [...things.values()].filter(({ key }) => sharedKeys.has(key));
   const onlyRecord =
-    entries.length === 1
+    entries.all.length === 1
       ? { model: opener.targetModel, id: opener.targetId }
       : null;
+  const unshared = [reworded, returned, again].flatMap((things) => [
+    ...things.values(),
+  ]);
+  const ofRecord = new Map<string, string[]>();
+  for (const { key, record } of unshared) {
+    const at = `${record.model}:${record.id}`;
+    const keys = ofRecord.get(at);
+    if (keys) keys.push(key);
+    else ofRecord.set(at, [key]);
+  }
   return {
-    unshared: new Set([
-      ...reworded.keys(),
-      ...returned.keys(),
-      ...again.keys(),
-    ]),
+    unshared: new Set(unshared.map(({ key }) => key)),
+    ofRecord,
     notices: (tense) => [
       ...wordsNotice(lost(reworded), tense, onlyRecord),
       ...returnNotice(lost(returned), tense, onlyRecord),
@@ -299,15 +318,15 @@ async function entitiesAfter(
 ): Promise<Thing[]> {
   const keyOf = (id: string) => `${GRANT_COLUMN.entity}:${id}`;
   const wanted = [...new Set(ids)];
-  const stored = await tx.entity.findMany({
-    where: { id: { in: wanted.filter((id) => !changed.has(keyOf(id))) } },
-  });
-  return [
-    ...wanted.flatMap((id) => changed.get(keyOf(id)) ?? []),
-    ...stored.flatMap((row) =>
-      thingsOf("Entity", row.id, { entity: [{ ...row }] }),
-    ),
-  ];
+  const things = wanted.flatMap((id) => changed.get(keyOf(id)) ?? []);
+  for (const ids of inBatches(wanted.filter((id) => !changed.has(keyOf(id))))) {
+    const stored = await tx.entity.findMany({ where: { id: { in: ids } } });
+    for (const row of stored) {
+      const [entity] = thingsOf("Entity", row.id, { entity: [{ ...row }] });
+      if (entity) things.push(withoutWords(entity));
+    }
+  }
+  return things;
 }
 
 /**
@@ -438,7 +457,11 @@ function rowWords(
 const isSecret = (row: Row) => row.secret === true;
 
 /** A record and its parts, as grants can name them. */
-function thingsOf(model: LedgerModel, id: string, rows: TableRows): Thing[] {
+function thingsOf(
+  model: LedgerModel,
+  id: string,
+  rows: TableRows,
+): WordedThing[] {
   const table = RECORD_TABLES.find((name) => rows[name]?.length);
   const main = table && rows[table]?.[0];
   if (!main) return [];
@@ -479,7 +502,7 @@ function recordWords(
   table: (typeof RECORD_TABLES)[number],
   main: Row,
   rows: TableRows,
-  parts: Thing[],
+  parts: WordedThing[],
 ): Map<string, unknown> {
   const words = new Map<string, unknown>();
   if (table === "quest") {
@@ -518,7 +541,7 @@ function recordWords(
 /** Stands for a word of a secret part, which the record's grants don't show. */
 const SECRET_PART = Symbol("secret part");
 
-function namedPart(record: Thing["record"], row: Row): Thing {
+function namedPart(record: Thing["record"], row: Row): WordedThing {
   return {
     key: `entityNameId:${String(row.id)}`,
     kind: "name",
@@ -533,7 +556,7 @@ function namedPart(record: Thing["record"], row: Row): Thing {
   };
 }
 
-function statusPart(record: Thing["record"], row: Row): Thing {
+function statusPart(record: Thing["record"], row: Row): WordedThing {
   return {
     key: `entityStatusId:${String(row.id)}`,
     kind: "status",
@@ -547,7 +570,7 @@ function statusPart(record: Thing["record"], row: Row): Thing {
   };
 }
 
-function sectionPart(record: Thing["record"], row: Row): Thing {
+function sectionPart(record: Thing["record"], row: Row): WordedThing {
   return {
     key: `sectionId:${String(row.id)}`,
     kind: "section",
@@ -559,7 +582,7 @@ function sectionPart(record: Thing["record"], row: Row): Thing {
 }
 
 /** What comes back with a deleted record, besides the record's own rows. */
-function deletedAlong({ rows, cascade }: RecordSnapshot): Thing[] {
+function deletedAlong({ rows, cascade }: RecordSnapshot): WordedThing[] {
   const entities = new Map(
     [...(rows.entity ?? []), ...(cascade.entity ?? [])].map((row) => [
       String(row.id),
@@ -568,7 +591,7 @@ function deletedAlong({ rows, cascade }: RecordSnapshot): Thing[] {
   );
   const partsOf = (
     list: Row[] | undefined,
-    part: (record: Thing["record"], row: Row) => Thing,
+    part: (record: Thing["record"], row: Row) => WordedThing,
   ) =>
     (list ?? []).flatMap((row) => {
       const entity = entities.get(String(row.entityId));
@@ -685,17 +708,12 @@ function canonical(value: unknown): string {
 async function wordComparison(
   tx: Tx,
   projectId: string,
-  entries: EntryToUndo[],
+  entries: readonly RenameEntry[],
 ): Promise<SameWords> {
   const renames = { type: [] as Set<string>[], record: [] as Set<string>[] };
-  for (const { operation, targetModel, beforeData, afterData } of entries) {
-    if (operation !== "UPDATE" || !isRenameableModel(targetModel)) continue;
-    const from = nameKey(beforeData);
-    const to = nameKey(afterData);
-    if (from === null || to === null || from === to) continue;
-    renames[targetModel === "ItemType" ? "type" : "record"].push(
-      new Set([from, to]),
-    );
+  for (const { model, from, to } of entries) {
+    if (from === null || to === null) continue;
+    renames[model === "ItemType" ? "type" : "record"].push(new Set([from, to]));
   }
   if (!renames.type.length && !renames.record.length) return (a, b) => a === b;
   const prefixes = await loadPrefixes(tx, projectId);
@@ -720,12 +738,6 @@ async function wordComparison(
       return type < 0 ? link : `[[@type ${type}:${name}${shown}]]`;
     });
   return (a, b) => a === b || withoutNames(a) === withoutNames(b);
-}
-
-function nameKey(view: unknown): string | null {
-  const { name, title } = (view ?? {}) as Row;
-  const shown = name ?? title;
-  return typeof shown === "string" ? referenceKey(shown) : null;
 }
 
 // ── Telling the person ────────────────────────────────────────────────────

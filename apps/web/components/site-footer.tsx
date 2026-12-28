@@ -43,6 +43,11 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/generators" className="hover:text-foreground">
+                  Generators
+                </Link>
+              </li>
+              <li>
                 <Link
                   href="/worlds/star-wars"
                   className="hover:text-foreground"

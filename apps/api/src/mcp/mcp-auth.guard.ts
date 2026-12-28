@@ -180,6 +180,10 @@ export class McpCredentials {
         permissions,
         scopes: scopesForPermission(permissions),
         role: grant.role,
+        readsStoryboard: await this.worldAccess.readsStoryboard(
+          credential.projectId,
+          grant,
+        ),
       },
     };
   }

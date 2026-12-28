@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
+Search a whole world, check its story, and take it with you as documents or game data.
+
+### Features
+
+- Search your whole world with Ctrl+K, or on a search page with filters.
+- Story facts can be a yes or no, a number, or a text, and a new page lists every fact and where it is used.
+- The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
+- You can download quests, conversations, and character and item sheets as game data for a game engine.
+- You can download a world as Markdown files.
+- You can download a work, or chosen chapters of it, as a Word document or an EPUB.
+- You can let a world's players or readers see its storyboard, without secrets, notes, or drafts.
+- Free generators for names, characters, places, organizations, items, creatures, and quests, with no account needed.
+- A world bible to print or save as a PDF, for authors, players, or the public.
+- A Consistency page that lists dates, ages, names, relationships, and links that don't fit together.
+
+### Fixes
+
+- Deleting a type together with its records works for types with many records, and so does undoing it.
+- Renaming a record that a great many texts link to works, and so does undoing it.
+- Authors get a note when a player's AI app is refused a name for their character.
+- Undo changes only the world it belongs to.
+
 ## [0.17.0] - 2026-12-27
 
 Authors can write in the same text at the same time, and texts save by themselves.

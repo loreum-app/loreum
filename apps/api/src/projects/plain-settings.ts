@@ -8,6 +8,7 @@ export const PLAIN_PROJECT_SETTINGS = [
   "kind",
   "playersSeePartySheets",
   "playersSeeNpcSheets",
+  "playersSeeStoryboard",
 ] as const;
 
 export type PlainProjectSetting = (typeof PLAIN_PROJECT_SETTINGS)[number];

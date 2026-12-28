@@ -1,8 +1,11 @@
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
+import { originalSqlState, WorldBusy } from "../common/database-conflicts";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
+import { batchSizes, inBatches } from "../prisma/batches";
+import { updateRows } from "../prisma/update-rows";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
 import {
   removedBefore,
@@ -14,6 +17,9 @@ import { SECTION_SOURCE } from "../sections/section-reads";
 import { isSectionModel } from "../sections/section-text";
 import { GRANT_TARGET_COLUMNS } from "../world-access/world-knowledge";
 import { digestsById } from "./section-digests";
+import { usesFromEarlierWords } from "../story-facts/fact-history";
+import { refreshWords, writeUses } from "../story-facts/fact-uses";
+import type { LedgerWriter } from "./audit-ledger.service";
 import { digestOf, excerptOf, textDigest } from "./view-text";
 
 /**
@@ -40,6 +46,7 @@ export type LedgerModel =
   | "Plotline"
   | "PlotPoint"
   | "PlotStructure"
+  | "StoryFact"
   | "Work"
   | "Chapter"
   | "Scene"
@@ -123,6 +130,8 @@ export type Table =
   | "questNode"
   | "questNodeCharacter"
   | "questPath"
+  | "storyFact"
+  | "storyFactUse"
   | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
@@ -159,6 +168,11 @@ export interface RecordSnapshot {
    * change altered or removed, and an undo leaves the set's other rows alone.
    */
   addedKeys?: TableRows;
+  /**
+   * Set on quests and conversations whose entry was recorded before 0.18.0,
+   * which stored conditions and outcomes only in words.
+   */
+  usesInWords?: boolean;
 }
 
 export interface RecordRef {
@@ -220,6 +234,9 @@ const INSERT_ORDER: Table[] = [
   "questNode",
   "questNodeCharacter",
   "questPath",
+  "storyFact",
+  // After the cards, paths, and lines that hold them.
+  "storyFactUse",
   // After everything a grant can be about.
   "knowledgeGrant",
 ];
@@ -273,6 +290,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   questNode: ["id"],
   questNodeCharacter: ["nodeId", "entityId"],
   questPath: ["id"],
+  storyFact: ["id"],
+  storyFactUse: ["id"],
   knowledgeGrant: ["id"],
 };
 
@@ -440,6 +459,12 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["fromNodeId", "questNode", "id"],
     ["toNodeId", "questNode", "id"],
   ],
+  storyFactUse: [
+    ["factId", "storyFact", "id"],
+    ["nodeId", "questNode", "id"],
+    ["pathId", "questPath", "id"],
+    ["lineId", "conversationLine", "id"],
+  ],
   // Grants whose member or section is gone are left out of a restore first;
   // see restorableGrants.
   knowledgeGrant: [
@@ -454,6 +479,61 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["characterId", "entity", "id"],
     ["fromEventId", "timelineEvent", "id"],
   ],
+};
+
+/** Each table's name in the database, for the statements Prisma can't make. */
+const DATABASE_NAME: Record<Table, string> = {
+  project: "projects",
+  styleGuide: "style_guides",
+  entityFieldSchema: "entity_field_schemas",
+  builtInTypeAppearance: "built_in_type_appearances",
+  tag: "tags",
+  itemType: "item_types",
+  map: "maps",
+  mapLayer: "map_layers",
+  mapRegion: "map_regions",
+  mapRegionShape: "map_region_shapes",
+  mapPlacement: "map_placements",
+  mapRoute: "map_routes",
+  era: "eras",
+  entity: "entities",
+  character: "characters",
+  location: "locations",
+  organization: "organizations",
+  item: "items",
+  image: "images",
+  entityImage: "entity_images",
+  relationship: "relationships",
+  entityTag: "entity_tags",
+  timelineEvent: "timeline_events",
+  timelineEventEntity: "timeline_event_entities",
+  entityName: "entity_names",
+  entityStatus: "entity_statuses",
+  entityFormerSlug: "entity_former_slugs",
+  loreCategory: "lore_categories",
+  loreArticle: "lore_articles",
+  loreArticleEntity: "lore_article_entities",
+  loreArticleTag: "lore_article_tags",
+  textSection: "text_sections",
+  plotline: "plotlines",
+  plotStructure: "plot_structures",
+  work: "works",
+  chapter: "chapters",
+  scene: "scenes",
+  sceneCharacter: "scene_characters",
+  sceneSetting: "scene_settings",
+  sceneArc: "scene_arcs",
+  plotPoint: "plot_points",
+  plotPointEntity: "plot_point_entities",
+  conversation: "conversations",
+  conversationLine: "conversation_lines",
+  quest: "quests",
+  storyFact: "story_facts",
+  storyFactUse: "story_fact_uses",
+  questNode: "quest_nodes",
+  questNodeCharacter: "quest_node_characters",
+  questPath: "quest_paths",
+  knowledgeGrant: "knowledge_grants",
 };
 
 // Nullable Json columns must be written as DbNull, not null.
@@ -511,6 +591,8 @@ const NOUN: Record<Table, [string, string]> = {
   questNode: ["quest card", "quest cards"],
   questNodeCharacter: ["quest card appearance", "quest card appearances"],
   questPath: ["quest path", "quest paths"],
+  storyFact: ["story fact", "story facts"],
+  storyFactUse: ["condition or outcome", "conditions and outcomes"],
   knowledgeGrant: ["reveal", "reveals"],
 };
 
@@ -524,6 +606,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Plotline: "plotline",
   PlotPoint: "plotPoint",
   PlotStructure: "plotStructure",
+  StoryFact: "storyFact",
   Work: "work",
   Chapter: "chapter",
   Scene: "scene",
@@ -561,24 +644,18 @@ export function legacyMembershipSet(
 }
 
 /**
- * The grants about a record: about the record itself, and about its other
- * names, status changes, and secret sections. They belong to the record's
- * history, so one undo chain covers what it says and who knows it.
+ * The grants about a record, or about any of several: about the record itself,
+ * and about its other names, status changes, and secret sections. They belong
+ * to the record's history, so one undo chain covers what it says and who knows
+ * it.
  */
 export function grantsAbout(
   model: LedgerModel,
-  targetId: string,
+  targetId: string | { in: string[] },
 ): Prisma.KnowledgeGrantWhereInput | null {
   switch (model) {
     case "Entity":
-      return {
-        OR: [
-          { entityId: targetId },
-          { entityName: { entityId: targetId } },
-          { entityStatus: { entityId: targetId } },
-          { section: { entityId: targetId } },
-        ],
-      };
+      return grantsAboutEntities(targetId);
     case "LoreArticle":
       return {
         OR: [
@@ -602,6 +679,19 @@ export function grantsAbout(
     default:
       return null;
   }
+}
+
+function grantsAboutEntities(
+  entityId: string | { in: string[] },
+): Prisma.KnowledgeGrantWhereInput {
+  return {
+    OR: [
+      { entityId },
+      { entityName: { entityId } },
+      { entityStatus: { entityId } },
+      { section: { entityId } },
+    ],
+  };
 }
 
 /** The rows a record owns: an UPDATE reversal replaces the whole set. */
@@ -664,13 +754,22 @@ function linkSets(
         questNode: { questId: targetId },
         questNodeCharacter: { node: { questId: targetId } },
         questPath: { questId: targetId },
+        storyFactUse: usesInQuests(targetId),
       };
     case "Conversation":
-      return { conversationLine: { conversationId: targetId } };
+      return {
+        conversationLine: { conversationId: targetId },
+        storyFactUse: { line: { conversationId: targetId } },
+      };
     default:
       return {};
   }
 }
+
+/** The conditions and outcomes of the cards and paths of quests. */
+const usesInQuests = (questId: string | { in: string[] }): Row => ({
+  OR: [{ node: { questId } }, { path: { questId } }],
+});
 
 /** Only project creation and deletion cannot be reversed from the ledger. */
 export function isReversible(
@@ -684,7 +783,6 @@ export function isReversible(
 
 interface Delegate {
   findMany(args: object): Promise<Row[]>;
-  createMany(args: object): Promise<{ count: number }>;
   updateMany(args: object): Promise<{ count: number }>;
   deleteMany(args: object): Promise<{ count: number }>;
 }
@@ -763,6 +861,7 @@ function keyWhere(table: Table, row: Row): Row {
   return Object.fromEntries(TABLE_KEY[table].map((k) => [k, row[k]]));
 }
 
+/** A row as Prisma writes it in an update. */
 function writable(table: Table, row: Row): Row {
   const data: Row = { ...row };
   // History entries recorded before 0.9.0 hold the since-dropped graphLayout.
@@ -773,57 +872,130 @@ function writable(table: Table, row: Row): Row {
   return data;
 }
 
+function tableSql(table: Table): Prisma.Sql {
+  return Prisma.raw(`"${DATABASE_NAME[table]}"`);
+}
+
+/** The columns of a table, from the schema. */
+function columnsOf(table: Table): ReadonlySet<string> {
+  const model = table[0]!.toUpperCase() + table.slice(1);
+  return new Set(
+    Object.keys(Prisma[`${model as Prisma.ModelName}ScalarFieldEnum`]),
+  );
+}
+
+/** A column's name for a statement; history can't name one that isn't there. */
+function columnOf(table: Table, name: string): Prisma.Sql {
+  if (!columnsOf(table).has(name)) {
+    throw new Error(`${DATABASE_NAME[table]} has no column "${name}"`);
+  }
+  return Prisma.raw(`"${name}"`);
+}
+
+/**
+ * Inserts rows as they are in a snapshot. They are sent as one JSON value,
+ * because createMany sends every column of every row as a parameter of its
+ * own, which takes most of the time of a large undo. A column the rows don't
+ * name, because it was added after they were recorded, gets its default.
+ */
+async function insertSnapshotRows(
+  tx: Tx,
+  table: Table,
+  rows: readonly Row[],
+): Promise<void> {
+  const alike = new Map<string, Row[]>();
+  for (const recorded of rows) {
+    const row = { ...recorded };
+    // History entries recorded before 0.9.0 hold the since-dropped graphLayout.
+    if (table === "project") delete row.graphLayout;
+    // Prisma fills this column in; the database has no default for it.
+    if (columnsOf(table).has("updatedAt")) row.updatedAt ??= new Date();
+    const columns = Object.keys(row).sort().join();
+    const others = alike.get(columns);
+    if (others) others.push(row);
+    else alike.set(columns, [row]);
+  }
+  for (const group of alike.values()) {
+    const columns = Prisma.join(
+      Object.keys(group[0]!).map((name) => columnOf(table, name)),
+    );
+    await tx.$executeRaw`
+      INSERT INTO ${tableSql(table)} (${columns})
+      SELECT ${columns} FROM json_populate_recordset(
+        NULL::${tableSql(table)}, ${JSON.stringify(group)}::json)`;
+  }
+}
+
+/**
+ * Keeps a filter by id within a world. A row of a table without a projectId
+ * belongs to one through its record, and the server made its id.
+ */
+function ofWorld(table: Table, projectId: string): Row {
+  return columnsOf(table).has("projectId") ? { projectId } : {};
+}
+
+/** The rows that point at any of the targets, one pointer for each target. */
 async function pointersTo(
   tx: Tx,
   table: Table,
   field: string,
-  targetId: string,
+  targetIds: string[],
 ): Promise<PointerRestore[]> {
+  if (!targetIds.length) return [];
   const keyField = singleKey(table);
   const rows = await db(tx, table).findMany({
-    where: { [field]: targetId },
-    select: { [keyField]: true },
+    where: { [field]: { in: targetIds } },
+    select: { [keyField]: true, [field]: true },
   });
-  if (!rows.length) return [];
-  return [
-    {
-      table,
-      keys: rows.map((r) => String(r[keyField])),
-      field,
-      value: targetId,
-      expect: null,
-    },
-  ];
+  const keysOf = new Map<string, string[]>();
+  for (const row of rows) {
+    const value = String(row[field]);
+    const keys = keysOf.get(value);
+    if (keys) keys.push(String(row[keyField]));
+    else keysOf.set(value, [String(row[keyField])]);
+  }
+  return [...keysOf].map(([value, keys]) => ({
+    table,
+    keys,
+    field,
+    value,
+    expect: null,
+  }));
 }
 
 /**
- * The journeys that arrive at a location, as the pointers their
+ * The journeys that arrive at the locations, as the pointers their
  * travelled-from places are: a location's delete ends them (see
  * EntitiesService.delete), since a journey needs a destination. Each goes
  * back only on an event whose location is put back too.
  */
 async function journeysArrivingAt(
   tx: Tx,
-  locationId: string,
+  locationIds: string[],
 ): Promise<PointerRestore[]> {
   const events = await tx.timelineEvent.findMany({
-    where: { locationId, travelledFromId: { not: null } },
+    where: { locationId: { in: locationIds }, travelledFromId: { not: null } },
     orderBy: { id: "asc" },
-    select: { id: true, travelledFromId: true },
+    select: { id: true, locationId: true, travelledFromId: true },
   });
-  const byOrigin = new Map<string, string[]>();
-  for (const event of events) {
-    const origin = event.travelledFromId!;
-    byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), event.id]);
+  const journeys = new Map<string, PointerRestore>();
+  for (const { id, locationId, travelledFromId } of events) {
+    const route = `${travelledFromId} ${locationId}`;
+    const journey = journeys.get(route);
+    if (journey) {
+      journey.keys.push(id);
+      continue;
+    }
+    journeys.set(route, {
+      table: "timelineEvent",
+      keys: [id],
+      field: "travelledFromId",
+      value: travelledFromId!,
+      expect: null,
+      when: { locationId },
+    });
   }
-  return [...byOrigin].map(([origin, keys]) => ({
-    table: "timelineEvent",
-    keys,
-    field: "travelledFromId",
-    value: origin,
-    expect: null,
-    when: { locationId },
-  }));
+  return [...journeys.values()];
 }
 
 /**
@@ -870,16 +1042,180 @@ async function captureOwnRows(
   tx: Tx,
   ref: RecordRef,
 ): Promise<TableRows | null> {
-  const rows = await captureRecordRows(tx, ref);
-  const grants = rows && grantsAbout(ref.model, ref.targetId);
-  if (!grants) return rows;
-  return {
-    ...rows,
-    knowledgeGrant: await rowsWhere(tx, "knowledgeGrant", grants),
-  };
+  if (OWNED_BY_COLUMN[ref.model]) {
+    const rows = await ownRowsOf(tx, ref.model, [ref.targetId]);
+    return rows.get(ref.targetId) ?? null;
+  }
+  return captureRecordRows(tx, ref);
 }
 
-/** The main row, 1:1 extension and the links a record owns. */
+/**
+ * The tables with rows that belong to records of the kinds one change can
+ * write many of, and the column that names the record in each. An entity's
+ * extension belongs to it too (EXTENSION_TABLE), and so do the characters on a
+ * quest's cards, which name the card.
+ */
+const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
+  Entity: [
+    ["entityTag", "entityId"],
+    ["entityImage", "entityId"],
+    ["entityName", "entityId"],
+    ["entityStatus", "entityId"],
+    ["textSection", "entityId"],
+  ],
+  LoreArticle: [
+    ["loreArticleEntity", "loreArticleId"],
+    ["loreArticleTag", "loreArticleId"],
+    ["textSection", "loreArticleId"],
+  ],
+  TimelineEvent: [
+    ["timelineEventEntity", "timelineEventId"],
+    ["textSection", "timelineEventId"],
+  ],
+  Era: [],
+  Plotline: [],
+  PlotPoint: [["plotPointEntity", "plotPointId"]],
+  Work: [],
+  Chapter: [],
+  Scene: [
+    ["sceneCharacter", "sceneId"],
+    ["sceneSetting", "sceneId"],
+    ["sceneArc", "sceneId"],
+  ],
+  Quest: [
+    ["questNode", "questId"],
+    ["questPath", "questId"],
+  ],
+  Conversation: [["conversationLine", "conversationId"]],
+};
+
+/**
+ * What captureOwnRows gives for each record of one of these kinds that
+ * exists. The number of queries doesn't depend on how many there are.
+ */
+async function ownRowsOf(
+  tx: Tx,
+  model: LedgerModel,
+  ids: string[],
+): Promise<Map<string, TableRows>> {
+  const main = MAIN_TABLE[model];
+  const owned = OWNED_BY_COLUMN[model]!;
+  const isIn = { in: ids };
+  const found: TableRows = {};
+  if (model === "Entity") {
+    Object.assign(found, await entityRows(tx, ids));
+  } else {
+    found[main] = await rowsWhere(tx, main, { id: isIn });
+    for (const [table, column] of found[main].length ? owned : []) {
+      found[table] = await rowsWhere(tx, table, { [column]: isIn });
+    }
+  }
+
+  const records = new Map<string, TableRows>();
+  for (const row of found[main]!) {
+    const own: TableRows = { [main]: [row] };
+    for (const [table] of owned) own[table] = [];
+    const extension = model === "Entity" && EXTENSION_TABLE[String(row.type)];
+    if (extension) own[extension] = [];
+    records.set(String(row.id), own);
+  }
+  const give = (table: Table, rows: Row[], ownerOf: (row: Row) => unknown) => {
+    for (const row of rows) {
+      records.get(String(ownerOf(row)))?.[table]?.push(row);
+    }
+  };
+  for (const [table, column] of owned) {
+    give(table, found[table] ?? [], (row) => row[column]);
+  }
+  if (model === "Entity") {
+    for (const extension of Object.values(EXTENSION_TABLE)) {
+      give(extension, found[extension] ?? [], (row) => row.entityId);
+    }
+  }
+  if (model === "Quest" || model === "Conversation") {
+    for (const own of records.values()) own.storyFactUse = [];
+    const recordOf = new Map(
+      [
+        ...(found.questNode ?? []),
+        ...(found.questPath ?? []),
+        ...(found.conversationLine ?? []),
+      ].map((part) => [part.id, part.questId ?? part.conversationId]),
+    );
+    if (recordOf.size) {
+      give(
+        "storyFactUse",
+        await rowsWhere(
+          tx,
+          "storyFactUse",
+          model === "Quest"
+            ? usesInQuests(isIn)
+            : { line: { conversationId: isIn } },
+        ),
+        (row) => recordOf.get(row.nodeId ?? row.pathId ?? row.lineId),
+      );
+    }
+  }
+  if (model === "Quest") {
+    for (const own of records.values()) own.questNodeCharacter = [];
+    const questOf = new Map(
+      (found.questNode ?? []).map((node) => [node.id, node.questId]),
+    );
+    if (records.size) {
+      give(
+        "questNodeCharacter",
+        await rowsWhere(tx, "questNodeCharacter", { node: { questId: isIn } }),
+        (row) => questOf.get(row.nodeId),
+      );
+    }
+  }
+
+  const about = records.size ? grantsAbout(model, isIn) : null;
+  if (about) {
+    for (const own of records.values()) own.knowledgeGrant = [];
+    const recordOfPart = new Map<unknown, unknown>();
+    for (const [table, column] of owned) {
+      if (table !== "textSection" && model !== "Entity") continue;
+      for (const row of found[table] ?? []) {
+        if (row.id) recordOfPart.set(row.id, row[column]);
+      }
+    }
+    const [column] = Object.entries(GRANT_RECORDS).find(
+      ([, kind]) => kind === model,
+    )!;
+    give(
+      "knowledgeGrant",
+      await rowsWhere(tx, "knowledgeGrant", about),
+      (g) =>
+        recordOfPart.get(g.sectionId ?? g.entityNameId ?? g.entityStatusId) ??
+        g[column],
+    );
+  }
+  return records;
+}
+
+/** The main rows, 1:1 extensions and the links the entities own. */
+async function entityRows(tx: Tx, ids: string[]): Promise<TableRows> {
+  const entityId = { in: ids };
+  const rows: TableRows = {
+    entity: await rowsWhere(tx, "entity", { id: entityId }),
+    entityTag: await rowsWhere(tx, "entityTag", { entityId }),
+    entityImage: await rowsWhere(tx, "entityImage", { entityId }),
+    entityName: await rowsWhere(tx, "entityName", { entityId }),
+    entityStatus: await rowsWhere(tx, "entityStatus", { entityId }),
+    textSection: await rowsWhere(tx, "textSection", { entityId }),
+  };
+  for (const type of new Set(rows.entity!.map((row) => String(row.type)))) {
+    const extension = EXTENSION_TABLE[type];
+    if (extension)
+      rows[extension] = await rowsWhere(tx, extension, { entityId });
+  }
+  return rows;
+}
+
+/**
+ * The main row and the links of a record of a kind that ownRowsOf doesn't
+ * read, and the grants about it.
+ */
 async function captureRecordRows(
   tx: Tx,
   ref: RecordRef,
@@ -896,68 +1232,20 @@ async function captureRecordRows(
   };
 
   switch (ref.model) {
-    case "Entity": {
-      const [entity] = await rowsWhere(tx, "entity", { id });
-      if (!entity) return null;
-      const rows: TableRows = {
-        entity: [entity],
-        entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
-        entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
-        entityName: await rowsWhere(tx, "entityName", { entityId: id }),
-        entityStatus: await rowsWhere(tx, "entityStatus", { entityId: id }),
-        textSection: await rowsWhere(tx, "textSection", { entityId: id }),
-      };
-      const extension = EXTENSION_TABLE[String(entity.type)];
-      if (extension) {
-        rows[extension] = await rowsWhere(tx, extension, { entityId: id });
-      }
-      return rows;
-    }
     case "Relationship":
-      return single("relationship", { id });
-    case "LoreArticle":
-      return single("loreArticle", { id }, async () => ({
-        loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
-          loreArticleId: id,
-        }),
-        loreArticleTag: await rowsWhere(tx, "loreArticleTag", {
-          loreArticleId: id,
-        }),
-        textSection: await rowsWhere(tx, "textSection", { loreArticleId: id }),
+      return single("relationship", { id }, async () => ({
+        knowledgeGrant: await rowsWhere(
+          tx,
+          "knowledgeGrant",
+          grantsAbout(ref.model, id)!,
+        ),
       }));
     case "LoreCategory":
       return single("loreCategory", { id });
-    case "TimelineEvent":
-      return single("timelineEvent", { id }, async () => ({
-        timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
-          timelineEventId: id,
-        }),
-        textSection: await rowsWhere(tx, "textSection", {
-          timelineEventId: id,
-        }),
-      }));
-    case "Era":
-      return single("era", { id });
-    case "Plotline":
-      return single("plotline", { id });
-    case "PlotPoint":
-      return single("plotPoint", { id }, async () => ({
-        plotPointEntity: await rowsWhere(tx, "plotPointEntity", {
-          plotPointId: id,
-        }),
-      }));
     case "PlotStructure":
       return single("plotStructure", { id });
-    case "Work":
-      return single("work", { id });
-    case "Chapter":
-      return single("chapter", { id });
-    case "Scene":
-      return single("scene", { id }, async () => ({
-        sceneCharacter: await rowsWhere(tx, "sceneCharacter", { sceneId: id }),
-        sceneSetting: await rowsWhere(tx, "sceneSetting", { sceneId: id }),
-        sceneArc: await rowsWhere(tx, "sceneArc", { sceneId: id }),
-      }));
+    case "StoryFact":
+      return single("storyFact", { id });
     case "ItemType":
       return single("itemType", { id });
     case "Tag":
@@ -969,20 +1257,6 @@ async function captureRecordRows(
         mapRegionShape: await rowsWhere(tx, "mapRegionShape", { mapId: id }),
         mapPlacement: await rowsWhere(tx, "mapPlacement", { mapId: id }),
         mapRoute: await rowsWhere(tx, "mapRoute", { mapId: id }),
-      }));
-    case "Quest":
-      return single("quest", { id }, async () => ({
-        questNode: await rowsWhere(tx, "questNode", { questId: id }),
-        questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
-          node: { questId: id },
-        }),
-        questPath: await rowsWhere(tx, "questPath", { questId: id }),
-      }));
-    case "Conversation":
-      return single("conversation", { id }, async () => ({
-        conversationLine: await rowsWhere(tx, "conversationLine", {
-          conversationId: id,
-        }),
       }));
     case "StyleGuide":
       return single("styleGuide", { projectId: id });
@@ -1010,6 +1284,8 @@ async function captureRecordRows(
     case "PlotlineOutline":
     case "LoreCategoryOrder":
       return outlineRows(tx, ref);
+    default:
+      throw new Error(`ownRowsOf reads a ${ref.model}`);
   }
 }
 
@@ -1114,10 +1390,6 @@ async function outlineLabels(
 }
 
 async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
-  const pointers: PointerRestore[] = [];
-  for (const sceneId of sceneIds) {
-    pointers.push(...(await pointersTo(tx, "plotPoint", "sceneId", sceneId)));
-  }
   return {
     cascade: {
       sceneCharacter: sceneIds.length
@@ -1130,20 +1402,69 @@ async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
         ? await rowsWhere(tx, "sceneArc", { sceneId: { in: sceneIds } })
         : [],
     },
-    pointers,
+    pointers: await pointersTo(tx, "plotPoint", "sceneId", sceneIds),
   };
 }
 
-/** The quests that belong to chapters, whose delete clears their part. */
-async function questsInChapters(
+/** What deleting the entities takes with it (see captureDependents). */
+async function entityDependents(
   tx: Tx,
-  chapterIds: string[],
-): Promise<PointerRestore[]> {
-  const pointers: PointerRestore[] = [];
-  for (const chapterId of chapterIds) {
-    pointers.push(...(await pointersTo(tx, "quest", "chapterId", chapterId)));
-  }
-  return pointers;
+  ids: string[],
+  own: TableRows,
+): Promise<Dependents> {
+  const entityId = { in: ids };
+  const eitherEnd = {
+    OR: [{ sourceEntityId: entityId }, { targetEntityId: entityId }],
+  };
+  const ownGrants = new Set((own.knowledgeGrant ?? []).map((row) => row.id));
+  const organizationIds = (own.entity ?? [])
+    .filter((row) => row.type === "ORGANIZATION")
+    .map((row) => String(row.id));
+  const cascade: TableRows = {
+    relationship: await rowsWhere(tx, "relationship", eitherEnd),
+    timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
+      entityId,
+    }),
+    loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", { entityId }),
+    plotPointEntity: await rowsWhere(tx, "plotPointEntity", { entityId }),
+    sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId }),
+    sceneSetting: await rowsWhere(tx, "sceneSetting", { entityId }),
+    mapPlacement: await rowsWhere(tx, "mapPlacement", { entityId }),
+    // Routes end at pins, so a location's pins take its routes with them.
+    mapRoute: await rowsWhere(tx, "mapRoute", {
+      OR: [{ fromEntityId: entityId }, { toEntityId: entityId }],
+    }),
+    // The entity's old addresses go with it, and an undone delete
+    // brings them back (see restorableFormerSlugs).
+    entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", { entityId }),
+    questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
+      entityId,
+    }),
+    // What the character knows, and who knows the relationships that go
+    // with the entity. Grants about the entity are its own rows.
+    knowledgeGrant: (
+      await rowsWhere(tx, "knowledgeGrant", {
+        OR: [{ characterId: entityId }, { relationship: eitherEnd }],
+      })
+    ).filter((row) => !ownGrants.has(row.id)),
+  };
+  return {
+    cascade,
+    pointers: [
+      ...(await pointersTo(tx, "scene", "locationId", ids)),
+      ...(await pointersTo(tx, "plotPoint", "locationId", ids)),
+      ...(await pointersTo(tx, "timelineEvent", "locationId", ids)),
+      ...(await pointersTo(tx, "timelineEvent", "travelledFromId", ids)),
+      ...(await journeysArrivingAt(tx, ids)),
+      ...(await pointersTo(tx, "map", "locationId", ids)),
+      ...(await pointersTo(tx, "mapRegion", "entityId", ids)),
+      ...(await pointersTo(tx, "quest", "giverId", ids)),
+      ...(await pointersTo(tx, "quest", "locationId", ids)),
+      ...(await pointersTo(tx, "questNode", "locationId", ids)),
+      ...(await pointersTo(tx, "conversationLine", "speakerId", ids)),
+      ...(await pointersTo(tx, "organization", "parentOrgId", organizationIds)),
+    ],
+  };
 }
 
 /**
@@ -1158,101 +1479,34 @@ async function captureDependents(
 ): Promise<Dependents> {
   const id = ref.targetId;
   switch (ref.model) {
-    case "Entity": {
-      const type = own.entity?.[0]?.type;
-      const cascade: TableRows = {
-        relationship: await rowsWhere(tx, "relationship", {
-          OR: [{ sourceEntityId: id }, { targetEntityId: id }],
-        }),
-        timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
-          entityId: id,
-        }),
-        loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
-          entityId: id,
-        }),
-        plotPointEntity: await rowsWhere(tx, "plotPointEntity", {
-          entityId: id,
-        }),
-        sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
-        sceneSetting: await rowsWhere(tx, "sceneSetting", { entityId: id }),
-        mapPlacement: await rowsWhere(tx, "mapPlacement", { entityId: id }),
-        // Routes end at pins, so a location's pins take its routes with them.
-        mapRoute: await rowsWhere(tx, "mapRoute", {
-          OR: [{ fromEntityId: id }, { toEntityId: id }],
-        }),
-        // The entity's old addresses go with it, and an undone delete
-        // brings them back (see restorableFormerSlugs).
-        entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
-          entityId: id,
-        }),
-        questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
-          entityId: id,
-        }),
-        // What the character knows, and who knows the relationships that go
-        // with the entity. Grants about the entity are its own rows; they are
-        // left out by id, because a NOT over nullable columns matches no row
-        // where one of them is null.
-        knowledgeGrant: await rowsWhere(tx, "knowledgeGrant", {
-          OR: [
-            { characterId: id },
-            {
-              relationship: {
-                OR: [{ sourceEntityId: id }, { targetEntityId: id }],
-              },
-            },
-          ],
-          id: {
-            notIn: (own.knowledgeGrant ?? []).map((row) => String(row.id)),
-          },
-        }),
-      };
-      return {
-        cascade,
-        pointers: [
-          ...(await pointersTo(tx, "scene", "locationId", id)),
-          ...(await pointersTo(tx, "plotPoint", "locationId", id)),
-          ...(await pointersTo(tx, "timelineEvent", "locationId", id)),
-          ...(await pointersTo(tx, "timelineEvent", "travelledFromId", id)),
-          // After the locationId pointers, so they are put back first.
-          ...(await journeysArrivingAt(tx, id)),
-          ...(await pointersTo(tx, "map", "locationId", id)),
-          ...(await pointersTo(tx, "mapRegion", "entityId", id)),
-          ...(await pointersTo(tx, "quest", "giverId", id)),
-          ...(await pointersTo(tx, "quest", "locationId", id)),
-          ...(await pointersTo(tx, "questNode", "locationId", id)),
-          ...(await pointersTo(tx, "conversationLine", "speakerId", id)),
-          ...(type === "ORGANIZATION"
-            ? await pointersTo(tx, "organization", "parentOrgId", id)
-            : []),
-        ],
-      };
-    }
+    case "Entity":
+      return entityDependents(tx, [id], own);
     case "LoreArticle":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "loreArticle", "parentArticleId", id),
+        pointers: await pointersTo(tx, "loreArticle", "parentArticleId", [id]),
       };
     case "LoreCategory":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "loreArticle", "categoryId", id),
+        pointers: await pointersTo(tx, "loreArticle", "categoryId", [id]),
       };
     case "TimelineEvent":
       return {
         // A journey's routes go with its event.
         cascade: { mapRoute: await rowsWhere(tx, "mapRoute", { eventId: id }) },
         pointers: [
-          ...(await pointersTo(tx, "scene", "timelineEventId", id)),
-          ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
-          ...(await pointersTo(tx, "loreArticle", "timelineEventId", id)),
-          ...(await pointersTo(tx, "entityName", "startEventId", id)),
-          ...(await pointersTo(tx, "entityName", "endEventId", id)),
-          ...(await pointersTo(tx, "entityStatus", "eventId", id)),
-          ...(await pointersTo(tx, "relationship", "startEventId", id)),
-          ...(await pointersTo(tx, "relationship", "endEventId", id)),
-          ...(await pointersTo(tx, "questNode", "timelineEventId", id)),
-          ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", id)),
-          ...(await pointersTo(tx, "mapRegionShape", "startEventId", id)),
+          ...(await pointersTo(tx, "scene", "timelineEventId", [id])),
+          ...(await pointersTo(tx, "plotPoint", "timelineEventId", [id])),
+          ...(await pointersTo(tx, "loreArticle", "timelineEventId", [id])),
+          ...(await pointersTo(tx, "entityName", "startEventId", [id])),
+          ...(await pointersTo(tx, "entityName", "endEventId", [id])),
+          ...(await pointersTo(tx, "entityStatus", "eventId", [id])),
+          ...(await pointersTo(tx, "relationship", "startEventId", [id])),
+          ...(await pointersTo(tx, "relationship", "endEventId", [id])),
+          ...(await pointersTo(tx, "questNode", "timelineEventId", [id])),
+          ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", [id])),
+          ...(await pointersTo(tx, "mapRegionShape", "startEventId", [id])),
           ...(await playersNowAt(tx, ref.projectId, own.timelineEvent![0]!)),
         ],
       };
@@ -1260,8 +1514,8 @@ async function captureDependents(
       return {
         cascade: {},
         pointers: [
-          ...(await pointersTo(tx, "timelineEvent", "eraId", id)),
-          ...(await pointersTo(tx, "loreArticle", "eraId", id)),
+          ...(await pointersTo(tx, "timelineEvent", "eraId", [id])),
+          ...(await pointersTo(tx, "loreArticle", "eraId", [id])),
         ],
       };
     case "Plotline": {
@@ -1277,8 +1531,8 @@ async function captureDependents(
           sceneArc: await rowsWhere(tx, "sceneArc", { plotlineId: id }),
         },
         pointers: [
-          ...(await pointersTo(tx, "plotline", "parentPlotlineId", id)),
-          ...(await pointersTo(tx, "scene", "plotlineId", id)),
+          ...(await pointersTo(tx, "plotline", "parentPlotlineId", [id])),
+          ...(await pointersTo(tx, "scene", "plotlineId", [id])),
         ],
       };
     }
@@ -1297,8 +1551,10 @@ async function captureDependents(
         cascade: { chapter: chapters, scene: scenes, ...parts.cascade },
         pointers: [
           ...parts.pointers,
-          ...(await questsInChapters(
+          ...(await pointersTo(
             tx,
+            "quest",
+            "chapterId",
             chapters.map((c) => String(c.id)),
           )),
         ],
@@ -1312,18 +1568,21 @@ async function captureDependents(
       );
       return {
         cascade: { scene: scenes, ...parts.cascade },
-        pointers: [...parts.pointers, ...(await questsInChapters(tx, [id]))],
+        pointers: [
+          ...parts.pointers,
+          ...(await pointersTo(tx, "quest", "chapterId", [id])),
+        ],
       };
     }
     case "Scene":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "plotPoint", "sceneId", id),
+        pointers: await pointersTo(tx, "plotPoint", "sceneId", [id]),
       };
     case "ItemType":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "item", "itemTypeId", id),
+        pointers: await pointersTo(tx, "item", "itemTypeId", [id]),
       };
     case "Tag":
       return {
@@ -1336,7 +1595,14 @@ async function captureDependents(
     case "Conversation":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "questNode", "conversationId", id),
+        pointers: await pointersTo(tx, "questNode", "conversationId", [id]),
+      };
+    case "StoryFact":
+      return {
+        cascade: {
+          storyFactUse: await rowsWhere(tx, "storyFactUse", { factId: id }),
+        },
+        pointers: [],
       };
     default:
       return { cascade: {}, pointers: [] };
@@ -1346,51 +1612,74 @@ async function captureDependents(
 /**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
- * rewrite each other's references queue instead of deadlocking. The wait is
- * bounded by the connection's lock_timeout (see PrismaService).
+ * rewrite each other's references queue instead of deadlocking. Throws
+ * WorldBusy, without waiting, while another transaction holds it.
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${renameLockKey(projectId)}))`;
-}
-
-/**
- * Takes the project's rename lock (see lockRenames) only if it is free right
- * now, without waiting. Resolves to whether it was taken.
- */
-export async function tryLockRenames(
-  tx: Tx,
-  projectId: string,
-): Promise<boolean> {
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(hashtext(${renameLockKey(projectId)})) AS locked`;
-  return row?.locked === true;
-}
-
-function renameLockKey(projectId: string): string {
-  return `rename:${projectId}`;
+    SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
+  if (!row?.locked) throw new WorldBusy();
 }
 
 /**
  * Serialises writes and undos on one record for the rest of the transaction.
  * Without it, an undo can pass its "changed since?" check while an edit is in
- * flight and then overwrite that edit once it commits.
- *
- * It takes a shared lock on the record's world first, which other writes that
- * lock a record share. A change to very many records can then hold the world
- * alone instead of locking each record: it waits for the writes that lock a
- * record, and later ones wait for it. A create locks no record, so nothing
- * makes it wait. Two releases serve writes during a deploy, so this one takes
- * the shared lock before any release holds a world alone.
+ * flight and then overwrite that edit once it commits. Throws WorldBusy while
+ * another transaction holds the whole world (see lockRecords).
  */
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
-  const world = `world:${ref.projectId}`;
-  const record = `${ref.model}:${ref.projectId}:${ref.targetId}`;
-  await tx.$executeRaw`
-    SELECT CASE WHEN at = 1
-      THEN pg_advisory_xact_lock_shared(hashtext(key))
-      ELSE pg_advisory_xact_lock(hashtext(key))
-    END
-    FROM unnest(${[world, record]}::text[]) WITH ORDINALITY AS named (key, at)`;
+  await lockRecords(tx, [ref]);
+}
+
+/**
+ * Locks several records of one world like lockRecord, one after the other as
+ * listed, or the whole world when there are more than batchSizes.lock. Every
+ * lock on a record comes with a shared lock on its world, so a change that
+ * holds the world waits for the changes to single records in flight. Later
+ * ones can't lock anything until it is done: this throws WorldBusy, and
+ * whenWorldIsFree runs them again, so they hold no database connection in the
+ * meantime. Call it once for all of a change's records: a call for each batch
+ * would add up to more locks than one call takes.
+ */
+export async function lockRecords(
+  tx: Tx,
+  refs: readonly RecordRef[],
+): Promise<void> {
+  if (!refs.length) return;
+  const { projectId } = refs[0]!;
+  const keys = [
+    ...new Set(
+      refs.map(({ model, targetId }) => `${model}:${projectId}:${targetId}`),
+    ),
+  ];
+  if (keys.length > batchSizes.lock) {
+    await lockWorld(tx, projectId);
+    return;
+  }
+  const [row] = await tx.$queryRaw<{ free: boolean }[]>`
+    WITH world AS MATERIALIZED (
+      SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+    )
+    SELECT free,
+      CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
+    FROM world, unnest(${keys}::text[]) WITH ORDINALITY AS named (key, at)`;
+  if (!row?.free) throw new WorldBusy();
+}
+
+/**
+ * Keeps every other change that locks a record out of a world until the
+ * transaction ends, once the ones in flight are done. A create locks no
+ * record, so nothing makes it wait. A change that locks records in several
+ * steps, and knows from the start that there are more than batchSizes.lock,
+ * calls it first. Two that each lock some records and then the world would
+ * wait for each other, and one would be rolled back.
+ */
+export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
+}
+
+function worldKey(projectId: string): string {
+  return `world:${projectId}`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────
@@ -1415,6 +1704,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   conversation: ["conversation", "name"],
   quest: ["quest", "name"],
   questNode: ["questNode", "title"],
+  storyFact: ["storyFact", "name"],
   entityName: ["entityName", "name"],
   entityStatus: ["entityStatus", "status"],
 };
@@ -1429,51 +1719,78 @@ function eachTable(...groups: TableRows[]): Array<[Table, Row[]]> {
   return out;
 }
 
+type LabelledRows = Pick<Captured, "rows" | "cascade">;
+
 async function collectLabels(
   tx: Tx,
-  captured: Captured,
+  projectId: string,
+  captured: LabelledRows,
 ): Promise<Record<string, string>> {
-  const wanted = new Map<Table, Set<string>>();
-  for (const [table, rows] of eachTable(captured.rows, captured.cascade)) {
-    for (const [field, target] of FOREIGN_KEYS[table] ?? []) {
-      const source = NAME_SOURCE[target]?.[0];
-      if (!source) continue;
-      for (const row of rows) {
-        if (row[field] == null) continue;
-        if (!wanted.has(source)) wanted.set(source, new Set());
-        wanted.get(source)!.add(String(row[field]));
+  const [labels] = await collectLabelsOfEach(tx, projectId, [captured]);
+  return labels!;
+}
+
+/** The labels of each snapshot, read together. */
+async function collectLabelsOfEach(
+  tx: Tx,
+  projectId: string,
+  snapshots: readonly LabelledRows[],
+): Promise<Record<string, string>[]> {
+  const wanted = snapshots.map(({ rows, cascade }) => {
+    const ids = new Map<Table, Set<string>>();
+    const members = new Set<string>();
+    for (const [table, list] of eachTable(rows, cascade)) {
+      for (const [field, target] of FOREIGN_KEYS[table] ?? []) {
+        const source = NAME_SOURCE[target]?.[0];
+        if (!source) continue;
+        for (const row of list) {
+          if (row[field] == null) continue;
+          if (!ids.has(source)) ids.set(source, new Set());
+          ids.get(source)!.add(String(row[field]));
+        }
+      }
+      if (table !== "knowledgeGrant") continue;
+      for (const { memberId } of list) {
+        if (memberId) members.add(String(memberId));
       }
     }
-  }
+    return { ids, members };
+  });
 
-  const labels: Record<string, string> = {};
-  for (const [source, ids] of wanted) {
+  const names = new Map<string, string>();
+  for (const source of new Set(wanted.flatMap(({ ids }) => [...ids.keys()]))) {
+    const ids = new Set(
+      wanted.flatMap((snapshot) => [...(snapshot.ids.get(source) ?? [])]),
+    );
     const nameField = NAME_SOURCE[source]![1];
     const found = await db(tx, source).findMany({
-      where: { id: { in: [...ids] } },
+      where: { ...ofWorld(source, projectId), id: { in: [...ids] } },
       select: { id: true, [nameField]: true },
     });
     for (const row of found) {
-      labels[String(row.id)] =
-        (row[nameField] as string | null) ?? `Untitled ${NOUN[source][0]}`;
+      names.set(
+        String(row.id),
+        (row[nameField] as string | null) ?? `Untitled ${NOUN[source][0]}`,
+      );
     }
   }
-  const memberIds = eachTable(captured.rows, captured.cascade).flatMap(
-    ([table, rows]) =>
-      table === "knowledgeGrant"
-        ? rows.flatMap((row) => (row.memberId ? [String(row.memberId)] : []))
-        : [],
-  );
-  if (memberIds.length) {
+  const memberIds = new Set(wanted.flatMap(({ members }) => [...members]));
+  if (memberIds.size) {
     const members = await tx.worldMember.findMany({
-      where: { id: { in: memberIds } },
+      where: { id: { in: [...memberIds] } },
       select: { id: true, user: { select: { name: true, username: true } } },
     });
     for (const { id, user } of members) {
-      labels[id] = user.name?.trim() || user.username;
+      names.set(id, user.name?.trim() || user.username);
     }
   }
-  return labels;
+  return wanted.map(({ ids, members }) =>
+    Object.fromEntries(
+      [...ids.values(), members]
+        .flatMap((some) => [...some])
+        .flatMap((id) => (names.has(id) ? [[id, names.get(id)!]] : [])),
+    ),
+  );
 }
 
 export async function captureRecord(
@@ -1500,20 +1817,86 @@ export async function captureRecord(
     model: ref.model,
     targetId: ref.targetId,
     ...captured,
-    labels: await collectLabels(tx, captured),
+    labels: await collectLabels(tx, ref.projectId, captured),
   };
 }
 
-/** Folds the rows another record's delete removes into a snapshot's cascade. */
-export function absorbCascade(
-  into: RecordSnapshot,
-  other: RecordSnapshot,
-): void {
-  for (const [table, rows] of eachTable(other.rows, other.cascade)) {
-    into.cascade[table] = [...(into.cascade[table] ?? []), ...rows];
+/**
+ * Snapshots of several records, in the order of `refs`, as captureRecord takes
+ * them without dependents. The number of queries depends on the kinds of
+ * record. Every kind that a single change can write many of is read together.
+ */
+export async function captureRecords(
+  tx: Tx,
+  refs: readonly RecordRef[],
+): Promise<(RecordSnapshot | null)[]> {
+  const captured = new Map<string, RecordSnapshot | null>();
+  const keyOf = ({ model, targetId }: Omit<RecordRef, "projectId">) =>
+    `${model}:${targetId}`;
+  const together: RecordSnapshot[] = [];
+  for (const model of new Set(refs.map((ref) => ref.model))) {
+    const alike = refs.filter((ref) => ref.model === model);
+    if (!OWNED_BY_COLUMN[model]) {
+      for (const ref of alike) {
+        captured.set(
+          keyOf(ref),
+          await captureRecord(tx, ref, { dependents: false }),
+        );
+      }
+      continue;
+    }
+    for (const ids of inBatches(alike.map((ref) => ref.targetId))) {
+      for (const [targetId, rows] of await ownRowsOf(tx, model, ids)) {
+        together.push({
+          model,
+          targetId,
+          rows,
+          cascade: {},
+          pointers: [],
+          labels: {},
+        });
+      }
+    }
   }
-  into.pointers.push(...other.pointers);
-  Object.assign(into.labels, other.labels);
+  const labels = refs.length
+    ? await collectLabelsOfEach(tx, refs[0]!.projectId, together)
+    : [];
+  together.forEach((snapshot, index) => {
+    captured.set(keyOf(snapshot), { ...snapshot, labels: labels[index]! });
+  });
+  return refs.map((ref) => captured.get(keyOf(ref)) ?? null);
+}
+
+/**
+ * Adds entities that are deleted along with a snapshot's record to it: their
+ * own rows, and what their delete removes and clears. The number of queries
+ * depends on the kinds of rows, and on the entities only by the thousand.
+ */
+export async function captureEntitiesDeletedWith(
+  tx: Tx,
+  projectId: string,
+  into: RecordSnapshot,
+  entityIds: readonly string[],
+): Promise<void> {
+  const removed: TableRows[] = [];
+  for (const ids of inBatches(entityIds)) {
+    const own = await entityRows(tx, ids);
+    own.knowledgeGrant = await rowsWhere(
+      tx,
+      "knowledgeGrant",
+      grantsAboutEntities({ in: ids }),
+    );
+    const { cascade, pointers } = await entityDependents(tx, ids, own);
+    removed.push(own, cascade);
+    into.pointers = [...into.pointers, ...pointers];
+  }
+  // Merged, because a relationship between two batches is found by both.
+  const cascade = mergeRows(...removed);
+  into.cascade = mergeRows(into.cascade, cascade);
+  Object.assign(
+    into.labels,
+    await collectLabels(tx, projectId, { rows: {}, cascade }),
+  );
 }
 
 // ── Display view ──────────────────────────────────────────────────────────
@@ -1764,8 +2147,8 @@ export function updateViews(
 
 /** The owned sets of the models whose rows have ids and texts of their own. */
 const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
-  Quest: ["questNode", "questNodeCharacter", "questPath"],
-  Conversation: ["conversationLine"],
+  Quest: ["questNode", "questNodeCharacter", "questPath", "storyFactUse"],
+  Conversation: ["conversationLine", "storyFactUse"],
 };
 
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
@@ -1780,11 +2163,24 @@ function changedParts(
       before.rows[table] ?? [],
       after.rows[table] ?? [],
     );
-    // A card also changes with the characters that appear on it.
-    const key = table === "questNodeCharacter" ? "nodeId" : "id";
-    for (const row of [...changed, ...added]) ids.add(String(row[key]));
+    for (const row of [...changed, ...added]) ids.add(partOf(table, row));
   }
   return ids;
+}
+
+/**
+ * The card, path, or line that a row is, or is part of: a card also changes
+ * with the characters that appear on it, and with its conditions.
+ */
+function partOf(table: Table, row: Row): string {
+  switch (table) {
+    case "questNodeCharacter":
+      return String(row.nodeId);
+    case "storyFactUse":
+      return String(row.nodeId ?? row.pathId ?? row.lineId);
+    default:
+      return String(row.id);
+  }
 }
 
 /** The earlier rows that were altered or removed, and the rows that are new. */
@@ -1861,6 +2257,9 @@ export function viewOf(
   }
   if (snapshot.model === "PlotStructure") {
     Object.assign(view, beatsView(view.beats));
+  }
+  if (snapshot.model === "StoryFact" && view.type === "BOOLEAN") {
+    view.startValue = view.startValue === "true" ? "Yes" : "No";
   }
   if (snapshot.model === "Quest") {
     Object.assign(view, flowchartView(snapshot, parts));
@@ -2018,10 +2417,7 @@ function flowchartView(
       return path.label ? `${String(path.label)} (${ends})` : ends;
     }),
     pathOrder: digestOf(paths.map((path) => [path.id, path.sortOrder])),
-    conditions: digestOf([
-      nodes.map((node) => [node.id, node.makesTrue]),
-      paths.map((path) => [path.id, path.onlyIf, path.makesTrue]),
-    ]),
+    conditions: usesDigest(snapshot, [...nodes, ...paths]),
   };
 }
 
@@ -2066,10 +2462,26 @@ function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
         line.outcome,
       ]),
     ),
-    conditions: digestOf(
-      lines.map((line) => [line.id, line.onlyIf, line.makesTrue]),
-    ),
+    conditions: usesDigest(snapshot, lines),
   };
+}
+
+/** A digest of what these cards, paths, or lines check and change. */
+function usesDigest(snapshot: RecordSnapshot, parts: Row[]): string {
+  const ids = new Set(parts.map((part) => String(part.id)));
+  return digestOf(
+    (snapshot.rows.storyFactUse ?? [])
+      .map((use) => [
+        partOf("storyFactUse", use),
+        Number(use.sortOrder),
+        use.factId,
+        use.operator,
+        use.value,
+      ])
+      .filter(([part]) => ids.has(String(part)))
+      .map((use) => JSON.stringify(use))
+      .sort(),
+  );
 }
 
 function bySequence(a: Row, b: Row): number {
@@ -2162,6 +2574,7 @@ function listPhrase(items: string[]): string {
  */
 async function assertDependencies(
   tx: Tx,
+  projectId: string,
   toWrite: TableRows,
   labels: Record<string, string>,
 ): Promise<void> {
@@ -2181,7 +2594,10 @@ async function assertDependencies(
       ];
       if (!needed.length) continue;
       const found = await db(tx, target).findMany({
-        where: { [targetKey]: { in: needed } },
+        where: {
+          ...ofWorld(target, projectId),
+          [targetKey]: { in: needed },
+        },
         select: { [targetKey]: true },
       });
       const present = new Set(found.map((r) => String(r[targetKey])));
@@ -2307,26 +2723,33 @@ async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
   }
 
   const entities = toWrite.entity ?? [];
-  const restoringIds = entities.map((e) => String(e.id));
-  for (const entity of entities) {
-    const itemTypeId =
-      (toWrite.item?.find((i) => i.entityId === entity.id)?.itemTypeId as
-        string | null | undefined) ?? null;
-    const clash = await tx.entity.findFirst({
-      where: {
-        projectId: String(entity.projectId),
-        type: entity.type as Prisma.EntityWhereInput["type"],
-        name: { equals: String(entity.name).trim(), mode: "insensitive" },
-        id: { notIn: restoringIds },
-        ...(entity.type === "ITEM" && { item: { is: { itemTypeId } } }),
-      },
-      select: { name: true },
-    });
-    if (clash) {
-      throw new ConflictException(
-        `This change can't be undone: another ${ENTITY_NOUN[String(entity.type)] ?? "entity"} is already called "${clash.name}". Rename it first.`,
-      );
-    }
+  if (!entities.length) return;
+  const itemTypeOf = new Map(
+    (toWrite.item ?? []).map((row) => [row.entityId, row.itemTypeId]),
+  );
+  const [clash] = await tx.$queryRaw<{ name: string; type: string }[]>`
+    SELECT taken."name", taken."type"::text AS "type"
+    FROM unnest(
+      ${entities.map((e) => String(e.projectId))}::text[],
+      ${entities.map((e) => String(e.type))}::text[],
+      ${entities.map((e) => String(e.name).trim())}::text[],
+      ${entities.map((e) => itemTypeOf.get(e.id) ?? null)}::text[]
+    ) WITH ORDINALITY
+      AS restored("projectId", "type", "name", "itemTypeId", "position")
+    JOIN "entities" taken
+      ON taken."projectId" = restored."projectId"
+      AND taken."type"::text = restored."type"
+      AND lower(taken."name") = lower(restored."name")
+    LEFT JOIN "items" i ON i."entityId" = taken."id"
+    WHERE taken."id" <> ALL(${entities.map((e) => String(e.id))}::text[])
+      AND (restored."type" <> 'ITEM'
+        OR i."itemTypeId" IS NOT DISTINCT FROM restored."itemTypeId")
+    ORDER BY restored."position"
+    LIMIT 1`;
+  if (clash) {
+    throw new ConflictException(
+      `This change can't be undone: another ${ENTITY_NOUN[clash.type] ?? "entity"} is already called "${clash.name}". Rename it first.`,
+    );
   }
 }
 
@@ -2358,6 +2781,10 @@ const CLIENT_ID_TABLES = new Set<Table>([
   "textSection",
 ]);
 
+// Postgres error codes.
+const UNIQUE_VIOLATION = "23505";
+const FOREIGN_KEY_VIOLATION = "23503";
+
 async function insertRows(
   tx: Tx,
   projectId: string,
@@ -2369,24 +2796,23 @@ async function insertRows(
     if (table === "textSection") {
       // These come back with the grants of the change that is undone. What was
       // kept for another way back (see removed-sections.ts) is out of date.
-      await tx.removedSection.deleteMany({
-        where: { id: { in: list.map((row) => String(row.id)) } },
-      });
+      for (const ids of inBatches(list.map((row) => String(row.id)))) {
+        await tx.removedSection.deleteMany({
+          where: { projectId, id: { in: ids } },
+        });
+      }
     }
     try {
-      await db(tx, table).createMany({
-        data: list.map((r) =>
-          writable(
-            table,
-            withProjectId(table, withNameSlugs(table, r), projectId),
-          ),
+      await insertSnapshotRows(
+        tx,
+        table,
+        list.map((r) =>
+          withProjectId(table, withNameSlugs(table, r), projectId),
         ),
-      });
+      );
     } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === "P2002"
-      ) {
+      const violated = originalSqlState(err);
+      if (violated === UNIQUE_VIOLATION) {
         throw new ConflictException(
           CLIENT_ID_TABLES.has(table)
             ? `This change can't be undone: another ${NOUN[table][0]} now has the same id. Delete it first.`
@@ -2395,11 +2821,7 @@ async function insertRows(
       }
       // A route's ends are checked by the database, against pins
       // (map_placements), which assertDependencies can't name.
-      if (
-        table === "mapRoute" &&
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === "P2003"
-      ) {
+      if (table === "mapRoute" && violated === FOREIGN_KEY_VIOLATION) {
         throw new ConflictException(
           "This change can't be undone: a route ends at a pin that was removed since. Place the pin again first.",
         );
@@ -2432,22 +2854,53 @@ export function mergeRows(...groups: TableRows[]): TableRows {
  * entity's former slug, stays with that entity, and the undo goes ahead
  * without it.
  */
-async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
-  const restorable: Row[] = [];
-  for (const row of rows) {
-    const projectId = String(row.projectId);
+async function restorableFormerSlugs(
+  tx: Tx,
+  projectId: string,
+  rows: Row[],
+): Promise<Row[]> {
+  const where = { projectId, slug: { in: rows.map((r) => String(r.slug)) } };
+  const inUse = new Map(
+    (await tx.entity.findMany({ where, select: { id: true, slug: true } })).map(
+      (entity) => [entity.slug, entity.id],
+    ),
+  );
+  const recorded = new Set(
+    (await tx.entityFormerSlug.findMany({ where, select: { slug: true } })).map(
+      (former) => former.slug,
+    ),
+  );
+  return rows.filter((row) => {
     const slug = String(row.slug);
-    const inUse = await tx.entity.findFirst({
-      where: { projectId, slug, id: { not: String(row.entityId) } },
-      select: { id: true },
-    });
-    const recorded = await tx.entityFormerSlug.findUnique({
-      where: { projectId_slug: { projectId, slug } },
-      select: { id: true },
-    });
-    if (!inUse && !recorded) restorable.push(row);
-  }
-  return restorable;
+    const user = inUse.get(slug);
+    return (!user || user === row.entityId) && !recorded.has(slug);
+  });
+}
+
+/**
+ * Takes back those of the grants just written whose member left after
+ * `moment`, even when they were invited again. Someone can be removed while an
+ * undo runs, after it chose the grants. Writing a grant holds its member's row
+ * until the transaction ends, so nobody can be removed between this check and
+ * the commit.
+ */
+async function dropGrantsOfGoneMembers(
+  tx: Tx,
+  grants: readonly Row[],
+  moment: Date,
+): Promise<void> {
+  const ids = grants.flatMap((grant) =>
+    grant.memberId ? [String(grant.id)] : [],
+  );
+  if (!ids.length) return;
+  await tx.knowledgeGrant.deleteMany({
+    where: {
+      id: { in: ids },
+      member: {
+        OR: [{ status: "REMOVED" }, { rejoinedAt: { gt: moment } }],
+      },
+    },
+  });
 }
 
 /**
@@ -2458,7 +2911,7 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
 export async function restorableGrants(
   tx: Tx,
   toWrite: TableRows,
-  recordedAt: Date,
+  { projectId, createdAt }: Pick<LedgerPlace, "projectId" | "createdAt">,
 ): Promise<Row[]> {
   const grants = toWrite.knowledgeGrant ?? [];
   const idsOf = (column: string) => [
@@ -2472,7 +2925,7 @@ export async function restorableGrants(
         where: {
           id: { in: memberIds },
           status: { not: "REMOVED" },
-          OR: [{ rejoinedAt: null }, { rejoinedAt: { lte: recordedAt } }],
+          OR: [{ rejoinedAt: null }, { rejoinedAt: { lte: createdAt } }],
         },
         select: { id: true },
       })
@@ -2480,7 +2933,7 @@ export async function restorableGrants(
   const sectionIds = idsOf("sectionId");
   const sections = sectionIds.length
     ? await tx.textSection.findMany({
-        where: { id: { in: sectionIds } },
+        where: { projectId, id: { in: sectionIds } },
         select: { id: true },
       })
     : [];
@@ -2660,8 +3113,11 @@ async function reconcileEventLinks(
   for (const [table, list] of eachTable(rows)) {
     for (const link of EVENT_LINKS[table] ?? []) {
       for (const row of list) {
-        if (typeof row[link.field] === "string") {
-          linked.add(row[link.field] as string);
+        for (const id of [
+          row[link.field],
+          link.detached && row[link.detached],
+        ]) {
+          if (typeof id === "string") linked.add(id);
         }
       }
     }
@@ -2677,10 +3133,13 @@ async function reconcileEventLinks(
       })
     ).map((event) => event.id),
   );
-  const eventExists = async (id: string) =>
-    restoring.has(id) ||
-    present.has(id) ||
-    (await tx.timelineEvent.count({ where: { id } })) > 0;
+  const eventExists = (id: string) => restoring.has(id) || present.has(id);
+  const removed = new Map<string, Row | null>();
+  for (const id of linked) {
+    if (!eventExists(id)) {
+      removed.set(id, await removedEvent(tx, projectId, id));
+    }
+  }
 
   const out: TableRows = { ...rows };
   for (const table of Object.keys(EVENT_LINKS) as Table[]) {
@@ -2692,13 +3151,13 @@ async function reconcileEventLinks(
       for (const link of EVENT_LINKS[table]!) {
         const eventId = row[link.field];
         if (typeof eventId === "string") {
-          if (await eventExists(eventId)) {
+          if (eventExists(eventId)) {
             // A marker left on a linked bound (by an older release) means
             // nothing; it is dropped.
             if (link.detached) row[link.detached] = null;
             continue;
           }
-          const event = await removedEvent(tx, projectId, eventId);
+          const event = removed.get(eventId);
           if (!event) continue;
           Object.assign(
             row,
@@ -2708,7 +3167,7 @@ async function reconcileEventLinks(
           );
         } else if (link.detached) {
           const detached = row[link.detached];
-          if (typeof detached === "string" && (await eventExists(detached))) {
+          if (typeof detached === "string" && eventExists(detached)) {
             Object.assign(row, {
               [link.field]: detached,
               [link.detached]: null,
@@ -2720,6 +3179,62 @@ async function reconcileEventLinks(
     }
   }
   return out;
+}
+
+/**
+ * Puts pointers back where the field still holds what the delete left in it.
+ * The ones with a condition come last: a journey goes back only on an event
+ * whose location is back.
+ */
+async function restorePointers(
+  tx: Tx,
+  projectId: string,
+  pointers: readonly PointerRestore[],
+): Promise<void> {
+  // One statement for each field and what it must hold now.
+  const plainPointers = new Map<string, PointerRestore[]>();
+  for (const pointer of pointers) {
+    if (pointer.when) continue;
+    const key = JSON.stringify([pointer.table, pointer.field, pointer.expect]);
+    const alike = plainPointers.get(key);
+    if (alike) alike.push(pointer);
+    else plainPointers.set(key, [pointer]);
+  }
+  for (const alike of plainPointers.values()) {
+    const { table, field, expect } = alike[0]!;
+    const column = columnOf(table, field);
+    const changed = columnsOf(table).has("updatedAt")
+      ? Prisma.sql`, "updatedAt" = ${new Date().toISOString()}::timestamp`
+      : Prisma.empty;
+    const held = alike.flatMap(({ keys, value }) =>
+      keys.map((key) => ({ key, value })),
+    );
+    const within = columnsOf(table).has("projectId")
+      ? Prisma.sql`AND holder."projectId" = ${projectId}`
+      : Prisma.empty;
+    await tx.$executeRaw`
+      UPDATE ${tableSql(table)} AS holder
+      SET ${column} = held."value"${changed}
+      FROM unnest(
+        ${held.map(({ key }) => key)}::text[],
+        ${held.map(({ value }) => value)}::text[]
+      ) AS held("key", "value")
+      WHERE holder.${columnOf(table, singleKey(table))} = held."key"
+        AND holder.${column} IS NOT DISTINCT FROM ${expect}::text
+        ${within}`;
+  }
+  for (const { table, keys, field, value, expect, when } of pointers) {
+    if (!when) continue;
+    await db(tx, table).updateMany({
+      where: {
+        ...when,
+        ...ofWorld(table, projectId),
+        [singleKey(table)]: { in: keys },
+        [field]: expect,
+      },
+      data: { [field]: value },
+    });
+  }
 }
 
 /** The history entry a snapshot is restored from, with its place in the history. */
@@ -2740,50 +3255,64 @@ const GRANT_RECORDS = {
 } as const satisfies Record<string, LedgerModel>;
 
 /**
- * The record a grant is about: the one in whose history it is (see
- * grantsAbout). Undefined when it isn't stored.
+ * The record each grant is about: the one in whose history it is (see
+ * grantsAbout). Left out when it isn't stored.
  */
-async function recordOfGrant(
+async function recordsOfGrants(
   tx: Tx,
   projectId: string,
-  grant: Row,
-): Promise<RecordRef | undefined> {
-  const refOf = (row: object | null): RecordRef | undefined => {
-    for (const [column, model] of Object.entries(GRANT_RECORDS)) {
-      const id = (row as Row | null)?.[column];
-      if (typeof id === "string") return { projectId, model, targetId: id };
+  grants: readonly Row[],
+): Promise<ReadonlyMap<Row, RecordRef>> {
+  // What a grant is about can be a part of a record.
+  const parts = new Map<unknown, Row>();
+  for (const [column, table] of [
+    ["sectionId", "textSection"],
+    ["entityNameId", "entityName"],
+    ["entityStatusId", "entityStatus"],
+  ] as const) {
+    const partIds = grants.flatMap((grant) =>
+      grant[column] ? String(grant[column]) : [],
+    );
+    if (!partIds.length) continue;
+    for (const row of await rowsWhere(tx, table, {
+      ...ofWorld(table, projectId),
+      id: { in: partIds },
+    })) {
+      parts.set(row.id, row);
     }
-    return undefined;
-  };
-  const byId = (id: unknown) => ({ where: { id: String(id) } });
-  if (grant.sectionId) {
-    return refOf(await tx.textSection.findUnique(byId(grant.sectionId)));
   }
-  if (grant.entityNameId) {
-    return refOf(await tx.entityName.findUnique(byId(grant.entityNameId)));
+  const records = new Map<Row, RecordRef>();
+  for (const grant of grants) {
+    const partId =
+      grant.sectionId || grant.entityNameId || grant.entityStatusId;
+    const row = partId ? parts.get(partId) : grant;
+    for (const [column, model] of Object.entries(GRANT_RECORDS)) {
+      const id = row?.[column];
+      if (typeof id !== "string") continue;
+      records.set(grant, { projectId, model, targetId: id });
+      break;
+    }
   }
-  if (grant.entityStatusId) {
-    return refOf(await tx.entityStatus.findUnique(byId(grant.entityStatusId)));
-  }
-  return refOf(grant);
+  return records;
 }
 
 /**
- * The records that a delete's grants are about. Undoing the delete reads
- * their history to decide which grants go back, so it locks them.
+ * The records, stored now, that grants removed by deletes are about. Undoing
+ * a delete reads their history to decide which grants go back (see
+ * grantsStillGiven), so it locks them first.
  */
-export async function recordsOfGrants(
+export async function recordsSharedAgain(
   tx: Tx,
   projectId: string,
-  restoreData: unknown,
+  restores: readonly unknown[],
 ): Promise<RecordRef[]> {
-  const stored = restoreData as StoredRestore | null;
-  const records: RecordRef[] = [];
-  for (const grant of stored?.knowledge?.cascade.knowledgeGrant ?? []) {
-    const ref = await recordOfGrant(tx, projectId, grant);
-    if (ref) records.push(ref);
-  }
-  return records;
+  const grants = restores.flatMap(
+    (restore) =>
+      (restore as StoredRestore | null)?.knowledge?.cascade.knowledgeGrant ??
+      [],
+  );
+  if (!grants.length) return [];
+  return [...(await recordsOfGrants(tx, projectId, grants)).values()];
 }
 
 /** Grants to put back with a deleted record, and why others stay gone. */
@@ -2814,8 +3343,9 @@ async function grantsStillGiven(
 ): Promise<ReturningGrants> {
   const about = new Map<string, { ref: RecordRef; grants: Row[] }>();
   const kept: Row[] = [];
+  const records = await recordsOfGrants(tx, deletion.projectId, grants);
   for (const grant of grants) {
-    const ref = await recordOfGrant(tx, deletion.projectId, grant);
+    const ref = records.get(grant);
     if (!ref) {
       kept.push(grant);
       continue;
@@ -2824,17 +3354,20 @@ async function grantsStillGiven(
     if (!about.has(key)) about.set(key, { ref, grants: [] });
     about.get(key)!.grants.push(grant);
   }
+  const broughtBack = await broughtBackSince(
+    tx,
+    deletion,
+    [...records.values()].map(({ targetId }) => targetId),
+    [...records.keys()].map(grantKey),
+  );
+  const changed = await changedSinceDelete(tx, deletion, [...records.values()]);
   const notices: string[] = [];
-  for (const [, { ref, grants }] of [...about].sort(([a], [b]) =>
+  for (const [key, { ref, grants }] of [...about].sort(([a], [b]) =>
     a < b ? -1 : 1,
   )) {
-    const changes = await changesSince(tx, deletion, ref);
-    const broughtBack = await broughtBackSince(
-      tx,
-      deletion,
-      ref.targetId,
-      grants.map(grantKey),
-    );
+    const changes = changed.has(key)
+      ? await changesSince(tx, deletion, ref)
+      : [];
     for (const grant of grants) {
       const reason = whyNotGiven(
         deletion,
@@ -2873,6 +3406,43 @@ interface ChangeSince {
   };
 }
 
+/** Which of the records have history since a delete, as "Model:id". */
+async function changedSinceDelete(
+  tx: Tx,
+  deletion: LedgerPlace,
+  refs: readonly RecordRef[],
+): Promise<Set<string>> {
+  const models = [...new Set(refs.map(({ model }) => model))];
+  const targetIds = [...new Set(refs.map(({ targetId }) => targetId))];
+  const changed = new Set<string>();
+  for (const ids of inBatches(targetIds)) {
+    const changes = await tx.ledgerEntry.findMany({
+      where: {
+        projectId: deletion.projectId,
+        targetModel: { in: models },
+        targetId: { in: ids },
+        OR: laterThan(deletion),
+      },
+      distinct: ["targetModel", "targetId"],
+      select: { targetModel: true, targetId: true },
+    });
+    for (const { targetModel, targetId } of changes) {
+      changed.add(`${targetModel}:${targetId}`);
+    }
+  }
+  return changed;
+}
+
+function laterThan({
+  createdAt,
+  sequence,
+}: LedgerPlace): Prisma.LedgerEntryWhereInput[] {
+  return [
+    { createdAt: { gt: createdAt } },
+    { createdAt, sequence: { gt: sequence } },
+  ];
+}
+
 /** A record's history since a delete, oldest first. */
 async function changesSince(
   tx: Tx,
@@ -2884,13 +3454,7 @@ async function changesSince(
       projectId: ref.projectId,
       targetModel: ref.model,
       targetId: ref.targetId,
-      OR: [
-        { createdAt: { gt: deletion.createdAt } },
-        {
-          createdAt: deletion.createdAt,
-          sequence: { gt: deletion.sequence },
-        },
-      ],
+      OR: laterThan(deletion),
     },
     orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
     select: {
@@ -2975,7 +3539,7 @@ async function sectionWordsKept(
   if (!first) return true;
   if (!isSectionModel(ref.model)) return false;
   const section = await tx.textSection.findUnique({
-    where: { id: sectionId },
+    where: { id: sectionId, projectId: ref.projectId },
     select: { body: true },
   });
   const model = ref.model;
@@ -3024,12 +3588,13 @@ export async function stopSharing(
     const column = key.slice(0, at);
     ids.set(column, [...(ids.get(column) ?? []), key.slice(at + 1)]);
   }
-  await tx.knowledgeGrant.deleteMany({
-    where: {
-      projectId,
-      OR: [...ids].map(([column, values]) => ({ [column]: { in: values } })),
-    },
-  });
+  for (const [column, values] of ids) {
+    for (const batch of inBatches(values)) {
+      await tx.knowledgeGrant.deleteMany({
+        where: { projectId, [column]: { in: batch } },
+      });
+    }
+  }
 }
 
 /** Restore data that puts nothing back. */
@@ -3060,7 +3625,7 @@ export function withUnshared(
 }
 
 /**
- * Which of these things of one record (see grantKey) an undo, or the restore
+ * Which of these things of these records (see grantKey) an undo, or the restore
  * of an older version, since the entry left shared with nobody. Undoing the
  * entry must not write back who knew them before: an entry that changed who
  * knows any part of its record holds all of the record's earlier grants.
@@ -3071,7 +3636,7 @@ export function withUnshared(
 export async function broughtBackSince(
   tx: Tx,
   entry: LedgerPlace,
-  recordId: string,
+  recordIds: string[],
   keys: string[],
 ): Promise<Set<string>> {
   if (!keys.length) return new Set();
@@ -3084,7 +3649,7 @@ export async function broughtBackSince(
         END) AS thing
     WHERE l."projectId" = ${entry.projectId}
       AND (l."operation" = 'UNDO'
-        OR (l."operation" = 'UPDATE' AND l."targetId" = ${recordId}))
+        OR (l."operation" = 'UPDATE' AND l."targetId" = ANY(${recordIds}::text[])))
       AND l."sequence" > ${entry.sequence}
       AND thing = ANY(${keys}::text[])`;
   return new Set(found.map(({ key }) => key));
@@ -3101,7 +3666,7 @@ export async function grantsOfDeleted(
   rows: TableRows,
   unshared: ReadonlySet<string>,
 ): Promise<ReturningGrants> {
-  const restorable = await restorableGrants(tx, rows, entry.createdAt);
+  const restorable = await restorableGrants(tx, rows, entry);
   return grantsStillGiven(
     tx,
     entry,
@@ -3117,6 +3682,7 @@ export async function grantsOfDeleted(
  */
 export async function restoreDeleted(
   tx: Tx,
+  ledger: LedgerWriter,
   entry: LedgerPlace,
   snapshot: RecordSnapshot,
   unshared: ReadonlySet<string>,
@@ -3142,6 +3708,7 @@ export async function restoreDeleted(
   if (toWrite.entityFormerSlug) {
     toWrite.entityFormerSlug = await restorableFormerSlugs(
       tx,
+      projectId,
       toWrite.entityFormerSlug,
     );
   }
@@ -3151,31 +3718,77 @@ export async function restoreDeleted(
     toWrite.knowledgeGrant = returning.kept;
     notices = returning.notices;
   }
-  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertDependencies(tx, projectId, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, projectId, toWrite);
+  await dropGrantsOfGoneMembers(
+    tx,
+    toWrite.knowledgeGrant ?? [],
+    entry.createdAt,
+  );
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
   // stay as they are. Rows that record a detached event are relinked by
   // their detached-event marker below instead.
-  for (const pointer of snapshot.pointers) {
-    if (EVENT_LINK_SCOPE[pointer.table]) continue;
-    const keyField = singleKey(pointer.table);
-    await db(tx, pointer.table).updateMany({
-      where: {
-        ...pointer.when,
-        [keyField]: { in: pointer.keys },
-        [pointer.field]: pointer.expect,
-      },
-      data: { [pointer.field]: pointer.value },
-    });
-  }
+  await restorePointers(
+    tx,
+    projectId,
+    snapshot.pointers.filter((pointer) => !EVENT_LINK_SCOPE[pointer.table]),
+  );
   if (snapshot.model === "TimelineEvent") {
     await relinkDetached(tx, projectId, snapshot.targetId);
   }
+  await matchUsesAndWords(tx, ledger, entry, snapshot);
   return notices;
+}
+
+/**
+ * Makes the conditions and outcomes of the cards, paths, and lines an undo
+ * put back agree with their words (StoryFactUse in schema.prisma). The uses
+ * are what counts, except for an entry that has only words.
+ */
+async function matchUsesAndWords(
+  tx: Tx,
+  ledger: LedgerWriter,
+  { projectId, createdAt }: LedgerPlace,
+  { model, rows, usesInWords }: RecordSnapshot,
+): Promise<void> {
+  if (model !== "Quest" && model !== "Conversation") return;
+  if (usesInWords) {
+    for (const [table, owner] of [
+      ["questNode", "nodeId"],
+      ["questPath", "pathId"],
+      ["conversationLine", "lineId"],
+    ] as const) {
+      const words = (rows[table] ?? []).map((row) => ({
+        id: String(row.id),
+        onlyIf: (row.onlyIf as string[] | undefined) ?? [],
+        makesTrue: (row.makesTrue as string[] | undefined) ?? [],
+      }));
+      await writeUses(
+        tx,
+        projectId,
+        owner,
+        await usesFromEarlierWords(tx, ledger, projectId, createdAt, words),
+      );
+    }
+    return;
+  }
+  const idsOf = (table: Table) =>
+    (rows[table] ?? []).map((row) => String(row.id));
+  // A use can be put back on a card, path, or line that itself didn't change.
+  const owners = (column: string) =>
+    (rows.storyFactUse ?? []).flatMap((use) =>
+      use[column] ? [String(use[column])] : [],
+    );
+  const where = (ids: string[]) => ({ projectId, id: { in: ids } });
+  await refreshWords(tx, {
+    nodeId: where([...idsOf("questNode"), ...owners("nodeId")]),
+    pathId: where([...idsOf("questPath"), ...owners("pathId")]),
+    lineId: where([...idsOf("conversationLine"), ...owners("lineId")]),
+  });
 }
 
 /**
@@ -3266,6 +3879,7 @@ const RESTORED_IN_PLACE = new Set<Table>([
  */
 export async function restoreUpdated(
   tx: Tx,
+  ledger: LedgerWriter,
   entry: LedgerPlace,
   snapshot: RecordSnapshot,
   unshared: ReadonlySet<string>,
@@ -3280,6 +3894,7 @@ export async function restoreUpdated(
       ? await withLayersKept(tx, snapshot.targetId, snapshot.rows)
       : snapshot.rows,
   );
+  const chosenAt = new Date();
   const about = grantsAbout(snapshot.model, snapshot.targetId);
   if (about && unshared.size) {
     const taken = (await rowsWhere(tx, "knowledgeGrant", about)).filter(
@@ -3294,11 +3909,11 @@ export async function restoreUpdated(
     : await grantsToKeep(tx, snapshot, toWrite);
   if (toWrite.knowledgeGrant) {
     toWrite.knowledgeGrant = (
-      await restorableGrants(tx, toWrite, entry.createdAt)
+      await restorableGrants(tx, toWrite, entry)
     ).filter((grant) => !unshared.has(grantKey(grant)));
   }
 
-  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertDependencies(tx, projectId, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, []);
   await assertNamesAvailable(tx, toWrite);
   const { model, targetId } = snapshot;
@@ -3369,10 +3984,112 @@ export async function restoreUpdated(
       }
     }
   }
-  await insertRows(tx, projectId, {
-    knowledgeGrant: await stillAbout(tx, keptGrants),
-  });
+  await dropGrantsOfGoneMembers(
+    tx,
+    toWrite.knowledgeGrant ?? [],
+    entry.createdAt,
+  );
+  const kept = await stillAbout(tx, keptGrants);
+  await insertRows(tx, projectId, { knowledgeGrant: kept });
+  await dropGrantsOfGoneMembers(tx, kept, chosenAt);
   if (sectionRecord) await reportWithoutReaders(tx, sectionRecord, returning);
+  await matchUsesAndWords(tx, ledger, entry, snapshot);
+}
+
+/**
+ * The columns that hold a record's texts and an event's dates. No other row
+ * depends on them and no rule compares them with other records, so an undo
+ * that changes only these can write many records at once. A table without an
+ * entry is one whose rows can't be part of such an undo.
+ */
+const FREE_COLUMNS: Partial<Record<Table, readonly string[]>> = {
+  entity: ["summary", "description", "backstory", "notes", "secrets"],
+  character: ["voiceNotes"],
+  location: [],
+  organization: [],
+  item: [],
+  loreArticle: ["content", "infobox"],
+  timelineEvent: [
+    "description",
+    "date",
+    "endDate",
+    "dateValue",
+    "endDateValue",
+  ],
+  textSection: ["body"],
+  plotline: ["description", "thematicStatement"],
+  plotPoint: ["description"],
+  work: ["synopsis"],
+  chapter: ["notes"],
+  scene: ["description", "content", "styleNotes"],
+  quest: ["summary", "notes"],
+  questNode: ["description"],
+  conversation: ["notes"],
+  conversationLine: ["text"],
+};
+
+/**
+ * Whether a record's earlier state differs from `now`, the record as it is,
+ * only in FREE_COLUMNS: it has the same rows, and every other column of them
+ * holds the same value.
+ */
+export function differsOnlyInText(
+  earlier: RecordSnapshot,
+  now: RecordSnapshot,
+): boolean {
+  const sets = ownedSets(earlier.model, earlier.targetId);
+  return Object.entries(earlier.rows).every(([name, rows]) => {
+    const table = name as Table;
+    const free = FREE_COLUMNS[table];
+    if (!free) return false;
+    const added = earlier.addedKeys?.[table];
+    const current = now.rows[table] ?? [];
+    // Without a list of what the change added, an undo replaces the set.
+    if (added?.length) return false;
+    if (table in sets && !added && current.length !== rows.length) return false;
+    const keyOf = (row: Row) => JSON.stringify(keyWhere(table, row));
+    const currentRows = new Map(current.map((row) => [keyOf(row), row]));
+    return rows.every((row) => {
+      const stored = currentRows.get(keyOf(row));
+      return (
+        stored !== undefined &&
+        Object.entries(row).every(
+          ([column, value]) =>
+            column === "createdAt" ||
+            column === "updatedAt" ||
+            free.includes(column) ||
+            JSON.stringify(value) === JSON.stringify(stored[column]),
+        )
+      );
+    });
+  });
+}
+
+/**
+ * Whether differsOnlyInText can hold for an undo that finds the record as
+ * `view`, its state after the change, shows it. Tells without a query for all
+ * but a record that lost or gained a link since.
+ */
+export function mayDifferOnlyInText(
+  earlier: RecordSnapshot,
+  view: Readonly<Record<string, unknown>> | null,
+): boolean {
+  if (!view) return false;
+  const sets = ownedSets(earlier.model, earlier.targetId);
+  return Object.entries(earlier.rows).every(([name, rows]) => {
+    const table = name as Table;
+    const free = FREE_COLUMNS[table];
+    if (!free) return false;
+    if (table in sets) return true;
+    return rows.every((row) =>
+      Object.entries(row).every(
+        ([column, value]) =>
+          !(column in view) ||
+          free.includes(column) ||
+          JSON.stringify(value) === JSON.stringify(view[column]),
+      ),
+    );
+  });
 }
 
 /**
@@ -3399,6 +4116,36 @@ async function rememberSections(
     false,
   );
   return removedBefore(tx, record, kept);
+}
+
+/** Reverses updates that differ from the records now only in their texts. */
+export async function restoreTexts(
+  tx: Tx,
+  snapshots: readonly RecordSnapshot[],
+): Promise<void> {
+  const restored: TableRows = {};
+  for (const [table, rows] of eachTable(...snapshots.map(({ rows }) => rows))) {
+    (restored[table] ??= []).push(...rows);
+  }
+  for (const [table, rows] of eachTable(restored)) {
+    const free = FREE_COLUMNS[table];
+    if (!free?.length) continue;
+    const key = singleKey(table);
+    await updateRows(
+      tx,
+      {
+        table: DATABASE_NAME[table],
+        keyColumn: key,
+        hasUpdatedAt: columnsOf(table).has("updatedAt"),
+      },
+      rows.map((row) => ({
+        key: String(row[key]),
+        values: Object.fromEntries(
+          Object.entries(row).filter(([column]) => free.includes(column)),
+        ),
+      })),
+    );
+  }
 }
 
 /**
@@ -3690,6 +4437,25 @@ export interface StoredRestore extends RecordSnapshot {
   };
   /** Only of an undo or a restore; see withUnshared. */
   unshared?: string[];
+  /**
+   * The conditions and outcomes of a quest or conversation, kept apart for the
+   * same reason: 0.17 restores them from their words. Always present on those
+   * two, so an entry without it was recorded by an older release.
+   */
+  storyFacts?: Pick<RecordSnapshot, "rows">;
+}
+
+/** Moves what 0.17 can't read out of `rows`. */
+function separateStoryFacts(snapshot: StoredRestore): StoredRestore {
+  if (snapshot.model !== "Quest" && snapshot.model !== "Conversation") {
+    return snapshot;
+  }
+  const { storyFactUse, ...rows } = snapshot.rows;
+  return {
+    ...snapshot,
+    rows,
+    storyFacts: { rows: storyFactUse ? { storyFactUse } : {} },
+  };
 }
 
 /** Tables of 0.15 whose rows name the layer they are on. */
@@ -3942,6 +4708,16 @@ export function changedRowsOnly(
         canonicalRows({ [table]: after.rows[table] ?? [] });
     if (!unchanged) rows[table] = list;
   }
+  // An undo deletes a changed path and inserts it again, which takes its
+  // conditions and outcomes with it, so all of them are kept.
+  const paths = new Set((rows.questPath ?? []).map((row) => row.id));
+  const uses = (before.rows.storyFactUse ?? []).filter(
+    (use) => paths.has(use.pathId) || rows.storyFactUse?.includes(use),
+  );
+  if (uses.length) {
+    rows.storyFactUse = uses;
+    addedKeys.storyFactUse ??= [];
+  }
   return { ...before, rows, ...(partTables && { addedKeys }) };
 }
 
@@ -3956,15 +4732,17 @@ export function compactForStorage(
 ): StoredRestore {
   // Outline rows are lists of ids and positions; the view holds only names.
   if (!view || isOutlineModel(full.model)) return full;
-  const snapshot = separateMapLayers(
-    separateKnowledge(
-      separateQuestLinks(
-        withoutUnneededStructure(
-          withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
-          after,
+  const snapshot = separateStoryFacts(
+    separateMapLayers(
+      separateKnowledge(
+        separateQuestLinks(
+          withoutUnneededStructure(
+            withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+            after,
+          ),
         ),
+        { isUpdate: after !== null },
       ),
-      { isUpdate: after !== null },
     ),
   );
   const sets = ownedSets(snapshot.model, snapshot.targetId);
@@ -4001,6 +4779,7 @@ export function expandStored(
     questLinks,
     knowledge,
     mapLayers,
+    storyFacts,
     ...snapshot
   } = stored;
   const layered = (group: TableRows) =>
@@ -4009,6 +4788,7 @@ export function expandStored(
     ...layered(stored.rows),
     ...knowledge?.rows,
     ...mapLayers?.rows,
+    ...storyFacts?.rows,
   };
   for (const [name, fields] of Object.entries(fromView)) {
     const table = name as Table;
@@ -4021,9 +4801,12 @@ export function expandStored(
     }
     rows[table] = [row];
   }
+  const holdsUses =
+    snapshot.model === "Quest" || snapshot.model === "Conversation";
   return {
     ...snapshot,
     rows,
+    ...(holdsUses && !storyFacts && { usesInWords: true }),
     ...((questLinks || knowledge || mapLayers) && {
       cascade: {
         ...layered(snapshot.cascade),

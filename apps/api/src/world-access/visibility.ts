@@ -88,6 +88,16 @@ const AUTHOR_ONLY_KEYS = new Set([
   "playersNowValue",
 ]);
 
+/** The ledger's models of the storyboard. */
+const STORYBOARD_MODELS = [
+  "Work",
+  "Chapter",
+  "Scene",
+  "Plotline",
+  "PlotPoint",
+  "PlotStructure",
+];
+
 /** Text that is null when empty, so one with only hidden sections is too. */
 const OPTIONAL_TEXT_KEYS = new Set(["description", "backstory", "notes"]);
 
@@ -184,6 +194,11 @@ export interface LoadReaderOptions {
   at?: StoryMoment;
   /** Set for the player audience of a tabletop game; see PlayerSheetSettings. */
   playerSheets?: PlayerSheetSettings | null;
+  /**
+   * Whether the world lets its players open the storyboard. They then read
+   * of it what the public wiki shows. The public always does.
+   */
+  storyboard?: boolean;
 }
 
 /** The options for a signed-out reader of the public wiki. */
@@ -232,6 +247,8 @@ interface WorldHiding {
     bareBeats: ReadonlyMap<string, readonly string[]>;
     /** Works, chapters, plotlines, and plot structures. */
     other: ReadonlySet<string>;
+    /** Also in `other`. Never on the wiki, so no player sees them. */
+    plotStructures: ReadonlySet<string>;
   };
   quests: {
     shown: ReadonlySet<string>;
@@ -376,6 +393,7 @@ async function loadWorldHiding(
     bareBeats,
     quests,
     conversations,
+    storyFacts,
   ] = await Promise.all([
     hiddenEntityList.length
       ? db.relationship.findMany({
@@ -401,6 +419,7 @@ async function loadWorldHiding(
       select: { id: true, shownToPlayers: true },
     }),
     db.conversation.findMany({ where: { projectId }, select: { id: true } }),
+    db.storyFact.findMany({ where: { projectId }, select: { id: true } }),
   ]);
   return {
     cutoff,
@@ -431,12 +450,14 @@ async function loadWorldHiding(
         ids(plotlines),
         ids(plotStructures),
       ),
+      plotStructures: ids(plotStructures),
     },
     quests: {
       shown: ids(quests.filter((quest) => quest.shownToPlayers)),
       unshown: union(
         ids(quests.filter((quest) => !quest.shownToPlayers)),
         ids(conversations),
+        ids(storyFacts),
       ),
     },
   };
@@ -497,14 +518,23 @@ function hiddenFor(
   const endsHidden = [...world.relationshipEnds]
     .filter(([, ends]) => ends.some((id) => entities.has(id)))
     .map(([id]) => id);
-  // The storyboard is the GM's preparation; players see none of it until
-  // works get a "players have got here" marker. Storyboard records other
-  // than scenes and plot points join the scenes set, which every check
-  // consults.
+  // The storyboard is the GM's preparation: players see none of it, or with
+  // the world's setting on, exactly what the public does, whatever has been
+  // revealed to them. Storyboard records other than scenes and plot points
+  // join the scenes set, which every check consults.
   const player = options.audience === "player";
+  const { storyboard } = world;
+  const hiddenStory = !player
+    ? null
+    : options.storyboard
+      ? publicStory(world)
+      : {
+          scenes: union(storyboard.scenes, storyboard.other),
+          plotPoints: new Set(storyboard.plotPoints),
+        };
   const linkHidden = (id: string) =>
     entities.has(id) || events.has(id) || !!cutoff?.scenes.has(id);
-  const unwrittenBeats = [...world.storyboard.bareBeats]
+  const unwrittenBeats = [...storyboard.bareBeats]
     .filter(([, links]) => links.every(linkHidden))
     .map(([id]) => id);
   // A hidden entity is reached by no name, so it keeps no cutoff name.
@@ -518,12 +548,10 @@ function hiddenFor(
     events,
     eras: union(cutoff?.eras ?? [], secret.eras),
     lore: union(cutoff?.lore ?? [], secret.lore),
-    scenes: player
-      ? union(world.storyboard.scenes, world.storyboard.other)
-      : new Set(cutoff?.scenes ?? []),
-    plotPoints: player
-      ? new Set(world.storyboard.plotPoints)
-      : union(cutoff?.plotPoints ?? [], unwrittenBeats),
+    scenes: hiddenStory?.scenes ?? new Set(cutoff?.scenes ?? []),
+    plotPoints:
+      hiddenStory?.plotPoints ??
+      union(cutoff?.plotPoints ?? [], unwrittenBeats),
     names: union(
       cutoff?.names ?? [],
       secret.names,
@@ -570,6 +598,17 @@ function hiddenFor(
     ),
   );
   return { hidden, revealed, granted: lifted };
+}
+
+/** What a player who may open the storyboard doesn't see of it. */
+function publicStory(
+  world: WorldHiding,
+): Pick<StoryCutoff, "scenes" | "plotPoints"> {
+  const { hidden } = hiddenFor(world, PUBLIC_READER, NOTHING_LIFTED);
+  return {
+    scenes: union(hidden.scenes, world.storyboard.plotStructures),
+    plotPoints: hidden.plotPoints,
+  };
 }
 
 /**
@@ -769,7 +808,7 @@ export async function loadReadingsWithoutEvent(
   const [project, members, world, worldAfter, knowledge] = await Promise.all([
     db.project.findUniqueOrThrow({
       where: { id: projectId },
-      select: { visibility: true },
+      select: { visibility: true, playersSeeStoryboard: true },
     }),
     db.worldMember.findMany({
       where: { projectId, role: "PLAYER", status: { not: "REMOVED" } },
@@ -807,7 +846,11 @@ export async function loadReadingsWithoutEvent(
       : [readingChange(PUBLIC_READER, NOTHING_LIFTED)]),
     ...players.map((player) =>
       readingChange(
-        { audience: "player", ...player },
+        {
+          audience: "player",
+          ...player,
+          storyboard: project.playersSeeStoryboard,
+        },
         revealedTo(knowledge, {
           memberId: player.memberId,
           characterIds: new Set(player.ownCharacterIds),
@@ -892,6 +935,13 @@ export class Visibility {
     private readonly readSections: ReadSections | null = null,
     /** Loads this reader's visibility again; null unless it was loaded. */
     private readonly reload: ((db: Tx) => Promise<Visibility>) | null = null,
+    /**
+     * Whether the reader may open the storyboard at all: authors and the
+     * public always, players while the world lets them. A read that finds
+     * records by other means than their ids checks this too: a record that
+     * was just written isn't among the hidden ids yet.
+     */
+    readonly readsStoryboard: boolean = audience !== "player",
   ) {
     const all = new Set<string>();
     if (hidden) {
@@ -973,6 +1023,7 @@ export class Visibility {
             readableSections(tx, reader, ids, mentioning)
         : null,
       (now) => Visibility.loadFrom(now, db, projectId, options, true),
+      options.audience !== "player" || !!options.storyboard,
     );
   }
 
@@ -1066,11 +1117,16 @@ export class Visibility {
     return this.hidden ? this.revealed : true;
   }
 
-  /** Whether the reader sees a name or status change, by its row. */
+  /**
+   * Whether the reader sees a record, name, or status change, by its row. It
+   * checks the row's own marker, read with the row, as well as the hidden ids.
+   */
   shows(row: { id: string; secret: boolean }): boolean {
     if (!this.hidden) return true;
     if (this.hides(row.id)) return false;
-    return !row.secret || this.revealed.has(row.id);
+    return (
+      !row.secret || this.revealed.has(row.id) || this.ownCharacters.has(row.id)
+    );
   }
 
   /**
@@ -1237,7 +1293,14 @@ export class Visibility {
     },
     /** History entries about records the reader may see. */
     ledgerEntry: (): Prisma.LedgerEntryWhereInput =>
-      this.hiddenIds.size ? { targetId: { notIn: [...this.hiddenIds] } } : {},
+      this.hidden
+        ? {
+            targetId: { notIn: [...this.hiddenIds] },
+            // An entry holds the whole record, with the notes and the text
+            // that a reader of the storyboard doesn't get.
+            targetModel: { notIn: STORYBOARD_MODELS },
+          }
+        : {},
   };
 
   private notIn(set: ReadonlySet<string> | undefined): { id?: object } {

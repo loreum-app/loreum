@@ -136,21 +136,21 @@ A world has one owner and, while `COLLABORATION_ENABLED` is on, members who join
 
 Each world route requires one of these levels:
 
-| Level      | Who reaches it                                                                          | Examples                                                                                                             |
-| ---------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                                |
-| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; search; history                                     |
-| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's or an event's deletion impact |
-| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                                      |
-| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets            |
-| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players           |
-| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                                       |
+| Level      | Who reaches it                                                                          | Examples                                                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                                                       |
+| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; [the storyboard for players](#the-storyboard-for-players); search; history |
+| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's or an event's deletion impact                        |
+| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                                                             |
+| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets                                   |
+| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players                                  |
+| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                                                              |
 
 A role below the route's level gets 403. A caller with no role in the world gets 404, as if the world did not exist, and so does an API key or AI connection whose creator may no longer connect AI tools to the world. A read-only member (see [plan limits](#members-and-invites)) keeps the read levels of their role and reaches none of the write levels. Undoing a change to the world's settings needs admin rights.
 
 #### What players see
 
-A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, an entity's `notes`, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. An entity's `notes` are for the owner and Authors/GMs: no player's or public response has the field, on the player's own character either, and links and pictures that only notes mention don't count for them. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
+A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, an entity's `notes`, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. An entity's `notes` are for the owner and Authors/GMs: no player's or public response has the field, on the player's own character either, and links and pictures that only notes mention don't count for them. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. While the world's `playersSeeStoryboard` is on, players read the story through [routes of their own](#the-storyboard-for-players), and search, backlinks, and maps include its scenes. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
 
 A player changes only their assigned characters, and on them only `name`, `summary`, `description`, `backstory`, `secrets`, other names (`names` or `namesPatch`), custom field and sheet values (`character.customFields`), and the gallery. Any other field is refused with 403 naming it. A full `names` list from a player changes only the names they can see. Each player may test at most 30 new names an hour in a world, counting names refused because another record has them; past that, a rename is refused with the same message as a taken name.
 
@@ -358,11 +358,22 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret. For every member, the two responses hold `liveUpdates: true` while an open page can [hear of changes](#post-projectsprojectslugcollabpage-tickets---built).
 
+#### `GET /projects/:projectSlug/world-bible` - Built
+
+One part of the world as a document to print. Anyone with a role in the world can read it. Query:
+
+- `audience`, for authors only: `players` (the default), what someone who has just joined can read; `public`, what the public wiki shows; or `authors`, everything with every secret. The API applies the audience's own rules. A player, or an author viewing the world as one, gets what that player can read, and `403` when they send `audience`.
+- `without`: what to leave out, separated by commas. It takes the keys in `available`, and `facts`, `backstory`, `notes`, and `relationships`. Only the authors' copy has notes.
+- `pictures`: `none`, `main` (the default, one for each record), or `all`.
+- `part`: from 1. A part holds 250 records, or 60 with `pictures=all`. A number past the last gives the last.
+
+The answer has `available` (what the audience's bible could hold, with counts), `total`, `part`, `parts`, `outline` (every chapter and the parts it is in), `chapters` with this part's records, and `references`, which resolves the `[[...]]` references in the texts to records in the same part. The copy for players has the story only while the world's `playersSeeStoryboard` is on, and then as [the player routes](#the-storyboard-for-players) show it. Quests are left out for the public. Scene prose, quest flowcharts, and conversations are not included. Limited to 30 requests a minute per client.
+
 #### `GET /projects/:slug/export` - Built
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, `unsavedTexts`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. `unsavedTexts` holds each text written together whose latest words are kept but not saved, such as one over the length limit: its `model`, `recordId` and `field`, the `reason` and `message` its authors got, all its words as plain `text`, and its Yjs document as `state` in base64. Every export sends all of them. Secret sections that were removed are not in the export. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `containsSecrets` (always `true`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `fieldExportNames` (the permanent names of custom fields in the [game data export](GAME_DATA_EXPORT.md#names)), `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `storyFacts`, `storyFactUses` (each condition and outcome with its `factId` and the card, path, or line it belongs to), `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, `unsavedTexts`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. `unsavedTexts` holds each text written together whose latest words are kept but not saved, such as one over the length limit: its `model`, `recordId` and `field`, the `reason` and `message` its authors got, all its words as plain `text`, and its Yjs document as `state` in base64. Every export sends all of them. Secret sections that were removed are not in the export. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -376,21 +387,25 @@ The response carries an `ETag`: a fingerprint of the project as the export's sna
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
-A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
+A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one JSON export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 ##### Export refusals
 
 Each refusal's body is `{ statusCode, error, message }`, and `error` is one of these codes:
 
-| Status | `error`                   | Meaning                                                                                                           | `Retry-After`                          |
-| ------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| 429    | `export_running`          | Another export by the same user, or of the same project, is running; the message says which                       | 30                                     |
-| 429    | `full_export_used`        | The project had a completed full export in the last 24 hours                                                      | Seconds until a full export is allowed |
-| 429    | `full_export_starts_used` | The project started 3 full exports in the last 24 hours                                                           | Seconds until a full export is allowed |
-| 429    | `rate_limited`            | The client went over the export rate limit, as for any route                                                      | Seconds until the window resets        |
-| 503    | `server_busy`             | The API process is already streaming as many exports as it allows                                                 | 30                                     |
-| 410    | `cursor_too_old`          | `since` was issued more than a week ago, or reaches past the history the project keeps; run a full export instead | -                                      |
-| 400    | `cursor_invalid`          | `since` is not a cursor this server issued for this project                                                       | -                                      |
+| Status | `error`                   | Meaning                                                                                                                        | `Retry-After`                          |
+| ------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| 429    | `export_running`          | Another export of the same kind (JSON or archive), by the same user or of the same project, is running; the message says which | 30                                     |
+| 429    | `full_export_used`        | The project had a completed full export in the last 24 hours                                                                   | Seconds until a full export is allowed |
+| 429    | `full_export_starts_used` | The project started 3 full exports in the last 24 hours                                                                        | Seconds until a full export is allowed |
+| 429    | `rate_limited`            | The client went over the export rate limit, as for any route                                                                   | Seconds until the window resets        |
+| 429    | `download_limit_used`     | The project used the day's Markdown, game data, or manuscript exports                                                          | Seconds until another is allowed       |
+| 422    | `too_many_files`          | The world has more records than one ZIP archive can hold (Markdown only)                                                       | -                                      |
+| 422    | `manuscript_empty`        | The chosen chapters have no text                                                                                               | -                                      |
+| 422    | `manuscript_too_large`    | The chosen chapters have too much text or too many pictures for one file, or took too long to write                            | -                                      |
+| 503    | `server_busy`             | The API process is already streaming as many exports as it allows                                                              | 30                                     |
+| 410    | `cursor_too_old`          | `since` was issued more than a week ago, or reaches past the history the project keeps; run a full export instead              | -                                      |
+| 400    | `cursor_invalid`          | `since` is not a cursor this server issued for this project                                                                    | -                                      |
 
 ##### Export format and compatibility
 
@@ -399,6 +414,34 @@ Each refusal's body is `{ statusCode, error, message }`, and `error` is one of t
 #### `POST /projects/:slug/export/image-links` - Built
 
 Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. The same people and keys as the export can call it, with the export's rate limit. Download links are never logged. Renewing links reads the image list and signs new links; it changes nothing in the project, so the project's `ETag`, the cursors already issued, and the full export allowance stay as they were. Only the request counts against the export rate limit. An ETag or cursor that does change between two exports changed because of edits or image processing in between, such as an upload or the operator's backfill of resized copies.
+
+#### `GET /projects/:slug/export/markdown` - Built
+
+The project as Markdown files in a ZIP archive, to read or to open in a notes app. The same people and keys as the JSON export can call it, and secrets are always included and marked. There is one file for each entity (`characters/`, `locations/`, `organizations/`, `types/<type>/`), lore article, plotline, chapter (`works/<work>/`), quest, conversation, and note, and one each for the `README`, `style-guide`, `timeline`, `relationships`, and `story-facts`. Notes are the shared ones and the exporter's own private notes. Maps, images, comments, and knowledge grants are only in the JSON export. File names are made from slugs and titles and hold only letters, digits, and hyphens.
+
+#### `GET /projects/:slug/export/game-data` - Built
+
+The project's quests, conversations, and sheets as JSON tables for a game engine, in a ZIP archive described in [GAME_DATA_EXPORT.md](GAME_DATA_EXPORT.md). The same people and keys as the JSON export can call it. `?secrets=omit` leaves out secret records, secret sections, secrets, and notes; the default is `include`, and any other value gets `400`.
+
+Both archives are streamed from one database snapshot, have the JSON export's rate limit, and are closed after 10 minutes. Each user and each project has one archive running at a time, and each API process streams at most 2. These limits, and the rate limit, are counted apart from the JSON export's, so an archive never blocks a backup, and archives don't count against the full export allowance. A project can start 10 Markdown and 50 game data exports in any 24 hours; another gets `429` with `Retry-After`. An archive that fails while it is sent is cut off, so a ZIP file that doesn't open is incomplete.
+
+#### `POST /projects/:slug/export/manuscript` - Built
+
+A work's text as a Word document or an EPUB 3 file. The owner and active Authors/GMs can call it, and so can their API keys for the project, including read-only keys. It changes nothing.
+
+| Field        | Type     | Required | Validation                                                                                                      |
+| ------------ | -------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `work`       | string   | yes      | The work's slug                                                                                                 |
+| `format`     | enum     | yes      | `docx`, `epub`                                                                                                  |
+| `layout`     | enum     | yes      | `standard`, `plain`. An EPUB has one layout, so it ignores this.                                                |
+| `headings`   | enum     | yes      | `numbered` ("Episode 3: Low Water", with the name of the part from the work's format) or `titles`               |
+| `chapterIds` | string[] | no       | 1 to 1,000 ids of the work's chapters, in any order; the whole work when left out                               |
+| `author`     | string   | yes      | Max 200 chars. Written in the file as given; empty for none. No name from the account is ever added.            |
+| `language`   | string   | yes      | A BCP 47 tag such as `en-GB`. It sets the file's language, reading direction, and paper size (US Letter or A4). |
+
+The file has each scene's text in reading order, and leaves out chapters without text. `[[Links]]` are written as their words, and HTML comments are removed. Titles and summaries of scenes, style notes, chapter notes, and comments are not in it; scene text can't hold secret sections. Pictures are the project's own images, re-encoded without their metadata; a picture at any other address is written as its caption and never fetched.
+
+One file holds up to 3 million characters, 200 pictures, and 60 MB of pictures. The file is made before the response begins, in at most 75 seconds, and is sent with its `Content-Length`, so a shorter body is incomplete. It uses the archives' slots and rate limit (see above), and a project can start 50 in any 24 hours.
 
 #### `GET /projects/:slug/export/allowance` - Built
 
@@ -434,6 +477,7 @@ Update a project. Needs [admin rights](#world-access).
 | `kind`                  | enum    | no       | `STORY`, `TABLETOP`, or `VIDEO_GAME`. Not recorded in history.                                                                   |
 | `playersSeePartySheets` | boolean | no       | Tabletop games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
 | `playersSeeNpcSheets`   | boolean | no       | Tabletop games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
+| `playersSeeStoryboard`  | boolean | no       | Whether players or readers can open [the storyboard](#the-storyboard-for-players). False by default. Not recorded in history.    |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -1182,7 +1226,7 @@ These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and ba
 | `GET /quests`                      | `read`     | `QuestSummary[]` by name; `PlayerQuest[]` for a player                                                                |
 | `POST /quests`                     | `author`   | `{ name, summary?, notes?, status?, giverId?, locationId?, reward?, recommendedLevel?, chapterId?, shownToPlayers? }` |
 | `POST /quests/import`              | `author`   | `{ dryRun? }`; returns `QuestImportResult`. See below                                                                 |
-| `GET /quests/phrases`              | `read-all` | Every condition phrase, with what makes it true and what needs it                                                     |
+| `GET /quests/phrases`              | `read-all` | Every condition and outcome in words, with where it is used. `GET /story-facts` lists the facts                       |
 | `GET /quests/:questSlug`           | `read`     | `Quest` with its flowchart; `PlayerQuest` for a player                                                                |
 | `PATCH /quests/:questSlug`         | `author`   | Any of the fields above. A rename changes the slug and rewrites links to the quest                                    |
 | `PATCH /quests/:questSlug/flow`    | `author`   | `{ nodes?, paths?, deleteNodeIds?, deletePathIds? }`; returns the quest                                               |
@@ -1209,7 +1253,34 @@ A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `nam
 
 A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it has to reach. It is followed by at most one line with `outcome: "PASS"` and one with `outcome: "FAIL"`; no other line has an `outcome`. A `SECTION` names a part of the conversation. It has no `parentId`, speaker, or conditions, and only `LINE`s follow it. A conversation starts at its `LINE`s without a `parentId`, or at its first `SECTION` when it has none. Deleting a line deletes everything under it and every jump to it.
 
-`onlyIf` and `makesTrue` are lists of phrases. The API trims them and drops empty ones and repeats that differ only in case. A list holds 20 phrases of up to 200 characters. A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 lines.
+**Conditions and outcomes.** `conditions` (on a path or line) and `outcomes` (on a card, path, or line) are lists of `{ factId, operator, value }` about [story facts](#story-facts). A response has the whole `fact` (`id`, `name`, `type`, `startValue`) in place of `factId`. All conditions of a list must hold, and outcomes apply in order. The API drops a repeated condition, puts additions to one number together, and drops what an outcome did to a fact before setting it. A list holds 20.
+
+| Fact type | `value`                                                  | Operators in `conditions`                                               | Operators in `outcomes`  |
+| --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------ |
+| `BOOLEAN` | `true` or `false`                                        | `EQUALS`                                                                | `SET`                    |
+| `NUMBER`  | A number of at most 1,000,000,000 either way, 3 decimals | `EQUALS`, `NOT_EQUALS`, `AT_LEAST`, `AT_MOST`, `MORE_THAN`, `LESS_THAN` | `SET`, `ADD`, `SUBTRACT` |
+| `TEXT`    | 1 to 200 characters                                      | `EQUALS`, `NOT_EQUALS`                                                  | `SET`                    |
+
+`onlyIf` and `makesTrue` are the same lists in words, for clients from before story facts: `Has the key` or `Has the key: no`, `Approval is at least 5`, `Approval goes up by 2`, `Faction is "Guild"`. A write takes either form of a list and answers 400 to both. Words that name no fact make a new yes/no fact, with a history entry of its own. The words of a condition or outcome have at most 200 characters with the fact's name and value, and two in a list can't differ only in capital letters; both answer 400.
+
+A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 lines.
+
+#### Story facts
+
+**Prefix:** `/projects/:projectSlug`
+
+A story fact is something the story remembers, such as whether the player has the vault key or how much a companion approves of them. Facts follow conversations: players, readers, and the public wiki get nothing about them, from any route, and the routes answer 404 while `QUESTS_ENABLED` is off.
+
+| Method and path                   | Level      | Body or result                                                                                                                                                                                          |
+| --------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /story-facts`                | `read-all` | `StoryFact[]` by name, each with every card, path, and line that checks it (`checkedBy`) and changes it (`changedBy`)                                                                                   |
+| `POST /story-facts`               | `author`   | `{ name, type?, description?, startValue? }`. `type` is `BOOLEAN` when left out, and can't change later. 409 when a fact has the name, ignoring case, or when conditions on the two would read the same |
+| `PATCH /story-facts/:factId`      | `author`   | `{ name?, description?, startValue? }`. A new name shows everywhere the fact is used, and the id stays                                                                                                  |
+| `POST /story-facts/:factId/merge` | `author`   | `{ intoFactId }`, a fact of the same type. Every use moves to it and `:factId` is deleted, as one operation in the history. Returns the kept fact                                                       |
+| `DELETE /story-facts/:factId`     | `author`   | 204, or 409 naming the places that use it                                                                                                                                                               |
+| `GET /story-check`                | `author`   | `StoryCheckResult`. Limited to a few checks a minute, and 409 while a check of the world is running                                                                                                     |
+
+`GET /story-check` reads the world's quests and conversations and changes nothing. Each of its `problems` has a `kind` (`unreachable`, `never-true`, `dead-end`, `stuck`, `loop`, `never-changed`, or `never-checked`), a `message`, and the `place` to fix it. `certain` is false for something that is a problem only in some stories or games. `cutShort` is `story` when the world is too large to check in full, `problems` when there are more than the list holds, and otherwise null.
 
 **Moving old quest records.** Worlds made from the 5e template before 0.14 keep quests as records of a custom type. `POST /quests/import` makes a quest of each record, points fields, table columns, and `[[links]]` that referred to the records at the quests, and deletes the type with its records. The type is recognised by its fields, so it can have been renamed. All of it is one history entry, and undoing that entry restores the world as it was.
 
@@ -1217,6 +1288,20 @@ A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it h
 - `leftBehind` lists what a quest has no place for: images, tags, relationships, other names, status changes, comments, the events, articles, scenes, plot points, and maps that list the record, and values of fields the author added.
 - `lostReferences` lists values of fields for any record that name a moved one, and `brokenFormulas` the calculated fields that read the old type's fields. Neither can follow a record to its quest.
 - With `dryRun: true` it reports the same and changes nothing. In a world without that type a dry run answers `type: null`, and a move answers 409. When the type has no records left, `quests` is empty and `type` is set: a move points the `fields` at quests and deletes the type.
+
+---
+
+### Consistency
+
+What may be wrong in a world, for its authors: problems can tell secrets, so a player gets 403, and so does an author viewing the world as one.
+
+#### `GET /projects/:projectSlug/consistency` - Built
+
+Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. Limited to a few checks a minute, and 409 while a check of the world is running.
+
+#### `POST /projects/:projectSlug/consistency/dismissals` and `DELETE /projects/:projectSlug/consistency/dismissals/:key` - Built
+
+`{ key }` dismisses a problem, and the second shows it again. A key changes with the facts behind it, so a dismissed problem comes back once one of them changes. **Response:** 204.
 
 ---
 
@@ -1315,6 +1400,44 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 ---
 
+### Search
+
+#### `GET /projects/:projectSlug/search` - Built
+
+Finds the records of a world by their names and texts, best match first. Members and API keys with read access may call it. Everything the caller may not see is left out before results are ranked, counted, and limited, so players and an author using "view as" get only what that person can open.
+
+| Query Param  | Type   | Notes                                                                                                                                                                                                                                    |
+| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`          | string | Up to 200 chars; the first 8 words count. A record matches when it has all of them; the beginning of a word is enough. Case and accents don't matter. Empty lists records in order                                                       |
+| `types`      | string | Comma-separated kinds: `entity`, `lore`, `quest`, `conversation`, `timeline`, `era`, `scene`, `chapter`, `work`, `plotline`, `plot_point`, `plot_structure`, `map`, `relationship`, `note`, `tag`, `style_guide`. None means all of them |
+| `entityType` | string | Only entities of this built-in type                                                                                                                                                                                                      |
+| `itemType`   | string | Only items of the custom type with this slug, or `none`                                                                                                                                                                                  |
+| `limit`      | int    | 1 to 100, default 25                                                                                                                                                                                                                     |
+| `offset`     | int    | Results to leave out first, for the next page                                                                                                                                                                                            |
+
+```json
+{
+  "query": "ferr",
+  "results": [
+    {
+      "kind": "scene",
+      "id": "cuid",
+      "name": "Fog on the ferry",
+      "detail": "Act one › The crossing",
+      "parentSlug": "act-one",
+      "excerpt": "The ferry bell rang twice.",
+      "marks": { "name": [[11, 15]], "excerpt": [[4, 8]] }
+    }
+  ],
+  "total": 1,
+  "counts": { "scene": 1 }
+}
+```
+
+`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. Refusals: 429 when the caller already has 8 searches running or waiting, or is over the [rate limit](#rate-limits-and-fair-use); 503 when a query takes longer than 3 seconds, or when many searches are running and this one waited 5 seconds or got no database connection. Closing the request cancels its search. A client can try again after either.
+
+---
+
 ### Lore Articles
 
 **Prefix:** `/projects/:projectSlug/lore`
@@ -1402,6 +1525,16 @@ Creates or updates the style guide. A field left out is unchanged, and `null` cl
 ### Storyboard
 
 **Prefix:** `/projects/:projectSlug/storyboard`
+
+#### The storyboard for players
+
+##### `GET /projects/:projectSlug/storyboard/reader` - Built
+
+##### `GET /projects/:projectSlug/storyboard/reader/plotlines/:slug` - Built
+
+##### `GET /projects/:projectSlug/storyboard/reader/works/:slug` - Built
+
+The storyboard as players and readers read it, for anyone with a role in the world. Each route returns what the public wiki's route of the same page returns (`/worlds/:slug/storyboard`, `/plotlines/:slug`, and `/works/:slug`), whatever the world's visibility: no secret record, nothing past the [story cutoff](#story-cutoff), and a scene's `content` and `wordCount` only when the work has `publishManuscript`. What has been [revealed to one player](#who-knows-what) doesn't change these answers. While `playersSeeStoryboard` is off, players get 404 on all three. The other routes of the storyboard answer 403 to players either way.
 
 #### Plotlines
 
@@ -1916,7 +2049,7 @@ A text that can't be edited together answers 409 with one of these as `error`:
 
 #### `POST /projects/:projectSlug/collab/page-tickets` - Built
 
-`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity` or `LoreArticle` with the record's `id`, or `Timeline` or `Relationships` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
+`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity`, `LoreArticle`, `Plotline`, or `Work` with the record's `id`, or `Timeline`, `Relationships`, or `Storyboard` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
 
 The response is that of `collab/tickets`, with `epoch` null.
 
@@ -2022,7 +2155,7 @@ Read (all credentials):
 | Tool                                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_project`                        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                                              |
-| `search_project`                     | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes, quests, and conversations with excerpts                                                                                                                                                                                                                                                  |
+| `search_project`                     | `query`, `types?`, `limit?`                | Every kind of record in the world, best match first, with excerpts. See [Search](#search)                                                                                                                                                                                                                                         |
 | `list_entities`                      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                                            |
 | `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
 | `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
@@ -2075,7 +2208,7 @@ In `maps`, layers are named: `layer` on a pin, route, or region is a layer's nam
 
 How a write or delete call runs:
 
-- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, event, or quest `name`, or a lore article `title`) takes the world's rename lock first, so renames run one at a time; while another rename holds it, the call waits up to 10 seconds without holding a database connection and is then refused with a message to try again. Other calls take no world-wide lock. Writes that lock the same records in different orders can still deadlock; Postgres rolls one back (40P01, or 40001 for a serialization failure), and the ledger runs that transaction again, up to three times with a short random pause. Every write goes through `AuditLedgerService.transact` or `batch`, so this covers REST, MCP, and undo alike. Only when the attempts run out does the client get the try-again error (409 over REST). A wait that reaches the lock timeout is not run again; the client gets the try-again error at once. A rename doesn't wait for other writes, so a link to the old name that another write adds while the rename runs isn't rewritten. Links resolve by name when they are read, so such a link shows as unresolved, as if the rename had come first, and the write's `references` report lists it.
+- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, event, or quest `name`, or a lore article `title`) takes the world's rename lock first, so renames run one at a time. Other calls wait only for changes to the same records. A change to more than 200 records, such as a rename that many texts link to, locks the whole world for as long as it runs, once the edits in flight are done. While a rename or such a change holds the lock that a write needs, the write waits up to 10 seconds, without holding a database connection, and is then refused with the try-again error. So every other save in the world waits for a change to more than 200 records, and is refused when that takes longer. Writes that lock the same records in different orders can still deadlock; Postgres rolls one back (40P01, or 40001 for a serialization failure), and the ledger runs that transaction again, up to three times with a short random pause. Every write goes through `AuditLedgerService.transact` or `batch`, so this covers REST, MCP, and undo alike. Only when the attempts run out does the client get the try-again error (409 over REST). A wait that reaches the lock timeout is not run again; the client gets the try-again error at once. A rename doesn't wait for other writes, so a link to the old name that another write adds while the rename runs isn't rewritten. Links resolve by name when they are read, so such a link shows as unresolved, as if the rename had come first, and the write's `references` report lists it.
 - **Validation.** The tool checks its own arguments before writing anything. An unknown list, an unknown field in an item or a delete item, or an invalid value is refused, and so is a later reference by the old slug or name to a record that an earlier list in the same call renamed (for lore categories this stops a second category being created). Slugs and ids come from list, search, and get results; tool descriptions tell clients not to guess them.
 - **Failures.** Every refusal has one shape: `{ error: "<where> failed, so nothing was saved: <reason>", failed }`. For one item, `<where>` is `update[1]` and `failed` is `{ list, index }`. For a whole list, such as one with more than 100 items, or for a `world` object, `<where>` is the list's name (`create`, `project`, or `items` for `delete`) and `failed` is `{ list }`. For a problem with the call as a whole, `<where>` is the tool's name and there is no `failed`, as in `timeline failed, so nothing was saved: unknown list "update_event"; known: create_eras, ...`. Validation problems use the same shape, with the field path in the reason: `create[1] failed, so nothing was saved: type: Invalid option: ...`; an unknown field at any depth, such as `names.0: unknown field "nickname"`, is refused too. An empty `world` object is refused with "send at least one field". If an item fails while running, the transaction rolls back.
 - **History cap.** A call that would record more history entries than the world's plan keeps (its changes plus any links its renames rewrite) is refused before anything is saved, since retention would prune it whole and it could never be undone.
@@ -2098,11 +2231,13 @@ Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules 
 | `get_quest`          | `questSlug`                            | As `GET .../quests/:questSlug`, with the records that link to it |
 | `list_conversations` | -                                      | As `GET .../conversations`. Not offered to players               |
 | `get_conversation`   | `conversationSlug`                     | As `GET .../conversations/:slug`. Not offered to players         |
-| `list_quest_phrases` | -                                      | As `GET .../quests/phrases`. Not offered to players              |
+| `list_story_facts`   | -                                      | As `GET .../story-facts`. Not offered to players                 |
+| `check_story`        | -                                      | As `GET .../story-check`. Not offered to players                 |
+| `story_facts`        | Lists `create`, `update`, `merge`      | Each fact as it is after the change                              |
 | `conversations`      | Lists `create`, `update`, `edit_lines` | Each conversation without its lines                              |
 | `quests`             | Lists `create`, `update`, `edit_flow`  | Each quest without its flowchart                                 |
 
-The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under.
+The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under. Conditions and outcomes are given by the fact's id, as `conditions` and `outcomes`, or in words, as `onlyIf` and `makesTrue`.
 
 Who knows what, by the rules in [Who knows what](#who-knows-what). Not offered to players:
 
@@ -2128,7 +2263,7 @@ Comments and notes, registered while `COLLABORATION_ENABLED` is on. They act as 
 
 `record` is an entity's or lore article's slug or id, or a timeline event's id. `list_comments` and `list_notes` are read tools; the others need a read-write credential and are marked destructive only for the deletes.
 
-Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. It is not offered the storyboard tools, `get_style_guide`, `get_entity_type_deletion_impact`, or `get_timeline_event_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
+Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. While the world's `playersSeeStoryboard` is on it has `get_storyboard`, `get_plotline`, `get_work`, and `get_scene_manuscript`, which answer as [the player routes](#the-storyboard-for-players) do; `get_work` leaves out the scenes' text, which `get_scene_manuscript` reads once the work is published. It is not offered the other storyboard tools, or any of them while the setting is off, nor `get_style_guide`, `get_entity_type_deletion_impact`, or `get_timeline_event_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
 
 Images:
 
@@ -2142,7 +2277,7 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. Searches have lower limits, counted per person. See Rate limits and fair use.
 
 ---
 
@@ -2154,11 +2289,12 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | --------------- | ---------- | -------------- | ---------- |
 | Default         | 10         | 50             | 200        |
 | MCP             | 40         | 200            | 1,000      |
+| Search          | 8          | 40             | 150        |
 | Image downloads | 60         | 300            | 1,200      |
 | Project export  | 2          | 5              | 10         |
 | Metrics scrape  | 2          | 10             | 30         |
 
-Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The MCP tools `search_project` and `search` are also held to the search limits, with one count per person for all their keys and connections; a refusal there is a tool error. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
 
 Scheduled backups of your own projects are fine. A well-behaved job:
 
@@ -2243,7 +2379,6 @@ Features referenced in the MCP tools or product spec that don't have REST endpoi
 
 | Gap                    | Notes                                                                                                                                                                                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, scenes, quests, and conversations. OpenSearch is the long-term backend                                                              |
 | `Scene.styleNotes`     | Field not yet in schema                                                                                                                                                                                                                                 |
 | `Character.voiceNotes` | Field not yet in schema                                                                                                                                                                                                                                 |
 | Pagination             | Two list endpoints page: `GET /projects/:slug/history` takes `limit` (50 by default, at most 200) and `offset` and returns `{ entries, total }`, and `GET /worlds` takes `limit` and `offset` and returns `nextOffset`. Other lists return every record |

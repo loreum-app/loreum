@@ -18,6 +18,16 @@ import {
 import type { AuditContext } from "../audit/audit.types";
 import type { Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
+import {
+  changedUses,
+  factUsesSelect,
+  resolveUses,
+  storedUses,
+  storedUsesSelect,
+  usesView,
+  withoutUses,
+  writeUses,
+} from "../story-facts/fact-uses";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
 import { applyLineChange, inReadingOrder, type TreeLine } from "./line-rules";
@@ -25,7 +35,8 @@ import {
   assertCharacters,
   assertWorldHasQuests,
   entityRef,
-  entityRefSelect,
+  inWorld,
+  scopedRefSelect,
 } from "./linked-records";
 import {
   conversationOutlines,
@@ -90,6 +101,7 @@ export class ConversationsService {
     });
     const outlines = await conversationOutlines(
       this.prisma,
+      projectId,
       rows.map((row) => row.id),
     );
     return this.imageUrls.resolve(
@@ -243,12 +255,32 @@ export class ConversationsService {
         id,
         "update",
       );
-      const current: TreeLine[] = await tx.conversationLine.findMany({
+      const rows = await tx.conversationLine.findMany({
         where: { conversationId: id },
         orderBy: { id: "asc" },
-        omit: { projectId: true, conversationId: true },
+        omit: {
+          projectId: true,
+          conversationId: true,
+          onlyIf: true,
+          makesTrue: true,
+        },
+        include: { factUses: storedUsesSelect },
       });
-      const lines = rowChanges(current, applyLineChange(current, change));
+      const current: TreeLine[] = rows.map(({ factUses, ...line }) => ({
+        ...line,
+        ...storedUses(factUses),
+      }));
+      const read = await resolveUses(
+        tx,
+        ledger,
+        projectId,
+        { conversationId: id },
+        change.lines ?? [],
+      );
+      const lines = rowChanges(
+        current,
+        applyLineChange(current, { ...change, lines: change.lines?.map(read) }),
+      );
       if (hasChanges(lines)) {
         await assertCharacters(
           tx,
@@ -257,7 +289,7 @@ export class ConversationsService {
           "speakerId",
           { linked: current.map((line) => line.speakerId) },
         );
-        await writeLines(tx, { projectId, conversationId: id }, lines);
+        await writeLines(tx, { projectId, conversationId: id }, current, lines);
         await tx.conversation.update({
           where: { id },
           data: { updatedAt: new Date() },
@@ -301,19 +333,21 @@ export class ConversationsService {
             kind: true,
             text: true,
             direction: true,
-            onlyIf: true,
-            makesTrue: true,
+            factUses: factUsesSelect,
             goesToId: true,
             difficulty: true,
             outcome: true,
-            speaker: { select: entityRefSelect },
+            speaker: { select: scopedRefSelect },
           },
         },
       },
     });
     if (!row) throw new NotFoundException("Conversation not found");
     const { notes, lines: rows, ...rest } = row;
-    const lines = inReadingOrder(rows);
+    const lines = inReadingOrder(rows).map((line) => ({
+      ...line,
+      speaker: inWorld(projectId, line.speaker),
+    }));
     return this.imageUrls.resolve(
       {
         ...summary(rest, {
@@ -321,8 +355,9 @@ export class ConversationsService {
           lineCount: lines.length,
         }),
         notes,
-        lines: lines.map((line) => ({
+        lines: lines.map(({ factUses, ...line }) => ({
           ...line,
+          ...usesView(factUses),
           speaker: entityRef(line.speaker),
         })),
       },
@@ -350,6 +385,7 @@ export class ConversationsService {
 async function writeLines(
   tx: Tx,
   owner: { projectId: string; conversationId: string },
+  before: readonly TreeLine[],
   lines: RowChanges<TreeLine>,
 ): Promise<void> {
   assertIdsUnused(
@@ -361,10 +397,11 @@ async function writeLines(
   );
   // One statement, so new lines may refer to each other in any order.
   await tx.conversationLine.createMany({
-    data: lines.created.map((line) => ({ ...line, ...owner })),
+    data: lines.created.map((line) => ({ ...withoutUses(line), ...owner })),
   });
-  for (const { id, ...data } of lines.updated) {
-    await tx.conversationLine.update({ where: { id }, data });
+  for (const line of lines.updated) {
+    const { id, ...data } = withoutUses(line);
+    await tx.conversationLine.update({ where: { id, ...owner }, data });
   }
   await tx.conversationLine.deleteMany({
     where: {
@@ -372,4 +409,5 @@ async function writeLines(
       id: { in: lines.deletedIds },
     },
   });
+  await writeUses(tx, owner.projectId, "lineId", changedUses(before, lines));
 }

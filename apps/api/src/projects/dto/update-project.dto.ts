@@ -78,4 +78,12 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsOptional()
   @IsBoolean()
   playersSeeNpcSheets?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Whether players or readers can open the storyboard, as far as the public wiki shows it. A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  playersSeeStoryboard?: boolean;
 }

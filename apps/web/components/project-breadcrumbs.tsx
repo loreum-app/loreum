@@ -29,7 +29,12 @@ const labelMap: Record<string, string> = {
   structures: "Plot structures",
   "new-plotline": "New plotline",
   quests: "Quests",
+  search: "Search",
+  "story-facts": "Story facts",
+  "story-checker": "Story checker",
   tags: "Tags",
+  "world-bible": "World bible",
+  consistency: "Consistency",
 };
 
 /** A readable label from a URL segment, for pages that register no name. */

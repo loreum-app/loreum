@@ -1,11 +1,13 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { WorldBusy } from "../common/database-conflicts";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
-import { heldTransaction, sessionsWait } from "../test/held-transaction";
+import { heldTransaction } from "../test/held-transaction";
 import { questWorld, type QuestWorld } from "../test/quest-world";
-import { lockRecord } from "./record-snapshot";
+import { lockRecord, lockWorld } from "./record-snapshot";
 
 /** What a save waits for when a change holds its whole world. */
 describe("The lock on a world (integration)", () => {
@@ -35,11 +37,7 @@ describe("The lock on a world (integration)", () => {
 
   /** Holds a world alone, as a change to very many records does. */
   const holdWorld = (projectId: string) =>
-    heldTransaction(
-      prisma,
-      (tx) =>
-        tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`world:${projectId}`}))`,
-    );
+    heldTransaction(prisma, (tx) => lockWorld(tx, projectId));
 
   /** The advisory locks that sessions hold, or wait for, on a key. */
   const locksOn = (key: string) =>
@@ -66,32 +64,32 @@ describe("The lock on a world (integration)", () => {
       return status;
     });
 
-    await sessionsWait(prisma);
+    await sleep(500);
     expect(answered).toBe(false);
     await change.commit();
 
     expect(await saving).toBe(200);
   });
 
-  it("holds no lock on the record while it waits for its world", async () => {
+  it("turns a lock on a record away at once while its world is held, holding nothing", async () => {
     const ref = {
       projectId: world.projectId,
       model: "Entity",
       targetId: "mira",
     } as const;
-    const change = await holdWorld(world.projectId);
-    const locking = heldTransaction(prisma, (tx) => lockRecord(tx, ref));
-    await sessionsWait(prisma);
-
-    expect(await locksOn(`world:${ref.projectId}`)).toEqual([
-      { mode: "ExclusiveLock", granted: true },
-      { mode: "ShareLock", granted: false },
-    ]);
     const record = `Entity:${ref.projectId}:mira`;
-    expect(await locksOn(record)).toEqual([]);
+    const change = await holdWorld(world.projectId);
+
+    await prisma.$transaction(async (tx) => {
+      await expect(lockRecord(tx, ref)).rejects.toThrow(WorldBusy);
+      expect(await locksOn(`world:${ref.projectId}`)).toEqual([
+        { mode: "ExclusiveLock", granted: true },
+      ]);
+      expect(await locksOn(record)).toEqual([]);
+    });
 
     await change.commit();
-    const locked = await locking;
+    const locked = await heldTransaction(prisma, (tx) => lockRecord(tx, ref));
     expect(await locksOn(record)).toEqual([
       { mode: "ExclusiveLock", granted: true },
     ]);

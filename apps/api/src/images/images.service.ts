@@ -357,7 +357,10 @@ export class ImagesService {
    * The bytes of an original or variant. A row whose object is missing is
    * reported as not found.
    */
-  async open(image: ServableImage, file: ImageFile): Promise<Readable> {
+  async open(
+    image: Pick<ServableImage, "id">,
+    file: Pick<ImageFile, "storageKey">,
+  ): Promise<Readable> {
     const body = await this.storage.get(file.storageKey);
     if (!body) {
       this.logger.error(

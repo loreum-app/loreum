@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationLineChange } from "@loreum/types";
-import { applyLineChange, type TreeLine } from "./line-rules";
+import { applyLineChange, type LineChange, type TreeLine } from "./line-rules";
 
 const NEW_ID = "newnewnewnewnewnewnewnew";
 const OTHER_NEW_ID = "othernewothernewothernew";
@@ -11,8 +10,8 @@ const line = {
   text: "",
   speakerId: null,
   direction: null,
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   goesToId: null,
   difficulty: null,
   outcome: null,
@@ -66,10 +65,8 @@ const LINES: TreeLine[] = [
   },
 ];
 
-const apply = (change: ConversationLineChange) =>
-  applyLineChange(LINES, change);
-const idsAfter = (change: ConversationLineChange) =>
-  apply(change).map(({ id }) => id);
+const apply = (change: LineChange) => applyLineChange(LINES, change);
+const idsAfter = (change: LineChange) => apply(change).map(({ id }) => id);
 
 describe("changing a conversation's lines", () => {
   it("deletes everything under a deleted line", () => {
@@ -199,7 +196,7 @@ describe("changing a conversation's lines", () => {
     expect(lines.find(({ id }) => id === "again")?.goesToId).toBe(NEW_ID);
   });
 
-  it.each<[string, ConversationLineChange, string]>([
+  it.each<[string, LineChange, string]>([
     [
       "a reply as a first line",
       { lines: [{ id: NEW_ID, kind: "REPLY" }] },

@@ -5,14 +5,14 @@ import { WORLD_KIND_RULES, type WorldKind } from "@loreum/types";
 import { isMissing, listQuests } from "./api";
 
 /**
- * Whether the open world has a Quests section: its type has one and the
- * server has quests turned on, which it answers with 404 when it hasn't.
- * False until the API answers, so the section never shows and then goes.
+ * Whether a world has a Quests section: its type has one and the server has
+ * quests turned on, which it answers with 404 when it hasn't. Null until the
+ * API answers.
  */
-export function useQuestsAvailable(
+export function useQuestsAnswer(
   projectSlug: string,
   kind: WorldKind,
-): boolean {
+): boolean | null {
   const { hasQuests } = WORLD_KIND_RULES[kind];
   const [answer, setAnswer] = useState<{
     projectSlug: string;
@@ -34,5 +34,17 @@ export function useQuestsAvailable(
     };
   }, [projectSlug, hasQuests]);
 
-  return hasQuests && answer?.projectSlug === projectSlug && answer.available;
+  if (!hasQuests) return false;
+  return answer?.projectSlug === projectSlug ? answer.available : null;
+}
+
+/**
+ * useQuestsAnswer for a place that shows the section once it is known to be
+ * there, so that it never shows and then goes.
+ */
+export function useQuestsAvailable(
+  projectSlug: string,
+  kind: WorldKind,
+): boolean {
+  return useQuestsAnswer(projectSlug, kind) === true;
 }

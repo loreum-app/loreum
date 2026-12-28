@@ -11,9 +11,11 @@ import { lockRecord } from "../audit/record-snapshot";
 import { PrismaService } from "../prisma/prisma.service";
 import { FIFTH_EDITION_CAMPAIGN_WITHOUT_QUESTS } from "../templates/fifth-edition-campaign";
 import { TemplatesService } from "../templates/templates.service";
+import { queriesOfWrite } from "../test/count-queries";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { questWorld, type QuestWorld } from "../test/quest-world";
+import { recordsLinkingTo } from "../test/records-linking-to";
 import { WorldAccessService } from "../world-access/world-access.service";
 
 const NOTHING = {
@@ -51,7 +53,7 @@ describe("Moving old quest records to quests (integration)", () => {
   });
 
   /** A world set up by the template before 0.14, with Mira and the harbor. */
-  beforeEach(async () => {
+  async function setUpWorld() {
     await cleanDatabase(prisma);
     world = await questWorld(app, prisma, module);
     const viewer = await module
@@ -69,7 +71,9 @@ describe("Moving old quest records to quests (integration)", () => {
     types = Object.fromEntries(rows.map((type) => [type.slug, type.id]));
     mira = await world.entity("CHARACTER", "Mira");
     harbor = await world.entity("LOCATION", "Harbor");
-  });
+  }
+
+  beforeEach(setUpWorld);
 
   const record = (
     type: string,
@@ -504,6 +508,27 @@ describe("Moving old quest records to quests (integration)", () => {
 
     expect(await worldState()).toEqual(before);
   });
+
+  it("sends as many queries for twelve linking texts of each kind as for two, and so does its undo", async () => {
+    const queries: { move: number; undo: number }[] = [];
+    for (const count of [2, 12]) {
+      await setUpWorld();
+      await record("quests", "Storm");
+      await recordsLinkingTo(prisma, world.projectId, "Quests:Storm", count);
+      let moved!: Awaited<ReturnType<typeof importQuests>>;
+      queries.push({
+        move: await queriesOfWrite(async () => {
+          moved = await importQuests();
+        }),
+        undo: await queriesOfWrite(() => world.undo(moved.res).expect(200)),
+      });
+      expect(await prisma.scene.findFirst()).toMatchObject({
+        description: expect.stringContaining("[[Quests:Storm]]") as string,
+      });
+    }
+
+    expect(queries[1]).toEqual(queries[0]);
+  }, 120_000);
 
   it("recognises the type after the author renamed it", async () => {
     await record("quests", "Relay");

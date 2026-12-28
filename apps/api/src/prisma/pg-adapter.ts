@@ -2,11 +2,25 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
 /**
+ * Tells the database that this connection's writer keeps story_fact_uses
+ * itself. Triggers write them for every other connection, which is the
+ * previous release (migration 20270302000000_story_facts). Goes away with
+ * those triggers.
+ */
+const WRITES_STORY_FACTS = "-c loreum.story_facts=on";
+
+const poolConfig = (config: pg.PoolConfig): pg.PoolConfig => ({
+  ...config,
+  options: [config.options, WRITES_STORY_FACTS].filter(Boolean).join(" "),
+  Client: SerializedQueryClient,
+});
+
+/**
  * The Prisma driver adapter every client in the API and its scripts uses: a
  * pg pool of SerializedQueryClient connections.
  */
 export function createPgAdapter(config: pg.PoolConfig): PrismaPg {
-  return new PrismaPg({ ...config, Client: SerializedQueryClient });
+  return new PrismaPg(poolConfig(config));
 }
 
 /**
@@ -14,7 +28,7 @@ export function createPgAdapter(config: pg.PoolConfig): PrismaPg {
  * it to PrismaPg itself to read its counts. The caller ends it.
  */
 export function createPgPool(config: pg.PoolConfig): pg.Pool {
-  return new pg.Pool({ ...config, Client: SerializedQueryClient });
+  return new pg.Pool(poolConfig(config));
 }
 
 /**

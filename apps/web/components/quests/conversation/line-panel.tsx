@@ -11,12 +11,16 @@ import { Textarea } from "@loreum/ui/textarea";
 import { InlineReferences } from "@/components/references/inline-references";
 import { CONVERSATION_TEXT_LIMITS } from "@/lib/quests/conversations-api";
 import { entityPath } from "@/lib/references";
+import {
+  ConditionsField,
+  OutcomesField,
+  type FactsContext,
+} from "../fact-uses-field";
 import { PersonAvatar } from "../person-avatar";
 import { useConversation, useTypedText } from "./editor-context";
 import { EndingDestinations } from "./ending-destinations";
 import { LineMenu } from "./line-menu";
 import { LINE_KINDS } from "./line-text-field";
-import { PhraseList } from "./phrase-list";
 import { SpeakerField } from "./speaker-field";
 
 function Field({
@@ -84,7 +88,16 @@ export function LinePanel({
   /** Left out in a sheet, which has its own close button. */
   onClose?: () => void;
 }) {
-  const { editor, snapshot, startPick } = useConversation();
+  const conversation = useConversation();
+  const { editor, snapshot, startPick, readOnly } = conversation;
+  const facts: FactsContext = {
+    projectSlug: conversation.projectSlug,
+    recordId: snapshot.conversation.id,
+    facts: conversation.facts,
+    complete: true,
+    onShowPart: (lineId) => conversation.select(lineId, { focus: true }),
+    createFact: conversation.createFact,
+  };
   const typed = useTypedText(editor, line.id);
   const id = useId();
   const { name } = LINE_KINDS[line.kind];
@@ -194,11 +207,27 @@ export function LinePanel({
         </Field>
       )}
 
-      {(line.kind !== "JUMP" || line.onlyIf.length > 0) && (
-        <PhraseList kind="needed" line={line} />
+      {(line.kind !== "JUMP" || line.conditions.length > 0) && (
+        <Field id={`${id}-only-if`} label="Only if">
+          <ConditionsField
+            id={`${id}-only-if`}
+            value={line.conditions}
+            onChange={(conditions) => editor.update(line.id, { conditions })}
+            readOnly={readOnly}
+            context={facts}
+          />
+        </Field>
       )}
-      {(line.kind !== "JUMP" || line.makesTrue.length > 0) && (
-        <PhraseList kind="made-true" line={line} />
+      {(line.kind !== "JUMP" || line.outcomes.length > 0) && (
+        <Field id={`${id}-changes`} label="Changes">
+          <OutcomesField
+            id={`${id}-changes`}
+            value={line.outcomes}
+            onChange={(outcomes) => editor.update(line.id, { outcomes })}
+            readOnly={readOnly}
+            context={facts}
+          />
+        </Field>
       )}
 
       {line.kind === "ENDING" && snapshot.conversation.quests.length > 0 && (

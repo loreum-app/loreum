@@ -141,7 +141,7 @@ export const CardNode = memo(function CardNode({
   // on the first render would fit the view before every card is measured.
   const updateNodeInternals = useUpdateNodeInternals();
   const points = rows
-    .map((row) => `${row.key}:${row.onlyIf.length > 0}`)
+    .map((row) => `${row.key}:${row.conditions.length > 0}`)
     .join(" ");
   const measured = useRef(points);
   useEffect(() => {
@@ -239,7 +239,7 @@ export const CardNode = memo(function CardNode({
               <span className="min-w-0 truncate">{pathLabel(row)}</span>
               {row.toNodeId === null && !readOnly && <NextButton row={row} />}
             </span>
-            <PathConditions onlyIf={row.onlyIf} />
+            <PathConditions conditions={row.conditions} />
             <PathStart
               row={row}
               open={openKey === row.key}

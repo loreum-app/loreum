@@ -128,6 +128,10 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "conversations.edit_lines",
   "DELETE projects/:projectSlug/conversations/:conversationSlug":
     "delete.conversation",
+  "POST projects/:projectSlug/story-facts": "story_facts.create",
+  "PATCH projects/:projectSlug/story-facts/:factId": "story_facts.update",
+  "POST projects/:projectSlug/story-facts/:factId/merge": "story_facts.merge",
+  "DELETE projects/:projectSlug/story-facts/:factId": "delete.story_fact",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",
@@ -170,6 +174,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Credential management: a connection must not revoke credentials.",
   "DELETE projects/:projectSlug/connections/:connectionId":
     "Credential management: a connection must not revoke connections.",
+  "POST projects/:slug/export/manuscript":
+    "Not a write: it downloads a work as a file, and MCP clients read the text with get_scene_manuscript.",
   "POST projects/:slug/export/image-links":
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
@@ -220,6 +226,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: who plays which character.",
   "DELETE projects/:projectSlug/members/:memberId":
     "Membership, session-only: removing a member.",
+  "POST projects/:projectSlug/consistency/dismissals":
+    "A mark on the web app's list of problems, not world data.",
+  "DELETE projects/:projectSlug/consistency/dismissals/:key":
+    "A mark on the web app's list of problems, not world data.",
   "PUT notification-settings/:projectId":
     "Account-level: which emails a person gets about a world.",
   "POST unsubscribe/:token":

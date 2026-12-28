@@ -90,7 +90,11 @@ export class CollabTicketDto implements CollabTicketRequest {
 }
 
 /** The pages that show the whole world's records of a kind, and need no id. */
-const WORLD_PAGES: readonly CollabPageKind[] = ["Timeline", "Relationships"];
+const WORLD_PAGES: readonly CollabPageKind[] = [
+  "Timeline",
+  "Relationships",
+  "Storyboard",
+];
 
 class CollabPageDto {
   @ApiProperty({ enum: COLLAB_PAGES })

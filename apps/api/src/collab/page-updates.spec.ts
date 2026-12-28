@@ -266,6 +266,129 @@ describe("Telling open pages to load again", () => {
     });
   });
 
+  describe("a player's page of the storyboard", () => {
+    let arc: { id: string; slug: string };
+    let work: { id: string; slug: string };
+    let scene: { id: string };
+    let later: { id: string };
+
+    beforeEach(async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { publicUntilDate: "1500-01-01" },
+      });
+      await change("", { playersSeeStoryboard: true });
+      const siege = await create("timeline", {
+        name: "The siege",
+        date: "1800-01-01",
+      });
+      arc = await create("storyboard/plotlines", { name: "The crossing" });
+      work = await create("storyboard/works", {
+        title: "Tides",
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      });
+      const chapter = await create(`storyboard/works/${work.slug}/chapters`, {
+        title: "Departure",
+        sequenceNumber: 1,
+      });
+      scene = await create("storyboard/scenes", {
+        chapterId: chapter.id,
+        sequenceNumber: 1,
+        title: "Setting sail",
+      });
+      later = await create("storyboard/scenes", {
+        chapterId: chapter.id,
+        sequenceNumber: 2,
+        title: "The siege begins",
+        timelineEventId: siege.id,
+      });
+    });
+
+    const storyboard: CollabPageTicketRequest = {
+      page: { kind: "Storyboard" },
+    };
+    const workPage = (): CollabPageTicketRequest => ({
+      page: { kind: "Work", id: work.id },
+    });
+    const plotlinePage = (): CollabPageTicketRequest => ({
+      page: { kind: "Plotline", id: arc.id },
+    });
+
+    it.each<[string, () => CollabPageTicketRequest, () => Promise<unknown>]>([
+      [
+        "the storyboard",
+        () => storyboard,
+        () => change(`storyboard/scenes/${scene.id}`, { title: "Away" }).then(),
+      ],
+      [
+        "a work",
+        workPage,
+        () =>
+          change(`storyboard/scenes/${scene.id}`, {
+            description: "Kael leaves.",
+          }).then(),
+      ],
+      [
+        "a plotline",
+        plotlinePage,
+        () =>
+          create(`storyboard/plotlines/${arc.slug}/points`, {
+            title: "Landfall",
+            sequenceNumber: 1,
+          }),
+      ],
+    ])("is told of a change that %s shows", async (_what, page, act) => {
+      const mira = await tabs.openPage(player, slug, page());
+
+      await act();
+
+      await eventually(() => expect(mira.changes).toBeGreaterThan(1));
+    });
+
+    it.each<[string, object]>([
+      ["the unpublished text", { content: "Rain fell." }],
+      ["the style notes", { styleNotes: "Short sentences." }],
+      ["the draft status", { draftStatus: "final" }],
+    ])("is told nothing when %s of a scene changes", async (_what, body) => {
+      await tabs.openPage(player, slug, storyboard);
+      await tabs.openPage(player, slug, workPage());
+
+      expect(
+        await toldBecauseOf(() =>
+          change(`storyboard/scenes/${scene.id}`, body).then(),
+        ),
+      ).toEqual([]);
+    });
+
+    it("is told nothing of a scene past the story cutoff", async () => {
+      await tabs.openPage(player, slug, storyboard);
+      await tabs.openPage(player, slug, workPage());
+
+      expect(
+        await toldBecauseOf(() =>
+          change(`storyboard/scenes/${later.id}`, {
+            title: "The walls fall",
+          }).then(),
+        ),
+      ).toEqual([]);
+    });
+
+    it("is told when the storyboard closes, and can't be opened then", async () => {
+      const mira = await tabs.openPage(player, slug, storyboard);
+
+      await change("", { playersSeeStoryboard: false });
+
+      await eventually(() => expect(mira.changes).toBe(2));
+      for (const { page } of [storyboard, workPage(), plotlinePage()]) {
+        await fixture
+          .as(player, "post", `/v1/projects/${slug}/collab/page-tickets`)
+          .send({ page })
+          .expect(404);
+      }
+    });
+  });
+
   describe("who may open a page's room", () => {
     const ask = (session: Session, body: object) =>
       fixture

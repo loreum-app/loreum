@@ -7,6 +7,20 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.18.0",
+    date: "December 2026",
+    title: "Search, exports, and game stories",
+    highlights: [
+      "Search your whole world with Ctrl+K",
+      "Keep track of what a story remembers with story facts, and find lines nobody can reach with the story checker",
+      "Download quests, conversations, and sheets as game data for a game engine, or the whole world as Markdown files",
+      "Download a work as a Word document or an EPUB, and print a world bible or save it as a PDF",
+      "Let players or readers see the storyboard, without secrets, notes, or drafts",
+      "Find dates, ages, and links that don't fit together on the Consistency page",
+      "Free generators for names, characters, places, organizations, items, creatures, and quests",
+    ],
+  },
+  {
     version: "0.17.0",
     date: "December 2026",
     title: "Writing together",

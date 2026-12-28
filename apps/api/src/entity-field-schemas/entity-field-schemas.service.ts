@@ -5,9 +5,11 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { BuiltInEntityType } from "@loreum/types";
 import { AppConfig } from "../config/app.config";
+import { nameFields } from "../projects/export/field-export-names";
 import type { Visibility } from "../world-access/visibility";
 import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 import {
+  fieldsForKinds,
   FieldDefinition,
   fieldSchemaJson,
   prepareFieldSchema,
@@ -60,8 +62,7 @@ export class EntityFieldSchemasService {
   /**
    * A built-in type's kinds and custom fields as a reader gets them. A
    * restricted reader gets only the kinds of records they may see, and no
-   * field of another kind: the name of a kind only hidden records have,
-   * such as "Traitor", could describe them.
+   * field of another kind (see fieldsForKinds).
    */
   async shownTo(
     projectId: string,
@@ -86,9 +87,7 @@ export class EntityFieldSchemasService {
     const shown = new Set(inUse.map((entity) => entity.kind));
     return {
       kinds: kinds.filter((kind) => shown.has(kind)),
-      fieldSchema: fieldSchema.filter(
-        (field) => !field.kind?.trim() || shown.has(field.kind.trim()),
-      ),
+      fieldSchema: fieldsForKinds(fieldSchema, shown),
     };
   }
 
@@ -200,6 +199,7 @@ export class EntityFieldSchemasService {
             this.config.quests.enabled,
           );
       const value = fieldSchemaJson(prepared);
+      if (!switchOnly) await nameFields(tx, projectId, entityType);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: {
@@ -214,6 +214,7 @@ export class EntityFieldSchemasService {
           showSheetOnWiki: change.showSheetOnWiki,
         },
       });
+      if (!switchOnly) await nameFields(tx, projectId, entityType);
       await ledger.record({
         projectId,
         operation: before ? "UPDATE" : "CREATE",

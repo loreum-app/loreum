@@ -8,6 +8,8 @@ import type {
   QuestPath,
 } from "@loreum/types";
 
+import { holds, makes } from "./test-fixtures";
+
 /* The approved design's conversation and quest, for tests. */
 
 export const FENN: QuestEntityRef = {
@@ -40,8 +42,8 @@ export function lineFixture(
     sortOrder: 0,
     speaker: kind === "LINE" ? FENN : null,
     direction: null,
-    onlyIf: [],
-    makesTrue: [],
+    conditions: [],
+    outcomes: [],
     goesToId: null,
     difficulty: null,
     outcome: null,
@@ -64,7 +66,7 @@ export const FENN_LINES: ConversationLine[] = [
     "Sable Orr happened. She used to run that station. Take her cipher, it’s old, but she’s sentimental.",
     {
       direction: "lowering his voice",
-      makesTrue: ["The party has Sable’s cipher"],
+      outcomes: [makes("The party has Sable’s cipher")],
     },
   ),
   lineFixture("JUMP", "back", "sable-line", "", { goesToId: "relay" }),
@@ -75,7 +77,7 @@ export const FENN_LINES: ConversationLine[] = [
     "Double the pay and we leave tonight.",
     {
       sortOrder: 1,
-      onlyIf: ["Persuasion 14 or higher"],
+      conditions: [holds("Persuasion 14 or higher")],
     },
   ),
   lineFixture(
@@ -84,7 +86,7 @@ export const FENN_LINES: ConversationLine[] = [
     "double",
     "Half now. Half when I hear the relay tone.",
     {
-      makesTrue: ["Fenn owes double pay"],
+      outcomes: [makes("Fenn owes double pay")],
     },
   ),
   lineFixture("ENDING", "asks-double", "half", "Asks for double pay"),
@@ -133,7 +135,7 @@ const card = (
   characters: [],
   timelineEvent: null,
   conversation: null,
-  makesTrue: [],
+  outcomes: [],
   ...fields,
 });
 
@@ -147,8 +149,8 @@ const path = (
   fromNodeId,
   toNodeId,
   label: "",
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   sortOrder: 0,
   endingLineId: null,
   ...fields,
@@ -209,7 +211,7 @@ export function questFixture(fields: Partial<Quest> = {}): Quest {
       path("p-signal", "airlock", "restored", {
         label: "Answer the signal",
         sortOrder: 1,
-        onlyIf: ["The party has Sable’s cipher"],
+        conditions: [holds("The party has Sable’s cipher")],
       }),
     ],
     ...fields,

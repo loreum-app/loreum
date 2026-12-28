@@ -57,10 +57,12 @@ import {
   MapPinned,
   ChevronRight,
   Plus,
+  Printer,
   Check,
   X,
   Settings,
   History,
+  ListChecks,
   BookOpen,
   MoreHorizontal,
   PackageOpen,
@@ -122,16 +124,23 @@ const builtInTypes: {
 ];
 
 /**
- * `authorsOnly`: the API refuses the section to players. `quests`: only some
- * worlds have the section (see useQuestsAvailable).
+ * `story`: players have the section only while the world lets them see its
+ * storyboard. `quests`: only some worlds have the section (see useQuestsAvailable). `otherPages`: pages of the
+ * section that aren't under its address, where a quest's slug could be theirs.
  */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
-  { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
-  { icon: QuestIcon, label: "Quests", href: "quests", quests: true },
+  { icon: Map, label: "Storyboard", href: "storyboard", story: true },
+  {
+    icon: QuestIcon,
+    label: "Quests",
+    href: "quests",
+    quests: true,
+    otherPages: ["story-facts", "story-checker"],
+  },
 ];
 
 export function ProjectSidebar({
@@ -436,7 +445,11 @@ export function ProjectSidebar({
             {otherNav
               .filter(
                 (item) =>
-                  !(playerView && item.authorsOnly) &&
+                  !(
+                    playerView &&
+                    item.story &&
+                    !project.playersSeeStoryboard
+                  ) &&
                   (hasQuests || !item.quests),
               )
               .map((item) => {
@@ -445,8 +458,8 @@ export function ProjectSidebar({
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
                       isActive={
-                        pathname === fullPath ||
-                        pathname.startsWith(`${fullPath}/`)
+                        isActive(item.href) ||
+                        (item.otherPages?.some(isActive) ?? false)
                       }
                       render={<Link href={fullPath} onClick={handleNavClick} />}
                     >
@@ -472,6 +485,20 @@ export function ProjectSidebar({
                 History
               </SidebarMenuButton>
             </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("world-bible")}
+                render={
+                  <Link
+                    href={`${basePath}/world-bible`}
+                    onClick={handleNavClick}
+                  />
+                }
+              >
+                <Printer className="h-4 w-4" />
+                World bible
+              </SidebarMenuButton>
+            </SidebarMenuItem>
             {!playerView && (
               <>
                 <SidebarMenuItem>
@@ -486,6 +513,20 @@ export function ProjectSidebar({
                   >
                     <BookOpen className="h-4 w-4" />
                     Style Guide
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={isActive("consistency")}
+                    render={
+                      <Link
+                        href={`${basePath}/consistency`}
+                        onClick={handleNavClick}
+                      />
+                    }
+                  >
+                    <ListChecks className="h-4 w-4" />
+                    Consistency
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>

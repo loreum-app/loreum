@@ -14,6 +14,7 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
 import type { Request } from "express";
 import { ClientIdentity } from "./client-identity";
 import { LiveCredentials } from "./live-credentials";
@@ -243,6 +244,36 @@ describe("Rate limiting (integration)", () => {
     expect(recorded.reduce((sum, n) => sum + Number(n), 0)).toBe(
       refused.length,
     );
+  });
+
+  it("limits a person's searches over MCP as tightly as in the workspace, across the search tools and their keys", async () => {
+    const keys = await Promise.all([apiKey(), apiKey()]);
+    const clients = keys.map(
+      ({ authorization }) =>
+        new TestMcpClient(
+          app,
+          "/v1/mcp/limit-world",
+          authorization.replace("Bearer ", ""),
+        ),
+    );
+
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, (_, at) =>
+        clients[at % 2]!.call(at % 3 ? "search_project" : "search", {
+          query: "tide",
+        }),
+      ),
+    );
+    const other = await clients[0]!.call("get_project", {});
+
+    const refused = answers.filter((answer) => !answer.ok);
+    // 8 a second; a window boundary during the burst can allow 8 more.
+    expect(30 - refused.length).toBeGreaterThanOrEqual(8);
+    expect(30 - refused.length).toBeLessThanOrEqual(16);
+    expect(new Set(refused.map(({ text }) => text))).toEqual(
+      new Set([expect.stringContaining("Too many searches")]),
+    );
+    expect(other.ok).toBe(true);
   });
 
   it("limits each credential separately", async () => {

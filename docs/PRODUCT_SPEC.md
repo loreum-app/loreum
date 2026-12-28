@@ -392,8 +392,8 @@ Triggers: entity created/edited/deleted by a collaborator, comment added, projec
 | Feature                               | Status       | Tier |
 | ------------------------------------- | ------------ | ---- |
 | Export project as JSON (backup)       | Planned      | Free |
-| Export as markdown files              | Planned      | Free |
-| Export as formatted PDF (world bible) | Planned      | Pro  |
+| Export as markdown files              | Built        | Free |
+| Export as formatted PDF (world bible) | Built        | Free |
 | Import from JSON (restore)            | Planned      | Free |
 | Import from other tools               | Nice-to-have | Pro  |
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
@@ -41,6 +42,43 @@ interface TimelineData {
 
 type View = "gantt" | "list";
 
+/** A record that a link to the timeline asks for; a new object asks again. */
+type Asked = { kind: "event" | "era"; id: string };
+
+function askedIn(params: URLSearchParams): Asked | null {
+  const event = params.get("event");
+  if (event) return { kind: "event", id: event };
+  const era = params.get("era");
+  return era ? { kind: "era", id: era } : null;
+}
+
+/**
+ * The event or era that `?event=<id>` or `?era=<id>` names. The page then
+ * takes it out of the address, so the same link works a second time.
+ */
+function useAsked(
+  onAsked: (asked: Asked) => void,
+): [asked: Asked | null, forget: () => void] {
+  const params = useSearchParams();
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [seen, setSeen] = useState("");
+  const address = params.toString();
+  if (address !== seen) {
+    setSeen(address);
+    const next = askedIn(params);
+    if (next) {
+      setAsked(next);
+      onAsked(next);
+    }
+  }
+  useEffect(() => {
+    if (asked) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [asked]);
+  return [asked, () => setAsked(null)];
+}
+
 export default function TimelinePage() {
   const params = useRouteParams<{ slug: string }>();
   const { project } = useProject();
@@ -49,6 +87,10 @@ export default function TimelinePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>("gantt");
   const chartRef = useRef<TimelineChartHandle>(null);
+  // The chart shows an event with its card; the list has the eras' headings.
+  const [asked, forgetAsked] = useAsked(({ kind }) =>
+    setView(kind === "event" ? "gantt" : "list"),
+  );
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   // Every open remounts the dialogs with a new key and a fresh form.
@@ -220,7 +262,15 @@ export default function TimelinePage() {
         count={events.length}
         actions={
           <>
-            {!isEmpty && <ViewToggle view={view} onChange={setView} />}
+            {!isEmpty && (
+              <ViewToggle
+                view={view}
+                onChange={(next) => {
+                  forgetAsked();
+                  setView(next);
+                }}
+              />
+            )}
             {!readOnly && (
               <>
                 <Button variant="outline" onClick={openNewEra}>
@@ -278,6 +328,7 @@ export default function TimelinePage() {
               config={config}
               projectId={project.id}
               projectSlug={params.slug}
+              eventToShow={asked?.kind === "event" ? asked : null}
               onEraOpen={openEra}
               onSaved={handleEventSaved}
               onCreated={(event) =>
@@ -299,6 +350,7 @@ export default function TimelinePage() {
             eras={eras}
             config={config}
             projectSlug={params.slug}
+            eraToShow={asked?.kind === "era" ? asked : null}
             onEventClick={readOnly ? undefined : setEditingEvent}
             onEraClick={readOnly ? undefined : openEra}
           />
@@ -358,6 +410,7 @@ function EditableTimelineChart({
   config,
   projectId,
   projectSlug,
+  eventToShow,
   onEraOpen,
   onSaved,
   onCreated,
@@ -373,6 +426,7 @@ function EditableTimelineChart({
   config: TimelineConfig;
   projectId: string;
   projectSlug: string;
+  eventToShow: { id: string } | null;
   onEraOpen: (era: Era) => void;
   onSaved: (event: TimelineEvent) => void;
   onCreated: (event: TimelineEvent) => void;
@@ -413,6 +467,7 @@ function EditableTimelineChart({
       projectSlug={projectSlug}
       editing={readOnly ? undefined : editing}
       onDraggingChange={setDragging}
+      eventToShow={eventToShow}
       onEraOpen={
         readOnly
           ? undefined
@@ -468,6 +523,7 @@ function TimelineList({
   eras,
   config,
   projectSlug,
+  eraToShow,
   onEventClick,
   onEraClick,
 }: {
@@ -475,6 +531,8 @@ function TimelineList({
   eras: Era[];
   config: TimelineConfig;
   projectSlug: string;
+  /** The era to scroll to and outline. */
+  eraToShow: { id: string } | null;
   /** Opens the event's edit form. */
   onEventClick?: (event: TimelineEvent) => void;
   /** Opens the era's edit form. */
@@ -496,10 +554,24 @@ function TimelineList({
     }));
   const withoutEra = sorted.filter((event) => eraOf(event) === null);
 
+  const shownEraRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (eraToShow) shownEraRef.current?.scrollIntoView({ block: "start" });
+  }, [eraToShow]);
+
   return (
     <div className="space-y-8">
       {groups.map(({ era, events: eraEvents }) => (
-        <section key={era.id} aria-labelledby={`era-${era.id}`}>
+        <section
+          key={era.id}
+          ref={era.id === eraToShow?.id ? shownEraRef : undefined}
+          aria-labelledby={`era-${era.id}`}
+          className={cn(
+            "scroll-mt-6",
+            era.id === eraToShow?.id &&
+              "rounded-xl outline-2 outline-offset-8 outline-ring",
+          )}
+        >
           <EraHeading era={era} config={config} onClick={onEraClick} />
           {eraEvents.length > 0 ? (
             <EventRows

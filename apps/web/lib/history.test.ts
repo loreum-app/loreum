@@ -1,15 +1,19 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, send } from "@/lib/api";
 import { fetchHistory, previewUndo, undoHistoryEntry } from "./history";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
+  send: vi.fn(),
 }));
 
 const dana = { id: "dana", name: "Dana" };
 
-beforeEach(() => vi.mocked(api).mockReset());
+beforeEach(() => {
+  vi.mocked(api).mockReset();
+  vi.mocked(send).mockReset();
+});
 
 it("reads entries of an API from before 0.17.0 as written by one person at one time, with no text to restore", async () => {
   vi.mocked(api).mockResolvedValue({
@@ -75,13 +79,15 @@ it.each([
   [{ id: "undo", notices: ["Not shared again."] }, ["Not shared again."]],
   // An API from before the notices.
   [{ id: "undo" }, []],
+  // An answer that broke off.
+  [undefined, []],
 ])(
   "undoes an entry and returns what the undo left out",
   async (answer, notices) => {
-    vi.mocked(api).mockResolvedValue(answer);
+    vi.mocked(send).mockResolvedValue(answer);
 
     expect(await undoHistoryEntry("saltmere", "one")).toEqual(notices);
-    expect(vi.mocked(api).mock.calls).toEqual([
+    expect(vi.mocked(send).mock.calls).toEqual([
       ["/projects/saltmere/history/one/undo", { method: "POST" }],
     ]);
   },

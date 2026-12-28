@@ -1,14 +1,13 @@
 import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
-import {
-  searchKinds,
-  SearchService,
-  SearchResult,
-} from "../../search/search.service";
+import type { SearchResult } from "@loreum/types";
+import { searchKinds, SearchService } from "../../search/search.service";
+import type { McpSearchLimit } from "../mcp-search-limit";
 import { EntitiesService } from "../../entities/entities.service";
 import { LoreService } from "../../lore/lore.service";
 import { TimelineService } from "../../timeline/timeline.service";
 import { StoryboardService } from "../../storyboard/storyboard.service";
+import { ReaderStoryService } from "../../storyboard/reader-story.service";
 import { ConversationsService } from "../../quests/conversations.service";
 import { QuestsService } from "../../quests/quests.service";
 import { conversationText, questText } from "./quest-text";
@@ -45,7 +44,19 @@ function authorText(
  * to the app.
  */
 
-type Kind = SearchResult["kind"];
+/** The kinds of records that fetch returns as a document. */
+const DOC_KINDS = [
+  "entity",
+  "lore",
+  "timeline",
+  "scene",
+  "quest",
+  "conversation",
+] as const;
+type Kind = (typeof DOC_KINDS)[number];
+
+const isDocKind = (kind: string): kind is Kind =>
+  (DOC_KINDS as readonly string[]).includes(kind);
 
 const TYPE_SLUGS: Record<string, string> = {
   CHARACTER: "characters",
@@ -87,17 +98,19 @@ export function registerChatGptTools(
   ctx: McpAuthContext,
   deps: {
     search: SearchService;
+    searchLimit: McpSearchLimit;
     entities: EntitiesService;
     lore: LoreService;
     timeline: TimelineService;
     storyboard: StoryboardService;
+    readerStory: ReaderStoryService;
     quests: QuestsService;
     conversations: ConversationsService;
     webUrl: string;
     questsEnabled: boolean;
   },
 ) {
-  const kinds = searchKinds(deps.questsEnabled);
+  const kinds = searchKinds(deps.questsEnabled).filter(isDocKind);
   const isPublic = ctx.projectVisibility !== "PRIVATE";
   const base = deps.webUrl.replace(/\/+$/, "");
   // Citation URLs are percent-encoded, since slugs can be in any script.
@@ -121,8 +134,8 @@ export function registerChatGptTools(
       `${base}/projects/${encodeURIComponent(ctx.projectSlug)}/quests/conversations/${encodeURIComponent(slug)}`,
   };
 
-  const hitUrl = (r: SearchResult): string => {
-    switch (r.kind) {
+  const hitUrl = (kind: Kind, r: SearchResult): string => {
+    switch (kind) {
       case "entity":
         return urls.entity(r.slug!, r.detail ?? "");
       case "lore":
@@ -130,7 +143,7 @@ export function registerChatGptTools(
       case "timeline":
         return urls.timeline();
       case "scene":
-        return urls.scene();
+        return urls.scene(r.parentSlug);
       case "quest":
         return urls.quest(r.slug!);
       case "conversation":
@@ -138,11 +151,16 @@ export function registerChatGptTools(
     }
   };
 
-  const toHit = (r: SearchResult) => ({
-    id: `${r.kind}:${r.slug ?? r.id}`,
-    title: r.detail ? `${r.name} (${r.detail})` : r.name,
-    url: hitUrl(r),
-  });
+  const toHit = (r: SearchResult) =>
+    isDocKind(r.kind)
+      ? [
+          {
+            id: `${r.kind}:${r.slug ?? r.id}`,
+            title: r.detail ? `${r.name} (${r.detail})` : r.name,
+            url: hitUrl(r.kind, r),
+          },
+        ]
+      : [];
 
   reg.tool(
     "search",
@@ -155,12 +173,15 @@ export function registerChatGptTools(
       }),
     },
     async ({ query }) => {
+      await deps.searchLimit.count(ctx.userId);
       const { results } = await deps.search.search(
         ctx.projectId,
-        { q: query, limit: 20 },
+        { q: query, types: kinds, limit: 20 },
         await reg.visibility(),
+        null,
+        ctx.userId,
       );
-      return structuredResult({ results: results.map(toHit) });
+      return structuredResult({ results: results.flatMap(toHit) });
     },
   );
 
@@ -326,9 +347,11 @@ export function registerChatGptTools(
         });
       }
 
-      const s = await visibility.redact(
-        await deps.storyboard.findSceneById(ctx.projectId, key),
-      );
+      const s = visibility.restricted
+        ? await visibility.redact(
+            await deps.readerStory.scene(ctx.projectId, key, visibility),
+          )
+        : await deps.storyboard.findSceneById(ctx.projectId, key);
       const title = s.title ?? `Scene ${s.sequenceNumber}`;
       const text =
         `# ${title}\n\n${s.chapter.work.title} › ${s.chapter.title}` +

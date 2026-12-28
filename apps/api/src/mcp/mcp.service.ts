@@ -17,6 +17,7 @@ import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-
 import { EntityTypesService } from "../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
+import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { PlotStructuresService } from "../storyboard/plot-structures.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
@@ -34,6 +35,7 @@ import { PlayerRenames } from "../world-access/player-renames";
 import { PrismaService } from "../prisma/prisma.service";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
+import { McpSearchLimit } from "./mcp-search-limit";
 import { mcpViewer, ToolRegistrar } from "./tool-utils";
 import {
   assertOwnCharacter,
@@ -49,6 +51,7 @@ import { registerRelationshipTools } from "./tools/relationship.tools";
 import { registerLoreTools } from "./tools/lore.tools";
 import { registerTimelineTools } from "./tools/timeline.tools";
 import { registerStoryboardTools } from "./tools/storyboard.tools";
+import { registerReaderStoryTools } from "./tools/reader-story.tools";
 import { registerStyleGuideTools } from "./tools/style-guide.tools";
 import { registerChatGptTools } from "./tools/chatgpt.tools";
 import { registerHistoryTools } from "./tools/history.tools";
@@ -65,6 +68,9 @@ import { MapViewService } from "../maps/map-view.service";
 import { MapLayersService } from "../maps/map-layers.service";
 import { ConversationsService } from "../quests/conversations.service";
 import { QuestsService } from "../quests/quests.service";
+import { StoryCheckService } from "../story-facts/story-check.service";
+import { CallLimits } from "../throttle/call-limits";
+import { StoryFactsService } from "../story-facts/story-facts.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { Visibility } from "../world-access/visibility";
@@ -97,6 +103,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private plotStructuresService: PlotStructuresService,
+    private readerStoryService: ReaderStoryService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
     private loreCategoriesService: LoreCategoriesService,
@@ -104,6 +111,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private erasService: ErasService,
     private tagsService: TagsService,
     private searchService: SearchService,
+    private searchLimit: McpSearchLimit,
     private styleGuideService: StyleGuideService,
     private referencesService: ReferencesService,
     private imagesService: ImagesService,
@@ -113,6 +121,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private mapLayersService: MapLayersService,
     private questsService: QuestsService,
     private conversationsService: ConversationsService,
+    private storyFactsService: StoryFactsService,
+    private storyCheckService: StoryCheckService,
+    private callLimits: CallLimits,
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
@@ -199,7 +210,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           ctx.permissions === "READ_WRITE" && ctx.role === "PLAYER"
             ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one. Comment on records with add_comment, and write notes with write_note."
             : ctx.permissions === "READ_WRITE"
-              ? `There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, ${this.config.quests.enabled ? "conversations, quests, " : ""}knowledge, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting.`
+              ? `There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, ${this.config.quests.enabled ? "story_facts, conversations, quests, " : ""}knowledge, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting.`
               : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
@@ -225,12 +236,19 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
             entitySlug,
             updates,
           ),
-        rename: async (entitySlug, updates, run) =>
-          this.playerRenames.guard(
+        admitNames: async (entitySlug, updates, earlier) =>
+          this.playerRenames.admit(
             await playerWriter(),
             entitySlug,
             updates,
-            run,
+            earlier,
+          ),
+        noteRefusedNames: async (entitySlug, updates, error) =>
+          this.playerRenames.noteRefusal(
+            await playerWriter(),
+            entitySlug,
+            updates,
+            error,
           ),
         galleryEdit: async (entitySlug) => {
           await assertOwnCharacter(
@@ -248,19 +266,23 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     registerProjectTools(reg, ctx, {
       projects: this.projectsService,
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
       questsEnabled: this.config.quests.enabled,
+      worldAccess: this.worldAccess,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
     // orientation tools so every client sees the same stable order.
     registerChatGptTools(reg, ctx, {
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entities: this.entitiesService,
       lore: this.loreService,
       timeline: this.timelineService,
       storyboard: this.storyboardService,
+      readerStory: this.readerStoryService,
       quests: this.questsService,
       conversations: this.conversationsService,
       webUrl: this.config.webUrl,
@@ -273,7 +295,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       tags: this.tagsService,
       worldAccess: this.worldAccess,
     });
-    // The style guide and the storyboard are the authors' preparation.
+    // The style guide is the authors' preparation.
     if (!isPlayer) registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
       reg,
@@ -302,6 +324,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
         this.storyboardService,
         this.plotStructuresService,
       );
+    } else if (ctx.readsStoryboard) {
+      registerReaderStoryTools(reg, ctx, this.readerStoryService);
     }
     registerMapTools(reg, ctx, {
       maps: this.mapsService,
@@ -313,6 +337,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       registerQuestTools(reg, ctx, {
         quests: this.questsService,
         conversations: this.conversationsService,
+        storyFacts: this.storyFactsService,
+        storyCheck: this.storyCheckService,
+        callLimits: this.callLimits,
         prisma: this.prisma,
       });
     }

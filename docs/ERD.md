@@ -253,29 +253,30 @@ Project-scoped API tokens for third-party access.
 
 A worldbuilding project. The top-level container for all world data.
 
-| Field                      | Type            | Notes                                                                                    |
-| -------------------------- | --------------- | ---------------------------------------------------------------------------------------- |
-| `id`                       | String (cuid)   | PK                                                                                       |
-| `name`                     | String          |                                                                                          |
-| `slug`                     | String          | Unique, used in URLs                                                                     |
-| `description`              | String? (Text)  |                                                                                          |
-| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                          |
-| `ownerId`                  | String          | FK -> User                                                                               |
-| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                          |
-| `timelineStart`            | Float?          | Viewport/range start                                                                     |
-| `timelineEnd`              | Float?          | Viewport/range end                                                                       |
-| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                                 |
-| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                                       |
-| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                           |
-| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                              |
-| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY"         |
-| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden            |
-| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called                    |
-| `playersSeePartySheets`    | Boolean         | `true` default. Tabletop games: players see the whole sheet of each other's characters   |
-| `playersSeeNpcSheets`      | Boolean         | `false` default. Tabletop games: players see the whole sheet of characters no player has |
-| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look                       |
-| `createdAt`                | DateTime        |                                                                                          |
-| `updatedAt`                | DateTime        |                                                                                          |
+| Field                      | Type            | Notes                                                                                           |
+| -------------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| `id`                       | String (cuid)   | PK                                                                                              |
+| `name`                     | String          |                                                                                                 |
+| `slug`                     | String          | Unique, used in URLs                                                                            |
+| `description`              | String? (Text)  |                                                                                                 |
+| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                 |
+| `ownerId`                  | String          | FK -> User                                                                                      |
+| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                                 |
+| `timelineStart`            | Float?          | Viewport/range start                                                                            |
+| `timelineEnd`              | Float?          | Viewport/range end                                                                              |
+| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                                        |
+| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                                              |
+| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                                  |
+| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                                     |
+| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY"                |
+| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden                   |
+| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called                           |
+| `playersSeePartySheets`    | Boolean         | `true` default. Tabletop games: players see the whole sheet of each other's characters          |
+| `playersSeeNpcSheets`      | Boolean         | `false` default. Tabletop games: players see the whole sheet of characters no player has        |
+| `playersSeeStoryboard`     | Boolean         | `false` default. Players or readers can open the storyboard, as far as the public wiki shows it |
+| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look                              |
+| `createdAt`                | DateTime        |                                                                                                 |
+| `updatedAt`                | DateTime        |                                                                                                 |
 
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`
@@ -302,7 +303,7 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 | `notes`        | String? (Text)  | Author's private notes                                                          |
 | `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
-| `searchVector` | tsvector?       | Postgres full-text search                                                       |
+| `searchVector` | tsvector?       | Unused; see SearchEntry                                                         |
 | `createdAt`    | DateTime        |                                                                                 |
 | `updatedAt`    | DateTime        |                                                                                 |
 
@@ -493,7 +494,7 @@ Wiki-style article. Linked to entities and tagged independently.
 | `content`           | String (Text) | Markdown now, rich text (TipTap JSON) later                        |
 | `category`          | String?       | Grouping label                                                     |
 | `parentArticleId`\* | String?       | _Planned._ FK -> LoreArticle (self-ref, for article hierarchy/TOC) |
-| `searchVector`      | tsvector?     | Postgres full-text search                                          |
+| `searchVector`      | tsvector?     | Unused; see SearchEntry                                            |
 | `createdAt`         | DateTime      |                                                                    |
 | `updatedAt`         | DateTime      |                                                                    |
 
@@ -902,6 +903,90 @@ A world's own list of beats for new plotlines to start from. Plotlines copy the 
 
 ---
 
+### StoryFact `story_facts` - Built
+
+Something that quests and conversations check or change, such as "Has the key" or "Gold".
+
+| Field              | Type          | Notes                                                               |
+| ------------------ | ------------- | ------------------------------------------------------------------- |
+| `id`               | String (cuid) | PK                                                                  |
+| `projectId`        | String        | FK -> Project, deleted with it                                      |
+| `name`             | String        |                                                                     |
+| `nameKey`          | String        | The name as names are compared                                      |
+| `description`      | String?       | Authors only                                                        |
+| `type`             | StoryFactType | `BOOLEAN`, `NUMBER`, or `TEXT`. Fixed after creation                |
+| `startValue`       | String        | Default `"false"`                                                   |
+| `exportKey`        | String        | Source of the id in game data, unchanged by a rename                |
+| `mergedExportKeys` | String[]      | Export keys of facts merged into this one                           |
+| `formerNameKeys`   | String[]      | Earlier names, for history entries and the previous release's words |
+| `saidNo`           | Boolean       | Whether a condition or outcome ever said that the fact is no        |
+| `createdAt`        | DateTime      |                                                                     |
+| `updatedAt`        | DateTime      |                                                                     |
+
+**Unique:** `[projectId, nameKey]`, `[projectId, exportKey]`, `[projectId, id]`
+
+---
+
+### StoryFactUse `story_fact_uses` - Built
+
+One condition or outcome of a quest card, a quest path, or a conversation line.
+
+| Field       | Type              | Notes                                           |
+| ----------- | ----------------- | ----------------------------------------------- |
+| `id`        | String (cuid)     | PK                                              |
+| `projectId` | String            | FK -> Project, deleted with it                  |
+| `factId`    | String            | FK -> StoryFact. A fact in use can't be deleted |
+| `operator`  | StoryFactOperator |                                                 |
+| `value`     | String            |                                                 |
+| `sortOrder` | Int               | Among the owner's conditions, or its outcomes   |
+| `nodeId`    | String?           | FK -> QuestNode, deleted with it                |
+| `pathId`    | String?           | FK -> QuestPath, deleted with it                |
+| `lineId`    | String?           | FK -> ConversationLine, deleted with it         |
+
+**Check:** exactly one of `nodeId`, `pathId`, and `lineId` is set
+**Indexes:** `[projectId, factId]`, `nodeId`, `pathId`, `lineId`
+
+---
+
+### DismissedProblem `dismissed_problems` - Built
+
+A problem on the Consistency page that the authors chose to leave as it is. It is a preference, so it has no history entry and is not in a backup.
+
+| Field         | Type     | Notes                                       |
+| ------------- | -------- | ------------------------------------------- |
+| `projectId`   | String   | FK -> Project, deleted with it              |
+| `key`         | String   | Hash of the facts that the problem rests on |
+| `dismissedAt` | DateTime |                                             |
+
+**Primary key:** `[projectId, key]`
+
+---
+
+### SearchEntry `search_entries` - Built
+
+A piece of searchable text. Database triggers write the rows.
+
+| Field         | Type     | Notes                                             |
+| ------------- | -------- | ------------------------------------------------- |
+| `source`      | String   | Table that the text comes from                    |
+| `partId`      | String   | Row that the text comes from                      |
+| `field`       | String   |                                                   |
+| `chunk`       | Int      | Long text is split into overlapping pieces        |
+| `projectId`   | String   | No FK. A trigger removes a deleted world's rows   |
+| `kind`        | String   |                                                   |
+| `recordId`    | String   | Record that a result opens                        |
+| `gates`       | String[] | Records that hide this text while they are hidden |
+| `secret`      | Boolean  | The source row's own marker                       |
+| `authorsOnly` | Boolean  |                                                   |
+| `isName`      | Boolean  |                                                   |
+| `nameKey`     | String?  | A name as names are compared                      |
+| `text`        | String   |                                                   |
+| `words`       | tsvector | Empty for a name                                  |
+
+**Primary key:** `[source, partId, field, chunk]`
+
+---
+
 ### Work `works` - Built
 
 A discrete narrative work (novel, film, game chapter). Contains chapters.
@@ -1199,4 +1284,4 @@ How the current schema evolves to the full schema.
 | **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                       |
 | **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                              |
 | **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                            |
-| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                          |
+| **Full-text search** | `search_entries` (SearchEntry): a row per piece of text, written by triggers                                   |

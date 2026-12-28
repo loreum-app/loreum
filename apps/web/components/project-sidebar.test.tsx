@@ -30,6 +30,7 @@ const SALTMERE: Project = {
   kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
+  playersSeeStoryboard: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -133,7 +134,9 @@ describe("ProjectSidebar", () => {
       "Lore",
       "Storyboard",
       "History",
+      "World bible",
       "Style Guide",
+      "Consistency",
       "Settings",
       "Notes",
       "Members",
@@ -155,9 +158,40 @@ describe("ProjectSidebar", () => {
       "Maps",
       "Lore",
       "History",
+      "World bible",
       "Notes",
       "Members",
     ]);
+  });
+
+  it("shows a player the storyboard while the world lets players see it", () => {
+    const open = { ...SALTMERE, playersSeeStoryboard: true };
+    renderSidebar(membership("PLAYER"), open);
+    expect(navigation()).toEqual([
+      "WorldSaltmerePlayer",
+      "Characters",
+      "Locations",
+      "Organizations",
+      "Relationships",
+      "Timeline",
+      "Maps",
+      "Lore",
+      "Storyboard",
+      "History",
+      "World bible",
+      "Notes",
+      "Members",
+    ]);
+    cleanup();
+
+    renderSidebar(
+      membership("PLAYER", { memberId: "member-mira", name: "Mira" }),
+      open,
+    );
+    expect(screen.getByRole("link", { name: "Storyboard" })).toHaveAttribute(
+      "href",
+      "/projects/saltmere/storyboard",
+    );
   });
 
   it("says that a player is a player, and nothing to the owner", () => {
