@@ -112,6 +112,19 @@ describe("the Quests section", () => {
     expect(screen.queryByRole("button", { name: "New quest" })).toBeNull();
   });
 
+  it("tells a player who opens the conversations that only authors read them, and asks the server for nothing", () => {
+    render(
+      <WorldProvider role="PLAYER">
+        <QuestsSection tab="conversations" />
+      </WorldProvider>,
+    );
+
+    expect(
+      screen.getByText("Only authors can read the conversations."),
+    ).toBeVisible();
+    expect(api).not.toHaveBeenCalled();
+  });
+
   it("offers nothing to create in a read-only world", async () => {
     vi.mocked(api).mockResolvedValue([quest("Cold harbor", "ACTIVE")]);
     section({ readOnly: true });

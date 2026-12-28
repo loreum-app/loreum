@@ -563,6 +563,12 @@ Get entity with all connected data: relationships, timeline events, lore article
 
 `sourceRelationships` lists the relationships where the entity is the source, each with `targetEntity`, and `targetRelationships` those where it is the target, each with `sourceEntity`. Both other entities are `{ id, name, slug, type }`. Each item has the [relationship](#relationships) fields except `sourceEntity` and `targetEntity` on its own side, and keeps `projectId`, `sourceEntityId`, `targetEntityId`, `metadata`, and `createdAt`. A character's memberships are among its `sourceRelationships`, and an organization's members among its `targetRelationships`, with `kind: "membership"`.
 
+`speciesCharacters` lists the characters whose [species](#a-characters-species) links to this record, as `{ total, characters }` with the first 50 in name order, each with `id`, `name`, `slug`, `type`, `summary`, `imageUrl`, and `imageCrop`. It is null when there are none. A character the caller can't see, or whose species the caller doesn't see on its sheet, is neither listed nor counted.
+
+#### `GET /projects/:projectSlug/entities/:slug/species-characters` - Built
+
+The same list, 50 characters from `?offset=` (0 by default). `characters` is empty past the end.
+
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
 Update an entity. Same body shape as create, all fields optional. A player may update only their assigned characters, and only the fields listed in [What players see](#what-players-see), and can send [`shownTexts`](#secret-sections) with them. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
@@ -1848,7 +1854,9 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 #### `GET /projects/:projectSlug/history` - Built
 
-The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoes`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
+The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoes`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, `changes`, and `import`.
+
+An import is one entry of the list, however many records it saved, and so is its undo. `import` is then `{ id, isUndo, records, undone, canUndo }`, and null on every other entry. `records` counts the entities and lore articles, `undone` says that nothing of the import is left to undo, and `canUndo` that the caller can undo all of it with [`POST /me/imports/:importId/undo`](#imports). Such an entry has no `changes` or undo of its own. `?import=<id>` lists the entries of the import's records instead, each of which can be undone as usual. With `targetId`, and for a player, the list has the single entries.
 
 `undoes` is how many records one undo of the entry takes back. It is more than 1 for the first entry of an operation that changed several records, and null for a player.
 
@@ -2091,6 +2099,12 @@ List public entities. Optional `?type=` filter. Each entity has `names`: its non
 Get a public entity with relationships, timeline events, lore articles, `names` (its non-secret other names in order), and `statuses` (its non-secret status changes in timeline order). Both use the shapes above without `secret`. `:entitySlug` may be another address of the entity, as in [Entity addresses](#entity-addresses), and `slug` in the response is the current one.
 
 `sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `meaning`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
+
+`speciesCharacters` is as in the [workspace](#get-projectsprojectslugentitiesslug---built), with the characters the public can see.
+
+#### `GET /worlds/:slug/entities/:entitySlug/species-characters` - Built
+
+The same list, 50 characters from `?offset=`.
 
 #### `GET /worlds/:slug/relationships` - Built
 

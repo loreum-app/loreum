@@ -14,6 +14,7 @@ import {
   RelationshipsSection,
   TimelineSection,
   LoreSection,
+  SpeciesCharactersSection,
   RichTextSection,
 } from "../../_components/entity-sections";
 import type { RecordText } from "@/components/co-editing/edited-together";
@@ -98,6 +99,7 @@ interface EntityHub {
       category: string | null;
     };
   }[];
+  speciesCharacters?: EntityHubRecord["speciesCharacters"];
   entityTags: { tag: { id: string; name: string; color: string | null } }[];
 }
 
@@ -357,6 +359,11 @@ export default function ItemDetailPage() {
               targetRelationships={entity.targetRelationships}
               projectSlug={params.slug}
               onChanged={() => setReloadKey((k) => k + 1)}
+            />
+            <SpeciesCharactersSection
+              characters={entity.speciesCharacters}
+              entitySlug={entity.slug}
+              projectSlug={params.slug}
             />
             <TimelineSection
               events={entity.timelineEventEntities}

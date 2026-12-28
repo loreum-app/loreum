@@ -78,6 +78,8 @@ Actor columns are plain ids, not foreign keys. A revoked key or a removed connec
 
 **Full snapshots, not diffs.** `before` and `after` hold the complete row. Each event can be undone on its own, so pruning old events never breaks the ones kept. The cost is storage, which retention bounds.
 
+**One entry for an import.** An import writes an entry for each record, and they are undone in parts of up to 100. `importId` marks those entries and the ones of the import's undo, so the history can list each as one. It is stored on the entry because the import itself is deleted after 7 days.
+
 ### Logged models
 
 Everything a user can create or edit inside a world: `Entity` and its extensions (`Character`, `Location`, `Organization`, `Item`), `ItemType`, `Relationship`, `Era`, `TimelineEvent`, `TimelineEventEntity`, `LoreArticle`, `LoreArticleEntity`, `Tag`, `EntityTag`, `LoreArticleTag`, `Plotline`, `PlotPoint`, `PlotStructure`, `Work`, `Chapter`, `Scene`, `SceneCharacter`, `Map`, and the editable `Project` fields (name, description, visibility).

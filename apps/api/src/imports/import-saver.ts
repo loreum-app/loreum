@@ -138,7 +138,7 @@ export class ImportSaver {
             run,
             projectId,
             userId: user.id,
-            audit,
+            audit: { ...audit, importId: row.id },
             plan,
           },
           done,

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { permanentRedirect, redirect } from "next/navigation";
 import type {
   RelationshipBound,
@@ -8,6 +14,7 @@ import type {
   WikiEntityRef,
   WikiOverview,
 } from "@loreum/types";
+import { api } from "@/lib/api";
 import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import EntityArticlePage from "./page";
@@ -30,6 +37,11 @@ vi.mock("next/navigation", () => ({
   permanentRedirect: vi.fn((url: string) => {
     throw new Error(`permanently redirected to ${url}`);
   }),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
 }));
 
 vi.mock("@/lib/wiki-api", async (importOriginal) => ({
@@ -181,6 +193,7 @@ function article(
     sceneCharacters: [],
     locationScenes: [],
     plotPointEntities: [],
+    speciesCharacters: null,
     ...fields,
   };
 }
@@ -594,5 +607,54 @@ describe("Wiki entity article sheet", () => {
     ).toBeNull();
     expect(screen.queryByText("Strength")).toBeNull();
     expect(infoboxRows()).toEqual(["Class: Fighter"]);
+  });
+});
+
+describe("The article of a species", () => {
+  const show = async (fields: Partial<WikiEntityArticle>) => {
+    const droid = ref("droid", "Droid", "ITEM");
+    vi.mocked(wikiGet).mockImplementation(async (path: string) =>
+      path === "/worlds/star-wars" ? starWars : article(droid, fields),
+    );
+    render(
+      <SearchIndexProvider worldSlug="star-wars">
+        {await EntityArticlePage({
+          params: Promise.resolve({ slug: "star-wars", entitySlug: "droid" }),
+        })}
+      </SearchIndexProvider>,
+    );
+  };
+  const listed = () =>
+    screen.getAllByRole("link", { name: /-/ }).map((link) => link.textContent);
+
+  it("lists the species' characters, and the rest on request", async () => {
+    vi.mocked(api).mockResolvedValue({
+      total: 3,
+      characters: [ref("ig-88", "IG-88")],
+    });
+    await show({
+      speciesCharacters: {
+        total: 3,
+        characters: [ref("bb-8", "BB-8"), ref("c-3po", "C-3PO")],
+      },
+    });
+
+    expect(listed()).toEqual(["BB-8", "C-3PO"]);
+    expect(screen.queryByText(/There's nothing more/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("link", { name: "IG-88" })).toHaveAttribute(
+      "href",
+      "/worlds/star-wars/entities/ig-88",
+    );
+    expect(listed()).toEqual(["BB-8", "C-3PO", "IG-88"]);
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/worlds/star-wars/entities/droid/species-characters?offset=2"],
+    ]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("has no list for a record that is no character's species", async () => {
+    await show({});
+    expect(screen.queryByRole("heading", { name: "Characters" })).toBeNull();
   });
 });

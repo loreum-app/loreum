@@ -9,13 +9,15 @@ import { api, ApiError, send } from "@/lib/api";
 export interface HistoryQuery {
   targetModel?: string;
   targetId?: string;
+  /** Only the entries of this import's records. */
+  importId?: string;
   limit: number;
   offset: number;
 }
 
-/** What an API from before 0.17.0, or for `undoes` before 0.19.0, doesn't send. */
+/** What an API from before 0.17.0, or for `undoes` and `import` before 0.19.0, doesn't send. */
 type AddedFields =
-  "contributors" | "lastChangedAt" | "restorableTexts" | "undoes";
+  "contributors" | "lastChangedAt" | "restorableTexts" | "undoes" | "import";
 type StoredEntry = Omit<HistoryEntry, AddedFields> &
   Partial<Pick<HistoryEntry, AddedFields>>;
 
@@ -27,11 +29,12 @@ type StoredEntry = Omit<HistoryEntry, AddedFields> &
  */
 export async function fetchHistory(
   projectSlug: string,
-  { targetModel, targetId, limit, offset }: HistoryQuery,
+  { targetModel, targetId, importId, limit, offset }: HistoryQuery,
 ): Promise<HistoryListResponse> {
   const query = new URLSearchParams({
     ...(targetModel && { targetModel }),
     ...(targetId && { targetId }),
+    ...(importId && { import: importId }),
     limit: String(limit),
     offset: String(offset),
   });
@@ -46,6 +49,7 @@ export async function fetchHistory(
       lastChangedAt: entry.lastChangedAt ?? null,
       restorableTexts: entry.restorableTexts ?? [],
       undoes: entry.undoes ?? null,
+      import: entry.import ?? null,
     })),
     total,
   };

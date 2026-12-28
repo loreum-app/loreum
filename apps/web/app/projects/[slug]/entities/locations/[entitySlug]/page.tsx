@@ -15,6 +15,7 @@ import {
   RelationshipsSection,
   TimelineSection,
   LoreSection,
+  SpeciesCharactersSection,
   RichTextSection,
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
@@ -90,6 +91,7 @@ interface EntityHub {
       significance: string;
     };
   }[];
+  speciesCharacters?: EntityHubRecord["speciesCharacters"];
   loreArticleEntities: {
     loreArticle: {
       id: string;
@@ -394,6 +396,11 @@ export default function LocationDetailPage() {
               targetRelationships={entity.targetRelationships}
               projectSlug={params.slug}
               onChanged={() => setReloadKey((k) => k + 1)}
+            />
+            <SpeciesCharactersSection
+              characters={entity.speciesCharacters}
+              entitySlug={entity.slug}
+              projectSlug={params.slug}
             />
             <TimelineSection
               events={entity.timelineEventEntities}

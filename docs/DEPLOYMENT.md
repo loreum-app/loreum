@@ -343,13 +343,14 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **Unreleased, imports:** One expand-only migration, no environment variables
+- **Unreleased, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
-  `imports` table. It gives up after waiting 5 seconds for a lock, and then
-  changes nothing. If it fails with "canceling statement due to lock timeout",
+  `imports` table, and `20270411000100_import_history` the nullable `importId`
+  to `ledger_entries`. Each gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock timeout",
   run
-  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270411000000_imports`
-  and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <migration>` with
+  its name, and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
   `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
   in front of `/v1/me/imports` must allow request bodies of that size. The API
   writes an upload to `loreum-imports` in the server's temporary folder until

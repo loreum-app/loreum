@@ -28,6 +28,7 @@ import {
   FactsPanel,
   RelationshipsSection,
   RichTextSection,
+  SpeciesCharactersSection,
 } from "./entity-sections";
 
 vi.mock("next/navigation", () => ({
@@ -678,5 +679,64 @@ describe("RelationshipsSection", () => {
       "Relationship not found",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("SpeciesCharactersSection", () => {
+  const character = (name: string) => ({
+    id: name,
+    name,
+    slug: name.toLowerCase(),
+    type: "CHARACTER" as const,
+    summary: null,
+    imageUrl: null,
+    imageCrop: null,
+  });
+  const show = () =>
+    render(
+      <SpeciesCharactersSection
+        characters={{
+          total: 3,
+          characters: [character("Ash"), character("Bryn")],
+        }}
+        entitySlug="tidefolk"
+        projectSlug="reach"
+      />,
+    );
+  const listed = () =>
+    screen
+      .getAllByRole("link")
+      .map((link) => `${link.textContent} ${link.getAttribute("href")}`);
+
+  it("lists the characters of the species, and the rest on request", async () => {
+    vi.mocked(api).mockResolvedValue({
+      total: 3,
+      characters: [character("Cole")],
+    });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Cole");
+
+    expect(listed()).toEqual([
+      "Ash /projects/reach/entities/characters/ash",
+      "Bryn /projects/reach/entities/characters/bryn",
+      "Cole /projects/reach/entities/characters/cole",
+    ]);
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/projects/reach/entities/tidefolk/species-characters?offset=2"],
+    ]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the list and lets the reader try again when the rest can't be loaded", async () => {
+    vi.mocked(api).mockRejectedValue(new Error("offline"));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't load more characters. Try again.",
+    );
+    expect(listed()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
   });
 });

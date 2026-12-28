@@ -34,7 +34,7 @@ export class ImportUndoer {
       where: { id: userId },
       select: { id: true, username: true },
     });
-    const audit = auditContextFromUser(user);
+    const audit = { ...auditContextFromUser(user), importId: row.id };
     const mine: ImportRun = { importId: row.id, state: "UNDOING", run };
     const left = await this.savedParts.toUndo(row);
     let done = Math.max(0, total - left.length);

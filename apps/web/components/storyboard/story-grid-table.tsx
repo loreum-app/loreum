@@ -68,6 +68,7 @@ export function StoryGridTable({
   collapsed,
   active,
   onActive,
+  onShow,
   onToggle,
   onOpen,
   onCollapse,
@@ -79,6 +80,11 @@ export function StoryGridTable({
   collapsed: ReadonlySet<string>;
   active: GridPlace;
   onActive: (place: GridPlace) => void;
+  /**
+   * Shows the details of what was tapped, on a screen without room for them
+   * beside the grid. A second tap then opens them again and changes nothing.
+   */
+  onShow?: () => void;
   /** Adds or removes the selected cell's record. */
   onToggle: (place: GridPlace) => void;
   /** Opens a row's scene or quest, or a column's record. */
@@ -204,7 +210,9 @@ export function StoryGridTable({
     const again =
       place.rowId === active.rowId && place.columnId === active.columnId;
     if (row?.kind === "part" && !column) onCollapse(row.id);
-    else if (again && column && row) onToggle(place);
+    else if (onShow) {
+      if (row || column) onShow();
+    } else if (again && column && row) onToggle(place);
     onActive(place);
   };
 

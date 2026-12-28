@@ -27,6 +27,7 @@ import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
+import { offsetOf } from "../common/utils/offset";
 import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Entities")
@@ -83,6 +84,22 @@ export class EntitiesController {
       project.id,
       slug,
       await viewer.visibility(),
+    );
+  }
+
+  @WorldAccess("read")
+  @Get(":slug/species-characters")
+  @ApiOperation({ summary: "List the characters whose species is this entity" })
+  async speciesCharacters(
+    @Viewer() viewer: WorldViewer,
+    @Param("slug") slug: string,
+    @Query("offset") offset?: string,
+  ) {
+    return this.entitiesService.speciesCharacters(
+      viewer.project.id,
+      slug,
+      await viewer.visibility(),
+      offsetOf(offset),
     );
   }
 

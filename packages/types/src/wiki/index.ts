@@ -169,6 +169,8 @@ export interface WikiEntityArticle extends Omit<
   } | null;
   /** The entity's images in display order; `imageUrl` is the profile image's url. */
   gallery: WikiGalleryImage[];
+  /** Null for a record that no character's species links to. */
+  speciesCharacters: import("../entities").SpeciesCharacters | null;
   character: {
     species: string | null;
     age: string | null;

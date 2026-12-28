@@ -99,6 +99,7 @@ export class PrismaService
           rowsVersion: true,
           rowsXactId: true,
           restoreId: true,
+          importId: true,
         },
         project: { historyCompleteFrom: true, restoringUntil: true },
         ...Object.fromEntries(

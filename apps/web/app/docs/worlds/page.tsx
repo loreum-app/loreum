@@ -167,9 +167,9 @@ export default function WorldsDocsPage() {
       <P>
         With species added, a character&apos;s species links to a record of its
         own instead of being plain text. Loreum can make those records from the
-        species you have already written on your characters. A species that is
-        marked secret stays hidden from players and the public wiki, also on the
-        characters that have it.
+        species you have already written on your characters. A species&apos;
+        page lists its characters. A species that is marked secret stays hidden
+        from players and the public wiki, also on the characters that have it.
       </P>
 
       <H2 id="custom-fields">Custom fields</H2>

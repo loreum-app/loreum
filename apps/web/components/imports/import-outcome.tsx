@@ -5,11 +5,8 @@ import Link from "next/link";
 import type { WorldImport } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { isUndone } from "@/lib/imports";
-import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { counted, UndoImportDialog } from "./undo-import-dialog";
 import { WarningList } from "./warning-list";
-
-const counted = (count: number, one: string, many = `${one}s`) =>
-  `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 
 /** What an import saved so far, with a way to take it back. */
 export function ImportOutcome({
@@ -27,10 +24,6 @@ export function ImportOutcome({
   const done = data.state === "DONE";
   const undone = isUndone(data);
   const canUndo = done && parts.some(({ undo }) => undo === "possible");
-  /** Records that an undo of the import can't reach. */
-  const outOfReach = parts
-    .filter(({ undo }) => undo === "expired" || undo === "beyond")
-    .reduce((total, { records }) => total + records, 0);
 
   return (
     <section
@@ -81,20 +74,11 @@ export function ImportOutcome({
         warnings={warnings}
         more={moreWarnings}
       />
-      <ConfirmDeleteDialog
+      <UndoImportDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title="Undo this import?"
-        description={[
-          "What it created is deleted, and what it updated goes back to how it was. The world itself stays. This can't be taken back.",
-          outOfReach > 0 &&
-            `The world's history doesn't hold all of this import, so ${counted(outOfReach, "record")} ${outOfReach === 1 ? "stays" : "stay"} as ${outOfReach === 1 ? "it is" : "they are"}.`,
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        confirmLabel="Undo"
-        pendingLabel="Starting..."
-        onConfirm={onUndo}
+        parts={parts}
+        onUndo={onUndo}
       />
     </section>
   );

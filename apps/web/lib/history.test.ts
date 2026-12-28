@@ -33,6 +33,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         lastChangedAt: null,
         restorableTexts: [],
         undoes: null,
+        import: null,
       },
       {
         id: "two",
@@ -41,6 +42,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         lastChangedAt: null,
         restorableTexts: [],
         undoes: null,
+        import: null,
       },
     ],
     total: 2,
@@ -57,6 +59,7 @@ it("asks for one record's page and keeps what the API says of each entry", async
         lastChangedAt: "2026-12-01T16:10:00.000Z",
         restorableTexts: [{ field: "content", label: "Content" }],
         undoes: null,
+        import: null,
       },
     ],
     total: 1,

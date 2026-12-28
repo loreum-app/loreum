@@ -82,6 +82,11 @@ export default function ChangeHistoryDocsPage() {
         tells you how many before you confirm.
       </P>
       <P>
+        An <DocLink href="/docs/import">import</DocLink> is one entry, however
+        many records it saved. Choose <Ui>Show the changes</Ui> to see each of
+        them, or <Ui>Undo this import</Ui> to take back all of them.
+      </P>
+      <P>
         When an undo gives something secret its earlier words back, or brings it
         back after you deleted it, Loreum shares it with nobody until you share
         it again. This applies to secret sections, secret names and status

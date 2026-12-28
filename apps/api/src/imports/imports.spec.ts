@@ -3,7 +3,11 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ForbiddenException, INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
-import type { ImportState, WorldImport } from "@loreum/types";
+import type {
+  HistoryListResponse,
+  ImportState,
+  WorldImport,
+} from "@loreum/types";
 import { strToU8, zipSync } from "fflate";
 import sharp from "sharp";
 import {
@@ -572,6 +576,107 @@ describe("Imports (integration)", () => {
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
     }, 90_000);
+
+    it("shows as one entry of the history, and so does the undo, while the import opens to its parts", async () => {
+      const read = await start(twoParts);
+      await save(read.id);
+      await people
+        .as(owner, "patch", "/v1/projects/saltmere")
+        .send({ description: "Mine." })
+        .expect(200);
+      const coAuthor = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      const history = async (query = "", by = owner) =>
+        (
+          await people
+            .as(by, "get", `/v1/projects/saltmere/history${query}`)
+            .expect(200)
+        ).body as HistoryListResponse;
+      const rows = async (query = "", by = owner) => {
+        const { entries, total } = await history(query, by);
+        return [
+          total,
+          ...entries.map(({ summary, reversible, ...entry }) => ({
+            summary,
+            reversible,
+            import: entry.import,
+          })),
+        ];
+      };
+      const saved = {
+        id: read.id,
+        isUndo: false,
+        records: PART_SIZE + 20,
+        undone: false,
+        canUndo: true,
+      };
+      const edit = {
+        summary: "Added description",
+        reversible: true,
+        import: null,
+      };
+      const row = {
+        summary: `Imported ${PART_SIZE + 20} records`,
+        reversible: false,
+        import: saved,
+      };
+
+      expect(await rows()).toEqual([2, edit, row]);
+      expect(await rows("?targetModel=Entity")).toEqual([1, row]);
+      expect(await rows("", coAuthor)).toEqual([
+        2,
+        edit,
+        { ...row, import: { ...saved, canUndo: false } },
+      ]);
+      // Open, it lists every record, and undoes a part from its first entry.
+      const inside = await history(`?import=${read.id}&limit=200`);
+      expect([
+        inside.total,
+        new Set(inside.entries.map((e) => e.import)),
+      ]).toEqual([PART_SIZE + 20, new Set([null])]);
+      expect(
+        inside.entries.flatMap(({ undoes }) => (undoes! > 1 ? [undoes] : [])),
+      ).toEqual([20, PART_SIZE]);
+      const p5 = inside.entries.find(({ record }) => record.name === "P5")!;
+      // A record's own history has its entry.
+      expect(await rows(`?targetModel=Entity&targetId=${p5.targetId}`)).toEqual(
+        [1, { summary: p5.summary, reversible: true, import: null }],
+      );
+
+      await undoImport(read.id).expect(202);
+      await settled(read.id);
+
+      const undone = { ...saved, undone: true, canUndo: false };
+      expect(await rows()).toEqual([
+        3,
+        {
+          summary: `Undid an import of ${PART_SIZE + 20} records`,
+          reversible: false,
+          import: { ...undone, isUndo: true },
+        },
+        edit,
+        { ...row, import: undone },
+      ]);
+      // The import is deleted a week later, and its history stays one entry.
+      await prisma.worldImport.delete({ where: { id: read.id } });
+      expect((await history()).total).toBe(3);
+    }, 90_000);
+
+    it("can't be undone from the history once it was deleted there", async () => {
+      const read = await start({ "a.csv": "Name\nMara" });
+      await save(read.id);
+      await prisma.worldImport.delete({ where: { id: read.id } });
+
+      const { body } = await people
+        .as(owner, "get", "/v1/projects/saltmere/history")
+        .expect(200);
+
+      expect(
+        (body as HistoryListResponse).entries.map(({ summary, ...entry }) => [
+          summary,
+          entry.import?.canUndo,
+        ]),
+      ).toEqual([["Imported 1 record", false]]);
+    }, 60_000);
 
     it("goes on when the author undoes the same part in the history", async () => {
       const read = await start(twoParts);

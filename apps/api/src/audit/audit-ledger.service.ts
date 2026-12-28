@@ -47,7 +47,12 @@ import {
 } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
-import { actorUserId, AuditContext } from "./audit.types";
+import { actorImportId, actorUserId, AuditContext } from "./audit.types";
+import {
+  type FoldedImport,
+  foldedImports,
+  withImports,
+} from "./folded-imports";
 import type {
   FieldDefinition,
   HistoryPerson,
@@ -325,6 +330,13 @@ interface FindOptions {
    * visibility shows.
    */
   player?: { userId: string; visibility: Visibility };
+  /** Only the entries that saved this import's records. */
+  importId?: string;
+  /**
+   * Lists an import, and the undo of one, as one entry each. `userId` is the
+   * reader, who can undo their own imports.
+   */
+  foldImports?: { userId: string };
   limit?: number;
   offset?: number;
 }
@@ -1040,11 +1052,30 @@ export class AuditLedgerService {
         await this.playerEntries(projectId, options.player),
       ];
     }
+    if (options?.importId) {
+      where.importId = options.importId;
+      where.operation = { not: "UNDO" };
+    }
+    // A record's own history, a player's, and an import's list every entry.
+    const foldsImports =
+      options?.foldImports &&
+      !options.targetId &&
+      !options.player &&
+      !options.importId;
+    const imports = foldsImports
+      ? await foldedImports(this.prisma, where)
+      : new Map<bigint, FoldedImport>();
+    if (imports.size) {
+      where.AND = [
+        ...[where.AND ?? []].flat(),
+        { OR: [{ importId: null }, { sequence: { in: [...imports.keys()] } }] },
+      ];
+    }
 
-    const [entries, total] = await Promise.all([
+    const [found, total] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
         where,
-        omit: ENTRY_OMIT,
+        omit: { ...ENTRY_OMIT, sequence: false },
         orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
@@ -1052,16 +1083,31 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.count({ where }),
     ]);
 
-    return {
-      entries: await this.withUndoes(
+    const standing = new Map<string, FoldedImport>();
+    const entries = found.map(({ sequence, ...entry }) => {
+      const folded = imports.get(sequence);
+      if (folded) standing.set(entry.id, folded);
+      return entry;
+    });
+    const described = await this.withUndoes(
+      projectId,
+      await this.describe(
         projectId,
-        await this.describe(
-          projectId,
-          await asSeenBy(entries, options?.player?.visibility),
-          options?.player,
-        ),
+        await asSeenBy(entries, options?.player?.visibility),
         options?.player,
       ),
+      options?.player,
+    );
+    return {
+      entries: options?.foldImports
+        ? await withImports(
+            this.prisma,
+            projectId,
+            described,
+            standing,
+            options.foldImports.userId,
+          )
+        : described.map((entry) => ({ ...entry, import: null })),
       total,
     };
   }
@@ -2376,6 +2422,7 @@ function entryData(
     actorId: actor.id,
     actorLabel: actor.label,
     actorUserId: actorUserId(actor),
+    importId: actorImportId(actor),
   };
 }
 
@@ -2442,6 +2489,7 @@ const ENTRY_OMIT = {
   replacedRows: true,
   rowsVersion: true,
   restoreId: true,
+  importId: true,
 } as const;
 
 /** What describe reads of an entry besides what describeEntry does. */
@@ -3005,6 +3053,7 @@ function undoData(entry: EntryRow, actor: AuditContext) {
     actorId: actor.id,
     actorLabel: actor.label,
     actorUserId: actorUserId(actor),
+    importId: actorImportId(actor),
   };
 }
 

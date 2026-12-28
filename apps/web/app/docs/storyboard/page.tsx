@@ -151,7 +151,8 @@ export default function StoryboardDocsPage() {
           <>
             Select a cell, then click it again or press Space to add or remove
             the character, plotline, or place in that scene. You can undo each
-            change.
+            change. On a phone, a tap opens the cell&apos;s details, with a
+            button to add or remove.
           </>,
           <>
             Close the chapters to compare them by how many of their scenes each
