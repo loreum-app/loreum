@@ -1,25 +1,28 @@
 import type { WikiEra, WikiOverview, WikiTimelineEvent } from "@loreum/types";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { dateLabel, type DateCalendar } from "@/lib/world-dates";
 
 /** A world's calendar as the date helpers take it. */
 export function wikiCalendar(calendar: WikiOverview["calendar"]): DateCalendar {
-  const { mode, timelineCalendar, ...labels } = wikiTimelineConfig(calendar);
-  return { mode, labels, months: timelineCalendar };
+  return chartCalendar(wikiTimelineConfig(calendar));
 }
 
-/** The part of a world's timeline settings that its public dates follow. */
-function wikiTimelineConfig(calendar: WikiOverview["calendar"]) {
+/** The timeline settings that a world's public dates and charts follow. */
+export function wikiTimelineConfig(
+  calendar: WikiOverview["calendar"],
+): TimelineConfig {
   return {
-    mode:
-      calendar.mode === "custom" ? ("custom" as const) : ("standard" as const),
+    timelineMode: calendar.mode === "custom" ? "custom" : "standard",
+    timelineStart: calendar.start,
+    timelineEnd: calendar.end,
     timelineLabelPrefix: calendar.prefix,
     timelineLabelSuffix: calendar.suffix,
     timelineBeforeZeroPrefix: calendar.beforeZeroPrefix,
     timelineBeforeZeroSuffix: calendar.beforeZeroSuffix,
     timelineZeroSide: calendar.zeroSide,
     timelineCalendar: calendar.timelineCalendar,
-  } satisfies Partial<TimelineConfig> & { mode: string };
+  };
 }
 
 /**

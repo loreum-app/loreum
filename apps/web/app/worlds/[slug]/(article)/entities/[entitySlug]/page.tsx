@@ -55,7 +55,7 @@ import {
 import { decodeRouteParams } from "@/lib/route-params";
 import { showsSpeciesText } from "@/lib/species";
 import { namePeriod } from "@/lib/entity-names";
-import type { TimelineConfig } from "@/lib/timeline-dates";
+import { wikiTimelineConfig } from "@/lib/wiki-dates";
 
 type Props = { params: Promise<{ slug: string; entitySlug: string }> };
 
@@ -298,16 +298,6 @@ export default async function EntityArticlePage({ params }: Props) {
   // "Throughout the story" only means something next to relationships that
   // have a period; without any, the list needs no heading.
   const anyPeriod = relationships.some(hasPeriod);
-  const timelineConfig: TimelineConfig = {
-    timelineMode: world.calendar.mode,
-    timelineStart: world.calendar.start,
-    timelineEnd: world.calendar.end,
-    timelineLabelPrefix: world.calendar.prefix,
-    timelineLabelSuffix: world.calendar.suffix,
-    timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
-    timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
-    timelineZeroSide: world.calendar.zeroSide,
-  };
   const charted = relationships.filter(
     (row) => row.period.start !== null || row.period.end !== null,
   );
@@ -473,7 +463,7 @@ export default async function EntityArticlePage({ params }: Props) {
                 </h3>
                 <RelationshipChart
                   rows={charted}
-                  config={timelineConfig}
+                  config={wikiTimelineConfig(world.calendar)}
                   worldSlug={slug}
                 />
               </>
