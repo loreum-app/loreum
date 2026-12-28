@@ -56,6 +56,51 @@ export const MAX_CONCURRENT_ARCHIVES = 2;
 const ROW_BATCH = 500;
 /** How long a cursor can be used; an older one needs a full export. */
 export const CURSOR_LIFETIME_MS = 7 * 24 * 60 * 60_000;
+
+/** What a cursor carries of its export's snapshot. */
+interface CursorPlace {
+  xmin: bigint;
+  /** When it was taken; null in cursors of releases before 0.19.0. */
+  at: Date | null;
+}
+/** Longer than any transaction runs that writes history. */
+const LONGEST_TRANSACTION_MS = 24 * 60 * 60_000;
+
+/**
+ * The entries of every transaction that an export's snapshot didn't see, and
+ * of a few that it did. Those have ids from its xmin on. In a database that was
+ * loaded from a dump since, ids start again, so an id alone would leave out
+ * what was written afterwards, or take in all that was written before. The time
+ * a transaction began tells them apart, as it does for restoring a world
+ * (audit/world-moments.ts).
+ */
+function writtenSince({ xmin, at }: CursorPlace): Prisma.LedgerEntryWhereInput {
+  if (!at) return { xactId: { gte: xmin } };
+  return {
+    OR: [
+      { xactStartedAt: { gte: at } },
+      { xactId: { gte: xmin }, xactStartedAt: { gte: dayBefore(at) } },
+    ],
+  };
+}
+
+/** The other entries. */
+function writtenBefore({
+  xmin,
+  at,
+}: CursorPlace): Prisma.LedgerEntryWhereInput {
+  if (!at) return { OR: [{ xactId: null }, { xactId: { lt: xmin } }] };
+  return {
+    OR: [
+      { xactId: null },
+      { xactId: { lt: xmin }, xactStartedAt: { lt: at } },
+      { xactStartedAt: { lt: dayBefore(at) } },
+    ],
+  };
+}
+
+const dayBefore = (at: Date) => new Date(at.getTime() - LONGEST_TRANSACTION_MS);
+
 /**
  * A project may have one completed full export (without since) in this
  * interval, and MAX_FULL_EXPORT_STARTS started ones, completed or not.
@@ -1150,7 +1195,7 @@ export class ProjectExportService {
   private async writeFromSnapshot(
     tx: Tx,
     projectId: string,
-    since: bigint | null,
+    since: CursorPlace | null,
     options: { caller: string; ifNoneMatch?: string; since?: string },
     res: Response,
     out: ExportWriter,
@@ -1163,9 +1208,10 @@ export class ProjectExportService {
     // it was stamped with. Entries already visible here may be sent again;
     // a client saves by id, so that is harmless.
     const [snapshot] = await tx.$queryRaw<
-      { xmin: string }[]
-    >`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin`;
-    const cursor = BigInt(snapshot!.xmin);
+      { xmin: string; at: Date }[]
+    >`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin,
+        transaction_timestamp() AS at`;
+    const cursor = { xmin: BigInt(snapshot!.xmin), at: snapshot!.at };
     const exportedAt = new Date();
     if (since !== null) await this.assertHistoryReaches(tx, projectId, since);
     const etag = await this.etag(tx, projectId, options.caller);
@@ -1378,10 +1424,10 @@ export class ProjectExportService {
   private async changedIds(
     tx: Tx,
     projectId: string,
-    since: bigint,
+    since: CursorPlace,
   ): Promise<Map<string, Set<string>>> {
     const entries = await tx.ledgerEntry.findMany({
-      where: { projectId, xactId: { gte: since } },
+      where: { projectId, ...writtenSince(since) },
       select: {
         targetModel: true,
         targetId: true,
@@ -1754,10 +1800,10 @@ export class ProjectExportService {
   }
 
   /**
-   * The xmin a cursor carries, after checking it is one this server issued
+   * The snapshot a cursor names, after checking it is one this server issued
    * for this project (400 otherwise) and that it is recent enough (410).
    */
-  private readCursor(token: string, projectId: string): bigint {
+  private readCursor(token: string, projectId: string): CursorPlace {
     const invalid = exportRefusal(
       HttpStatus.BAD_REQUEST,
       "cursor_invalid",
@@ -1770,7 +1816,7 @@ export class ProjectExportService {
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       throw invalid;
     }
-    let body: { p?: unknown; x?: unknown; t?: unknown };
+    let body: { p?: unknown; x?: unknown; s?: unknown; t?: unknown };
     try {
       body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     } catch {
@@ -1780,18 +1826,28 @@ export class ProjectExportService {
       body.p !== projectId ||
       typeof body.x !== "string" ||
       !/^\d{1,19}$/.test(body.x) ||
+      (body.s !== undefined && typeof body.s !== "number") ||
       typeof body.t !== "number"
     ) {
       throw invalid;
     }
     if (Date.now() - body.t > CURSOR_LIFETIME_MS) throw cursorTooOld();
-    return BigInt(body.x);
+    return {
+      xmin: BigInt(body.x),
+      at: typeof body.s === "number" ? new Date(body.s) : null,
+    };
   }
 
-  /** A cursor for this project at `xmin`, signed so no client can forge one. */
-  private issueCursor(projectId: string, xmin: bigint): string {
+  /** A cursor for this project at `place`, signed so no client can forge one. */
+  private issueCursor(projectId: string, { xmin, at }: CursorPlace): string {
     const payload = Buffer.from(
-      JSON.stringify({ p: projectId, x: xmin.toString(), t: Date.now() }),
+      JSON.stringify({
+        p: projectId,
+        x: xmin.toString(),
+        // The snapshot's time by the database's clock, and now by this one's.
+        s: at?.getTime(),
+        t: Date.now(),
+      }),
     ).toString("base64url");
     return `${payload}.${this.sign(payload).toString("base64url")}`;
   }
@@ -1807,7 +1863,11 @@ export class ProjectExportService {
    * deletions recorded before it are gone. Run in the export's snapshot, so
    * the history checked is the history the export reads.
    */
-  private async assertHistoryReaches(tx: Tx, projectId: string, since: bigint) {
+  private async assertHistoryReaches(
+    tx: Tx,
+    projectId: string,
+    since: CursorPlace,
+  ) {
     // Retention deletes the oldest entries first. While the project's
     // creation is kept, nothing has been deleted; otherwise history from the
     // cursor on is complete while some kept entry was written before it, by
@@ -1821,7 +1881,7 @@ export class ProjectExportService {
       : await tx.ledgerEntry.findFirst({
           where: {
             projectId,
-            OR: [{ xactId: { lt: since } }, { xactId: null }],
+            ...writtenBefore(since),
           },
           select: { id: true },
         });
@@ -1851,7 +1911,8 @@ export class ProjectExportService {
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
              coalesce(bit_xor(hashtextextended(
-               concat_ws(':', id, "xactId"), 0)), 0)::text AS digest
+               concat_ws(':', id, "xactId",
+                 extract(epoch FROM "xactStartedAt")), 0)), 0)::text AS digest
         FROM ledger_entries
        WHERE "projectId" = ${projectId}`;
     const project = await tx.project.findUniqueOrThrow({

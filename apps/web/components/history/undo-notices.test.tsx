@@ -13,6 +13,7 @@ import { api, ApiError } from "@/lib/api";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "saltmere" }),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const request = vi.fn();
@@ -39,6 +40,8 @@ const entry: HistoryEntry = {
   operationId: null,
   batch: false,
   undoes: 1,
+  restore: null,
+  canRestoreBefore: false,
   import: null,
   undoneByEntryId: null,
   undoOfEntryId: null,

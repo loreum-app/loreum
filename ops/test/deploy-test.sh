@@ -136,8 +136,39 @@ rm -f /tmp/unhealthy-blue
 "$deploy" stop-idle
 sleep 1
 expect_eq "stop-idle stops blue" 0 "$(pm2 pid loreum-api-blue)"
+expect_eq "stop-idle stops blue's restore worker" 0 "$(pm2 pid loreum-restore-blue)"
 "$deploy" rollback
 expect_eq "rollback starts the stopped slot and sends traffic to it" blue "$(slot_header 3020)"
+if [[ $(pm2 pid loreum-restore-blue) != 0 ]]; then
+  pass "rollback starts the slot's restore worker"
+else
+  fail "rollback starts the slot's restore worker"
+fi
+
+# --- a slot whose restore worker doesn't stay up gets no traffic ------------
+"$deploy" stop-idle
+touch /tmp/broken-restore-green
+if "$deploy" rollback 2>/tmp/switch-err; then
+  fail "switching to a slot without a running restore worker fails"
+else
+  pass "switching to a slot without a running restore worker fails"
+fi
+if grep -q "green restore worker does not stay up" /tmp/switch-err; then
+  pass "the failure names the restore worker"
+else
+  fail "the failure names the restore worker: $(cat /tmp/switch-err)"
+fi
+expect_eq "blue keeps the traffic" blue "$(slot_header 3020)"
+rm -f /tmp/broken-restore-green
+
+# --- rollback to a release that has no restore worker -----------------------
+touch /tmp/no-restore-green
+"$deploy" stop-idle
+"$deploy" rollback 2>/dev/null
+expect_eq "a release without a restore worker gets the traffic" green "$(slot_header 3020)"
+expect_eq "nothing is left of the worker that the slot had" 0 "$(pm2 pid loreum-restore-green)"
+rm -f /tmp/no-restore-green
+"$deploy" rollback 2>/dev/null
 
 # --- a current link that can't be written doesn't stop the switch ----------
 saves_before=$(saves)

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Stand-in for pm2 in ops/test/deploy-test.sh. "start" reads the LOREUM_*
 # variables loreum-deploy passes to ecosystem.config.cjs and runs
-# dummy-upstream.py for the slot's API and web app.
+# dummy-upstream.py for the slot's API and web app, and a sleep for its restore
+# worker unless /tmp/no-restore-<slot> exists (a release without one) or
+# /tmp/broken-restore-<slot> does (one that doesn't stay up).
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 state=/tmp/fake-pm2
@@ -18,6 +20,14 @@ case $1 in
       echo $! >"$state/$name.pid"
       touch "$state/$name.known"
     done
+    if [[ ! -f /tmp/no-restore-$LOREUM_SLOT ]]; then
+      name="loreum-restore-$LOREUM_SLOT"
+      touch "$state/$name.known"
+      if [[ ! -f /tmp/broken-restore-$LOREUM_SLOT ]]; then
+        sleep infinity &>/dev/null &
+        echo $! >"$state/$name.pid"
+      fi
+    fi
     ;;
   pid) if alive "$2"; then cat "$state/$2.pid"; else echo 0; fi ;;
   describe) [[ -f $state/$2.known ]] ;;

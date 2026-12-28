@@ -126,14 +126,69 @@ export default function ChangeHistoryDocsPage() {
         doesn&apos;t show sentences of one or two words, or ones you have
         reworded since, so read the version before you confirm.
       </P>
+
+      <H2 id="restore-world">Restore a whole world</H2>
+      <P>
+        If much went wrong at once, the owner and admins can take the whole
+        world back to an earlier time. On the <Ui>History</Ui> page, choose a
+        date and time, or <Ui>Restore world to before this</Ui> on a change.
+        Loreum works out a preview first. It shows what comes back, what goes
+        away, and what changes, and you can search the list of every record. The
+        world stays as it is until you confirm.
+      </P>
+      <P>
+        Nobody can change the world while Loreum restores it, which takes from a
+        few seconds to a few minutes. The restore is one item in the history,
+        and <Ui>Undo this restore</Ui> takes you back to where you were. If
+        someone changes the world after your preview, Loreum shows you a new
+        preview and asks you again.
+      </P>
+      <P>
+        You can&apos;t undo a single change from before the restore while the
+        restore stands, if the restore changed the same record. Undo the restore
+        first. After that you can undo the older change, unless someone has
+        changed the record since.
+      </P>
+      <List
+        items={[
+          <>
+            What is secret now stays secret. A secret that gets its earlier
+            words back, or that returns, is shared with nobody until you share
+            it again.
+          </>,
+          <>
+            Open records that return can be read by your readers again, on the
+            public wiki too. The preview counts them. An earlier text can have
+            words that are now in a secret or in a text for authors. The preview
+            shows them, and you decide for each record whether its readers may
+            see them again. A sentence of one or two words is shown only when a
+            secret of the same record has it.
+          </>,
+          <>
+            Members, sharing, comments, notes, and the world&apos;s settings
+            stay as they are. The name, description, and calendar of the world
+            go back too.
+          </>,
+          <>
+            A character that goes away loses its player. If the character
+            returns later, assign the player again.
+          </>,
+          <>
+            The page says how far back you can go. That depends on how long your
+            plan keeps the history, and on whether earlier changes were recorded
+            with everything a restore needs.
+          </>,
+        ]}
+      />
+
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> is recorded the same way as
         yours. Any client can list the history, and a client with read-write
-        access can undo an entry with the same rules as this page. The changes
-        one tool call makes are one entry that one undo reverses. If you would
-        rather an assistant didn&apos;t edit your canon at all, connect it with
-        read-only access.
+        access can undo an entry with the same rules as this page, but can't
+        restore a whole world. The changes one tool call makes are one entry
+        that one undo reverses. If you would rather an assistant didn&apos;t
+        edit your canon at all, connect it with read-only access.
       </Callout>
     </>
   );

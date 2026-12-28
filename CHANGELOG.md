@@ -18,6 +18,7 @@
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 - The history shows an import as one entry, which you can open or undo.
 - Before an undo in the history, Loreum says how many records it takes back.
+- You can restore a whole world to an earlier time, after a preview of everything that changes.
 
 ### Your world's own calendar
 

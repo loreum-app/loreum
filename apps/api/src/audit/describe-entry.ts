@@ -746,7 +746,7 @@ function formatKeys(entry: DescribableEntry): string[] {
  * The ids of the works and chapters whose formats the entries need (see
  * DescribeContext.formats).
  */
-export function formatSources(entries: DescribableEntry[]): {
+export function formatSources(entries: readonly DescribableEntry[]): {
   workIds: string[];
   chapterIds: string[];
 } {

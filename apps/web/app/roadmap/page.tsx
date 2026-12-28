@@ -709,7 +709,7 @@ const phases: RoadmapPhase[] = [
         title: "Point-in-time restore",
         description:
           "Roll the whole world back to a moment in its history, with a preview first.",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Relationship map refinements",

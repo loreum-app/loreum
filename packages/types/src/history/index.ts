@@ -118,6 +118,16 @@ export interface HistoryEntry {
    * record is gone, and always for a player.
    */
   restorableTexts: HistoryText[];
+  /**
+   * The restore of the world to an earlier moment that wrote the entry. Its
+   * first entry, which `opens` it, stands for all of them in the list.
+   */
+  restore: { id: string; at: string; opens: boolean } | null;
+  /**
+   * Whether the world can be restored to just before the entry. Always false
+   * for someone who can't restore it.
+   */
+  canRestoreBefore: boolean;
   /** Flat display snapshots of the record before and after the change. */
   beforeData: Record<string, unknown> | null;
   afterData: Record<string, unknown> | null;

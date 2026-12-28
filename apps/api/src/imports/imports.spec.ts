@@ -20,11 +20,7 @@ import {
   vi,
 } from "vitest";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
-import {
-  pauseWorld,
-  resumeWorld,
-  WORLD_PAUSED_MESSAGE,
-} from "../audit/world-pause";
+import { WORLD_PAUSED_MESSAGE } from "../audit/world-pause";
 import {
   EntitlementsService,
   PLAN_LIMITS,
@@ -35,6 +31,7 @@ import { LoreService } from "../lore/lore.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
+import { latestChange, restoresOf, setPause } from "../test/restores";
 import { worldMembersFixture, type Session } from "../test/world-members";
 import { ImportStopped } from "./import-run";
 import { ImportsService } from "./imports.service";
@@ -137,6 +134,8 @@ describe("Imports (integration)", () => {
       .as(owner, "get", `/v1/projects/saltmere/entities/${slug}`)
       .expect(200)
       .then(({ body }) => body);
+
+  const inAMinute = () => new Date(Date.now() + 60_000);
 
   const undo = (historyEntryId: string) =>
     people.as(
@@ -1098,7 +1097,7 @@ describe("Imports (integration)", () => {
     const lore = module.get(LoreService);
     const create = lore.create.bind(lore);
     vi.spyOn(lore, "create").mockImplementationOnce(async (...given) => {
-      await pauseWorld(prisma, projectId, new Date(Date.now() + 60_000));
+      await setPause(prisma, projectId, new Date(Date.now() + 60_000));
       return create(...given);
     });
 
@@ -1109,10 +1108,59 @@ describe("Imports (integration)", () => {
     });
     expect(await prisma.loreArticle.count()).toBe(0);
 
-    await resumeWorld(prisma, projectId);
+    await setPause(prisma, projectId, null);
     expect((await save(read.id)).state).toBe("DONE");
     expect(await prisma.loreArticle.count()).toBe(1);
   }, 40_000);
+
+  it("goes on after a restore between two of its parts, and saves what is left", async () => {
+    vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+    const restores = restoresOf((method, path, body) => {
+      const call = people.as(owner, method, `/v1/projects/saltmere${path}`);
+      return body ? call.send(body) : call;
+    });
+    const lore = module.get(LoreService);
+    await people
+      .as(owner, "post", "/v1/projects/saltmere/lore")
+      .send({ title: "Tides", content: "Old." })
+      .expect(201);
+    await people
+      .as(owner, "patch", "/v1/projects/saltmere/lore/tides")
+      .send({ content: "New." })
+      .expect(200);
+    const change = await latestChange(prisma, projectId);
+    const count = PART_SIZE + 1;
+    const read = await start({
+      "a.zip": vault(
+        Object.fromEntries(
+          Array.from({ length: count }, (_, at) => [`Note ${at}.md`, "Text"]),
+        ),
+      ),
+    });
+    // The restore starts before the second part, and takes the first back.
+    const create = lore.create.bind(lore);
+    let created = 0;
+    vi.spyOn(lore, "create").mockImplementation(async (...given) => {
+      created += 1;
+      if (created === count) await setPause(prisma, projectId, inAMinute());
+      return create(...given);
+    });
+    expect(await save(read.id)).toMatchObject({
+      state: "READY",
+      error: WORLD_PAUSED_MESSAGE,
+    });
+    await setPause(prisma, projectId, null);
+    await restores.restoreBefore(change);
+    expect(
+      await prisma.loreArticle.findMany({ select: { content: true } }),
+    ).toEqual([{ content: "Old." }]);
+
+    vi.mocked(lore.create).mockRestore();
+    expect((await save(read.id)).state).toBe("DONE");
+
+    // What the restore took back is saved again, each of them once.
+    expect(await prisma.loreArticle.count()).toBe(1 + count);
+  }, 120_000);
 
   it("puts what it saves into the search, and an undo takes it out again", async () => {
     const found = async (words: string) => {

@@ -1,5 +1,9 @@
 import type { Server, ServerResponse } from "http";
-import type { INestApplication, LoggerService } from "@nestjs/common";
+import type {
+  INestApplication,
+  INestApplicationContext,
+  LoggerService,
+} from "@nestjs/common";
 import { CollabGateway } from "./collab/collab-gateway";
 import { QueueWorkerGate } from "./queue/queue-worker-gate";
 
@@ -54,17 +58,38 @@ export function shutDownOnSignals(
   app: INestApplication,
   logger: LoggerService,
 ): void {
-  let stopping = false;
-  const onSignal = (signal: NodeJS.Signals) => {
-    if (stopping) return;
-    stopping = true;
-    logger.log(`${signal}: finishing open requests and queue jobs`);
+  onStopSignal(logger, "finishing open requests and queue jobs", () =>
     shutDown({
       sockets: app.get(CollabGateway),
       server: app.getHttpServer() as Server,
       workers: app.get(QueueWorkerGate),
       closeApp: () => app.close(),
-    }).then(
+    }),
+  );
+}
+
+/** The same for a process that only runs queue jobs (restore-worker.ts). */
+export function shutDownWorkerOnSignals(
+  app: INestApplicationContext,
+  logger: LoggerService,
+): void {
+  onStopSignal(logger, "finishing the running job", async () => {
+    await app.get(QueueWorkerGate).stop();
+    await app.close();
+  });
+}
+
+function onStopSignal(
+  logger: LoggerService,
+  doing: string,
+  stop: () => Promise<void>,
+): void {
+  let stopping = false;
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (stopping) return;
+    stopping = true;
+    logger.log(`${signal}: ${doing}`);
+    stop().then(
       () => process.exit(0),
       (error: Error) => {
         logger.error(`Shutdown failed: ${error.message}`, error.stack);

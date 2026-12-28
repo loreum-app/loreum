@@ -91,6 +91,8 @@ Everything a user can create or edit inside a world: `Entity` and its extensions
 An entry written since `rowsVersion` was added holds every row its change replaced: in `restoreData` what an undo writes back, and in `replacedRows` the keys of the rows it added, the rows of other records it changed, and, for an undo, the record as the undo found it. `reversedRows` in `apps/api/src/audit/history-rows.ts` reads them. No route returns these columns.
 
 - An entry is complete when it has a known `rowsVersion` and its `rowsXactId` equals its `xactId`. An earlier release writes neither, and its extension of a sitting makes the two transaction ids differ.
+- `replacedRows.left` is a digest of all the record's rows as the change left them, without who knows it. A restore compares it with the rows that are stored, and so notices a row that something wrote without an entry. `apps/api/src/audit/left-rows.ts` works it out. Raise its `VERSION` when a migration changes what recorded columns hold; entries with another version, and those without a digest, are compared by the record's main row.
+- `xactId` and `xactStartedAt` together name the transaction. The id alone isn't enough after a dump was loaded into a new server, where ids start again.
 - A write to recorded rows that adds no entry calls `markHistoryIncomplete` in its transaction. It raises `projects.historyCompleteFrom`, the last `sequence` that a restore can't go behind. Retention raises it too.
 - Every test checks this. Triggers in the test database note each changed row, and `apps/api/src/test/history-coverage.ts` fails the test when an entry doesn't hold a row that its transaction changed, or when a request changed a recorded row without an entry. A new table must be recorded, or listed in `unrecorded-tables.ts` with the reason.
 
@@ -136,11 +138,7 @@ All of this runs in one transaction and is logged as a `REVERT_EVENT` whose reco
 
 ### Point in time
 
-Undo every `WRITE` and `REVERT_*` event after T, newest first, as one `REVERT_TO_TIME` event. Because every write is logged, each field can simply take its value as of T, so no field-level conflicts arise. The name conflicts above cannot arise either, since the whole world returns to a state that existed.
-
-**Preview.** Compute the net effect per row (created after T → removed, deleted after T → restored, otherwise → fields changed) and summarise it by entity. Nothing is written until the person confirms.
-
-T must be no earlier than the oldest retained event. The API rejects anything earlier with the earliest valid time.
+Restoring a whole world is described in [the design for it](superpowers/specs/2026-12-24-world-restore.md) and built in `apps/api/src/world-restore`, on top of `restoreWorld` in `AuditLedgerService`. It writes one `UPDATE`, `CREATE`, or `DELETE` entry for each record, all with the restore's `restoreId`. The first one, about the world, has `batch` set. The world's list shows only that one. None of them can be undone alone: undoing the restore means restoring to just before it.
 
 ## Retention
 
@@ -148,14 +146,15 @@ Events past the retention rule are deleted after each write to the project, and 
 
 Retention never splits an operation, the entries that one action wrote together (one MCP write call, a rename and the references it rewrote, an era move). When the cutoff falls inside one, its first entry is past the cutoff, so the whole operation is pruned. Keeping it instead could exceed the plan's cap, while pruning it only keeps fewer entries than the newest N. An operation is never left in part, so undoing it always reverses all of it.
 
+The entries of a restore count as one, and leave the history together. While a restore of a world is open, for a day at most, nothing of its history is pruned.
+
 An operation with more entries than the cap would be pruned as soon as it is written. An MCP write call that would record more entries than the cap is therefore refused before it commits, with an error asking the client to split it. A rename whose reference rewrites exceed the cap on its own is still saved, because a rename can't be split; its history is pruned at once and it can't be undone.
 
 ## API and MCP
 
 - `GET /projects/:slug/history?before=&limit=&entity=&source=`: paginated events, filterable to one record or to AI-only changes.
-- `GET /projects/:slug/history/earliest`: the oldest revertable time.
 - `POST /projects/:slug/history/:eventId/revert/preview` and `.../revert`
-- `POST /projects/:slug/history/revert-to/preview` and `.../revert-to` (body `{ at }`)
+- `/projects/:slug/restore/reach` and `/projects/:slug/restores`: see [Restoring a world](API_REFERENCE.md#restoring-a-world)
 
 Only the project owner and the credentials the owner made for the project can read its history. Snapshots include `secrets` and author notes, so history never appears on the public wiki. Read-only credentials can read history, through `GET .../history` and the MCP `list_history` tool, but cannot undo: `POST .../history/:id/undo` refuses read-only API keys, and `undo_change` is offered to read-write MCP connections only.
 

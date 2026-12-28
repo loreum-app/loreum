@@ -27,6 +27,11 @@ export interface RecordsChanged {
    * nothing that other records show, such as a name or who may read them.
    */
   textsOnly?: true;
+  /**
+   * Set when the whole world was restored to an earlier moment. `records` is
+   * empty then, which a release that doesn't know the flag takes for no news.
+   */
+  everything?: true;
 }
 
 /**
@@ -69,13 +74,24 @@ export class RecordChanges {
         ...(autosavedProjects.has(projectId) &&
           records.size === 1 && { textsOnly: true }),
       };
-      this.redis
-        .publish(recordsChangedChannel(this.config), JSON.stringify(message))
-        .catch((error: unknown) =>
-          this.logger.warn(
-            `Couldn't announce the records changed in world ${projectId}: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
+      this.publish(message);
     }
+  }
+
+  /** The same for a restore of a world, which can change all of it. */
+  announceWorld(projectId: string): void {
+    if (this.redis.ready) {
+      this.publish({ projectId, records: [], everything: true });
+    }
+  }
+
+  private publish(message: RecordsChanged): void {
+    this.redis
+      .publish(recordsChangedChannel(this.config), JSON.stringify(message))
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Couldn't announce the records changed in world ${message.projectId}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
   }
 }

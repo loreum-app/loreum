@@ -51,6 +51,7 @@ import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.mo
 import { AccessChangesModule } from "./collab/access-changes";
 import { CollabModule } from "./collab/collab.module";
 import { ImportsModule } from "./imports/imports.module";
+import { WorldRestoreModule } from "./world-restore/world-restore.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
 
@@ -112,6 +113,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     NotificationsModule,
     CollabModule,
     ImportsModule,
+    WorldRestoreModule,
   ],
   controllers: [AppController],
   providers: [

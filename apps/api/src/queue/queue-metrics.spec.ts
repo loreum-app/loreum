@@ -25,6 +25,7 @@ describe("QueueMetrics.checkFailedJobs", () => {
       queue("maintenance"),
       queue("imports"),
       queue("import-saves"),
+      queue("world-restore"),
     );
     return { metrics, raised };
   }

@@ -283,6 +283,7 @@ export class ImportSaver {
       SELECT "id" FROM "ledger_entries"
       WHERE "projectId" = ${projectId}
         AND "xactId" = pg_current_xact_id()::text::bigint
+        AND "xactStartedAt" = transaction_timestamp()::timestamptz(3)
       ORDER BY "sequence" LIMIT 1`;
     return entry!.id;
   }

@@ -35,6 +35,8 @@ const entry = (id: string, fields: Partial<HistoryEntry>): HistoryEntry => ({
   batch: false,
   undoes: 1,
   import: null,
+  restore: null,
+  canRestoreBefore: false,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,
@@ -203,4 +205,23 @@ it("offers no undo of an import that the reader can't undo, or of the undo of on
   expect(
     screen.getAllByRole("button", { name: "Show the changes" }),
   ).toHaveLength(1);
+});
+
+it("starts a restore of the world to before the import for an admin", async () => {
+  serve([{ ...importRow(), canRestoreBefore: true }]);
+  render(<HistoryPage />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Restore world to before this" }),
+  );
+
+  await waitFor(() =>
+    expect(vi.mocked(api)).toHaveBeenCalledWith(
+      "/projects/saltmere/restores",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ beforeEntryId: "row" }),
+      }),
+    ),
+  );
 });

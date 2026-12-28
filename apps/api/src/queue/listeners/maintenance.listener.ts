@@ -31,6 +31,13 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "import-sweep", data: {} },
     );
 
+    // Deletes previews of restores that nobody confirmed (WorldRestoreService).
+    await this.maintenanceQueue.upsertJobScheduler(
+      "world-restore-sweep-scheduler",
+      { pattern: "50 * * * *" }, // 50 minutes past every hour
+      { name: "world-restore-sweep", data: {} },
+    );
+
     // Trims change history past each plan's retention for projects that have
     // not been written to (writes prune their own project as they go).
     await this.maintenanceQueue.upsertJobScheduler(

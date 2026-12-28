@@ -12,6 +12,7 @@ import {
   withStoredDefaults,
 } from "./record-snapshot";
 import { emptyDatesOfRemoved } from "./written-dates";
+import { leftDigest } from "./left-rows";
 
 /*
  * Which rows a history entry changed, and what they were before it. An undo
@@ -46,6 +47,8 @@ export interface ReplacedRows {
   rows?: TableRows;
   /** The keys of the rows the change added. */
   added?: TableRows;
+  /** A digest of the record's rows after the change (see left-rows.ts). */
+  left?: string;
 }
 
 /** The part of an entry that says how to take its rows back. */
@@ -64,6 +67,7 @@ function complete(replaced: ReplacedRows): StoredRows {
     ...(replaced.record && { record: replaced.record }),
     ...(hasRows(replaced.rows) && { rows: replaced.rows }),
     ...(hasRows(replaced.added) && { added: replaced.added }),
+    ...(replaced.left && { left: replaced.left }),
   };
   return {
     rowsVersion: ROWS_VERSION,
@@ -85,12 +89,15 @@ export function rowsOfChange(
 ): StoredRows {
   switch (operation) {
     case "CREATE":
-      return after ? complete({ added: addedKeys(null, after) }) : INCOMPLETE;
+      return after
+        ? complete({ added: addedKeys(null, after), left: leftDigest(after) })
+        : INCOMPLETE;
     case "UPDATE":
       return before && after
         ? complete({
             rows: emptyDatesOfRemoved(before.rows, after.rows),
             added: addedKeys(before, after),
+            left: leftDigest(after),
           })
         : INCOMPLETE;
     case "DELETE":
@@ -112,15 +119,22 @@ export function rowsOfUndo(
   return complete({ ...undone, record: { ...record, rows } });
 }
 
-/** The same, for an entry whose change also replaced these rows. */
-export function alsoReplaced(stored: StoredRows, rows: TableRows): StoredRows {
-  if (stored.rowsVersion === null || !hasRows(rows)) return stored;
+/** The same, for an entry whose change also replaced and added these rows. */
+export function alsoReplaced(
+  stored: StoredRows,
+  rows: TableRows,
+  added: TableRows = {},
+): StoredRows {
+  if (stored.rowsVersion === null || (!hasRows(rows) && !hasRows(added))) {
+    return stored;
+  }
   const replaced = (
     stored.replacedRows === Prisma.DbNull ? {} : stored.replacedRows
   ) as ReplacedRows;
   return complete({
     ...replaced,
     rows: mergeColumns(replaced.rows ?? {}, rows),
+    added: mergeColumns(replaced.added ?? {}, added),
   });
 }
 

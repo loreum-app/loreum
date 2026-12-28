@@ -162,11 +162,16 @@ export class CollabRooms {
   }
 
   /** Merges what was written to these records into their open texts. */
-  async refreshRecords({ projectId, records }: RecordsChanged): Promise<void> {
+  async refreshRecords({
+    projectId,
+    records,
+    everything,
+  }: RecordsChanged): Promise<void> {
     const changed = new Set(records.map(({ model, id }) => `${model}/${id}`));
     await this.refreshRooms(
       ({ room }) =>
-        room.projectId === projectId && changed.has(`${room.model}/${room.id}`),
+        room.projectId === projectId &&
+        (everything === true || changed.has(`${room.model}/${room.id}`)),
     );
   }
 

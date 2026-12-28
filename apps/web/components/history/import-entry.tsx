@@ -17,7 +17,7 @@ import { fetchHistory, undoHistoryEntry } from "@/lib/history";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { undoFailureText } from "@/lib/undo-failure";
 import { cn } from "@/lib/utils";
-import { actorDisplay, entryTimes } from "./history-entry";
+import { actorDisplay, entryTimes, RestoreWorldButton } from "./history-entry";
 
 const PAGE_SIZE = 50;
 /** The most entries that the API sends at once. */
@@ -36,6 +36,7 @@ export function ImportEntryItem({
   refreshKey,
   renderEntry,
   onUndone,
+  onRestoreWorld,
 }: {
   projectSlug: string;
   /** The entry that stands for the import. */
@@ -51,6 +52,8 @@ export function ImportEntryItem({
    * each thing that is no longer shared with players.
    */
   onUndone: (notices: string[]) => void;
+  /** Starts a restore of the whole world to just before the import. */
+  onRestoreWorld?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -62,8 +65,8 @@ export function ImportEntryItem({
         data.undone === "all" && !data.isUndo && "opacity-60",
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.summary}
             {data.undone !== "none" && !data.isUndo && (
@@ -76,16 +79,19 @@ export function ImportEntryItem({
             {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        {data.canUndo && (
-          <UndoImport importId={data.id} partly={data.undone === "partly"} />
-        )}
-        {data.left.length > 0 && (
-          <UndoRest
-            projectSlug={projectSlug}
-            entryIds={data.left}
-            onUndone={onUndone}
-          />
-        )}
+        <div className="flex flex-wrap gap-1">
+          {data.canUndo && (
+            <UndoImport importId={data.id} partly={data.undone === "partly"} />
+          )}
+          {data.left.length > 0 && (
+            <UndoRest
+              projectSlug={projectSlug}
+              entryIds={data.left}
+              onUndone={onUndone}
+            />
+          )}
+          <RestoreWorldButton entry={entry} onClick={onRestoreWorld} />
+        </div>
       </div>
       {!data.isUndo && (
         <>
@@ -299,7 +305,7 @@ function UndoImport({
   };
 
   return (
-    <div className="shrink-0 text-right">
+    <div>
       <Button
         size="sm"
         variant="ghost"

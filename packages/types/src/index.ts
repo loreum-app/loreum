@@ -34,3 +34,4 @@ export * from "./world-bible";
 export * from "./consistency";
 export * from "./script-sheets";
 export * from "./imports";
+export * from "./restores";

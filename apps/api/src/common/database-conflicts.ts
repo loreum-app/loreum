@@ -87,6 +87,23 @@ export async function whenWorldIsFree<T>(
   }
 }
 
+/**
+ * Whether a transaction was rolled back because it took longer than it may.
+ * Running it again would take as long.
+ */
+export function isTransactionTimeout(err: unknown): boolean {
+  if (!(err instanceof PrismaClientKnownRequestError)) return false;
+  // 57014: canceled by statement_timeout.
+  if (originalSqlState(err) === "57014") return true;
+  // P2028 is also given when no connection was free to start one.
+  return err.code === "P2028" && !err.message.includes("Unable to start");
+}
+
+/** Whether a transaction gave up waiting for a lock that others hold. */
+export function isLockTimeout(err: unknown): boolean {
+  return err instanceof WorldBusy || originalSqlState(err) === "55P03";
+}
+
 /** Postgres's own SQLSTATE for a failed query, or null for another error. */
 export function originalSqlState(err: unknown): string | null {
   if (!(err instanceof PrismaClientKnownRequestError)) return null;
