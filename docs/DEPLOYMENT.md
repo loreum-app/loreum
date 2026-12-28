@@ -380,13 +380,24 @@ is live.
   `separate`.
 
   1. Leave `WORLD_RESTORE_ENABLED` unset and deploy.
-  2. When you don't expect to roll back to the previous release any more, set
+  2. Only if 0.19.0 was live again after a later release had been, mark the
+     history of every world as incomplete until now:
+
+     ```bash
+     psql "$DATABASE_URL" -c 'UPDATE "projects" SET "historyCompleteFrom" = (SELECT "last_value" FROM "ledger_entries_sequence_seq");'
+     ```
+
+     Worlds can then be restored only to moments after this. 0.19.0 recorded
+     changes without the columns that the later release had added, and may have
+     pruned the entries that show which changes those are.
+
+  3. When you don't expect to roll back to the previous release any more, set
      `WORLD_RESTORE_ENABLED=true` in `/opt/loreum-shared/env/api.env` and
      deploy the same release again, which starts the API and the restore worker
      with it. The previous release can't undo a restore. It refuses changes to
      a world that is being restored, but some of them first wait up to 10
      seconds and hold a database connection meanwhile.
-  3. Check that `loreum-deploy status` shows the live slot's restore worker
+  4. Check that `loreum-deploy status` shows the live slot's restore worker
      online.
 
   A preview needs the finished search index to look for secrets, and says so
@@ -402,10 +413,9 @@ is live.
 
   The previous release shows a restore as one entry for each record, and can't
   undo them. A world can be restored to moments since it was first changed on
-  0.19.0. What releases before that recorded lacks what a restore needs. The
-  same goes for what 0.19.0 records after a rollback from a later release: a
-  world that is changed then can be restored only to moments after those
-  changes. The API works this out from the history, so there is no step for it.
+  0.19.0. What releases before that recorded lacks what a restore needs, and
+  the API works that out from the history. What 0.19.0 records after a rollback
+  from a later release lacks something too, and needs step 2.
 
 - **Unreleased, invented calendars:** An expand-only migration and no maintenance
   window. `20270420000000_invented_calendars` adds nullable columns to
