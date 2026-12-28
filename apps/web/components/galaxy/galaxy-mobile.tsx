@@ -55,7 +55,6 @@ export interface GalaxyMobileProps {
   topBar: ReactNode;
   /** The compact timeline. */
   timeline: ReactNode;
-  map: ReactNode;
   /** The compact entity browser. */
   browser: ReactNode;
   details: ReactNode;
@@ -79,12 +78,12 @@ export interface GalaxyMobileProps {
 }
 
 /**
- * The phone layout: the map controls and the timeline at the top, the map
- * behind everything, the view controls and the legend above the dock, and a
- * dock at the bottom with Browse and Details. The browser and the details open
- * in a drawer that rises from the dock. The reader swipes it between part way
- * and full height, or down to close it. At full height the drawer ends below
- * the timeline.
+ * The phone layout, over the map: the map controls and the timeline at the
+ * top, the view controls and the legend above the dock, and a dock at the
+ * bottom with Browse and Details. Touches between these parts reach the map.
+ * The browser and the details open in a drawer that rises from the dock. The
+ * reader swipes it between part way and full height, or down to close it. At
+ * full height the drawer ends below the timeline.
  *
  * On a short screen, such as a phone on its side, one row at the top holds
  * Browse, Details, the timeline, and the remaining controls, and the drawer
@@ -97,7 +96,6 @@ export function GalaxyMobile({
   focused,
   topBar,
   timeline,
-  map,
   browser,
   details,
   legend,
@@ -122,6 +120,7 @@ export function GalaxyMobile({
 
   // When the drawer swaps its content, such as after a card in the browser
   // focuses its entity, the focused element goes away with the old content.
+  // So does its close button when the phone is turned, as the header moves.
   // Focus then moves to the drawer, so the reader stays in it.
   const drawerOpen = open !== null;
   useLayoutEffect(() => {
@@ -129,7 +128,7 @@ export function GalaxyMobile({
     if (drawerOpen && (active === null || active === document.body)) {
       popup.current?.focus();
     }
-  }, [shown, drawerOpen]);
+  }, [shown, drawerOpen, short]);
 
   // Focus inside the drawer, or lost with its content, returns to the dock
   // button that opens it. Focus the reader moved elsewhere, such as onto the
@@ -203,11 +202,11 @@ export function GalaxyMobile({
   );
 
   return (
-    <div className="absolute inset-0 flex flex-col">
+    <div className="pointer-events-none absolute inset-0 flex flex-col">
       {short ? (
         <div
           data-galaxy-panel="top"
-          className="@container relative z-20 border-b bg-background/85 backdrop-blur"
+          className="pointer-events-auto relative z-20 border-b bg-background/85 backdrop-blur"
         >
           <div className="flex items-start gap-2 px-2 py-1">
             {!fullScreen && (
@@ -220,7 +219,7 @@ export function GalaxyMobile({
           </div>
         </div>
       ) : (
-        <div className="relative z-20 flex flex-col">
+        <div className="pointer-events-auto relative z-20 flex flex-col">
           {topBar}
           <div
             data-galaxy-panel="top"
@@ -230,10 +229,6 @@ export function GalaxyMobile({
           </div>
         </div>
       )}
-
-      <section aria-label="Map" className="absolute inset-0 z-0">
-        {map}
-      </section>
 
       <div
         ref={setDrawerArea}
@@ -272,8 +267,8 @@ export function GalaxyMobile({
 
       {drawerArea && (
         <Drawer
-          // Base UI can't change a mounted drawer's direction.
-          key={short ? "right" : "bottom"}
+          // One drawer changes sides when the phone is turned, so it stays
+          // open with its focus and its place in the list.
           swipeDirection={short ? "right" : "down"}
           open={open !== null}
           onOpenChange={(next, event) => {
@@ -289,13 +284,7 @@ export function GalaxyMobile({
             event.allowPropagation();
           }}
           snapPoints={short ? undefined : SNAP_POINTS}
-          snapPoint={
-            short
-              ? undefined
-              : open?.snap === "full"
-                ? DRAWER_FULL
-                : DRAWER_PART
-          }
+          snapPoint={open?.snap === "full" ? DRAWER_FULL : DRAWER_PART}
           onSnapPointChange={(point) => {
             // Closing resets the snap point after the close, so the change
             // goes through the reducer, which ignores it once the drawer has
@@ -325,6 +314,8 @@ export function GalaxyMobile({
             initialFocus={searchFocusRequested ? false : undefined}
             finalFocus={returnFocus}
           >
+            {/* The reader also swipes an upright drawer by its header, which
+                works only outside the scrolling part. */}
             {!short && drawerHeader}
             <div
               // Each panel starts at its own top, not where the other one
@@ -347,7 +338,7 @@ export function GalaxyMobile({
         <nav
           aria-label="Map panels"
           data-galaxy-panel="bottom"
-          className="relative z-20 flex gap-1.5 border-t bg-background/85 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur"
+          className="pointer-events-auto relative z-20 flex gap-1.5 border-t bg-background/85 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur"
         >
           {panelButtons}
         </nav>

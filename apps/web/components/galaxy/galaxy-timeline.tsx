@@ -24,16 +24,18 @@ export interface GalaxyTimelineProps {
   /** The phone's bar under the header: the readout above a full-width track, band names hidden. */
   compact: boolean;
   /**
-   * One row for a short screen, inside a container-query container: the year,
-   * its era, and the slider, with the step and range buttons only where the
-   * row has room for them.
+   * One row for a short screen: the year, its era, and the slider. A roomy row
+   * also has the step and range buttons.
    */
-  slim?: boolean;
+  row?: "roomy" | "tight";
   /**
    * Zooms the slider to a range of the timeline, or back to all of it
    * (null). Without it the slider has no range controls.
    */
   onViewRange?: (range: { start: number; end: number } | null) => void;
+  /** Whether the range's From and To are shown. */
+  rangeOpen?: boolean;
+  onRangeOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -86,13 +88,17 @@ export function GalaxyTimeline({
   state,
   dispatch,
   compact,
-  slim = false,
+  row,
   onViewRange,
+  rangeOpen = false,
+  onRangeOpenChange,
 }: GalaxyTimelineProps) {
   const { year, playing } = state;
   const { range, fullRange } = model;
-  const [rangeOpen, setRangeOpen] = useState(false);
+  const slim = row !== undefined;
+  const extras = row !== "tight";
   const zoomButton = useRef<HTMLButtonElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const { calendar, eras, events } = model.payload;
   const steps = galaxySteps(model);
   usePlayLoop(playing, dispatch);
@@ -114,20 +120,24 @@ export function GalaxyTimeline({
     (range.start !== fullRange.start || range.end !== fullRange.end);
 
   const iconButton = "size-9 pointer-coarse:size-11";
-  const extraButton = cn(iconButton, slim && "hidden @min-[40rem]:inline-flex");
   const controls = (
     <div className="flex shrink-0 items-center gap-1">
+      {extras && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={iconButton}
+          aria-label="Step back"
+          disabled={range === null}
+          onClick={() =>
+            dispatch({ type: "step", direction: -1, large: false })
+          }
+        >
+          <StepBack />
+        </Button>
+      )}
       <Button
-        variant="ghost"
-        size="icon"
-        className={extraButton}
-        aria-label="Step back"
-        disabled={range === null}
-        onClick={() => dispatch({ type: "step", direction: -1, large: false })}
-      >
-        <StepBack />
-      </Button>
-      <Button
+        ref={playButton}
         variant="outline"
         size="icon"
         className="size-10 rounded-full pointer-coarse:size-11"
@@ -137,26 +147,28 @@ export function GalaxyTimeline({
       >
         {playing ? <Pause /> : <Play />}
       </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        className={extraButton}
-        aria-label="Step forward"
-        disabled={range === null}
-        onClick={() => dispatch({ type: "step", direction: 1, large: false })}
-      >
-        <StepForward />
-      </Button>
-      {onViewRange && (
+      {extras && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={iconButton}
+          aria-label="Step forward"
+          disabled={range === null}
+          onClick={() => dispatch({ type: "step", direction: 1, large: false })}
+        >
+          <StepForward />
+        </Button>
+      )}
+      {extras && onViewRange && (
         <Button
           ref={zoomButton}
           variant={zoomed ? "secondary" : "ghost"}
           size="icon"
-          className={extraButton}
+          className={iconButton}
           aria-label="Time range"
           aria-expanded={rangeOpen}
           disabled={range === null}
-          onClick={() => setRangeOpen((open) => !open)}
+          onClick={() => onRangeOpenChange?.(!rangeOpen)}
         >
           <ZoomIn />
         </Button>
@@ -171,9 +183,9 @@ export function GalaxyTimeline({
           disabled={!zoomed}
           onClick={() => {
             onViewRange(null);
-            // The button disables itself, so focus goes to the zoom button
-            // rather than the page.
-            zoomButton.current?.focus();
+            // The button disables or removes itself, so focus goes to a
+            // button beside it rather than the page.
+            (zoomButton.current ?? playButton.current)?.focus();
           }}
         >
           Show all

@@ -19,7 +19,7 @@ import {
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
-import { mediaFor } from "./test-helpers";
+import { installScreen } from "./test-helpers";
 import { warmUpGalaxyMap } from "./test-warm-up";
 
 vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL: () => true }));
@@ -65,7 +65,7 @@ const props: GalaxyViewProps = {
 
 /** A touch screen of this size, for the media queries the map asks. */
 function setScreen(width: number, height: number) {
-  window.matchMedia = mediaFor({ width, height, touch: true });
+  installScreen({ width, height, touch: true });
 }
 
 // The first map in a worker pays one-time loading costs; see warmUpGalaxyMap.
@@ -105,7 +105,7 @@ async function renderPhone(url = "/x") {
 describe("GalaxyView on a phone", () => {
   it("puts the timeline at the top and Browse and Details in the bottom dock", async () => {
     await renderPhone();
-    expect(region("Timeline").compareDocumentPosition(region("Map"))).toBe(
+    expect(region("Timeline").compareDocumentPosition(dock())).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(dockButtons()).toEqual(["Browse", "Details"]);
@@ -468,7 +468,7 @@ describe("GalaxyView on a short screen", () => {
   // 740 by 360, a phone on its side.
   beforeEach(() => setScreen(740, 360));
 
-  it("puts Browse, Details, the timeline, and the remaining controls in one row above the map", async () => {
+  it("puts Browse, Details, the timeline, and the remaining controls in one row", async () => {
     await renderPhone();
     const row = dock().parentElement!;
     expect(row).toContainElement(region("Timeline"));
@@ -476,9 +476,6 @@ describe("GalaxyView on a short screen", () => {
       screen.getByRole("toolbar", { name: "Map controls" }),
     );
     expect(dockButtons()).toEqual(["Browse", "Details"]);
-    expect(row.compareDocumentPosition(region("Map"))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
   });
 
   it("keeps the page's actions behind More actions, and closes them once one is used", async () => {

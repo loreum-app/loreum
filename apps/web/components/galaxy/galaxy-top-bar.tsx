@@ -130,8 +130,12 @@ export function GalaxyTopBar({
  */
 export function ShortScreenActions({
   toolbar,
+  timeRange,
   dispatch,
-}: Pick<GalaxyTopBarProps, "toolbar" | "dispatch">) {
+}: Pick<GalaxyTopBarProps, "toolbar" | "dispatch"> & {
+  /** Shows or hides the timeline's range, where its row has no button for it. */
+  timeRange: { open: boolean; onToggle: () => void } | null;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -139,7 +143,7 @@ export function ShortScreenActions({
       aria-label="Map controls"
       className="flex shrink-0 items-center gap-1"
     >
-      {toolbar && (
+      {(toolbar || timeRange) && (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
             render={
@@ -160,6 +164,17 @@ export function ShortScreenActions({
             // Every action opens something else, so the list has done its job.
             onClick={() => setOpen(false)}
           >
+            {timeRange && (
+              <Button
+                variant={timeRange.open ? "secondary" : "outline"}
+                className="pointer-coarse:h-11"
+                aria-expanded={timeRange.open}
+                onClick={timeRange.onToggle}
+              >
+                <ZoomIn />
+                Time range
+              </Button>
+            )}
             {toolbar}
           </PopoverContent>
         </Popover>

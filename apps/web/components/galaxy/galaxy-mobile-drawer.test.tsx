@@ -56,7 +56,6 @@ function PhoneLayout() {
       focused={state.focusId !== null}
       topBar={null}
       timeline={null}
-      map={null}
       browser={null}
       details={null}
       legend={null}

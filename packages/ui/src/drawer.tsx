@@ -21,7 +21,8 @@ function Drawer({ modal = false, ...props }: DrawerPrimitive.Root.Props) {
  * screen by default; give `viewportClassName` and `container` to place the
  * drawer inside an element instead, where snap points are fractions of the
  * viewport's height. The viewport lets pointer events through, so only the
- * popup blocks the page behind it.
+ * popup blocks the page behind it. An open drawer takes its place at once when
+ * `side` changes, since it would otherwise slide there from the old one.
  */
 function DrawerContent({
   className,
@@ -35,6 +36,18 @@ function DrawerContent({
   container?: DrawerPrimitive.Portal.Props["container"];
   viewportClassName?: string;
 }) {
+  const [settledSide, setSettledSide] = React.useState(side);
+  const changingSide = side !== settledSide;
+  React.useEffect(() => {
+    if (!changingSide) return;
+    // Base UI measures the snap offset for the new side after the first
+    // frame, so the transition waits for the second.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setSettledSide(side));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [changingSide, side]);
+
   return (
     <DrawerPrimitive.Portal data-slot="drawer-portal" container={container}>
       <DrawerPrimitive.Viewport
@@ -55,6 +68,7 @@ function DrawerContent({
             side === "bottom"
               ? "rounded-t-xl border-t [transform:translateY(calc(var(--drawer-snap-point-offset,0px)+var(--drawer-swipe-movement-y,0px)))] data-ending-style:[transform:translateY(100%)] data-starting-style:[transform:translateY(100%)]"
               : "h-full border-l [transform:translateX(var(--drawer-swipe-movement-x,0px))] data-ending-style:[transform:translateX(100%)] data-starting-style:[transform:translateX(100%)]",
+            changingSide && "transition-none",
             className,
           )}
           {...props}

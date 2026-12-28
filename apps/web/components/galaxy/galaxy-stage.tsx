@@ -21,7 +21,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
 } from "@loreum/ui/dropdown-menu";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalPanel } from "@/components/signal-panel";
 import {
@@ -87,7 +86,11 @@ import type { GalaxyViewProps } from "./galaxy-view";
 import { MAP_CONTAINER, MapLoading } from "./map-loading";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { useGalaxyLayout } from "./use-galaxy-layout";
-import { SHORT_SCREEN, useMapScreen } from "./use-map-screen";
+import {
+  useFittingMapScreen,
+  useMapAtLeast,
+  useMapScreen,
+} from "./use-map-screen";
 
 // Three.js loads only here, so pages without the map don't download it.
 const GalaxyScene = dynamic(
@@ -106,6 +109,8 @@ const DETAIL_WIDTH_VARIABLE = "--galaxy-detail-width";
 const DETAIL_WIDTH = "20rem";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const COARSE_POINTER = "(pointer: coarse)";
+/** The width, in px, at which a short screen's row has room for every button. */
+const ROOMY_ROW_WIDTH = 640;
 /** The address keeps the year once the slider has rested this long. */
 const YEAR_URL_DELAY_MS = 300;
 /** How long the locate highlight stays on. */
@@ -213,15 +218,55 @@ function useDisplayFont(scene: SceneTheme): string | null {
  * The map's interface: everything that needs the browser and a device that
  * can draw 3D graphics. GalaxyView loads it with next/dynamic after hydration.
  */
-export function GalaxyStage({
+export function GalaxyStage({ list, onMapLost, ...props }: GalaxyViewProps) {
+  // The controls render once the map's box is on the page, so that they open
+  // in the layout that fits its width.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const onContextLost = useCallback(() => {
+    setContextLost(true);
+    onMapLost?.();
+  }, [onMapLost]);
+
+  if (contextLost) {
+    return (
+      <div className="space-y-4">
+        <GalaxyFallbackNote reason="lost" />
+        {list}
+      </div>
+    );
+  }
+  return (
+    <div ref={setContainer} className={MAP_CONTAINER} style={CONTAINER_STYLE}>
+      {container && (
+        <MapWithControls
+          {...props}
+          container={container}
+          onContextLost={onContextLost}
+        />
+      )}
+    </div>
+  );
+}
+
+const CONTAINER_STYLE = {
+  [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH,
+  [DETAIL_WIDTH_VARIABLE]: DETAIL_WIDTH,
+} as CSSProperties;
+
+/** The map and everything over it, inside the box `container`. */
+function MapWithControls({
   payload,
   audience,
   entityHref,
-  list,
   editing,
   toolbar,
-  onMapLost,
-}: GalaxyViewProps) {
+  container,
+  onContextLost,
+}: Omit<GalaxyViewProps, "list" | "onMapLost"> & {
+  container: HTMLDivElement;
+  onContextLost: () => void;
+}) {
   // The slider's range: the reader's choice in this browser, then the
   // owner's default, then the whole timeline (see view-range.ts). The stage
   // only renders in the browser, so storage can be read at once.
@@ -246,10 +291,7 @@ export function GalaxyStage({
   );
   const reducedMotion = useMediaQuery(REDUCED_MOTION);
   const touch = useMediaQuery(COARSE_POINTER);
-  // Only for how the map opens; the layout also follows the map's own width.
-  const shortWindow = useMediaQuery(SHORT_SCREEN);
-  const narrowWindow = useIsMobile();
-  const phoneWindow = narrowWindow || shortWindow;
+  const fittingScreen = useFittingMapScreen(container);
   const editable = editing !== undefined;
   const reducer = useMemo(
     () => galaxyReducer(model, { reducedMotion, editable }),
@@ -259,15 +301,18 @@ export function GalaxyStage({
     initialGalaxyState(
       model,
       readGalaxyUrl(new URLSearchParams(window.location.search), model),
-      { mobile: phoneWindow },
+      { mobile: fittingScreen !== "desktop" },
     ),
   );
 
-  const container = useRef<HTMLDivElement>(null);
-  const mapScreen = useMapScreen(container, state.fullScreen);
+  const mapScreen = useMapScreen(fittingScreen, state.fullScreen);
   const short = mapScreen === "short";
   // A short screen has the phone's parts, arranged for its height.
   const mobile = mapScreen !== "desktop";
+  // A short screen's one row leaves out what the slider can do without when
+  // it has no room for it. More actions then has Time range.
+  const roomyRow = useMapAtLeast(container, ROOMY_ROW_WIDTH);
+  const [rangeOpen, setRangeOpen] = useState(false);
 
   // A new payload drops focus, history, and connect references to entities
   // it no longer has, before anything renders with them.
@@ -281,13 +326,6 @@ export function GalaxyStage({
   const scene = sceneTheme(theme, mode);
   const displayFont = useDisplayFont(scene);
 
-  const [contextLost, setContextLost] = useState(false);
-  const onContextLost = useCallback(() => {
-    setContextLost(true);
-    onMapLost?.();
-  }, [onMapLost]);
-  const mapShown = !contextLost;
-
   const latest = useRef({ state, reducer, model, editing, mobile });
   useLayoutEffect(() => {
     latest.current = { state, reducer, model, editing, mobile };
@@ -299,11 +337,11 @@ export function GalaxyStage({
   // counts at its resting height, the fraction of its area it covers once it
   // has slid into place.
   const freeRect = useCallback(() => {
-    const element = container.current;
-    if (!element) return { left: 0, top: 0, right: 0, bottom: 0 };
-    const box = element.getBoundingClientRect();
+    const box = container.getBoundingClientRect();
     const free = { left: 0, top: 0, right: box.width, bottom: box.height };
-    const panels = element.querySelectorAll<HTMLElement>("[data-galaxy-panel]");
+    const panels = container.querySelectorAll<HTMLElement>(
+      "[data-galaxy-panel]",
+    );
     for (const panel of panels) {
       const rect = panel.getBoundingClientRect();
       switch (panel.dataset.galaxyPanel) {
@@ -330,7 +368,7 @@ export function GalaxyStage({
       }
     }
     return free;
-  }, []);
+  }, [container]);
 
   // `/` asks the entity browser to focus its search. The request waits until
   // the browser is shown, since a phone's drawer mounts it after opening.
@@ -348,13 +386,12 @@ export function GalaxyStage({
   // map handled). Escape in a text field waits for the bubble phase, so the
   // field can use it first, such as to clear a search.
   useEffect(() => {
-    if (!mapShown) return;
     const handle = (event: KeyboardEvent) => {
       const target = event.target;
       // Keys typed in a dialog or elsewhere on the page are theirs.
       if (
         target !== document.body &&
-        !(target instanceof Node && container.current?.contains(target))
+        !(target instanceof Node && container.contains(target))
       ) {
         return;
       }
@@ -373,7 +410,7 @@ export function GalaxyStage({
       if (action === "focus-search") {
         // Full screen hides the browser on a phone as on a desktop, so the
         // key stays with the page.
-        const hasSearch = container.current?.querySelector(
+        const hasSearch = container.querySelector(
           `[${GALAXY_SEARCH_ATTRIBUTE}]`,
         );
         if (state.fullScreen || (!hasSearch && !mobile)) return;
@@ -405,35 +442,33 @@ export function GalaxyStage({
       window.removeEventListener("keydown", onCapture, true);
       window.removeEventListener("keydown", onBubble);
     };
-  }, [mapShown]);
+  }, [container]);
 
   // Full screen asks the browser to show the map's container full screen
   // where it can. Without the Fullscreen API (iPhone Safari), or when the
   // browser refuses, full screen still hides the controls. Leaving it from
   // the map ends the browser's full screen.
   useEffect(() => {
-    const element = container.current;
-    if (!element) return;
     if (state.fullScreen) {
       if (
         !document.fullscreenEnabled ||
-        typeof element.requestFullscreen !== "function" ||
-        document.fullscreenElement === element
+        typeof container.requestFullscreen !== "function" ||
+        document.fullscreenElement === container
       ) {
         return;
       }
-      element.requestFullscreen().catch((error: unknown) => {
+      container.requestFullscreen().catch((error: unknown) => {
         console.warn(
           "The browser didn't show the map full screen, so only the controls are hidden:",
           error,
         );
       });
-    } else if (document.fullscreenElement === element) {
+    } else if (document.fullscreenElement === container) {
       document.exitFullscreen().catch((error: unknown) => {
         console.warn("The browser didn't leave full screen:", error);
       });
     }
-  }, [state.fullScreen]);
+  }, [container, state.fullScreen]);
 
   // The state follows the browser. Leaving its full screen any other way
   // (Esc, or the browser's own control) brings the controls back. A request
@@ -441,10 +476,9 @@ export function GalaxyStage({
   // when F is pressed twice quickly, is undone.
   useEffect(() => {
     const onChange = () => {
-      const element = container.current;
-      if (document.fullscreenElement !== element) {
+      if (document.fullscreenElement !== container) {
         dispatch({ type: "exitFullScreen" });
-      } else if (element !== null && !latest.current.state.fullScreen) {
+      } else if (!latest.current.state.fullScreen) {
         document.exitFullscreen().catch((error: unknown) => {
           console.warn("The browser didn't leave full screen:", error);
         });
@@ -452,7 +486,7 @@ export function GalaxyStage({
     };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
+  }, [container]);
 
   // A click on a line with several relationships asks which one to edit.
   const [lineChoice, setLineChoice] = useState<LineChoice | null>(null);
@@ -588,15 +622,6 @@ export function GalaxyStage({
     [filters, sort, depth, focusId, filterYear],
   );
 
-  if (!mapShown) {
-    return (
-      <div className="space-y-4">
-        <GalaxyFallbackNote reason="lost" />
-        {list}
-      </div>
-    );
-  }
-
   const focused =
     state.focusId === null ? null : (model.byId.get(state.focusId) ?? null);
   const connectingFrom =
@@ -643,8 +668,10 @@ export function GalaxyStage({
       state={state}
       dispatch={dispatch}
       compact={mobile}
-      slim={short}
+      row={!short ? undefined : roomyRow ? "roomy" : "tight"}
       onViewRange={changeViewRange}
+      rangeOpen={rangeOpen}
+      onRangeOpenChange={setRangeOpen}
     />
   );
   const browser = (
@@ -697,11 +724,6 @@ export function GalaxyStage({
       editing={editing}
     />
   );
-  const containerStyle = {
-    [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH,
-    [DETAIL_WIDTH_VARIABLE]: DETAIL_WIDTH,
-  } as CSSProperties;
-
   // The map is a drawing, so a screen reader is told what it shows now. The
   // panels hold everything in it as text.
   const announcement = (
@@ -712,9 +734,14 @@ export function GalaxyStage({
     </p>
   );
 
-  if (mobile) {
-    return (
-      <div ref={container} className={MAP_CONTAINER} style={containerStyle}>
+  return (
+    <>
+      {/* The map keeps this place in every layout. Anywhere else, React
+          would build a new scene, with its camera at the start. */}
+      <section aria-label="Map" className="absolute inset-0 z-0">
+        {map}
+      </section>
+      {mobile ? (
         <GalaxyMobile
           state={state}
           dispatch={dispatch}
@@ -726,7 +753,18 @@ export function GalaxyStage({
                 {exitFullScreen}
               </div>
             ) : short ? (
-              <ShortScreenActions toolbar={toolbar} dispatch={dispatch} />
+              <ShortScreenActions
+                toolbar={toolbar}
+                timeRange={
+                  roomyRow || model.range === null
+                    ? null
+                    : {
+                        open: rangeOpen,
+                        onToggle: () => setRangeOpen((open) => !open),
+                      }
+                }
+                dispatch={dispatch}
+              />
             ) : (
               <GalaxyTopBar
                 className="pointer-events-auto relative bg-background/85 backdrop-blur"
@@ -770,96 +808,91 @@ export function GalaxyStage({
             ) : null
           }
           timeline={timeline}
-          map={map}
           browser={browser}
           details={details}
           legend={legend}
           searchFocusRequested={searchFocusRequested}
         />
-        {announcement}
-        {lineMenu}
-      </div>
-    );
-  }
-
-  return (
-    <div ref={container} className={MAP_CONTAINER} style={containerStyle}>
-      <section aria-label="Map" className="absolute inset-0">
-        {map}
-      </section>
-
-      {fullScreen ? (
-        <div className="absolute top-2 right-2 z-20">{exitFullScreen}</div>
       ) : (
-        <GalaxyTopBar
-          focused={focused !== null}
-          connectingFrom={connectingFrom}
-          touch={touch}
-          arrangement={state.arrangement}
-          zoomLimit={state.zoomLimit}
-          collapsedPanels={collapsedPanels}
-          toolbar={toolbar}
-          dispatch={dispatch}
-        />
-      )}
-
-      {showBrowser && (
-        <div
-          data-galaxy-panel="left"
-          className="absolute top-16 bottom-24 left-2 z-10 w-(--galaxy-browser-width)"
-        >
-          <GalaxyPanelFrame
-            label="Entity browser"
-            closeLabel="Hide entity browser"
-            onClose={() => dispatch({ type: "togglePanel", panel: "browser" })}
-          >
-            {browser}
-          </GalaxyPanelFrame>
-        </div>
-      )}
-      {showDetail && (
-        <div
-          data-galaxy-panel="right"
-          className="absolute top-16 right-2 bottom-24 z-10 w-(--galaxy-detail-width)"
-        >
-          <GalaxyPanelFrame
-            label="Details"
-            closeLabel="Hide details"
-            onClose={() => dispatch({ type: "togglePanel", panel: "detail" })}
-          >
-            {details}
-          </GalaxyPanelFrame>
-        </div>
-      )}
-
-      {legend && (
-        // The view is framed above the legend. The button that shows it again
-        // takes only a corner, so it doesn't count.
-        <div
-          data-galaxy-panel={state.legend ? "bottom" : undefined}
-          className={cn(
-            "pointer-events-none absolute bottom-24 z-10 *:pointer-events-auto",
-            showBrowser
-              ? "left-[calc(var(--galaxy-browser-width)+1rem)]"
-              : "left-2",
-            showDetail
-              ? "right-[calc(var(--galaxy-detail-width)+1rem)]"
-              : "right-2",
+        <>
+          {fullScreen ? (
+            <div className="absolute top-2 right-2 z-20">{exitFullScreen}</div>
+          ) : (
+            <GalaxyTopBar
+              focused={focused !== null}
+              connectingFrom={connectingFrom}
+              touch={touch}
+              arrangement={state.arrangement}
+              zoomLimit={state.zoomLimit}
+              collapsedPanels={collapsedPanels}
+              toolbar={toolbar}
+              dispatch={dispatch}
+            />
           )}
-        >
-          {legend}
-        </div>
-      )}
 
-      <div
-        data-galaxy-panel="bottom"
-        className="absolute inset-x-0 bottom-0 z-20 border-t bg-background/85 backdrop-blur"
-      >
-        {timeline}
-      </div>
+          {showBrowser && (
+            <div
+              data-galaxy-panel="left"
+              className="absolute top-16 bottom-24 left-2 z-10 w-(--galaxy-browser-width)"
+            >
+              <GalaxyPanelFrame
+                label="Entity browser"
+                closeLabel="Hide entity browser"
+                onClose={() =>
+                  dispatch({ type: "togglePanel", panel: "browser" })
+                }
+              >
+                {browser}
+              </GalaxyPanelFrame>
+            </div>
+          )}
+          {showDetail && (
+            <div
+              data-galaxy-panel="right"
+              className="absolute top-16 right-2 bottom-24 z-10 w-(--galaxy-detail-width)"
+            >
+              <GalaxyPanelFrame
+                label="Details"
+                closeLabel="Hide details"
+                onClose={() =>
+                  dispatch({ type: "togglePanel", panel: "detail" })
+                }
+              >
+                {details}
+              </GalaxyPanelFrame>
+            </div>
+          )}
+
+          {legend && (
+            // The view is framed above the legend. The button that shows it again
+            // takes only a corner, so it doesn't count.
+            <div
+              data-galaxy-panel={state.legend ? "bottom" : undefined}
+              className={cn(
+                "pointer-events-none absolute bottom-24 z-10 *:pointer-events-auto",
+                showBrowser
+                  ? "left-[calc(var(--galaxy-browser-width)+1rem)]"
+                  : "left-2",
+                showDetail
+                  ? "right-[calc(var(--galaxy-detail-width)+1rem)]"
+                  : "right-2",
+              )}
+            >
+              {legend}
+            </div>
+          )}
+
+          <div
+            data-galaxy-panel="bottom"
+            className="absolute inset-x-0 bottom-0 z-20 border-t bg-background/85 backdrop-blur"
+          >
+            {timeline}
+          </div>
+        </>
+      )}
       {announcement}
       {lineMenu}
-    </div>
+    </>
   );
 }
 
