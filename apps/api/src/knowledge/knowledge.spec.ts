@@ -1122,6 +1122,11 @@ describe("Who knows what (integration)", () => {
           toKael(),
           { audience: "MEMBER", member: { id: tomasId } },
         ]);
+        // The undo of a delete leaves a secret article shared with nobody. An
+        // open one gets its grants back, which count once it is secret again.
+        await as(owner, "patch", world("/lore/the-betrayal"))
+          .send({ secret: false })
+          .expect(200);
         await as(owner, "delete", world("/lore/the-betrayal")).expect((res) =>
           expect(res.status).toBeLessThan(300),
         );
