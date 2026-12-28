@@ -36,6 +36,7 @@
 - Opening a list to choose from no longer moves the page below it.
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
+- Links to an event open it on the timeline.
 
 ## [0.18.0] - 2026-12-28
 
