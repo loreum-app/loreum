@@ -9,11 +9,12 @@
  *   --api-port 3021      where the API answers; built into the web app
  *   --sign-in-port 3022  where the sign-in links answer
  *   --links-file <path>  where the sign-in links are written
- *                        (default ~/.loreum/local-demo.html)
+ *                        (default ~/.loreum/local-demo-<web port>.html)
  *   --skip-build         use the last build, made with the same --api-port
  *
- * Postgres and Redis run in new containers that keep their data in memory, so
- * everything typed into the demo is gone once it stops. Ctrl+C stops it too.
+ * Postgres and Redis run in new containers that keep their data in memory, and
+ * this program keeps uploaded files in memory, so everything put into the demo
+ * is gone once it stops. Ctrl+C stops it too.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import console from "node:console";
@@ -32,6 +33,7 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { startStorage } from "./storage.mjs";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 const api = join(repo, "apps/api");
@@ -42,10 +44,7 @@ const { values: options } = parseArgs({
     "web-port": { type: "string", default: "3020" },
     "api-port": { type: "string", default: "3021" },
     "sign-in-port": { type: "string", default: "3022" },
-    "links-file": {
-      type: "string",
-      default: join(homedir(), ".loreum", "local-demo.html"),
-    },
+    "links-file": { type: "string" },
     "skip-build": { type: "boolean", default: false },
     stop: { type: "boolean", default: false },
   },
@@ -53,7 +52,10 @@ const { values: options } = parseArgs({
 const webPort = Number(options["web-port"]);
 const apiPort = Number(options["api-port"]);
 const signInPort = Number(options["sign-in-port"]);
-const linksFile = resolve(options["links-file"]);
+const linksFile = resolve(
+  options["links-file"] ??
+    join(homedir(), ".loreum", `local-demo-${webPort}.html`),
+);
 const webUrl = `http://localhost:${webPort}`;
 const apiUrl = `http://localhost:${apiPort}/v1`;
 
@@ -218,15 +220,15 @@ async function startDemo() {
     MAP_LAYERS_ENABLED: "true",
     CO_EDITING_ENABLED: "true",
     BILLING_ENABLED: "false",
-    // Required, and unused: people sign in through links, and no image can
-    // be uploaded.
+    // Required, and unused: people sign in through links.
     GOOGLE_CLIENT_ID: "unused",
     GOOGLE_CLIENT_SECRET: "unused",
     GOOGLE_CALLBACK_URL: `${apiUrl}/auth/google/callback`,
-    R2_ENDPOINT: "http://localhost:1",
-    R2_ACCESS_KEY_ID: "unused",
-    R2_SECRET_ACCESS_KEY: "unused",
-    R2_BUCKET: "unused",
+    // An address without a name, so that the bucket goes in the path.
+    R2_ENDPOINT: `http://127.0.0.1:${await startStorage()}`,
+    R2_ACCESS_KEY_ID: "demo",
+    R2_SECRET_ACCESS_KEY: "demo",
+    R2_BUCKET: "demo",
   };
 
   if (options["skip-build"]) {
