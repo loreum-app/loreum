@@ -225,6 +225,7 @@ export default function HistoryPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Previous page"
                   onClick={() => setPage((p) => p - 1)}
                   disabled={page === 0}
                 >
@@ -236,6 +237,7 @@ export default function HistoryPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Next page"
                   onClick={() => setPage((p) => p + 1)}
                   disabled={page + 1 >= totalPages}
                 >
