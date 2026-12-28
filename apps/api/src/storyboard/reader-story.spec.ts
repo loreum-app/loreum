@@ -67,12 +67,14 @@ describe("The storyboard for readers (integration)", () => {
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
     process.env.BILLING_ENABLED = "false";
+    process.env.QUESTS_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     fixture = worldMembersFixture(app, prisma, module);
   });
 
   afterAll(async () => {
     delete process.env.COLLABORATION_ENABLED;
+    delete process.env.QUESTS_ENABLED;
     await cleanDatabase(prisma);
     await app.close();
   });
@@ -101,6 +103,37 @@ describe("The storyboard for readers (integration)", () => {
       .create(projectId, who.userId, { name: "key", permissions: "READ_ONLY" });
     return new TestMcpClient(app, `/v1/mcp/${slug}`, key);
   }
+
+  /** A map with the harbor and the secret cove pinned on it. */
+  async function drawCoast(): Promise<string> {
+    const pinned = await prisma.entity.findMany({
+      where: { projectId, type: "LOCATION" },
+    });
+    const map = await prisma.map.create({
+      data: {
+        projectId,
+        name: "Coast",
+        slug: "coast",
+        imageId: pictures.shown,
+        width: 3,
+        height: 2,
+        placements: {
+          create: pinned.map(({ id }) => ({
+            entityId: id,
+            x: id === ids.harbor ? 1 : 0,
+            y: 1,
+          })),
+        },
+      },
+    });
+    return map.id;
+  }
+
+  /** Tells the reader, and nobody else, about a secret record. */
+  const reveal = (kind: "entity" | "event", id: string) =>
+    change(`/knowledge/${kind}/${id}`, {
+      set: [{ audience: "MEMBER", member: { id: reader.memberId } }],
+    });
 
   async function upload(): Promise<string> {
     // Each upload is its own picture, though the bytes are the same.
@@ -190,6 +223,8 @@ describe("The storyboard for readers (integration)", () => {
       sequenceNumber: 2,
       title: `${HIDDEN} later scene`,
       description: `${HIDDEN} later summary`,
+      locationSlugs: [harbor.slug],
+      characterSlugs: [kael.slug],
       timelineEventId: siege.id,
     });
     const logbook = await create("/storyboard/works", {
@@ -724,19 +759,7 @@ describe("The storyboard for readers (integration)", () => {
   });
 
   it("shows the story's scenes on a map only while readers may open the storyboard", async () => {
-    const map = await prisma.map.create({
-      data: {
-        projectId,
-        name: "Coast",
-        slug: "coast",
-        imageId: pictures.shown,
-        width: 3,
-        height: 2,
-      },
-    });
-    await prisma.mapPlacement.create({
-      data: { projectId, mapId: map.id, entityId: ids.harbor, x: 1, y: 1 },
-    });
+    await drawCoast();
     const scenes = async () =>
       (await get(reader, "/maps/coast").expect(200)).body.scenes as {
         id: string;
@@ -757,6 +780,194 @@ describe("The storyboard for readers (integration)", () => {
     ).toEqual([
       { id: ids.setSail, title: "Setting sail", entityIds: [ids.kael] },
     ]);
+  });
+
+  it("keeps places, characters, and events revealed to a reader out of the story's scenes on a map", async () => {
+    await letReadersIn(true);
+    const mapId = await drawCoast();
+    const mutiny = await create("/timeline", {
+      name: `${HIDDEN} mutiny`,
+      date: "1100-01-01",
+      secret: true,
+    });
+    const [spy, cove] = await Promise.all(
+      [`${HIDDEN} spy`, `${HIDDEN} cove`].map((name) =>
+        prisma.entity.findFirstOrThrow({ where: { projectId, name } }),
+      ),
+    );
+    await create("/storyboard/scenes", {
+      chapterId: ids.departure,
+      sequenceNumber: 3,
+      title: "Ashore",
+      locationSlugs: [cove!.slug],
+      characterSlugs: ["kael"],
+      timelineEventId: ids.storm,
+    });
+    await create("/storyboard/scenes", {
+      chapterId: ids.departure,
+      sequenceNumber: 4,
+      title: "Unrest",
+      locationSlugs: ["harbor"],
+      characterSlugs: ["kael"],
+      timelineEventId: mutiny.id,
+    });
+    await reveal("entity", spy!.id);
+    await reveal("entity", cove!.id);
+    await reveal("event", mutiny.id);
+    const connection = await mcp(reader);
+    // The reader does see the records themselves.
+    await get(reader, `/entities/${spy!.slug}`).expect(200);
+    await get(reader, `/timeline/${mutiny.id}`).expect(200);
+
+    const { body } = await get(reader, "/maps/coast").expect(200);
+    const { data } = await connection.call("get_map", {
+      mapSlug: "coast",
+      at: 1001,
+      within: 200,
+      entitySlug: "kael",
+    });
+
+    // The storm is on 1 May 1000.
+    const stormAt = expect.closeTo(1000.33, 2) as number;
+    const summary = {
+      id: mapId,
+      slug: "coast",
+      name: "Coast",
+      imageId: pictures.shown,
+      width: 3,
+      height: 2,
+      location: null,
+      distanceAcross: null,
+      distanceUnit: null,
+      pinCount: 2,
+    };
+    const pin = (id: string, name: string, pinSlug: string, x: number) => ({
+      entityId: id,
+      name,
+      slug: pinSlug,
+      x,
+      y: 1,
+      waypoint: false,
+      maps: [],
+    });
+    const covePin = pin(cove!.id, cove!.name, cove!.slug, 0);
+    const harborPin = pin(ids.harbor, "Harbor", "harbor", 1);
+    const setSail = { kind: "scene", id: ids.setSail };
+    expect(body).toEqual({
+      map: summary,
+      calendar: {
+        timelineMode: "standard",
+        timelineStart: null,
+        timelineEnd: null,
+        timelineLabelPrefix: null,
+        timelineLabelSuffix: null,
+        timelineBeforeZeroPrefix: null,
+        timelineBeforeZeroSuffix: null,
+        timelineZeroSide: "after",
+        mapRange: null,
+      },
+      range: {
+        start: expect.closeTo(999.33, 2),
+        end: expect.closeTo(1001.33, 2),
+      },
+      eras: [],
+      layers: [],
+      pins: [
+        { ...harborPin, layerId: null },
+        { ...covePin, layerId: null },
+      ],
+      routes: [],
+      regions: [],
+      events: [],
+      scenes: [
+        {
+          id: ids.setSail,
+          title: "Setting sail",
+          at: stormAt,
+          locationId: ids.harbor,
+          work: { slug: "tides", title: "Tides" },
+          entityIds: [ids.kael],
+        },
+      ],
+      visits: [
+        {
+          entityId: ids.kael,
+          locationId: ids.harbor,
+          at: stormAt,
+          source: setSail,
+          journey: null,
+        },
+      ],
+      travelers: [
+        {
+          id: ids.kael,
+          slug: "kael",
+          name: "Kael",
+          type: "CHARACTER",
+          deaths: [],
+        },
+      ],
+      locations: [
+        { id: ids.harbor, name: "Harbor", slug: "harbor" },
+        { id: cove!.id, name: cove!.name, slug: cove!.slug },
+      ],
+    });
+    const atHarbor = {
+      location: "Harbor",
+      locationSlug: "harbor",
+      onThisMap: true,
+    };
+    expect(data).toEqual({
+      map: withoutNulls(summary),
+      layers: [],
+      pins: [harborPin, covePin],
+      regions: [],
+      routes: [],
+      journeys: [],
+      eventCount: 0,
+      sceneCount: 1,
+      at: {
+        position: 1001,
+        positions: [
+          {
+            entity: "Kael",
+            entitySlug: "kael",
+            ...atHarbor,
+            since: stormAt,
+            because: { ...setSail, name: "Setting sail" },
+            dead: false,
+          },
+        ],
+        events: [],
+        scenes: [
+          {
+            id: ids.setSail,
+            title: "Setting sail",
+            at: stormAt,
+            work: "Tides",
+            ...atHarbor,
+          },
+        ],
+      },
+      travel: {
+        entity: "Kael",
+        path: [
+          {
+            at: stormAt,
+            ...atHarbor,
+            because: { ...setSail, name: "Setting sail" },
+          },
+        ],
+      },
+    });
+  });
+
+  it("exports the setting with the world", async () => {
+    await letReadersIn(true);
+
+    const { body } = await get(owner, "/export").expect(200);
+
+    expect(body.project.playersSeeStoryboard).toBe(true);
   });
 
   it("opens a picture of the story to a reader, except one in an unpublished text", async () => {
@@ -922,6 +1133,27 @@ describe("The storyboard for readers (integration)", () => {
 
   it("gives no answer to a reader that names anything hidden", async () => {
     await letReadersIn(true);
+    await drawCoast();
+    // One of each kind that the reader sees, and one hidden from them.
+    await create("/lore", {
+      title: "Sea lore",
+      content: "[[Kael]] and the tides.",
+      tags: ["sea"],
+    });
+    await create("/lore", {
+      title: `${HIDDEN} lore`,
+      content: `${HIDDEN} words`,
+      tags: [`${HIDDEN} tag`],
+      secret: true,
+    });
+    // A story has no quests.
+    await change("", { kind: "VIDEO_GAME" });
+    await create("/quests", {
+      name: "Reach the shore",
+      shownToPlayers: true,
+      chapterId: ids.departure,
+    });
+    await create("/quests", { name: `${HIDDEN} quest` });
     const answers: Record<string, string> = {};
     for (const path of [
       "",
@@ -932,6 +1164,17 @@ describe("The storyboard for readers (integration)", () => {
       "/timeline",
       "/relationships",
       "/galaxy",
+      "/maps",
+      "/maps/coast",
+      "/summary",
+      "/lore",
+      "/lore/sea-lore",
+      "/quests",
+      "/quests/reach-the-shore",
+      "/tags",
+      "/tags/sea",
+      "/entities/kael/images",
+      "/entities/harbor/images",
       "/history?limit=200",
       // Part of the word, since the answer repeats the query.
       `/search?q=${HIDDEN.slice(0, 5)}`,
@@ -952,13 +1195,18 @@ describe("The storyboard for readers (integration)", () => {
       ["search", { query: "sail" }],
       ["fetch", { id: `scene:${ids.setSail}` }],
       ["get_project", {}],
+      ["list_maps", {}],
+      ["get_map", { mapSlug: "coast", at: 1001, within: 1000 }],
+      ["list_quests", {}],
+      ["list_lore_articles", {}],
+      ["list_tags", {}],
     ] as const) {
       answers[tool] = (await connection.call(tool, args)).text;
     }
 
     for (const [from, answer] of Object.entries(answers)) {
-      const found = [HIDDEN, ...hiddenIds].filter((trace) =>
-        answer.includes(trace),
+      const found = [HIDDEN, pictures.unpublished, ...hiddenIds].filter(
+        (trace) => answer.includes(trace),
       );
       expect({ from, found }).toEqual({ from, found: [] });
     }
