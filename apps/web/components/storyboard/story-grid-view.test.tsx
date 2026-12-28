@@ -114,6 +114,11 @@ const gridAt = (path: string, grid = GRID): StoryGrid => {
   return { ...grid, work: { ...grid.work, id: slug, slug } };
 };
 
+const screenIs = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => screenIs.mobile,
+}));
+
 let work = 0;
 /** Each test opens a work of its own, as the page remembers its choices. */
 const show = async (readOnly = false, slug = `work-${++work}`) => {
@@ -148,6 +153,7 @@ const saved = () =>
     ]);
 
 beforeEach(() => {
+  screenIs.mobile = false;
   push.mockReset();
   vi.mocked(api)
     .mockReset()
@@ -266,6 +272,59 @@ describe("the story grid", () => {
 
       expect(screen.queryByRole("rowheader", { name: /Lamps/ })).toBeNull();
       expect(cell("Mira in Ebb: 2 of 2")).toBeVisible();
+    });
+  });
+
+  describe("on a phone", () => {
+    beforeEach(() => {
+      screenIs.mobile = true;
+    });
+
+    it("shows a tapped cell in a drawer, where a character can be removed", async () => {
+      await show();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(/^Select a cell/)).toBeNull();
+
+      fireEvent.click(cell("Tobin, Lamps: In the scene, Steals the lamp"));
+
+      const drawer = await screen.findByRole("dialog", { name: "Details" });
+      const row = within(drawer).getByRole("region", { name: "Selected row" });
+      expect(within(row).getByText("Steals the lamp")).toBeVisible();
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Remove Tobin" }),
+      );
+      await waitFor(() =>
+        expect(saved()).toEqual([
+          [
+            "/projects/reach/storyboard/scenes/s1",
+            { removeCharacterSlugs: ["tobin"] },
+          ],
+        ]),
+      );
+    });
+
+    it("opens the drawer again at a second tap on the cell, and changes nothing", async () => {
+      await show();
+      const tap = () => fireEvent.click(cell("Mira, Rain: Point of view"));
+      tap();
+      const drawer = await screen.findByRole("dialog", { name: "Details" });
+      fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      tap();
+
+      expect(
+        await screen.findByRole("dialog", { name: "Details" }),
+      ).toBeVisible();
+      expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+    });
+
+    it("closes a chapter at a tap on it, without the drawer", async () => {
+      await show();
+      fireEvent.click(screen.getByRole("rowheader", { name: /Ebb/ }));
+
+      expect(screen.queryByRole("rowheader", { name: /Lamps/ })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
 

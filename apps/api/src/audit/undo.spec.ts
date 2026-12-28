@@ -289,7 +289,7 @@ describe("Undo from the change history (integration)", () => {
       const res = await undo(creation.id).expect(409);
 
       expect(res.body.message).toBe(
-        "This change can't be undone: the entity is now used by 1 relationship. Remove those first.",
+        'This change can\'t be undone: the entity "Mira" is now used by 1 relationship. Remove those first.',
       );
       expect(await prisma.entity.count({ where: { id: mira.id } })).toBe(1);
     });

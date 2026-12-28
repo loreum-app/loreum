@@ -311,6 +311,9 @@ test("reads long hostile text in linear time", () => {
       " \t",
       "한",
       "é",
+      "a東",
+      "éー",
+      "한東",
     ]) {
       finder.find("Ilsa Vane " + part.repeat(100_000) + " Ilsa Vane");
     }

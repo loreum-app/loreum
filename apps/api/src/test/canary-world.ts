@@ -750,6 +750,14 @@ export async function createCanaryWorld() {
   await as(owner, "patch", `${world}/entities/orlan`)
     .send({ character: { customFields: { species: "marshfolk" } } })
     .expect(200);
+  // The species' page lists its characters. This one is secret, and the
+  // other is shown under an earlier name.
+  await entity({ name: "Zqxcanary Marsh Spy", secret: true });
+  for (const name of ["zqxcanary-marsh-spy", later.slug]) {
+    await as(owner, "patch", `${world}/entities/${name}`)
+      .send({ character: { customFields: { species: "marshfolk" } } })
+      .expect(200);
+  }
   // A visible record whose type hides its sheet from the wiki: its sheet
   // value is the canary.
   const creatures = await post("/entity-types", {

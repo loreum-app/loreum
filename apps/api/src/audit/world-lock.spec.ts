@@ -274,6 +274,37 @@ describe("The lock on a world (integration)", () => {
     }
   });
 
+  it("lets the change that holds the world create a record while another change waits for the world", async () => {
+    let next!: Promise<unknown>;
+    ledger.worldWaitMs = 0;
+    try {
+      const creation = await heldChange(async (tx, writer) => {
+        await lockWorld(tx, world.projectId);
+        next = prisma.$transaction((other) =>
+          lockWorld(other, world.projectId),
+        );
+        await sessionsWait(prisma);
+        const tag = await tx.tag.create({
+          data: { projectId: world.projectId, name: "Harbour folk" },
+        });
+        await writer.record({
+          projectId: world.projectId,
+          operation: "CREATE",
+          model: "Tag",
+          targetId: tag.id,
+        });
+      });
+      await creation.commit();
+    } finally {
+      ledger.worldWaitMs = WORLD_WAIT_MS;
+      await next;
+    }
+
+    expect(await prisma.tag.findMany({ select: { name: true } })).toEqual([
+      { name: "Harbour folk" },
+    ]);
+  });
+
   it("doesn't make another world wait", async () => {
     const holder = await heldTransaction(prisma, (tx) =>
       lockWorldForRestore(tx, world.projectId),

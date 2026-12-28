@@ -80,6 +80,8 @@ A plan limits how many changes a world's history holds. An import can push out o
 
 When saving fails, the review opens again with the reason. If earlier parts were saved, it says how many records are in the world and lists their history entries. A world made for the import stays when saving fails, and saving again goes on in it.
 
+The world's history lists an import as one entry, and its undo as another. The import's entry opens to the entries of its records, where an author can undo one record or one part as before. Undoing the whole import from the history starts the same job as the import's page, so only the person who imported can do it, and only while the import is kept.
+
 Undoing an import is a job in the same queue as saving, because thousands of records take minutes. It undoes one part after the other through `AuditLedgerService.undo`, the newest first, and checks before each that the author may still write in the world. A run after a crash goes on with the parts that are left. When a part can't be undone, such as after a later change to one of its records, the job stops there and the page says how many parts were undone.
 
 Ordinary creation checks everything: the services that REST and MCP use do the writing, so plan limits, name rules, field types, and storage limits are the same.

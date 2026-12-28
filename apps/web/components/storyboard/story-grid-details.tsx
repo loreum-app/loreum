@@ -190,7 +190,7 @@ function ColumnFacts({
     <button
       type="button"
       onClick={() => onGoTo(index)}
-      className="text-left break-words underline decoration-border underline-offset-4 hover:decoration-foreground"
+      className="-my-0.5 py-0.5 text-left break-words underline decoration-border underline-offset-4 hover:decoration-foreground"
     >
       {rowsByIndex.get(index)?.title}
     </button>

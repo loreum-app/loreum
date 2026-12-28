@@ -42,6 +42,7 @@ const entry: HistoryEntry = {
   undoes: 1,
   restore: null,
   canRestoreBefore: false,
+  import: null,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,

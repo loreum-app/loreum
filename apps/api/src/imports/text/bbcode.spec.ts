@@ -97,9 +97,38 @@ describe("bbcodeToMarkdown", () => {
     });
   });
 
-  it("reads a long run of unfinished tags in little time", () => {
+  it("finds the end of a tag past brackets and tags in its value", () => {
+    expect(read("[url:https://example.com/[b]x[/url] [url:a\nb]").text).toBe(
+      "[x](https://example.com/[b) \\[url:a\\\nb\\]",
+    );
+  });
+
+  it("reads a mention that follows an unfinished one", () => {
+    expect(read("@[Ask @[Mara](person:1)").text).toBe("@\\[Ask {1|Mara}");
+  });
+
+  it("hides nothing for an end without a start, and pairs each end with its own tag", () => {
+    expect(
+      read("[/spoiler]a [spoiler]b[/subcontainer]c[/SPOILER] d").text,
+    ).toBe("\\[/spoiler\\]a {hidden: b\\[/subcontainer\\]c} d");
+  });
+
+  it("leaves out the spaces and one line break around a block", () => {
+    expect(read("a \t\n [p] b [/p] \nc").text).toBe("a\n\nb\n\nc");
+  });
+
+  it.each([
+    ["unfinished tags", "[spoiler][b][quote]".repeat(20_000)],
+    ["spaces", `a${" ".repeat(400_000)}b`],
+    ["spaces and line breaks", " \n".repeat(200_000)],
+    ["code that never ends", "[code]".repeat(100_000)],
+    ["mentions that never end", "@[".repeat(200_000)],
+    ["tags whose values never end", "[url:".repeat(100_000)],
+    ["spoilers whose values never end", "[spoiler:".repeat(50_000)],
+    ["spoilers with the wrong end", "[spoiler]a[/subcontainer]".repeat(20_000)],
+  ])("reads a long run of %s in little time", (_what, source) => {
     const started = performance.now();
-    read("[spoiler][b][quote]".repeat(20_000));
+    read(source);
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 });

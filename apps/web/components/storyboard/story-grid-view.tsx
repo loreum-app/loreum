@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import { LiveRecordPage } from "@/components/live/live-record";
@@ -33,6 +34,7 @@ import {
   type GridPlace,
 } from "@/components/storyboard/story-grid-table";
 import { useStoryGrid } from "@/components/storyboard/use-story-grid";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { questHref } from "@/lib/quests/api";
@@ -161,6 +163,8 @@ function LoadedGrid({
     () => lastChoices.get(grid.work.id) ?? START,
   );
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const mobile = useIsMobile();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   useEffect(() => {
     lastChoices.set(grid.work.id, choices);
   }, [grid.work.id, choices]);
@@ -289,6 +293,20 @@ function LoadedGrid({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [readOnly, undo, redo]);
 
+  const details = (
+    <StoryGridDetails
+      axis={axis}
+      row={activeRow}
+      column={activeColumn}
+      rowsByIndex={rowsByIndex}
+      rowNoun={rowNoun}
+      hrefOfRow={hrefOfRow}
+      hrefOfColumn={hrefOfColumn}
+      readOnly={readOnly}
+      onToggle={() => toggle(active)}
+      onGoTo={goTo}
+    />
+  );
   const parted = built.rows.filter((row) => row.kind === "part");
   const axisNoun = AXES.find(
     ({ value }) => value === axis,
@@ -448,6 +466,7 @@ function LoadedGrid({
                 collapsed={collapsed}
                 active={active}
                 onActive={(place) => choose({ active: place })}
+                onShow={mobile ? () => setDetailsOpen(true) : undefined}
                 onToggle={toggle}
                 onOpen={open}
                 onCollapse={collapse}
@@ -460,20 +479,20 @@ function LoadedGrid({
                     : ""}
               </p>
             </div>
-            <div className="self-start rounded-xl border bg-card p-4">
-              <StoryGridDetails
-                axis={axis}
-                row={activeRow}
-                column={activeColumn}
-                rowsByIndex={rowsByIndex}
-                rowNoun={rowNoun}
-                hrefOfRow={hrefOfRow}
-                hrefOfColumn={hrefOfColumn}
-                readOnly={readOnly}
-                onToggle={() => toggle(active)}
-                onGoTo={goTo}
-              />
-            </div>
+            {mobile ? (
+              <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
+                <SheetContent side="right" className="overflow-y-auto p-5">
+                  <SheetTitle className="eyebrow text-muted-foreground">
+                    Details
+                  </SheetTitle>
+                  {details}
+                </SheetContent>
+              </Sheet>
+            ) : (
+              <div className="self-start rounded-xl border bg-card p-4">
+                {details}
+              </div>
+            )}
           </div>
           <Legend
             axis={axis}

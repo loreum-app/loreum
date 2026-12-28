@@ -2262,6 +2262,10 @@ model LedgerEntry {
   /// The restore of the world that wrote the entry. Its entries count as one
   /// in the plan's history limit and are deleted together.
   restoreId     String?
+  /// The import (WorldImport) that wrote the entry, or whose undo did. The
+  /// history shows its entries as one. It is no foreign key, because an import
+  /// is deleted long before its history.
+  importId      String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 

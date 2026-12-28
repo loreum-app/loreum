@@ -16,6 +16,7 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     undoes: 1,
     restore: null,
     canRestoreBefore: false,
+    import: null,
     undoneByEntryId: null,
     undoOfEntryId: null,
     reversible: true,

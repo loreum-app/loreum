@@ -225,10 +225,9 @@ class WorldAnvilReader {
       } else if (template === "secret") {
         this.secrets.set(id || `file ${entry.file}`, json);
         const article = idOf(json.article);
-        this.secretsOf.set(article, [
-          ...(this.secretsOf.get(article) ?? []),
-          id || `file ${entry.file}`,
-        ]);
+        const known = this.secretsOf.get(article);
+        if (known) known.push(id || `file ${entry.file}`);
+        else this.secretsOf.set(article, [id || `file ${entry.file}`]);
       } else if (template === "image") this.images.set(id, json);
       else if (template !== "world" && template !== "category") {
         const name = textOf(json.entityClass) || "Other";
@@ -378,7 +377,7 @@ class WorldAnvilReader {
       hidden.settle(words.filter(Boolean).join("\n\n")),
     );
     const sections = parts.flatMap((part) => part.sections);
-    const marker = /\n*<!-- loreum:section [a-z0-9]+ -->/g;
+    const marker = /(?<!\n)\n*<!-- loreum:section [a-z0-9]+ -->/g;
     const past = parts[1]!.text.replace(marker, "").trim();
     const whole = [
       parts[0]!.text,

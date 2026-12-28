@@ -3,6 +3,7 @@ import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { exportedText, plainLinks } from "../projects/export/plain-text";
 import { inReadingOrder } from "../quests/line-rules";
+import { inWorld } from "../quests/linked-records";
 import {
   loadPrefixes,
   type ProjectPrefixes,
@@ -87,7 +88,7 @@ export async function loadSpeakers(
 ): Promise<Map<string, Speaker>> {
   const prefixes = await loadPrefixes(tx, projectId);
   const rows = await tx.entity.findMany({
-    where: { projectId, conversationLines: { some: {} } },
+    where: { projectId, conversationLines: { some: { projectId } } },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     select: {
       id: true,
@@ -236,8 +237,8 @@ export async function* readStoryTexts(
       ]),
     );
     const texts = new Map([
-      ...(language ? await questTexts(tx, ids, prefixes) : []),
-      ...(await conversationTexts(tx, ids, prefixes, options)),
+      ...(language ? await questTexts(tx, projectId, ids, prefixes) : []),
+      ...(await conversationTexts(tx, projectId, ids, prefixes, options)),
     ]);
     for (const source of batch) {
       const track = tracks.get(source.id);
@@ -304,11 +305,12 @@ const NOT_SPOKEN = {
 
 async function questTexts(
   tx: Tx,
+  projectId: string,
   ids: readonly string[],
   prefixes: ProjectPrefixes,
 ): Promise<[string, StoryText[]][]> {
   const quests = await tx.quest.findMany({
-    where: { id: { in: [...ids] } },
+    where: { projectId, id: { in: [...ids] } },
     select: {
       id: true,
       name: true,
@@ -401,19 +403,31 @@ const isWritten = ({ text }: { text: string }) => text.trim() !== "";
 
 async function conversationTexts(
   tx: Tx,
+  projectId: string,
   ids: readonly string[],
   prefixes: ProjectPrefixes,
   { nameOf = () => "" }: Pick<ReadOptions, "nameOf">,
 ): Promise<[string, StoryText[]][]> {
   const conversations = await tx.conversation.findMany({
-    where: { id: { in: [...ids] } },
-    select: { id: true, lines: { include: { factUses: factUsesSelect } } },
+    where: { projectId, id: { in: [...ids] } },
+    select: {
+      id: true,
+      lines: {
+        include: {
+          factUses: factUsesSelect,
+          speaker: { select: { id: true, projectId: true } },
+        },
+      },
+    },
   });
   return conversations.map((conversation) => {
     const lines = inReadingOrder(conversation.lines).map((line) => ({
       ...line,
       text: plainLinks(line.text, prefixes),
-      speakerKey: line.kind === "REPLY" ? PLAYER : (line.speakerId ?? NARRATOR),
+      speakerKey:
+        line.kind === "REPLY"
+          ? PLAYER
+          : (inWorld(projectId, line.speaker)?.id ?? NARRATOR),
     }));
     type Line = (typeof lines)[number];
     const byId = new Map(lines.map((line) => [line.id, line]));

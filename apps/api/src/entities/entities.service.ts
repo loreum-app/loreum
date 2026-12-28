@@ -1,3 +1,4 @@
+import { omit } from "../common/utils/omit";
 import { inShownNameOrder } from "../projects/story-cutoff";
 import {
   BadRequestException,
@@ -113,6 +114,7 @@ import {
 } from "./entity-statuses";
 import {
   characterFields,
+  charactersOfSpecies,
   speciesField,
   speciesLinkOf,
   withSpeciesNames,
@@ -444,10 +446,15 @@ export class EntitiesService {
       [withSheetSeen(withSections!, sheet)],
       visibility,
     );
+    const speciesCharacters = await this.imageUrls.resolve(
+      await charactersOfSpecies(db, entity.projectId, entity.id, visibility),
+      db,
+    );
     return this.withGalleryView(
       withPronounsView(
         {
           ...toHub(shown!, calendar, lives, formerSlugs),
+          speciesCharacters,
           calculated: sheet.whole
             ? calculatedValues(sheet.fields, sheet.values, { links })
             : {},
@@ -733,8 +740,7 @@ export class EntitiesService {
     const link = speciesLinkOf(customFields);
     if (!link || !speciesField(await characterFields(db, projectId))) return {};
     if (text === undefined) return { species: null };
-    const { [SPECIES_FIELD_KEY]: _, ...kept } =
-      customFields as Prisma.JsonObject;
+    const kept = omit(customFields as Prisma.JsonObject, SPECIES_FIELD_KEY);
     const unlinked = { customFields: kept as Prisma.InputJsonObject };
     if (text === "") return { species: null, ...unlinked };
     const linked = await db.entity.findFirst({
@@ -1181,6 +1187,29 @@ export class EntitiesService {
     );
     if (!id) throw new NotFoundException("Entity not found");
     return this.findByIdWithHub(projectId, id, visibility);
+  }
+
+  /** More characters of a species; see charactersOfSpecies. */
+  async speciesCharacters(
+    projectId: string,
+    slug: string,
+    visibility: Visibility,
+    offset: number,
+  ) {
+    const id = await visibility.resolveEntityAddress(
+      this.prisma,
+      projectId,
+      slug,
+    );
+    if (!id) throw new NotFoundException("Entity not found");
+    const found = await charactersOfSpecies(
+      this.prisma,
+      projectId,
+      id,
+      visibility,
+      offset,
+    );
+    return this.imageUrls.resolve(found ?? { total: 0, characters: [] });
   }
 
   /** The same entity, by its id. */

@@ -43,10 +43,21 @@ type Load =
  * readers get the quests shown to them and no tabs.
  */
 export function QuestsSection({ tab }: { tab: Tab }) {
+  const playerView = useMembership()?.role === "PLAYER";
+  if (tab === "conversations" && playerView) {
+    return (
+      <p className="py-24 text-center text-muted-foreground">
+        Only authors can read the conversations.
+      </p>
+    );
+  }
+  return <Lists tab={tab} playerView={playerView} />;
+}
+
+function Lists({ tab, playerView }: { tab: Tab; playerView: boolean }) {
   const router = useRouter();
   const { project } = useProject();
   const readOnly = useWorldReadOnly();
-  const playerView = useMembership()?.role === "PLAYER";
   const audience = audienceLabel(project.kind);
   const atTable = playedAtTable(project.kind);
   const projectSlug = project.slug;

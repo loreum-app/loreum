@@ -1,0 +1,142 @@
+import type { HistoryImport } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
+import type { PrismaService } from "../prisma/prisma.service";
+
+/*
+ * An import writes an entry for each record, and so does its undo. The
+ * history lists each of the two as one entry: the oldest one that it still
+ * holds stands for them all.
+ */
+
+/** What one entry of the list stands for. */
+export interface FoldedImport {
+  importId: string;
+  isUndo: boolean;
+  /** When the last of the entries was made. */
+  lastMade: Date;
+}
+
+/**
+ * The entries that stand for an import, by their sequence, among those that
+ * `where` finds.
+ */
+export async function foldedImports(
+  prisma: PrismaService,
+  where: Prisma.LedgerEntryWhereInput,
+): Promise<Map<bigint, FoldedImport>> {
+  const groups = await prisma.ledgerEntry.groupBy({
+    by: ["importId", "operation"],
+    where: { AND: [where, { importId: { not: null } }] },
+    _min: { sequence: true },
+    _max: { createdAt: true },
+  });
+  const oldest = new Map<string, FoldedImport & { sequence: bigint }>();
+  for (const { importId, operation, _min, _max } of groups) {
+    const isUndo = operation === "UNDO";
+    const key = `${importId} ${isUndo}`;
+    const known = oldest.get(key);
+    const sequence = _min.sequence!;
+    const lastMade = _max.createdAt!;
+    oldest.set(key, {
+      importId: importId!,
+      isUndo,
+      sequence: known && known.sequence < sequence ? known.sequence : sequence,
+      lastMade: known && known.lastMade > lastMade ? known.lastMade : lastMade,
+    });
+  }
+  return new Map(
+    [...oldest.values()].map(({ sequence, ...folded }) => [sequence, folded]),
+  );
+}
+
+interface FoldableEntry {
+  id: string;
+  createdAt: Date;
+  lastChangedAt: Date | null;
+  undoneByEntryId: string | null;
+}
+
+const countedRecords = (count: number) =>
+  count === 1 ? "1 record" : `${count.toLocaleString("en")} records`;
+
+/**
+ * The entries with what the history shows of an import on those in `standing`,
+ * by entry id. Such an entry shows no change or undo of its own. `userId` is
+ * the reader.
+ */
+export async function withImports<T extends FoldableEntry>(
+  prisma: PrismaService,
+  projectId: string,
+  entries: readonly T[],
+  standing: ReadonlyMap<string, FoldedImport>,
+  userId: string,
+) {
+  const ids = [
+    ...new Set([...standing.values()].map(({ importId }) => importId)),
+  ];
+  const [counts, undoable] = ids.length
+    ? await Promise.all([
+        prisma.$queryRaw<
+          {
+            importId: string;
+            isUndo: boolean;
+            records: number;
+            undone: boolean;
+          }[]
+        >`
+          SELECT "importId", "operation" = 'UNDO' AS "isUndo",
+                 (count(DISTINCT ("targetModel", "targetId")) FILTER
+                   (WHERE "targetModel" IN ('Entity', 'LoreArticle')))::int
+                   AS "records",
+                 bool_and("undoneByEntryId" IS NOT NULL) AS "undone"
+          FROM "ledger_entries"
+          WHERE "projectId" = ${projectId} AND "importId" = ANY(${ids})
+          GROUP BY 1, 2`,
+        prisma.worldImport.findMany({
+          where: { id: { in: ids }, projectId, userId, state: "DONE" },
+          select: { id: true },
+        }),
+      ])
+    : [[], []];
+  const mine = new Set(undoable.map(({ id }) => id));
+  const undoneImports = new Set(
+    counts.flatMap(({ importId, isUndo, undone }) =>
+      !isUndo && undone ? [importId] : [],
+    ),
+  );
+
+  return entries.map((entry) => {
+    const folded = standing.get(entry.id);
+    if (!folded) return { ...entry, import: null };
+    const { importId, isUndo, lastMade } = folded;
+    const records =
+      counts.find(
+        (count) => count.importId === importId && count.isUndo === isUndo,
+      )?.records ?? 0;
+    const undone = undoneImports.has(importId);
+    const shown: HistoryImport = {
+      id: importId,
+      isUndo,
+      records,
+      undone,
+      canUndo: !isUndo && !undone && mine.has(importId),
+    };
+    return {
+      ...entry,
+      import: shown,
+      record: { kind: "import", name: null },
+      summary: isUndo
+        ? `Undid an import of ${countedRecords(records)}`
+        : `Imported ${countedRecords(records)}`,
+      changes: [],
+      beforeData: null,
+      afterData: null,
+      restorableTexts: [],
+      // The entry's own undo would take back only its part of the import.
+      reversible: false,
+      undoes: null,
+      undoneByEntryId: undone ? entry.undoneByEntryId : null,
+      lastChangedAt: lastMade > entry.createdAt ? lastMade : null,
+    };
+  });
+}

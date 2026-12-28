@@ -70,6 +70,12 @@ export interface Reach {
    * were recorded without all that a restore needs.
    */
   limitedBy: "history" | "incomplete";
+  /**
+   * The import, or the undo of one, that was going on at the earliest moment as
+   * far as the history can tell. Its beginning may be gone, so the world can't
+   * be restored to before it.
+   */
+  cutImport: ImportRef | null;
 }
 
 /**
@@ -102,8 +108,11 @@ export async function reachOf(
   const byHistory = [made?.ends ?? 0n, dropped?._max.sequence ?? 0n];
   const byGap = [incomplete?.ends ?? 0n, historyCompleteFrom ?? 0n];
   const after = [...byHistory, ...byGap].reduce((a, b) => (a > b ? a : b), 0n);
-  const [first] = await tx.$queryRaw<{ since: Date | null; older: boolean }[]>`
+  const [first] = await tx.$queryRaw<
+    { since: Date | null; older: boolean; opensWith: bigint }[]
+  >`
     SELECT
+      min("sequence") FILTER (WHERE "ends" > ${after}) AS "opensWith",
       coalesce(
         max("finishedAt") FILTER (WHERE "ends" <= ${after}),
         min("createdAt") FILTER (WHERE "ends" > ${after})
@@ -118,7 +127,31 @@ export async function reachOf(
       first?.older && byGap.includes(after) && !byHistory.includes(after)
         ? "incomplete"
         : "history",
+    cutImport:
+      first && made?.ends !== after
+        ? await importOf(tx, { projectId, sequence: first.opensWith })
+        : null,
   };
+}
+
+/** Names an import, or its undo, in the history of a world. */
+export interface ImportRef {
+  importId: string;
+  isUndo: boolean;
+}
+
+/** The import that wrote an entry, null for any other entry. */
+export async function importOf(
+  tx: Tx,
+  entry: Prisma.LedgerEntryWhereInput & { projectId: string },
+): Promise<ImportRef | null> {
+  const found = await tx.ledgerEntry.findFirst({
+    where: entry,
+    select: { importId: true, operation: true },
+  });
+  return found?.importId
+    ? { importId: found.importId, isUndo: found.operation === "UNDO" }
+    : null;
 }
 
 /** A moment that a world can be restored to. */

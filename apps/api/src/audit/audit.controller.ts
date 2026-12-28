@@ -65,6 +65,7 @@ export class AuditController {
     @Query("limit") limitStr?: string,
     @Query("offset") offsetStr?: string,
     @Query("restore") restoreId?: string,
+    @Query("import") importId?: string,
   ) {
     const { project } = viewer;
     const limit = Math.min(
@@ -81,6 +82,8 @@ export class AuditController {
         offset,
         restoreId,
         mayRestore: mayRestoreWorld(viewer, this.config),
+        importId,
+        foldImports: { userId: readerUserId(viewer) },
         player: await this.playerScope(viewer),
       },
     );

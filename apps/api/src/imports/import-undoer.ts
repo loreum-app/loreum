@@ -34,7 +34,7 @@ export class ImportUndoer {
       where: { id: userId },
       select: { id: true, username: true },
     });
-    const audit = auditContextFromUser(user);
+    const audit = { ...auditContextFromUser(user), importId: row.id };
     const mine: ImportRun = { importId: row.id, state: "UNDOING", run };
     const left = await this.savedParts.toUndo(row);
     let done = Math.max(0, total - left.length);
@@ -54,7 +54,7 @@ export class ImportUndoer {
         await this.auditLedger.undo(viewer, historyEntryId, audit);
       } catch (error) {
         // The author can undo a part in the history at the same time.
-        if (!(await this.savedParts.isUndone(historyEntryId))) {
+        if (!(await this.savedParts.isUndone(projectId, historyEntryId))) {
           throw stopped(error, done, total);
         }
       }

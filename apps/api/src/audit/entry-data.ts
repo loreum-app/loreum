@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client";
-import { actorUserId, type AuditContext } from "./audit.types";
+import { omit } from "../common/utils/omit";
+import { actorImportId, actorUserId, type AuditContext } from "./audit.types";
 import type { LedgerRecordInput } from "./audit-ledger.service";
 import { rowsOfChange } from "./history-rows";
 import {
@@ -55,7 +56,7 @@ export function storedBefore(
   after: RecordSnapshot | null,
 ): StoredRestore {
   // Kept in the entry's replacedRows (see rowsOfChange).
-  const { linkedRows: _, ...snapshot } = before;
+  const snapshot = omit(before, "linkedRows");
   return compactForStorage(
     after ? changedRowsOnly(snapshot, after) : snapshot,
     beforeView,
@@ -100,5 +101,6 @@ export function entryData(
     actorId: actor.id,
     actorLabel: actor.label,
     actorUserId: actorUserId(actor),
+    importId: actorImportId(actor),
   };
 }

@@ -275,4 +275,13 @@ describe("readWorldAnvil", () => {
       read({ "a.json": [person(), person()] }, { maxRecords: 1 }),
     ).rejects.toThrow("One import can hold 1 records");
   });
+
+  it("reads a history with a long run of empty lines in little time", async () => {
+    const started = performance.now();
+    const { records } = await read({
+      "a.json": person({ history: `One.${"\n".repeat(400_000)}Two.` }),
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(records[0]!.backstory).toBe("One.\n\nTwo.");
+  });
 });

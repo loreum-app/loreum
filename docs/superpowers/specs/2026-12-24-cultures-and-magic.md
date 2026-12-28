@@ -48,6 +48,8 @@ The link fields are ordinary custom fields of characters, with the keys `species
 
 Without the link field, or while the link is empty, the text works as before.
 
+A record that characters link to as their species lists them on its page, in the workspace and on the public wiki, 50 at a time. The list is read from the characters' `species` values, since the index of `[[links]]` covers only links written in texts. It leaves out, and doesn't count, a character that the reader can't see or whose sheet doesn't show them the species.
+
 When adding Species, an author can turn the species already written on characters into records. Characters with the same word, ignoring case, get the same record. A record that Loreum makes is secret when the public can't see any character that has it. At most 200 characters are linked at a time. The dialog offers to link the next ones, and says how many characters keep their text because it can't name a record.
 
 Nothing may leave a linked character without a species, since it stores no text. The `species` field can't be removed or retyped while characters use it, and an undo that would remove the field or a species that characters were linked to later is refused.

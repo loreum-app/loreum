@@ -135,17 +135,22 @@ export default function ImportDocsPage() {
 
       <H2 id="undo">Undoing an import</H2>
       <P>
-        An import is one entry in the world&apos;s{" "}
-        <DocLink href="/docs/change-history">history</DocLink>, and one undo
-        takes it back. A large import is saved as several entries of up to 100
-        records and pictures. <Ui>Undo this import</Ui> on its page takes them
-        back from the newest to the oldest, and you can leave the page
-        meanwhile. If saving stops partway, the page says what is saved already,
-        and saving again adds the rest. How far back you can undo depends on how
-        much history your plan keeps, so the oldest entries of a very large
-        import can be out of reach. The review tells you before you save when
-        that will happen, or when the import pushes older changes out of the
-        history.
+        Choose <Ui>Undo this import</Ui> on the import&apos;s page. Loreum takes
+        back everything it saved, and you can leave the page meanwhile. The
+        world&apos;s <DocLink href="/docs/change-history">history</DocLink>{" "}
+        shows the import as one entry, with <Ui>Undo this import</Ui> for 7 days
+        after you uploaded it.
+      </P>
+      <P>
+        Choose <Ui>Show the changes</Ui> on that entry to see each record of the
+        import and undo single ones, which other authors can do too. Loreum
+        saves a large import in steps of up to 100 records and pictures, and
+        undoing the first entry of a step takes back the whole step. If saving
+        stops partway, the page says what is saved already, and saving again
+        adds the rest. How far back you can undo depends on how much history
+        your plan keeps, so the oldest entries of a very large import can be out
+        of reach. The review tells you before you save when that will happen, or
+        when the import pushes older changes out of the history.
       </P>
 
       <H2 id="not-included">What isn&apos;t imported</H2>

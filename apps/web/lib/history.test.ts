@@ -35,6 +35,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         undoes: null,
         restore: null,
         canRestoreBefore: false,
+        import: null,
       },
       {
         id: "two",
@@ -45,6 +46,7 @@ it("reads entries of an API from before 0.17.0 as written by one person at one t
         undoes: null,
         restore: null,
         canRestoreBefore: false,
+        import: null,
       },
     ],
     total: 2,
@@ -63,6 +65,7 @@ it("asks for one record's page and keeps what the API says of each entry", async
         undoes: null,
         restore: null,
         canRestoreBefore: false,
+        import: null,
       },
     ],
     total: 1,

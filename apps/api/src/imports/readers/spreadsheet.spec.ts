@@ -196,4 +196,14 @@ describe("readSpreadsheets", () => {
   it("says so when there is nothing under the headings", async () => {
     await expect(read({ "a.csv": "Name,Age" })).rejects.toThrow("no rows");
   });
+
+  it("keeps every hidden part of a cell with very many in little time", async () => {
+    const started = performance.now();
+    const { warnings } = await read({
+      "a.csv": `Name,Eyes\nMara,"${"%%a%%".repeat(100_000)}"`,
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    // All of them together are more than a record can hold.
+    expect(warnings[0]!.message).toContain("Mara is too long to import");
+  });
 });

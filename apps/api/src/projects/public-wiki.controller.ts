@@ -9,6 +9,7 @@ import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withNamesAndAges } from "../entities/entity-moments";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
+import { offsetOf } from "../common/utils/offset";
 import { WorldAccess } from "../world-access/world-access.decorator";
 
 const entityRef = {
@@ -69,6 +70,18 @@ export class PublicWikiController {
     @Param("entitySlug") entitySlug: string,
   ) {
     return this.wiki.entityArticle(slug, entitySlug);
+  }
+
+  @Get("entities/:entitySlug/species-characters")
+  @ApiOperation({
+    summary: "List the public characters whose species is this entity",
+  })
+  speciesCharacters(
+    @Param("slug") slug: string,
+    @Param("entitySlug") entitySlug: string,
+    @Query("offset") offset?: string,
+  ) {
+    return this.wiki.speciesCharacters(slug, entitySlug, offsetOf(offset));
   }
 
   @Get("relationships")

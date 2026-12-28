@@ -18,6 +18,7 @@ import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { undoFailureText } from "@/lib/undo-failure";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { ImportEntryItem } from "@/components/history/import-entry";
 import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
 import { RestoreWorldPanel } from "@/components/history/restore-world-panel";
 import { RestoredRecords } from "@/components/history/restored-records";
@@ -71,10 +72,12 @@ export default function HistoryPage() {
   const [startingRestore, setStartingRestore] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
+  const targetModel = filterModel === "all" ? undefined : filterModel;
+
   useEffect(() => {
     let stale = false;
     fetchHistory(params.slug, {
-      targetModel: filterModel === "all" ? undefined : filterModel,
+      targetModel,
       limit: PAGE_SIZE,
       offset: page * PAGE_SIZE,
     })
@@ -96,7 +99,7 @@ export default function HistoryPage() {
     return () => {
       stale = true;
     };
-  }, [params.slug, page, filterModel, refreshKey]);
+  }, [params.slug, page, targetModel, refreshKey]);
 
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
 
@@ -133,6 +136,22 @@ export default function HistoryPage() {
       setStartingRestore(false);
     }
   };
+
+  const restoreWorldBefore = (entry: HistoryEntry) =>
+    startingRestore
+      ? undefined
+      : () => void previewRestore({ beforeEntryId: entry.id });
+
+  const renderEntry = (entry: HistoryEntry) => (
+    <HistoryEntryItem
+      entry={entry}
+      showRecord
+      onUndo={() => openPreview(entry)}
+      onRestore={() => setRestoreEntry(entry)}
+      onRestoreWorld={restoreWorldBefore(entry)}
+      undoing={undoing === entry.id}
+    />
+  );
 
   if (loading && !data) {
     return (
@@ -220,18 +239,19 @@ export default function HistoryPage() {
                 key={entry.id}
                 className="rounded-lg border bg-card px-4 py-3"
               >
-                <HistoryEntryItem
-                  entry={entry}
-                  showRecord
-                  onUndo={() => openPreview(entry)}
-                  onRestore={() => setRestoreEntry(entry)}
-                  onRestoreWorld={
-                    startingRestore
-                      ? undefined
-                      : () => void previewRestore({ beforeEntryId: entry.id })
-                  }
-                  undoing={undoing === entry.id}
-                />
+                {entry.import ? (
+                  <ImportEntryItem
+                    projectSlug={params.slug}
+                    entry={entry}
+                    data={entry.import}
+                    targetModel={targetModel}
+                    refreshKey={refreshKey}
+                    renderEntry={renderEntry}
+                    onRestoreWorld={restoreWorldBefore(entry)}
+                  />
+                ) : (
+                  renderEntry(entry)
+                )}
                 {entry.restore?.opens && (
                   <RestoredRecords
                     projectSlug={params.slug}
@@ -251,6 +271,7 @@ export default function HistoryPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Previous page"
                   onClick={() => setPage((p) => p - 1)}
                   disabled={page === 0}
                 >
@@ -262,6 +283,7 @@ export default function HistoryPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  aria-label="Next page"
                   onClick={() => setPage((p) => p + 1)}
                   disabled={page + 1 >= totalPages}
                 >

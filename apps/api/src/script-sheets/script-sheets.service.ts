@@ -620,7 +620,7 @@ async function deleteTrack(
   id: string,
   before: RecordSnapshot | null,
 ) {
-  await tx.scriptTrack.delete({ where: { id } });
+  await tx.scriptTrack.delete({ where: { id, projectId } });
   await ledger.record({
     projectId,
     operation: "DELETE",
@@ -669,7 +669,10 @@ async function saveTrack(
     return;
   }
   if (!isNew) {
-    await tx.scriptTrack.update({ where: { id: trackId }, data: { name } });
+    await tx.scriptTrack.update({
+      where: { id: trackId, projectId },
+      data: { name },
+    });
   }
   await ledger.record({
     projectId,

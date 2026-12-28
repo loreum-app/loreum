@@ -8,10 +8,26 @@ import {
   type ReadOptions,
   type Warnings,
 } from "./input";
-import { nameKey } from "./names";
+import { PathIndex } from "./path-index";
 
 const IMPORTED = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
 const OTHER = new Set(["bmp", "avif", "tif", "tiff", "heic", "ico"]);
+
+/** The first of the files in each folder, with its "/", and "" for all of them. */
+function firstInFolders(files: readonly TreeFile[]): Map<string, TreeFile> {
+  const first = new Map([["", files[0]!]]);
+  for (const file of files) {
+    for (
+      let slash = file.path.indexOf("/");
+      slash !== -1;
+      slash = file.path.indexOf("/", slash + 1)
+    ) {
+      const folder = file.path.slice(0, slash + 1);
+      if (!first.has(folder)) first.set(folder, file);
+    }
+  }
+  return first;
+}
 
 /** The pictures in the files, of which only the ones that notes show are kept. */
 export class PictureShelf {
@@ -19,19 +35,17 @@ export class PictureShelf {
   readonly pictures: ProposedPicture[] = [];
   private readonly files: TreeFile[] = [];
   private readonly numbers = new Map<string, number>();
-  private readonly byName = new Map<string, TreeFile[]>();
+  private readonly stored: PathIndex<TreeFile, Map<string, TreeFile>>;
 
   constructor(
     tree: FileTree,
     private readonly warnings: Warnings,
   ) {
-    for (const file of tree.files) {
-      if (!PictureShelf.holds(file.path)) continue;
-      const key = nameKey(file.path.split("/").at(-1)!);
-      const named = this.byName.get(key);
-      if (named) named.push(file);
-      else this.byName.set(key, [file]);
-    }
+    this.stored = new PathIndex(
+      tree.files.filter(({ path }) => PictureShelf.holds(path)),
+      ({ path }) => path,
+      firstInFolders,
+    );
   }
 
   /** Whether the path names a picture. */
@@ -51,12 +65,8 @@ export class PictureShelf {
     const parts = path
       .split("/")
       .filter((part) => part && part !== "." && part !== "..");
-    const wanted = `/${nameKey(parts.join("/"))}`;
-    const named = (this.byName.get(nameKey(parts.at(-1) ?? "")) ?? []).filter(
-      (file) => `/${nameKey(file.path)}`.endsWith(wanted),
-    );
-    const file =
-      named.find(({ path }) => path.startsWith(`${fromFolder}/`)) ?? named[0];
+    const named = this.stored.get(parts.join("/"));
+    const file = named?.get(`${fromFolder}/`) ?? named?.get("");
     if (!file) return null;
     const known = this.numbers.get(file.path);
     if (known !== undefined) return known;

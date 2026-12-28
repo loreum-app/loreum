@@ -435,7 +435,7 @@ export function UnlinkedPlaceList({
                       void linkAll({ ...all, firstInEachText: true })
                     }
                   >
-                    Link the first {data.linkableFirsts} in each text
+                    Link only the first in each text ({data.linkableFirsts})
                   </Button>
                 )}
               {selected.size > 0 && (
@@ -534,7 +534,7 @@ export function UnlinkedPlaceList({
             {target && (
               <Link
                 href={`/projects/${projectSlug}/unlinked?in=${place.source.model}:${place.source.id}`}
-                className="hover:text-foreground hover:underline"
+                className="underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-foreground"
               >
                 All names in this text
               </Link>

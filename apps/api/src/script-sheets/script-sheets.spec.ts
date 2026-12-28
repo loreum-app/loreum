@@ -210,6 +210,36 @@ describe("Voice scripts and translation sheets (integration)", () => {
     }).expect(200);
 
   describe("a voice script", () => {
+    it("names no speaker of another world", async () => {
+      const { ownerId } = await prisma.project.findUniqueOrThrow({
+        where: { id: world.projectId },
+      });
+      const stranger = await prisma.entity.create({
+        data: {
+          type: "CHARACTER",
+          name: "Stranger",
+          slug: "stranger",
+          project: {
+            create: { name: "Elsewhere", slug: "elsewhere", ownerId },
+          },
+        },
+      });
+      await prisma.conversationLine.update({
+        where: { id: TIDE },
+        data: { speakerId: stranger.id },
+      });
+
+      expect(only(await sheet(), "Id", "Speaker")).toEqual([
+        [HALT, "Mara Voss"],
+        [SWEAR, "Player"],
+        [THANKS, "Mara Voss"],
+        [TIDE, "Narrator"],
+      ]);
+      expect(JSON.stringify(await summary())).not.toMatch(
+        new RegExp(`Stranger|${stranger.id}`),
+      );
+    });
+
     it("has a row for each spoken line with what an actor needs", async () => {
       expect(await sheet()).toEqual([
         {

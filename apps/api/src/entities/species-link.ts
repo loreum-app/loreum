@@ -8,7 +8,7 @@ import {
   type FieldDefinition,
 } from "../entity-field-schemas/field-schema";
 import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
-import { shownName } from "../projects/story-cutoff";
+import { inShownNameOrder, shownName } from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
 
 /*
@@ -183,6 +183,80 @@ export async function linkSpeciesText(
   return true;
 }
 
+/** How many characters of a species one read lists. */
+export const SPECIES_CHARACTERS_PAGE = 50;
+
+/**
+ * The characters whose species field links to this record, as `reader` sees
+ * them, in the order of the names they go by for the reader; null when there
+ * are none. A character hidden from the reader isn't counted, and neither is
+ * one whose species they don't see on its sheet (see entitySheetSeenBy).
+ */
+export async function charactersOfSpecies(
+  db: Tx,
+  projectId: string,
+  speciesId: string,
+  reader: Visibility,
+  offset = 0,
+) {
+  const characterType = await characterTypeOf(db, projectId);
+  if (!speciesField(readFieldSchema(characterType?.fieldSchema))) return null;
+  const linked = await db.entity.findMany({
+    where: {
+      projectId,
+      character: {
+        customFields: { path: [SPECIES_FIELD_KEY], equals: speciesId },
+      },
+    },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    select: { id: true, name: true, secret: true, kind: true },
+  });
+  const shown = linked.filter((character) => {
+    if (!reader.shows(character)) return false;
+    const { fields, values } = entitySheetSeenBy(
+      {
+        ...character,
+        type: "CHARACTER",
+        character: { customFields: { [SPECIES_FIELD_KEY]: speciesId } },
+      },
+      characterType,
+      reader,
+    );
+    return speciesField(fields) && speciesLinkOf(values);
+  });
+  if (!shown.length) return null;
+  const page = inShownNameOrder(reader.hidden, shown)
+    .slice(offset, offset + SPECIES_CHARACTERS_PAGE)
+    .map(({ id }) => id);
+  const characters = new Map(
+    (
+      await db.entity.findMany({
+        where: { projectId, id: { in: page } },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          type: true,
+          summary: true,
+          imageUrl: true,
+        },
+      })
+    ).map((character) => [character.id, character]),
+  );
+  return {
+    total: shown.length,
+    characters: page.flatMap((id) => characters.get(id) ?? []),
+  };
+}
+
+/** The characters' schema row, as entitySheetSeenBy reads it. */
+function characterTypeOf(db: Tx, projectId: string) {
+  return db.entityFieldSchema.findUnique({
+    where: { projectId_entityType: { projectId, entityType: "CHARACTER" } },
+    select: { fieldSchema: true, showSheetOnWiki: true },
+  });
+}
+
 type WithSpecies = {
   id: string;
   kind: string | null;
@@ -207,10 +281,7 @@ export async function withSpeciesNames<T extends WithSpecies>(
   if (!rows.some((row) => speciesLinkOf(row.character?.customFields))) {
     return [...rows];
   }
-  const characterType = await db.entityFieldSchema.findUnique({
-    where: { projectId_entityType: { projectId, entityType: "CHARACTER" } },
-    select: { fieldSchema: true, showSheetOnWiki: true },
-  });
+  const characterType = await characterTypeOf(db, projectId);
   if (!speciesField(readFieldSchema(characterType?.fieldSchema))) {
     return [...rows];
   }

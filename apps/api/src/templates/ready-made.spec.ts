@@ -5,10 +5,12 @@ import type {
   FieldDefinition,
   ItemType,
   ReadyMadeTypesResponse,
+  SpeciesCharacters,
 } from "@loreum/types";
 import { strFromU8, unzipSync } from "fflate";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { omit } from "../common/utils/omit";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -282,6 +284,94 @@ describe("Ready-made types (integration)", () => {
     expect((await character("mira")).species).toBe("Tidefolk");
   });
 
+  describe("a species' page", () => {
+    const names = async (path: string) => {
+      const { total, characters } = (await world.call("get", path).expect(200))
+        .body as SpeciesCharacters;
+      return [total, ...characters.map(({ name }) => name)];
+    };
+
+    it("lists the characters linked to the species by name, 50 at a time", async () => {
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await world.entity("CHARACTER", "Oren", {
+        character: { species: "Synth" },
+      });
+      await added(["species"], { linkSpecies: true });
+      const tidefolk = (await character("mira")).customFields.species as string;
+      const crew = Array.from(
+        { length: 51 },
+        (_, index) => `Crew ${String(index + 1).padStart(2, "0")}`,
+      );
+      await prisma.entity.create({
+        data: {
+          projectId: world.projectId,
+          type: "CHARACTER",
+          name: "Bo",
+          slug: "bo",
+          character: { create: { customFields: { culture: tidefolk } } },
+        },
+      });
+      for (const name of crew) {
+        await prisma.entity.create({
+          data: {
+            projectId: world.projectId,
+            type: "CHARACTER",
+            name,
+            slug: name.toLowerCase().replace(" ", "-"),
+            character: { create: { customFields: { species: tidefolk } } },
+          },
+        });
+      }
+
+      const page = await world.call("get", "/entities/tidefolk").expect(200);
+      expect(page.body.speciesCharacters.total).toBe(52);
+      expect(page.body.speciesCharacters.characters[0]).toEqual({
+        id: expect.any(String),
+        name: "Crew 01",
+        slug: "crew-01",
+        type: "CHARACTER",
+        summary: null,
+        imageUrl: null,
+        imageCrop: null,
+      });
+      expect(await names("/entities/tidefolk/species-characters")).toEqual([
+        52,
+        ...crew.slice(0, 50),
+      ]);
+      expect(
+        await names("/entities/tidefolk/species-characters?offset=50"),
+      ).toEqual([52, "Crew 51", "Mira"]);
+      expect(
+        await names("/entities/tidefolk/species-characters?offset=x"),
+      ).toEqual([52, ...crew.slice(0, 50)]);
+    });
+
+    it("lists nothing for a record that is no character's species", async () => {
+      await added(["species"]);
+      await world.entity("LOCATION", "Harbor");
+      const page = await world.call("get", "/entities/harbor").expect(200);
+
+      expect(page.body.speciesCharacters).toBeNull();
+      expect(await names("/entities/harbor/species-characters")).toEqual([0]);
+    });
+
+    it("leaves a character out once the link is cleared", async () => {
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await added(["species"], { linkSpecies: true });
+      const listed = () => names("/entities/tidefolk/species-characters");
+      const before = await listed();
+      await world
+        .call("patch", "/entities/mira", { character: { species: "" } })
+        .expect(200);
+
+      expect([before, await listed()]).toEqual([[1, "Mira"], [0]]);
+    });
+  });
+
   describe("names a character's species in lists only where their page does", () => {
     let player: Awaited<ReturnType<QuestWorld["join"]>>;
 
@@ -486,7 +576,7 @@ describe("Ready-made types (integration)", () => {
         character: { species: "Tidefolk" },
       });
       await added(["species"], { linkSpecies: true });
-      const { entityTypeId: _, ...field } = await speciesField();
+      const field = omit(await speciesField(), "entityTypeId");
       const removed = await saveFields([]);
       const retyped = await saveFields([{ ...field, type: "text" }]);
 

@@ -5,6 +5,7 @@ import { expect, vi } from "vitest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { recordedTables } from "../audit/record-snapshot";
+import { omit } from "../common/utils/omit";
 import type { PrismaService } from "../prisma/prisma.service";
 import { writeXlsx } from "../script-sheets/xlsx";
 import { placeOf, type StoredWorld } from "./history-coverage";
@@ -36,8 +37,7 @@ export async function storedWorlds(
     >(`SELECT to_jsonb(t) AS row FROM "${name}" t`);
     for (const { row } of rows) {
       // Conditions in other texts can still use the later names of a fact.
-      const { formerNameKeys: _former, ...rest } = row;
-      stored.set(placeOf(name, key, row), rest);
+      stored.set(placeOf(name, key, row), omit(row, "formerNameKeys"));
     }
   }
   return stored;

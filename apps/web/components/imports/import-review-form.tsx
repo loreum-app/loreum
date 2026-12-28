@@ -120,7 +120,9 @@ export function ImportReviewForm({
               ]
                 .filter(Boolean)
                 .join(" and ")}
-              . Only you and your co-authors see them until you share them.
+              {hidden + secretTexts === 1
+                ? ". Only you and your co-authors see it until you share it."
+                : ". Only you and your co-authors see them until you share them."}
             </li>
           )}
         </ul>

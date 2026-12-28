@@ -167,19 +167,32 @@ export function HistoryEntryItem({
               Undo
             </Button>
           )}
-          {onRestoreWorld && !readOnly && entry.canRestoreBefore && (
-            <Button size="sm" variant="ghost" onClick={onRestoreWorld}>
-              <History className="mr-1 size-3.5" />
-              {entry.restore?.opens
-                ? "Undo this restore"
-                : "Restore world to before this"}
-            </Button>
-          )}
+          <RestoreWorldButton entry={entry} onClick={onRestoreWorld} />
         </div>
       </div>
       {summaryDetail && <ChangeDetailToggle change={summaryDetail} />}
       {listed.length > 0 && <ChangeList changes={listed} />}
     </div>
+  );
+}
+
+/** Starts a restore of the world to before an entry, for who may do that. */
+export function RestoreWorldButton({
+  entry,
+  onClick,
+}: {
+  entry: HistoryEntry;
+  onClick?: () => void;
+}) {
+  const readOnly = useWorldReadOnly();
+  if (!onClick || readOnly || !entry.canRestoreBefore) return null;
+  return (
+    <Button size="sm" variant="ghost" onClick={onClick}>
+      <History className="mr-1 size-3.5" />
+      {entry.restore?.opens
+        ? "Undo this restore"
+        : "Restore world to before this"}
+    </Button>
   );
 }
 

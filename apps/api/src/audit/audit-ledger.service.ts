@@ -41,13 +41,19 @@ import {
 } from "../notifications/world-activity";
 import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
+import { omit } from "../common/utils/omit";
 import {
   shouldRerunTransaction,
   whenWorldIsFree,
 } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
-import { actorUserId, AuditContext } from "./audit.types";
+import { actorImportId, actorUserId, AuditContext } from "./audit.types";
+import {
+  type FoldedImport,
+  foldedImports,
+  withImports,
+} from "./folded-imports";
 import type {
   FieldDefinition,
   HistoryEntry,
@@ -157,7 +163,13 @@ import {
 import { entryData, json, restoreDataFor, storedBefore } from "./entry-data";
 import { historyMark } from "./restore-plan";
 import { type RestoreToWrite, writeRestore } from "./restore-writer";
-import { assertUndoFits, type Reach, reachOf } from "./world-moments";
+import {
+  assertUndoFits,
+  importOf,
+  type ImportRef,
+  type Reach,
+  reachOf,
+} from "./world-moments";
 import { leftDigest } from "./left-rows";
 import { stopStatementsAfter } from "./world-pause";
 import {
@@ -256,6 +268,12 @@ export interface LedgerWriter {
    */
   projectChanged(projectId: string): void;
   /**
+   * Says that this transaction writes entries of a world directly, as an undo
+   * does. Those of any other world are left out of what follows the commit,
+   * such as the notice to open pages. record and recordAll say it themselves.
+   */
+  writesEntriesOf(projectId: string): void;
+  /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
    * same record runs either entirely before or entirely after this write.
@@ -332,6 +350,13 @@ interface FindOptions {
   mayRestore?: boolean;
   /** The entries of one restore of the world, without the one that opens it. */
   restoreId?: string;
+  /** Only the entries that saved this import's records. */
+  importId?: string;
+  /**
+   * Lists an import, and the undo of one, as one entry each. `userId` is the
+   * reader, who can undo their own imports.
+   */
+  foldImports?: { userId: string };
   limit?: number;
   offset?: number;
 }
@@ -441,7 +466,7 @@ export class AuditLedgerService {
             ),
           );
           madePrivate = await projectsMadePrivate(tx, changedProjects);
-          written = await entriesWrittenIn(tx);
+          written = await entriesWrittenIn(tx, touchedProjects);
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
@@ -536,7 +561,7 @@ export class AuditLedgerService {
       const done = await this.batches.run({ tx, ledger }, work);
       await this.assertFitsHistory(tx, projectId, operation.entries);
       madePrivate = await projectsMadePrivate(tx, changedProjects);
-      written = await entriesWrittenIn(tx);
+      written = await entriesWrittenIn(tx, touchedProjects);
       hiding = await this.picturesItHides(tx, written);
       reveals = await this.recordsItReveals(tx, written, hiding, audit);
       return done;
@@ -650,6 +675,9 @@ export class AuditLedgerService {
       enabled: audit !== undefined,
       projectChanged: (projectId) => {
         changedProjects.add(projectId);
+      },
+      writesEntriesOf: (projectId) => {
+        touchedProjects.add(projectId);
       },
       capture: async (projectId, model, targetId, purpose, options) => {
         await assertWritable(projectId);
@@ -1052,6 +1080,25 @@ export class AuditLedgerService {
         await this.playerEntries(projectId, options.player),
       ];
     }
+    if (options?.importId) {
+      where.importId = options.importId;
+      where.operation = { not: "UNDO" };
+    }
+    // A record's own history, a player's, and an import's list every entry.
+    const foldsImports =
+      options?.foldImports &&
+      !options.targetId &&
+      !options.player &&
+      !options.importId;
+    const imports = foldsImports
+      ? await foldedImports(this.prisma, where)
+      : new Map<bigint, FoldedImport>();
+    if (imports.size) {
+      where.AND = [
+        ...[where.AND ?? []].flat(),
+        { OR: [{ importId: null }, { sequence: { in: [...imports.keys()] } }] },
+      ];
+    }
 
     const [found, total, reach] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
@@ -1062,12 +1109,27 @@ export class AuditLedgerService {
         skip: options?.offset ?? 0,
       }),
       this.prisma.ledgerEntry.count({ where }),
-      options?.mayRestore ? this.reachForList(projectId, retained) : null,
+      // The world is restored to before all of an import, not a part of it.
+      options?.mayRestore && !options.importId
+        ? this.reachForList(projectId, retained)
+        : null,
     ]);
+
     const restorable = new Set<string>();
+    const standing = new Map<string, FoldedImport>();
     const entries = found.map(({ sequence, ...entry }) => {
+      const folded = imports.get(sequence);
+      if (folded) standing.set(entry.id, folded);
       const isMember = entry.restoreId !== null && !entry.batch;
-      if (reach && sequence > reach.after && !isMember) {
+      const cut = reach?.cutImport;
+      const isCutShort =
+        cut?.importId === folded?.importId && cut?.isUndo === folded?.isUndo;
+      if (
+        reach &&
+        sequence > reach.after &&
+        !isMember &&
+        !(folded && isCutShort)
+      ) {
         restorable.add(entry.id);
       }
       return entry;
@@ -1082,12 +1144,53 @@ export class AuditLedgerService {
       options?.player,
     );
     return {
-      entries: described.map((entry) => ({
+      entries: (options?.foldImports
+        ? await withImports(
+            this.prisma,
+            projectId,
+            described,
+            standing,
+            options.foldImports.userId,
+          )
+        : described.map((entry) => ({ ...entry, import: null }))
+      ).map((entry) => ({
         ...entry,
         canRestoreBefore: restorable.has(entry.id),
       })),
       total,
     };
+  }
+
+  /**
+   * The entry of the world's list that this one is shown in: the first one of
+   * its import, and otherwise itself.
+   */
+  async listedEntry(
+    projectId: string,
+    id: string,
+  ): Promise<{ id: string; summary: string; import: ImportRef | null }> {
+    const ref = await importOf(this.prisma, { projectId, id });
+    if (!ref) {
+      const { summary } = await this.findById(projectId, id);
+      return { id, summary, import: null };
+    }
+    const { importId, isUndo } = ref;
+    const imports = await foldedImports(this.prisma, { projectId, importId });
+    const [sequence, folded] = [...imports].find(
+      ([, each]) => each.isUndo === isUndo,
+    )!;
+    const first = await this.prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, sequence },
+      select: { id: true },
+    });
+    const [listed] = await withImports(
+      this.prisma,
+      projectId,
+      [await this.findById(projectId, first.id)],
+      new Map([[first.id, folded]]),
+      "",
+    );
+    return { id: first.id, summary: listed!.summary, import: ref };
   }
 
   /**
@@ -1731,6 +1834,7 @@ export class AuditLedgerService {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
       // An undo writes its entries directly, not through the ledger writer.
+      ledger.writesEntriesOf(projectId);
       await this.entitlements.assertProjectWritable(tx, projectId);
       const found = await tx.ledgerEntry.findFirst({
         where: {
@@ -2499,8 +2603,7 @@ function olderThan(entry: {
 function withoutPronouns(snapshot: unknown): unknown {
   if (snapshot === null || typeof snapshot !== "object") return snapshot;
   if (Array.isArray(snapshot)) return snapshot;
-  const { pronouns: _hidden, ...rest } = snapshot as Record<string, unknown>;
-  return rest;
+  return omit(snapshot as Record<string, unknown>, "pronouns");
 }
 
 /** Rebuilds the reference index of those of the records that hold links. */
@@ -2566,6 +2669,7 @@ const ENTRY_OMIT = {
   replacedRows: true,
   rowsVersion: true,
   restoreId: true,
+  importId: true,
 } as const;
 
 /** What describe reads of an entry besides what describeEntry does. */
@@ -2961,8 +3065,7 @@ async function takenBackAgain(
   const same: string[] = [];
   const contentOf = (view: unknown) => {
     if (!view) return canonical(null);
-    const { knownBy: _, ...content } = view as Record<string, unknown>;
-    return canonical(content);
+    return canonical(omit(view as Record<string, unknown>, "knownBy"));
   };
   for (const some of inRewriteBatches(restored)) {
     const read = await tx.ledgerEntry.findMany({
@@ -3204,6 +3307,7 @@ function undoData(entry: EntryRow, actor: AuditContext) {
     actorId: actor.id,
     actorLabel: actor.label,
     actorUserId: actorUserId(actor),
+    importId: actorImportId(actor),
   };
 }
 
@@ -3868,10 +3972,15 @@ interface HidingFound {
   changed: Set<string>;
 }
 
-/** The history entries a transaction has written so far. */
-async function entriesWrittenIn(tx: Tx) {
+/** The history entries a transaction has written so far, all in `projectIds`. */
+async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
+  if (!projectIds.size) return [];
   return tx.ledgerEntry.findMany({
-    where: await currentTransaction(tx),
+    // By project first, so the (projectId, xactId) index serves it.
+    where: {
+      projectId: { in: [...projectIds] },
+      ...(await currentTransaction(tx)),
+    },
     select: {
       projectId: true,
       targetModel: true,

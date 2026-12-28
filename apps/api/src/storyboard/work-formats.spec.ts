@@ -249,14 +249,14 @@ describe("Work formats (integration)", () => {
         `/history/${workCreated!.id}/undo`,
       ).expect(409);
       expect(work.body.message).toBe(
-        "This change can't be undone: the work is now used by 1 episode and 1 scene. Remove those first.",
+        'This change can\'t be undone: the work "Season One" is now used by 1 episode and 1 scene. Remove those first.',
       );
       const part = await call(
         "post",
         `/history/${partCreated!.id}/undo`,
       ).expect(409);
       expect(part.body.message).toBe(
-        "This change can't be undone: the episode is now used by 1 scene. Remove those first.",
+        'This change can\'t be undone: the episode "Pilot" is now used by 1 scene. Remove those first.',
       );
     });
   });

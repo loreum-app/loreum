@@ -11,18 +11,21 @@ export interface HistoryQuery {
   targetId?: string;
   /** Lists what this restore did to each record. */
   restoreId?: string;
+  /** Only the entries of this import's records. */
+  importId?: string;
   limit: number;
   offset: number;
 }
 
-/** What an API from before 0.17.0, or for the last three 0.19.0, doesn't send. */
+/** What an API from before 0.17.0, or for the last four 0.19.0, doesn't send. */
 type AddedFields =
   | "contributors"
   | "lastChangedAt"
   | "restorableTexts"
   | "undoes"
   | "restore"
-  | "canRestoreBefore";
+  | "canRestoreBefore"
+  | "import";
 type StoredEntry = Omit<HistoryEntry, AddedFields> &
   Partial<Pick<HistoryEntry, AddedFields>>;
 
@@ -34,12 +37,13 @@ type StoredEntry = Omit<HistoryEntry, AddedFields> &
  */
 export async function fetchHistory(
   projectSlug: string,
-  { targetModel, targetId, restoreId, limit, offset }: HistoryQuery,
+  { targetModel, targetId, restoreId, importId, limit, offset }: HistoryQuery,
 ): Promise<HistoryListResponse> {
   const query = new URLSearchParams({
     ...(targetModel && { targetModel }),
     ...(targetId && { targetId }),
     ...(restoreId && { restore: restoreId }),
+    ...(importId && { import: importId }),
     limit: String(limit),
     offset: String(offset),
   });
@@ -56,6 +60,7 @@ export async function fetchHistory(
       undoes: entry.undoes ?? null,
       restore: entry.restore ?? null,
       canRestoreBefore: entry.canRestoreBefore ?? false,
+      import: entry.import ?? null,
     })),
     total,
   };

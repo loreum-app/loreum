@@ -136,6 +136,27 @@ export interface HistoryEntry {
   summary: string;
   /** What an UPDATE or UNDO changed, in the order the record shows its fields. */
   changes: HistoryChange[];
+  /**
+   * Set when the entry stands in the list for a whole import, or for the undo
+   * of one. Null on every other entry, those of an import's own records too.
+   */
+  import: HistoryImport | null;
+}
+
+/** An import that the history shows as one entry. */
+export interface HistoryImport {
+  id: string;
+  /** The entry stands for the undo of the import. */
+  isUndo: boolean;
+  /** Entities and lore articles that it saved, or that the undo took back. */
+  records: number;
+  /** Nothing of the import is left to undo. */
+  undone: boolean;
+  /**
+   * The reader can undo the whole import with POST /me/imports/:id/undo: they
+   * made it, it is still kept, and no part of the work on it is running.
+   */
+  canUndo: boolean;
 }
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */

@@ -63,6 +63,7 @@ import {
   isLockTimeout,
   isTransactionTimeout,
 } from "../common/database-conflicts";
+import { omit } from "../common/utils/omit";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -193,7 +194,7 @@ export class WorldRestoreService {
       ? await this.restoreOf(project.id, beforeEntryId)
       : null;
     await this.assertWithinDay(project.id, "previews", undoneRestoreId);
-    const next = await this.auditLedger.findById(
+    const next = await this.auditLedger.listedEntry(
       project.id,
       moment.nextEntryId,
     );
@@ -589,15 +590,27 @@ export class WorldRestoreService {
         "There is no earlier moment to restore this world to yet.",
       );
     }
+    let firstId: string | undefined;
     if (beforeEntryId !== undefined) {
-      const entry = await this.prisma.ledgerEntry.count({
-        where: { id: beforeEntryId, projectId },
-      });
-      if (!entry) throw new NotFoundException("Ledger entry not found");
+      const entry = await this.auditLedger.listedEntry(
+        projectId,
+        beforeEntryId,
+      );
+      const cut = reach.cutImport;
+      if (
+        cut &&
+        cut.importId === entry.import?.importId &&
+        cut.isUndo === entry.import.isUndo
+      ) {
+        throw new BadRequestException(
+          "The history doesn't hold the beginning of this import any more, so the world can't be restored to before it.",
+        );
+      }
+      firstId = entry.id;
     }
     const moment =
-      beforeEntryId !== undefined
-        ? await momentBefore(this.prisma, projectId, beforeEntryId, reach)
+      firstId !== undefined
+        ? await momentBefore(this.prisma, projectId, firstId, reach)
         : await momentOf(this.prisma, projectId, new Date(at!), reach);
     if (moment) return moment;
     if (beforeEntryId !== undefined || new Date(at!) < reach.since) {
@@ -956,7 +969,7 @@ export class WorldRestoreService {
   }
 }
 
-const shownOf = ({ keptTexts: _, ...shown }: StoredPreview) => shown;
+const shownOf = (preview: StoredPreview) => omit(preview, "keptTexts");
 
 /**
  * Names what the author was shown: the history, what they were told of, and

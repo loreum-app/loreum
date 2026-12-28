@@ -2,6 +2,7 @@
 
 import { useRouteParams } from "@/lib/use-route-params";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useMembership } from "@/lib/membership-context";
 import { builtInTypeOfRoute } from "@/lib/sheet-designer";
 import { SheetDesigner } from "@/components/sheet-designer/sheet-designer";
 
@@ -13,6 +14,17 @@ const BUILT_IN_NAMES = {
 
 /** The designer of one type's fields and sheet. */
 export default function FieldsDesignerPage() {
+  if (useMembership()?.role === "PLAYER") {
+    return (
+      <p className="py-24 text-center text-muted-foreground">
+        Only authors can design fields and sheets.
+      </p>
+    );
+  }
+  return <FieldsDesigner />;
+}
+
+function FieldsDesigner() {
   const params = useRouteParams<{ slug: string; typeSlug: string }>();
   const { types, error } = useCustomTypes();
   const builtIn = builtInTypeOfRoute(params.typeSlug);

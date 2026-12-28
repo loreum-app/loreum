@@ -304,7 +304,7 @@ describe("Names without a link", () => {
     show();
     expect(
       await screen.findByRole("button", {
-        name: "Link the first 25 in each text",
+        name: "Link only the first in each text (25)",
       }),
     ).toBeEnabled();
 

@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
+import { WORLD_BUSY } from "@loreum/types";
 import type { TestingModule } from "@nestjs/testing";
 import { batchSizes } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
@@ -247,7 +248,7 @@ describe("Changes to more records than one query names (integration)", () => {
 
         expect([refused.status, refused.body]).toEqual([
           409,
-          { statusCode: 409, code: "WORLD_BUSY", message: WORLD_BUSY_MESSAGE },
+          { statusCode: 409, code: WORLD_BUSY, message: WORLD_BUSY_MESSAGE },
         ]);
       } finally {
         ledger.worldWaitMs = WORLD_WAIT_MS;

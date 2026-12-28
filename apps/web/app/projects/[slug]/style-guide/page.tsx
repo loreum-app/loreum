@@ -10,6 +10,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { useMembership } from "@/lib/membership-context";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { LiveRecordPage } from "@/components/live/live-record";
 import { EditConflicts } from "@/components/workspace/edit-conflicts";
@@ -131,6 +132,17 @@ const normalize = (guide: StyleGuide): StyleGuide =>
   Object.fromEntries(FIELDS.map((key) => [key, guide[key] ?? ""]));
 
 export default function StyleGuidePage() {
+  if (useMembership()?.role === "PLAYER") {
+    return (
+      <p className="py-24 text-center text-muted-foreground">
+        Only authors can read the style guide.
+      </p>
+    );
+  }
+  return <StyleGuideForm />;
+}
+
+function StyleGuideForm() {
   const { project } = useProject();
   // A read-only world shows the guide in disabled fields, without Save, and
   // ignores a draft kept from before, which it couldn't save.

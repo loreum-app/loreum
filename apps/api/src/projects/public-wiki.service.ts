@@ -24,7 +24,10 @@ import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
 import { linkedIds } from "../entity-field-schemas/field-schema";
-import { withSpeciesNames } from "../entities/species-link";
+import {
+  charactersOfSpecies,
+  withSpeciesNames,
+} from "../entities/species-link";
 import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
@@ -703,10 +706,40 @@ export class PublicWikiService {
       },
       fieldSchema,
       fieldEntities,
+      speciesCharacters: await charactersOfSpecies(
+        this.prisma,
+        project.id,
+        entity.id,
+        reader,
+      ),
       calculated: sheet.whole
         ? calculatedValues(fieldSchema, fieldValues, { links })
         : {},
     });
+  }
+
+  /** More characters of a species; see charactersOfSpecies. */
+  async speciesCharacters(slug: string, entitySlug: string, offset: number) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const reader = await Visibility.load(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
+    const id = await reader.resolveEntityAddress(
+      this.prisma,
+      project.id,
+      entitySlug,
+    );
+    if (!id) throw new NotFoundException("Entity not found");
+    const found = await charactersOfSpecies(
+      this.prisma,
+      project.id,
+      id,
+      reader,
+      offset,
+    );
+    return this.imageUrls.resolve(found ?? { total: 0, characters: [] });
   }
 
   /** The number readers see on each shown plot point of these plotlines. */

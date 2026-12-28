@@ -11,6 +11,7 @@ import {
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { batchSizes } from "../prisma/batches";
+import { omit } from "../common/utils/omit";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
@@ -167,10 +168,10 @@ describe("A world restored to an earlier moment (integration)", () => {
   /** Conditions in other texts can still use the later names of a fact. */
   const withoutFormerNames = (rows: StoredWorld): StoredWorld =>
     new Map(
-      [...rows].map(([place, row]) => {
-        const { formerNameKeys: _, ...rest } = row ?? {};
-        return [place, rest];
-      }),
+      [...rows].map(([place, row]) => [
+        place,
+        omit(row ?? {}, "formerNameKeys"),
+      ]),
     );
 
   async function expectState(state: State) {

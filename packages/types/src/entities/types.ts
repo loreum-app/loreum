@@ -157,6 +157,17 @@ export interface EntityHub extends Entity {
   formerSlugs: FormerSlug[];
   /** The values of the entity's calculated fields, computed on this read. */
   calculated: import("../entity-types").CalculatedValues;
+  /** Null for a record that no character's species links to. */
+  speciesCharacters: SpeciesCharacters | null;
+}
+
+/**
+ * Characters whose species links to a record, by name: 50 of them. Only those
+ * whose species the reader sees are listed and counted.
+ */
+export interface SpeciesCharacters {
+  total: number;
+  characters: import("../wiki").WikiEntityRef[];
 }
 
 /** A relationship on an entity's record page: the core fields and the record fields. */

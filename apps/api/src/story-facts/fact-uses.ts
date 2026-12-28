@@ -25,6 +25,7 @@ import {
 import { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
+import { omit } from "../common/utils/omit";
 import { namedPart, type NamedPart, type UsesHolder } from "./fact-places";
 import { lockFactNames, makeYesNoFacts } from "./fact-writes";
 
@@ -104,8 +105,7 @@ export interface StoredUses {
 export function withoutUses<T extends Partial<StoredUses>>(
   row: T,
 ): Omit<T, keyof StoredUses> {
-  const { conditions: _, outcomes: __, ...columns } = row;
-  return columns;
+  return omit(row, "conditions", "outcomes");
 }
 
 /** For reading rows whose uses are compared with StoredUses. */

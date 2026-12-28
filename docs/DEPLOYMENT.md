@@ -397,13 +397,14 @@ note and needs a maintenance window.
   undo them. A world can be restored to moments from this release on: what the
   previous release recorded lacks what a restore needs.
 
-- **Unreleased, imports:** One expand-only migration, no environment variables
+- **Unreleased, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
-  `imports` table. It gives up after waiting 5 seconds for a lock, and then
-  changes nothing. If it fails with "canceling statement due to lock timeout",
+  `imports` table, and `20270411000100_import_history` the nullable `importId`
+  to `ledger_entries`. Each gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock timeout",
   run
-  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270411000000_imports`
-  and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <migration>` with
+  its name, and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
   `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
   in front of `/v1/me/imports` must allow request bodies of that size. The API
   writes an upload to `loreum-imports` in the server's temporary folder until
@@ -415,7 +416,8 @@ note and needs a maintenance window.
   queues, `imports` and `import-saves`. Uploaded files are kept under
   `imports/` in the image bucket until the import is saved, cancelled, or 7
   days old. After a rollback, unfinished imports wait, and their files stay,
-  until this release runs again.
+  until this release runs again. Meanwhile 0.18.0 logs "Unknown maintenance job:
+  import-sweep" every hour, which does no harm.
 
 - **Unreleased, unlinked names:** Expand-only, with no environment variables,
   backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
@@ -436,7 +438,9 @@ note and needs a maintenance window.
   While the previous release still serves requests, and after a rollback to it,
   it can't undo a delete or a change of a relationship or a custom type that
   this release saved: the undo fails and changes nothing. A relationship or type
-  that it deletes and brings back itself loses the new value. It shows a
+  that it deletes and brings back itself loses the new value. So do the
+  relationships of an entity that it deletes and brings back: they lose their
+  meaning, such as "needs" or "strong against". It shows a
   character's species record in their fields, and not beside their role.
 
 - **Unreleased, voice scripts and translations:** Expand only, and no

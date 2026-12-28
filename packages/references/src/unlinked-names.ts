@@ -131,7 +131,11 @@ for (let code = 0; code < 128; code++) {
   ASCII_WORD[code] = /[a-z0-9]/i.test(String.fromCharCode(code)) ? 1 : 0;
 }
 const WORD_START = /[\p{L}\p{N}]/gu;
-const WORD_HERE = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/uy;
+/** It ends at a script without spaces, so a mixed run is read once. */
+const WORD_HERE = new RegExp(
+  `[\\p{L}\\p{N}](?:(?!${UNSPACED.source})[\\p{L}\\p{M}\\p{N}])*`,
+  "uy",
+);
 
 /**
  * The next word from `from` on, or null. A run in a script without spaces is
@@ -169,13 +173,8 @@ function nextWord(text: string, from: number): Word | null {
     if (end > start && code >= 0x2000 && code <= 0x206f)
       return { start, end, ascii: true };
     WORD_HERE.lastIndex = start;
-    const word = WORD_HERE.exec(text)![0];
-    const unspaced = hasUnspaced(word) ? word.search(UNSPACED) : -1;
-    return {
-      start,
-      end: start + (unspaced > 0 ? unspaced : word.length),
-      ascii: false,
-    };
+    WORD_HERE.test(text);
+    return { start, end: WORD_HERE.lastIndex, ascii: false };
   }
   return { start, end, ascii: true };
 }

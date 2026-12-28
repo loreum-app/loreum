@@ -478,4 +478,62 @@ describe("a vault with one folder at its top", () => {
       [kind, group],
     ]);
   });
+
+  it.each([
+    ["spaces after a link's address", `[a]: b${" ".repeat(400_000)}c`],
+    ["brackets after a box's name", `::: a ${"]".repeat(400_000)}b`],
+    ["front matter with errors", `---\n[[${"[b]".repeat(40_000)}\n---\n`],
+  ])(
+    "reads a note with a long run of %s in little time",
+    async (_what, note) => {
+      const started = performance.now();
+      await read({ "Mara.md": note });
+      expect(performance.now() - started).toBeLessThan(10_000);
+    },
+  );
+
+  it("keeps front matter with an endless indent as text, and hides the record", async () => {
+    const started = performance.now();
+    const { records, warnings } = await read({
+      "Mara.md": `---\nage: 34\n${" ".repeat(50_000)}more\n---\nA pilot.`,
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(records[0]).toMatchObject({ secret: true, fields: [] });
+    expect(records[0]!.text).toMatch(
+      /^```\nage: 34\n +more\n```\n\nA pilot\.$/,
+    );
+    expect(warnings[0]!.message).toContain("can't be read");
+  });
+
+  it("doesn't repeat a very long indent before every line of a quotation", async () => {
+    const { records } = await read({
+      "Mara.md": `${" ".repeat(20_000)}> [!note] Weather\n${"> Rain.\n".repeat(200)}`,
+    });
+    expect(records[0]!.text.length).toBeLessThan(200 * 120);
+    expect(records[0]!.text.match(/Rain\./g)).toHaveLength(200);
+  });
+
+  it("finds the notes and pictures of many links when very many files share a name", async () => {
+    const folders = Array.from({ length: 1_500 }, (_, n) => `f${n}`);
+    const started = performance.now();
+    const { records } = await read(
+      {
+        "index.md": "",
+        ...Object.fromEntries(
+          folders.flatMap((folder) => [
+            [
+              `${folder}/index.md`,
+              `[[index]] ![[dock.png]] ${"[[f7/index]] ![[f7/dock.png]] ".repeat(100)}`,
+            ],
+            [`${folder}/dock.png`, PNG],
+          ]),
+        ),
+      },
+      2_000,
+    );
+    expect(performance.now() - started).toBeLessThan(10_000);
+    const [own, seventh] = [1, 8].map((at) => records[at]!);
+    expect(own!.text.startsWith(`${linkTo(own!.key)} `)).toBe(true);
+    expect(own!.text).toContain(linkTo(seventh!.key));
+  });
 });

@@ -100,6 +100,7 @@ export class PrismaService
           rowsXactId: true,
           xactStartedAt: true,
           restoreId: true,
+          importId: true,
         },
         project: { historyCompleteFrom: true, restoringUntil: true },
         ...Object.fromEntries(

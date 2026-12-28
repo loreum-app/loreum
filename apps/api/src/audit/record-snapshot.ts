@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
+import { omit } from "../common/utils/omit";
 import { Prisma } from "../../generated/prisma/client";
 import { originalSqlState, WorldBusy } from "../common/database-conflicts";
 import { slugify } from "../common/utils/slug";
@@ -1553,7 +1554,7 @@ async function captureDependents(
         // A journey's routes go with its event.
         cascade: { mapRoute: await rowsWhere(tx, "mapRoute", { eventId: id }) },
         pointers,
-        linkedRows: await eventLinksOf(tx, pointers),
+        linkedRows: await eventLinksOf(tx, ref.projectId, pointers),
       };
     }
     case "Era":
@@ -1720,6 +1721,10 @@ export async function lockRecords(
  * and knows from the start that there are more than batchSizes.lock, calls it
  * first. Two that each lock some records and then the world would wait for
  * each other, and one would be rolled back.
+ *
+ * The transaction can still share the world afterwards, also while another one
+ * waits for it: Postgres 18 and later give the lock to a session that holds a
+ * stronger one. Postgres 16 refuses it then, which would be a false WorldBusy.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
@@ -3279,6 +3284,7 @@ export function copiedDates(event: Row, link: EventLink): Row {
 /** The columns that a deleted event's rows change besides the pointer. */
 async function eventLinksOf(
   tx: Tx,
+  projectId: string,
   pointers: readonly PointerRestore[],
 ): Promise<TableRows> {
   const linked: TableRows = {};
@@ -3288,7 +3294,7 @@ async function eventLinksOf(
     const key = singleKey(table);
     const columns = [link.date, link.dateValue, link.detached];
     const rows = await db(tx, table).findMany({
-      where: { [key]: { in: keys } },
+      where: { ...ofWorld(table, projectId), [key]: { in: keys } },
       select: Object.fromEntries(
         [key, ...columns].flatMap((column) => (column ? [[column, true]] : [])),
       ),
@@ -4657,8 +4663,15 @@ export async function deleteCreated(
     );
   }
   if (blockers.length) {
+    // One undo can cover many records, so the refusal says which one it is.
+    const { name, title } = mainRowOf(current);
+    const called = name ?? title;
+    const record =
+      typeof called === "string" && called
+        ? `${nouns[main][0]} "${called}"`
+        : nouns[main][0];
     throw new ConflictException(
-      `This change can't be undone: the ${nouns[main][0]} is now used by ${listPhrase(blockers)}. Remove those first.`,
+      `This change can't be undone: the ${record} is now used by ${listPhrase(blockers)}. Remove those first.`,
     );
   }
 
@@ -4743,7 +4756,7 @@ function separateMapLayers(snapshot: StoredRestore): StoredRestore {
           .filter((row) => row.layerId != null)
           .map((row) => ({ ...keyWhere(table, row), layerId: row.layerId })),
       ];
-      out[table] = list.map(({ layerId: _, ...row }) => row);
+      out[table] = list.map((row) => omit(row, "layerId"));
     }
     return out;
   };
@@ -4890,8 +4903,10 @@ function withoutUnneededFormat(
   if (snapshot.model !== "Work" || !work) return snapshot;
   const format = after ? after.rows.work?.[0]?.format : DEFAULT_WORK_FORMAT;
   if (work.format !== format) return snapshot;
-  const { format: _, ...row } = work;
-  return { ...snapshot, rows: { ...snapshot.rows, work: [row] } };
+  return {
+    ...snapshot,
+    rows: { ...snapshot.rows, work: [omit(work, "format")] },
+  };
 }
 
 /** What plotlines and plot points copy from a structure. */

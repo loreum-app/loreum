@@ -9,6 +9,7 @@ import type {
   Relationship,
   SecretSection,
   SecretSectionInput,
+  SpeciesCharacters,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
@@ -49,7 +50,8 @@ import {
 import { SignalPanel } from "@/components/signal-panel";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
-import { Clock, Network, Pencil, ScrollText } from "lucide-react";
+import { Clock, Network, Pencil, ScrollText, Users } from "lucide-react";
+import { useSpeciesCharacters } from "@/lib/use-species-characters";
 import { SmoothHeight } from "@/components/workspace/smooth-height";
 
 const TYPE_ROUTE: Record<string, string> = {
@@ -248,6 +250,69 @@ export function RelationshipsSection({
         </>
       )}
       {editor.dialog}
+    </WorkspaceSection>
+  );
+}
+
+// ── Characters of a species ──
+
+/** The characters whose species is this record; nothing when there are none. */
+export function SpeciesCharactersSection({
+  characters,
+  ...address
+}: {
+  /** Undefined from an API that doesn't send the list yet. */
+  characters: SpeciesCharacters | null | undefined;
+  entitySlug: string;
+  projectSlug: string;
+}) {
+  if (!characters) return null;
+  return <SpeciesCharacterList first={characters} {...address} />;
+}
+
+function SpeciesCharacterList({
+  first,
+  entitySlug,
+  projectSlug,
+}: {
+  first: SpeciesCharacters;
+  entitySlug: string;
+  projectSlug: string;
+}) {
+  const list = useSpeciesCharacters(
+    first,
+    `/projects/${projectSlug}/entities/${entitySlug}/species-characters`,
+  );
+  return (
+    <WorkspaceSection title="Characters" icon={Users} count={list.total}>
+      <ul className="divide-y rounded-xl border">
+        {list.characters.map((character) => (
+          <li key={character.id}>
+            <Link
+              href={`/projects/${projectSlug}/entities/characters/${character.slug}`}
+              className="block px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/50"
+            >
+              {character.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {list.failed && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          Couldn&apos;t load more characters. Try again.
+        </p>
+      )}
+      {list.more && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          disabled={list.loading}
+          onClick={() => void list.showMore()}
+        >
+          {list.loading ? "Loading..." : "Show more"}
+        </Button>
+      )}
     </WorkspaceSection>
   );
 }
