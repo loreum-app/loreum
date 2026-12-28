@@ -8,13 +8,13 @@ import type { Table, Tx } from "../audit/record-snapshot";
 import type { StoryCutoff } from "../projects/story-cutoff";
 import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
 import { isActive, loadWorldKnowledge } from "../world-access/world-knowledge";
-import type { DateRewrite, PeriodRef } from "./calendar-dates";
+import type { BrokenPeriods, DateRewrite, PeriodRef } from "./calendar-dates";
 import type { StatusCalendar } from "./era-calendar";
 
 /*
  * What a change of a world's calendar does, for its author to accept before
- * it is saved: the dates that lose a part, the periods it would turn around,
- * and what readers would start or stop seeing.
+ * it is saved: the dates that lose a part, the periods it would turn around or
+ * make overlap, and what readers would start or stop seeing.
  */
 
 /** The most items of each list a review names. */
@@ -208,21 +208,23 @@ export async function calendarReview(
   to: StatusCalendar,
   found: {
     rewritten: readonly DateRewrite[];
-    endsBeforeStart: readonly PeriodRef[];
+    broken: BrokenPeriods;
     readers: readonly ReaderChange[];
     countsPlainNumbers: boolean;
   },
 ): Promise<CalendarReview> {
   const { rewritten, readers } = found;
-  const periods = found.endsBeforeStart.map(({ table, id }) =>
-    recordOfDate({ table, id, column: "" }),
-  );
+  const recordOf = ({ table, id }: PeriodRef) =>
+    recordOfDate({ table, id, column: "" });
+  const periods = found.broken.endsBeforeStart.map(recordOf);
+  const overlaps = found.broken.overlaps.map((pair) => pair.map(recordOf));
   const plain = found.countsPlainNumbers
     ? await plainDates(tx, projectId)
     : { total: 0, items: [] };
   const labels = await recordLabels(tx, [
     ...firstItems(rewritten).map(recordOfDate),
     ...firstItems(periods),
+    ...firstItems(overlaps).flat(),
     ...firstItems(readers),
   ]);
   const named = ({ kind, id }: RecordRef): CalendarReviewRecord => ({
@@ -243,6 +245,10 @@ export async function calendarReview(
       after: date.after,
     })),
     endsBeforeStart: listOf(periods, (record) => ({ record: named(record) })),
+    overlaps: listOf(overlaps, ([one, other]) => ({
+      record: named(one!),
+      other: named(other!),
+    })),
     readers: listOf(readers, ({ audience, change, ...record }) => ({
       record: named(record),
       audience,

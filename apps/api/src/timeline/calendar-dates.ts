@@ -1,5 +1,5 @@
 import { Prisma } from "../../generated/prisma/client";
-import { endsBeforeStart } from "@loreum/references";
+import { certainlyOverlap, endsBeforeStart } from "@loreum/references";
 import type { Table, Tx } from "../audit/record-snapshot";
 import { WRITTEN_DATES, type DateColumns } from "../audit/written-dates";
 import { entityNamesInclude, periodOf } from "../entities/entity-names";
@@ -241,8 +241,88 @@ export interface PeriodRef {
   id: string;
 }
 
+/** What a calendar makes of a world's periods that no write would store. */
+export interface BrokenPeriods {
+  endsBeforeStart: PeriodRef[];
+  /** Two memberships of the same character in the same organization. */
+  overlaps: [PeriodRef, PeriodRef][];
+}
+
+export async function brokenPeriods(
+  tx: Tx,
+  projectId: string,
+  calendar: StatusCalendar,
+): Promise<BrokenPeriods> {
+  return {
+    endsBeforeStart: await endsBeforeStarts(tx, projectId, calendar),
+    overlaps: await overlappingMemberships(tx, projectId, calendar),
+  };
+}
+
+/** What a change of the calendar broke that wasn't broken before it. */
+export function newlyBroken(
+  before: BrokenPeriods,
+  after: BrokenPeriods,
+): BrokenPeriods {
+  const without = <T>(known: readonly T[], found: readonly T[]) => {
+    const keys = new Set(known.map((item) => JSON.stringify(item)));
+    return found.filter((item) => !keys.has(JSON.stringify(item)));
+  };
+  return {
+    endsBeforeStart: without(before.endsBeforeStart, after.endsBeforeStart),
+    overlaps: without(before.overlaps, after.overlaps),
+  };
+}
+
+/** The rule of findOverlappingMembership, for every membership of a world. */
+async function overlappingMemberships(
+  tx: Tx,
+  projectId: string,
+  calendar: StatusCalendar,
+): Promise<BrokenPeriods["overlaps"]> {
+  const rejoined = await tx.relationship.groupBy({
+    by: ["sourceEntityId", "targetEntityId"],
+    where: { projectId, kind: "membership" },
+    having: { id: { _count: { gt: 1 } } },
+  });
+  if (!rejoined.length) return [];
+  const pairOf = (row: { sourceEntityId: string; targetEntityId: string }) =>
+    `${row.sourceEntityId} ${row.targetEntityId}`;
+  const several = new Set(rejoined.map(pairOf));
+  const memberships = await tx.relationship.findMany({
+    where: {
+      projectId,
+      kind: "membership",
+      sourceEntityId: { in: rejoined.map((row) => row.sourceEntityId) },
+    },
+    select: relationshipCoreSelect,
+    orderBy: { id: "asc" },
+  });
+  const byPair = new Map<
+    string,
+    { id: string; period: ReturnType<typeof relationshipPeriod> }[]
+  >();
+  const found: BrokenPeriods["overlaps"] = [];
+  for (const row of memberships) {
+    const pair = pairOf(row);
+    if (!several.has(pair)) continue;
+    const earlier = byPair.get(pair) ?? [];
+    const own = { id: row.id, period: relationshipPeriod(row, calendar) };
+    for (const other of earlier) {
+      if (certainlyOverlap(other.period, own.period)) {
+        found.push([
+          { table: "relationship", id: other.id },
+          { table: "relationship", id: own.id },
+        ]);
+      }
+    }
+    byPair.set(pair, [...earlier, own]);
+  }
+  return found;
+}
+
 /** The periods that certainly end before they start in a calendar. */
-export async function endsBeforeStarts(
+async function endsBeforeStarts(
   tx: Tx,
   projectId: string,
   calendar: StatusCalendar,

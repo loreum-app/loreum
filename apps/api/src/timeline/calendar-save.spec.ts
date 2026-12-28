@@ -290,6 +290,7 @@ describe("Changing a world's calendar (integration)", () => {
           ],
         },
         endsBeforeStart: NONE,
+        overlaps: NONE,
         readers: NONE,
         plainDates: NONE,
       });
@@ -439,6 +440,44 @@ describe("Changing a world's calendar (integration)", () => {
     });
   });
 
+  it("refuses a change that makes two memberships in one organization overlap", async () => {
+    await useMonths();
+    const create = async (type: string, name: string) =>
+      (await call("post", "/entities", { type, name }).expect(201)).body.slug;
+    const sourceEntitySlug = await create("CHARACTER", "Mira");
+    const targetEntitySlug = await create("ORGANIZATION", "River Guard");
+    const join = (label: string, start: string, end: string) =>
+      call("post", "/relationships", {
+        sourceEntitySlug,
+        targetEntitySlug,
+        kind: "membership",
+        label,
+        targetLabel: "Has member",
+        start: { dateWritten: start },
+        end: { dateWritten: end },
+      }).expect(201);
+    await join("Recruit of", "3 Thaw 1182", "1 Harvest 1182");
+    await join("Captain of", "5 Frostfall 1182", "1190");
+    const reordered = { ...TEST_CALENDAR, parts: [FROSTFALL, THAW, HARVEST] };
+
+    const { digest } = await preview({ timelineCalendar: reordered });
+    const refused = await save({
+      timelineCalendar: reordered,
+      acceptedPreview: digest,
+    }).expect(409);
+
+    expect(refused.body.error).toBe("memberships_overlap");
+    const { total, items } = refused.body.review.overlaps;
+    expect(total).toBe(1);
+    expect([items[0].record.label, items[0].other.label].sort()).toEqual([
+      "Mira, Captain of, River Guard",
+      "Mira, Recruit of, River Guard",
+    ]);
+    expect(
+      (await call("get", "").expect(200)).body.timelineCalendar.parts,
+    ).toEqual(TEST_CALENDAR.parts);
+  });
+
   it("lists what the public and the players would start or stop seeing", async () => {
     await useMonths();
     await event("Siege", { dateWritten: "14 Frostfall 1182" });
@@ -535,6 +574,7 @@ describe("Changing a world's calendar (integration)", () => {
       digest: null,
       dates: NONE,
       endsBeforeStart: NONE,
+      overlaps: NONE,
       readers: NONE,
       plainDates: {
         total: 1,

@@ -151,6 +151,14 @@ export interface CalendarReview {
   }>;
   /** Periods that would end before they start; the change is refused. */
   endsBeforeStart: CalendarReviewList<{ record: CalendarReviewRecord }>;
+  /**
+   * Memberships of one character in one organization that would overlap; the
+   * change is refused.
+   */
+  overlaps: CalendarReviewList<{
+    record: CalendarReviewRecord;
+    other: CalendarReviewRecord;
+  }>;
   /** Records that readers would start or stop seeing. */
   readers: CalendarReviewList<{
     record: CalendarReviewRecord;

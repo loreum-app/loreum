@@ -1,6 +1,7 @@
 import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
 import {
-  endsBeforeStarts,
+  brokenPeriods,
+  newlyBroken,
   placeDatesAgain,
   type RewrittenDate,
 } from "../timeline/calendar-dates";
@@ -2538,8 +2539,8 @@ async function reverseEntry(
 /**
  * Places the world's dates in the calendar an undo brought back. Dates that
  * the undone change shortened, and that no one changed since, are as before
- * it. Refuses to leave a period that ends before it starts. The notices say
- * which dates of the calendar that is gone lost a part.
+ * it. Refuses to leave a period that ends before it starts, or memberships of
+ * one character in one organization that overlap. The notices say which dates of the calendar that is gone lost a part.
  */
 async function restoreCalendarDates(
   tx: Tx,
@@ -2557,9 +2558,7 @@ async function restoreCalendarDates(
   const to = statusCalendarOf(project);
   if (!placesDatesAgain(from, to)) return [];
 
-  const turnedBefore = new Set(
-    (await endsBeforeStarts(tx, projectId, from)).map(({ id }) => id),
-  );
+  const brokenBefore = await brokenPeriods(tx, projectId, from);
   const stored = entry.restoreData as unknown as StoredRestore | null;
   const { rewritten } = await placeDatesAgain(
     tx,
@@ -2567,8 +2566,9 @@ async function restoreCalendarDates(
     { from, to, moves: new Map() },
     stored?.calendarDates,
   );
-  const turned = (await endsBeforeStarts(tx, projectId, to)).filter(
-    ({ id }) => !turnedBefore.has(id),
+  const { endsBeforeStart: turned, overlaps } = newlyBroken(
+    brokenBefore,
+    await brokenPeriods(tx, projectId, to),
   );
   if (turned.length) {
     const [periods, start, them] =
@@ -2577,6 +2577,11 @@ async function restoreCalendarDates(
         : [`${turned.length} periods`, "they start", "those periods"];
     throw new ConflictException(
       `This change can't be undone: with the earlier calendar, ${periods} would end before ${start}. Change the dates of ${them} first.`,
+    );
+  }
+  if (overlaps.length) {
+    throw new ConflictException(
+      "This change can't be undone: with the earlier calendar, memberships of the same character and organization would overlap. Change their dates first.",
     );
   }
   if (!rewritten.length) return [];

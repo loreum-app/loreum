@@ -18,7 +18,8 @@ import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { calendarMoves, placesDatesAgain } from "../timeline/calendar-change";
 import {
-  endsBeforeStarts,
+  brokenPeriods,
+  newlyBroken,
   placeDatesAgain,
   type PlacedDates,
 } from "../timeline/calendar-dates";
@@ -507,7 +508,8 @@ export class ProjectsService {
    * Saves the world's calendar settings. A change of its months places every
    * date in the new calendar. When that shortens dates or changes what readers
    * see, it is refused with its review, unless `acceptedPreview` is that
-   * review's digest. Periods that would end before they start always refuse it.
+   * review's digest. Periods that would end before they start, and
+   * memberships that would overlap, always refuse it.
    */
   async saveTimelineConfig(
     { project }: WorldViewer,
@@ -521,6 +523,13 @@ export class ProjectsService {
         throw calendarConflict(
           "periods_end_before_start",
           "The calendar wasn't changed, because some periods would end before they start. Change their dates first.",
+          review,
+        );
+      }
+      if (review?.overlaps.total) {
+        throw calendarConflict(
+          "memberships_overlap",
+          "The calendar wasn't changed, because some memberships of the same character and organization would overlap. Change their dates first.",
           review,
         );
       }
@@ -634,10 +643,10 @@ export class ProjectsService {
     );
     const [periodsBefore, readersBefore] = isPlacedAgain
       ? [
-          await endsBeforeStarts(tx, projectId, from),
+          await brokenPeriods(tx, projectId, from),
           await loadReaderView(tx, projectId),
         ]
-      : [[], null];
+      : [null, null];
 
     const save = () =>
       tx.project.update({
@@ -660,7 +669,7 @@ export class ProjectsService {
         },
         select: TIMELINE_CONFIG_SELECT,
       });
-    if (!readersBefore) {
+    if (!periodsBefore) {
       const placed: PlacedDates = { rewritten: [], forUndo: [] };
       return { before, updated: await save(), placed, review: null };
     }
@@ -669,11 +678,11 @@ export class ProjectsService {
     // the world's dates are placed before it is saved.
     const placed = await placeDatesAgain(tx, projectId, { from, to, moves });
     const updated = await save();
-    const wrongBefore = new Set(periodsBefore.map(({ id }) => id));
     const review = await calendarReview(tx, projectId, to, {
       rewritten: placed.rewritten,
-      endsBeforeStart: (await endsBeforeStarts(tx, projectId, to)).filter(
-        ({ id }) => !wrongBefore.has(id),
+      broken: newlyBroken(
+        periodsBefore,
+        await brokenPeriods(tx, projectId, to),
       ),
       readers: readerChanges(
         readersBefore,
@@ -772,6 +781,7 @@ const NOTHING_TO_REVIEW: CalendarReview = {
   digest: null,
   dates: { total: 0, items: [] },
   endsBeforeStart: { total: 0, items: [] },
+  overlaps: { total: 0, items: [] },
   readers: { total: 0, items: [] },
   plainDates: { total: 0, items: [] },
 };
