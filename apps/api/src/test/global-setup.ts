@@ -90,6 +90,13 @@ export default async function globalSetup() {
     env: { ...process.env, DATABASE_URL: testUrl },
   });
 
+  // A new database has no records from before the search index. Without this
+  // the app fills it in the background when it starts, and that transaction
+  // can deadlock with cleanDatabase, which locks every table.
+  await withAdminClient(testUrl, async (client) => {
+    await client.query(`UPDATE "search_fills" SET "finishedAt" = now()`);
+  });
+
   // Queues of their own: other Loreum processes on this machine (a dev or
   // review API) share the Redis server, and their workers would otherwise
   // take this run's jobs, and this run's workers theirs.

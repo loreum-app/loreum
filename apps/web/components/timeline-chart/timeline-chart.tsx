@@ -108,6 +108,8 @@ interface TimelineChartProps {
   onEraOpen?: (eraId: string) => void;
   /** Says whether the person is dragging an event or an era. */
   onDraggingChange?: (dragging: boolean) => void;
+  /** An event to bring into view with its card open; a new object asks again. */
+  eventToShow?: { id: string } | null;
   /** Lets the page's own add button add an event on the chart. */
   ref?: React.Ref<TimelineChartHandle>;
 }
@@ -192,6 +194,7 @@ export function TimelineChart({
   editing,
   onEraOpen,
   onDraggingChange,
+  eventToShow = null,
   ref,
 }: TimelineChartProps) {
   const calendar = useMemo(() => chartCalendar(config), [config]);
@@ -526,6 +529,16 @@ export function TimelineChart({
       });
     }
   };
+
+  const selectRef = useRef(select);
+  useEffect(() => {
+    selectRef.current = select;
+  });
+  useEffect(() => {
+    if (!eventToShow) return;
+    selectRef.current(eventToShow.id, { center: true, scroll: true });
+    rootRef.current?.scrollIntoView({ block: "start" });
+  }, [eventToShow]);
 
   // Scrolls a selected event's row into view once the chart has laid it out.
   useEffect(() => {

@@ -4,7 +4,7 @@ import type {
   UndoneEntry,
   UndoPreview,
 } from "@loreum/types";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, send } from "@/lib/api";
 
 export interface HistoryQuery {
   targetModel?: string;
@@ -71,15 +71,16 @@ export async function previewUndo(
 
 /**
  * Undoes an entry, and returns a sentence for each thing the undo didn't share
- * with players again. An API from before the notices sends none.
+ * with players again. An API from before the notices sends none, and an answer
+ * that can't be read doesn't make the undo a failure.
  */
 export async function undoHistoryEntry(
   projectSlug: string,
   entryId: string,
 ): Promise<string[]> {
-  const { notices } = await api<Partial<UndoneEntry>>(
+  const undone = await send<Partial<UndoneEntry>>(
     `/projects/${projectSlug}/history/${entryId}/undo`,
     { method: "POST" },
   );
-  return notices ?? [];
+  return undone?.notices ?? [];
 }

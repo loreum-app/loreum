@@ -4,18 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { batchSizes, inBatches } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
-import {
-  AuditLedgerService,
-  compareLockOrder,
-} from "../audit/audit-ledger.service";
-import {
-  absorbCascade,
-  captureRecord,
-  lockRecord,
-  Tx,
-} from "../audit/record-snapshot";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { lockWorld, type Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
@@ -237,11 +230,12 @@ export class EntityTypesService {
       sceneAppearances,
       tagLinks,
     ] = await Promise.all([
+      // Prisma splits one long list over several queries, but not two.
       this.prisma.relationship.count({
         where: {
           OR: [
-            { sourceEntityId: { in: entityIds } },
-            { targetEntityId: { in: entityIds } },
+            { sourceEntity: { item: { itemTypeId: itemType.id } } },
+            { targetEntity: { item: { itemTypeId: itemType.id } } },
           ],
         },
       }),
@@ -286,13 +280,16 @@ export class EntityTypesService {
         Visibility.all(),
         tx,
       );
+      const count = itemType._count.items;
+      if (disposition?.entities === "delete" && count > batchSizes.lock) {
+        await lockWorld(tx, projectId);
+      }
       const before = await ledger.capture(
         projectId,
         "ItemType",
         itemType.id,
         "delete",
       );
-      const count = itemType._count.items;
       const mode = count === 0 ? undefined : disposition?.entities;
 
       if (count > 0 && !mode) {
@@ -337,32 +334,15 @@ export class EntityTypesService {
             where: { itemTypeId: itemType.id },
             select: { entityId: true },
           })
-        )
-          .map((i) => i.entityId)
-          // In the order every multi-record write locks records, so they
-          // rarely deadlock with each other.
-          .sort((a, b) =>
-            compareLockOrder(
-              { targetModel: "Entity", targetId: a },
-              { targetModel: "Entity", targetId: b },
-            ),
-          );
+        ).map((i) => i.entityId);
 
         if (before) {
           before.pointers = before.pointers.filter((p) => p.table !== "item");
         }
-        for (const entityId of entityIds) {
-          const ref = {
-            projectId,
-            model: "Entity" as const,
-            targetId: entityId,
-          };
-          await lockRecord(tx, ref);
-          if (!before) continue;
-          const entity = await captureRecord(tx, ref, { dependents: true });
-          if (entity) absorbCascade(before, entity);
+        await ledger.captureDeletedWith(before, projectId, entityIds);
+        for (const ids of inBatches(entityIds)) {
+          await tx.entity.deleteMany({ where: { id: { in: ids } } });
         }
-        await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
       }
 
       await tx.itemType.delete({ where: { id: itemType.id } });

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Features
+
+- Search your whole world with Ctrl+K, or on a search page with filters.
+
+### Fixes
+
+- Deleting a type together with its records works for types with many records, and so does undoing it.
+- Renaming a record that a great many texts link to works, and so does undoing it.
+- Authors get a note when a player's AI app is refused a name for their character.
+
 ## [0.17.0] - 2026-12-27
 
 Authors can write in the same text at the same time, and texts save by themselves.

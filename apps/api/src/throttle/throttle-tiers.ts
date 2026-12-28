@@ -26,6 +26,8 @@ export const THROTTLE_TIERS = {
   mcp: tier(40, 200, 1_000),
   /** Image bytes: a page can show dozens of images. */
   images: tier(60, 300, 1_200),
+  /** Workspace search: one request for each pause in typing. */
+  search: tier(8, 40, 150),
   /** Project export: reads every table of a project. */
   export: tier(2, 5, 10),
   /**

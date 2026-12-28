@@ -471,7 +471,9 @@ export class NotesService {
  * an author viewing the world as a player sees that player's notes but not
  * their private ones.
  */
-function readableWhere(viewer: WorldViewer): Prisma.MemberNoteWhereInput {
+export function readableWhere(
+  viewer: WorldViewer,
+): Prisma.MemberNoteWhereInput {
   const me = readerUserId(viewer);
   return {
     deletedAt: null,

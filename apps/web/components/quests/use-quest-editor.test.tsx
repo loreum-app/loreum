@@ -7,11 +7,15 @@ import { connect, pathRows } from "@/lib/quests/flow";
 import { quietRelay } from "@/lib/quests/test-fixtures";
 import { useQuestEditor } from "./use-quest-editor";
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-  apiWithHistoryEntry: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const request = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api: request,
+    send: request,
+    apiWithHistoryEntry: vi.fn(),
+  };
+});
 
 const lookups: QuestLookups = {
   entities: new Map(),

@@ -34,6 +34,7 @@ import { PlayerRenames } from "../world-access/player-renames";
 import { PrismaService } from "../prisma/prisma.service";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
+import { McpSearchLimit } from "./mcp-search-limit";
 import { mcpViewer, ToolRegistrar } from "./tool-utils";
 import {
   assertOwnCharacter,
@@ -104,6 +105,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private erasService: ErasService,
     private tagsService: TagsService,
     private searchService: SearchService,
+    private searchLimit: McpSearchLimit,
     private styleGuideService: StyleGuideService,
     private referencesService: ReferencesService,
     private imagesService: ImagesService,
@@ -225,12 +227,19 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
             entitySlug,
             updates,
           ),
-        rename: async (entitySlug, updates, run) =>
-          this.playerRenames.guard(
+        admitNames: async (entitySlug, updates, earlier) =>
+          this.playerRenames.admit(
             await playerWriter(),
             entitySlug,
             updates,
-            run,
+            earlier,
+          ),
+        noteRefusedNames: async (entitySlug, updates, error) =>
+          this.playerRenames.noteRefusal(
+            await playerWriter(),
+            entitySlug,
+            updates,
+            error,
           ),
         galleryEdit: async (entitySlug) => {
           await assertOwnCharacter(
@@ -248,15 +257,18 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     registerProjectTools(reg, ctx, {
       projects: this.projectsService,
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
       questsEnabled: this.config.quests.enabled,
+      worldAccess: this.worldAccess,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
     // orientation tools so every client sees the same stable order.
     registerChatGptTools(reg, ctx, {
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entities: this.entitiesService,
       lore: this.loreService,
       timeline: this.timelineService,

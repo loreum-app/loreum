@@ -582,7 +582,7 @@ const phases: RoadmapPhase[] = [
         title: "Workspace search",
         description:
           "Press Ctrl+K to search your whole world, with the best matches first, filters, and room for typos",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Game data export",

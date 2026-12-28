@@ -15,11 +15,15 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects/reach/storyboard/new-plotline",
 }));
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-  apiWithHistoryEntry: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const request = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api: request,
+    send: request,
+    apiWithHistoryEntry: vi.fn(),
+  };
+});
 
 const heist: PlotStructure = {
   id: "structure-1",
@@ -172,7 +176,7 @@ describe("New plotline", () => {
     await createNamed("The Missing Bell");
     router.push.mockReset();
     vi.mocked(api).mockRejectedValue(
-      new ApiError(409, null, "The plotline changed since."),
+      new ApiError(409, {}, "The plotline changed since."),
     );
 
     await act(async () => {

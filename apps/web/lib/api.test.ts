@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, api, mcpUrlForProject } from "./api";
+import { API_URL, ApiError, api, mcpUrlForProject, send } from "./api";
 
 function mockFetch(status: number, body: string, contentType = "text/plain") {
   return vi.fn(
@@ -174,5 +174,26 @@ describe("mcpUrlForProject", () => {
 
   it("leaves an ASCII slug as it is", () => {
     expect(mcpUrlForProject("star-wars")).toBe(`${API_URL}/mcp/star-wars`);
+  });
+});
+
+describe("send", () => {
+  it("counts a request as done when the API confirmed it but the answer broke off", async () => {
+    vi.stubGlobal("fetch", mockFetch(200, '{"id": "entry', "application/json"));
+
+    await expect(
+      send("/projects/x/history/e1/undo", { method: "POST" }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("raises the server's message when the API refuses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(409, JSON.stringify({ message: "Already undone" })),
+    );
+
+    await expect(
+      send("/projects/x/history/e1/undo", { method: "POST" }),
+    ).rejects.toThrow("Already undone");
   });
 });

@@ -56,15 +56,6 @@ export function saveConversation(
       });
 }
 
-export async function undoHistoryEntry(
-  projectSlug: string,
-  historyEntryId: string,
-): Promise<void> {
-  await api(`${world(projectSlug)}/history/${historyEntryId}/undo`, {
-    method: "POST",
-  });
-}
-
 /** Workspace pages of quests and conversations. */
 export const questHref = (projectSlug: string, slug: string) =>
   `${world(projectSlug)}/quests/${encodeURIComponent(slug)}`;

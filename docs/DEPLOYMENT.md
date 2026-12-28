@@ -338,6 +338,65 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, workspace search:** Expand-only migrations and no maintenance
+  window. The first migration creates the `pg_trgm` and `btree_gin`
+  extensions, which a database role may do when it has `CREATE` on the
+  database. The role in the Compose files has it.
+
+  1. Only where the API connects as a role of your own, connect as that role
+     before deploying and check it:
+
+     ```sql
+     SELECT has_database_privilege(current_user, current_database(), 'CREATE');
+     ```
+
+     If the answer is `f`, run this as a superuser in the same database first:
+
+     ```sql
+     CREATE EXTENSION IF NOT EXISTS pg_trgm;
+     CREATE EXTENSION IF NOT EXISTS btree_gin;
+     ```
+
+  2. Deploy. The migrations, in order:
+     - `20270310000000_search_entries` adds the `search_entries` and
+       `search_fills` tables and the functions that write them.
+     - `20270310000100_search_triggers` adds a trigger to each table that is
+       searched, and one to `projects`. It gives up after waiting 5 seconds for a lock, and then
+       changes nothing. If it fails with "canceling statement due to lock
+       timeout" or "deadlock detected", run
+       `pnpm --filter api exec prisma migrate resolve --rolled-back 20270310000100_search_triggers`
+       and then the migrations again.
+     - `20270310000200_search_entries_words_index`,
+       `20270310000300_search_entries_name_index`, and
+       `20270310000400_search_entries_names_by_project_index` build indexes
+       with `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index
+       before running the migrations again.
+     - `20270310000500_search_write_speed` replaces the function that writes
+       index rows with a faster one.
+  3. Nothing else is needed. The API adds existing records to the index in
+     the background, starting within five minutes, and the search page says
+     that some records may be missing until it is done. This query lists what
+     is left:
+
+     ```sql
+     SELECT source, position FROM search_fills WHERE "finishedAt" IS NULL;
+     ```
+
+  The previous release keeps working while both run and after a rollback: it
+  doesn't read the new tables, and the triggers index what it writes.
+
+  To build the index again at any time, run
+  `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
+  command can be run again after a failure.
+
+- **Unreleased, large changes:** No migrations. Deleting a type with many
+  records, renaming a record that many texts link to, and undoing either now
+  locks the whole world, and only 0.17.0 and later wait for that lock. When
+  you upgrade from a release before 0.17.0, a save on the old slot can be
+  overwritten by such a change on the new one. Upgrade to 0.17.0 first, or put
+  this release in place in a maintenance window, with the old slot stopped
+  before the new one takes requests.
+
 - **0.17.0, deploying it:** No maintenance window and one backfill. The
   entries below describe the backfill and the migrations. The release needs Node 22.19 or later
   (0.16 needed 22.12); check `node --version` as the user that runs PM2.

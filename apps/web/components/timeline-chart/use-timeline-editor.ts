@@ -13,6 +13,7 @@ import { EVENT_NAMES } from "@/lib/live/event-names";
 import { expectedFor, useLiveUpdates } from "@/lib/live/live-page";
 import { clearRecordDrafts } from "@/lib/drafts";
 import { undoHistoryEntry } from "@/lib/history";
+import { undoFailureText } from "@/lib/undo-failure";
 import { sectionsOf } from "@/lib/text-sections";
 import {
   EMPTY_STACKS,
@@ -363,7 +364,10 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
         });
       } catch (err) {
         setStacks(dropLatestDone);
-        notify({ tone: "error", message: failure(err, "undo that change") });
+        notify({
+          tone: "error",
+          message: undoFailureText(err, "Couldn't undo that change: "),
+        });
       }
       await latest.current.onReload();
     });

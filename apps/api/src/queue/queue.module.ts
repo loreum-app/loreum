@@ -11,7 +11,6 @@ import { NotificationProcessor } from "./processors/notification.processor";
 import { SearchIndexProcessor } from "./processors/search-index.processor";
 import { MaintenanceProcessor } from "./processors/maintenance.processor";
 import { NotificationListener } from "./listeners/notification.listener";
-import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
 import { FAILED_JOB_RETENTION } from "./retry-ladder";
@@ -65,7 +64,6 @@ import { QueueWorkerGate } from "./queue-worker-gate";
     // Listeners (event → job translation)
     NotificationListener,
     WorldDigestListener,
-    SearchIndexListener,
     MaintenanceListener,
     QueueMetrics,
     EdgeCacheListener,

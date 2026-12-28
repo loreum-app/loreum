@@ -75,15 +75,6 @@ export function changeFlow(
   );
 }
 
-export function undoHistoryEntry(
-  projectSlug: string,
-  historyEntryId: string,
-): Promise<unknown> {
-  return api(`${worldPath(projectSlug)}/history/${historyEntryId}/undo`, {
-    method: "POST",
-  });
-}
-
 export function listPhrases(projectSlug: string): Promise<QuestPhrase[]> {
   return api(`${worldPath(projectSlug)}/quests/phrases`);
 }

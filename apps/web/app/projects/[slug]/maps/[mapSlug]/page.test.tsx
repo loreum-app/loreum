@@ -14,11 +14,15 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects/reach/maps/the-galaxy",
 }));
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-  apiWithHistoryEntry: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const request = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api: request,
+    send: request,
+    apiWithHistoryEntry: vi.fn(),
+  };
+});
 
 function project(readOnlySince: string | null): Project {
   return {
