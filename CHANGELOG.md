@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
+Search a whole world, check its story, and take it with you as documents or game data.
+
 ### Features
 
 - Search your whole world with Ctrl+K, or on a search page with filters.

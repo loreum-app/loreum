@@ -343,7 +343,7 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **Unreleased, workspace search:** Expand-only migrations and no maintenance
+- **0.18.0, workspace search:** Expand-only migrations and no maintenance
   window. The first migration creates the `pg_trgm` and `btree_gin`
   extensions, which a database role may do when it has `CREATE` on the
   database. The role in the Compose files has it.
@@ -394,7 +394,7 @@ note and needs a maintenance window.
   `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
   command can be run again after a failure.
 
-- **Unreleased, large changes:** No migrations. Deleting a type with many
+- **0.18.0, large changes:** No migrations. Deleting a type with many
   records, renaming a record that many texts link to, and undoing either now
   locks the whole world, and only 0.17.0 and later wait for that lock. When
   you upgrade from a release before 0.17.0, a save on the old slot can be
@@ -402,7 +402,7 @@ note and needs a maintenance window.
   this release in place in a maintenance window, with the old slot stopped
   before the new one takes requests.
 
-- **Unreleased, story facts:** Expand and migrate, and no maintenance
+- **0.18.0, story facts:** Expand and migrate, and no maintenance
   window. The migrations, in order:
 
   - `20270302000000_story_facts` adds the `story_facts` and
@@ -445,7 +445,7 @@ note and needs a maintenance window.
   - An incremental export fails for a world whose facts changed after its
     cursor. A full export works and leaves the facts out.
 
-- **Unreleased, names of custom fields in game data:** Expand only, and no
+- **0.18.0, names of custom fields in game data:** Expand only, and no
   maintenance window. `20270303000000_field_export_names` adds a table. It gives
   up after waiting 5 seconds for a lock, and then changes nothing. If it fails
   with "canceling statement due to lock timeout", run
@@ -455,7 +455,7 @@ note and needs a maintenance window.
   first game data export in the new release. The previous release doesn't read or
   write the table, so what it saves can't change a name.
 
-- **Unreleased, Consistency page:** Expand only, and no maintenance window.
+- **0.18.0, Consistency page:** Expand only, and no maintenance window.
   `20270311000000_dismissed_problems` adds a table, which the previous release
   doesn't read or write. It gives up after waiting 5 seconds for a lock, and
   then changes nothing. If it fails with "canceling statement due to lock
@@ -463,7 +463,7 @@ note and needs a maintenance window.
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270311000000_dismissed_problems`
   and then the migrations again.
 
-- **Unreleased, the storyboard for readers:** Expand only, and no maintenance
+- **0.18.0, the storyboard for readers:** Expand only, and no maintenance
   window. `20270219000000_players_see_storyboard` adds `playersSeeStoryboard` to
   `projects`, off for every world, and the previous release runs unchanged. It
   gives up after waiting 5 seconds for a lock, and then changes nothing. If it
