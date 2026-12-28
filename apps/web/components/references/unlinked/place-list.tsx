@@ -55,14 +55,15 @@ const message = (error: unknown, fallback: string) =>
 function searchOf(
   query: PlacesQuery,
   dismissed: boolean,
-  records: TextRecordRef[] = "source" in query ? [query.source] : [],
+  records?: TextRecordRef[],
 ): string {
+  const sources = records ?? ("source" in query ? [query.source] : []);
   const search = new URLSearchParams(
     "target" in query
       ? { targetModel: query.target.model, targetId: query.target.id }
       : {},
   );
-  for (const { model, id } of records)
+  for (const { model, id } of sources)
     search.append("source", `${model}:${id}`);
   if ("target" in query && query.sharedName) {
     search.set("sharedName", query.sharedName);
