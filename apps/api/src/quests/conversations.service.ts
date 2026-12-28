@@ -35,7 +35,8 @@ import {
   assertCharacters,
   assertWorldHasQuests,
   entityRef,
-  entityRefSelect,
+  inWorld,
+  scopedRefSelect,
 } from "./linked-records";
 import {
   conversationOutlines,
@@ -100,6 +101,7 @@ export class ConversationsService {
     });
     const outlines = await conversationOutlines(
       this.prisma,
+      projectId,
       rows.map((row) => row.id),
     );
     return this.imageUrls.resolve(
@@ -335,14 +337,17 @@ export class ConversationsService {
             goesToId: true,
             difficulty: true,
             outcome: true,
-            speaker: { select: entityRefSelect },
+            speaker: { select: scopedRefSelect },
           },
         },
       },
     });
     if (!row) throw new NotFoundException("Conversation not found");
     const { notes, lines: rows, ...rest } = row;
-    const lines = inReadingOrder(rows);
+    const lines = inReadingOrder(rows).map((line) => ({
+      ...line,
+      speaker: inWorld(projectId, line.speaker),
+    }));
     return this.imageUrls.resolve(
       {
         ...summary(rest, {
@@ -396,7 +401,7 @@ async function writeLines(
   });
   for (const line of lines.updated) {
     const { id, ...data } = withoutUses(line);
-    await tx.conversationLine.update({ where: { id }, data });
+    await tx.conversationLine.update({ where: { id, ...owner }, data });
   }
   await tx.conversationLine.deleteMany({
     where: {

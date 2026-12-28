@@ -353,18 +353,21 @@ export async function writeSectionChanges(
   if (deleted.length) {
     await rememberReaders(db, record, deleted, keepsReaders);
     await db.textSection.deleteMany({
-      where: { id: { in: deleted.map((row) => row.id) } },
+      where: { projectId, id: { in: deleted.map((row) => row.id) } },
     });
   }
   for (const { to } of updated) {
     await db.textSection.update({
-      where: { id: to.id },
+      where: { id: to.id, projectId },
       data: { field: to.field, body: to.body },
     });
   }
   const leaving = leavingAuthorsText(model, changes);
   if (leaving.length) {
-    const about = { sectionId: { in: leaving.map((row) => row.id) } };
+    const about = {
+      projectId,
+      sectionId: { in: leaving.map((row) => row.id) },
+    };
     const grants = await db.knowledgeGrant.findMany({
       where: about,
       select: { sectionId: true },

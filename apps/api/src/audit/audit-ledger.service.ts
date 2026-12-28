@@ -703,7 +703,8 @@ export class AuditLedgerService {
           tx,
           refs.map((ref) => refOf(projectId, ref)),
         );
-        if (before) await captureEntitiesDeletedWith(tx, before, entityIds);
+        if (before)
+          await captureEntitiesDeletedWith(tx, projectId, before, entityIds);
       },
       record: async (input) => {
         await assertWritable(input.projectId);
