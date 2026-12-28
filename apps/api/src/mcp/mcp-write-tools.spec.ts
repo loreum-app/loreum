@@ -1748,6 +1748,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
             operationId: expect.any(String),
             batch: true,
             reversible: true,
+            undoes: 1,
           },
         ],
       });
