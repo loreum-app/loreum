@@ -97,7 +97,7 @@ describe("Scene form lists", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add location..." }));
+    fireEvent.click(screen.getByLabelText("Locations"));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Coruscant",

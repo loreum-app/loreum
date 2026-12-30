@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { X } from "lucide-react";
@@ -21,7 +22,7 @@ export function ChipPicker({
   createLabel,
   onCreate,
 }: {
-  /** The picker's id, so the label names it. */
+  /** The picker's id, for a caller that refers to it. */
   id?: string;
   label: React.ReactNode;
   hint?: string;
@@ -40,11 +41,13 @@ export function ChipPicker({
   /** Adds a create row that makes a record named by the search text. */
   onCreate?: (name: string, add: (slug: string) => void) => void;
 }) {
+  const ownId = useId();
+  const pickerId = id ?? ownId;
   const add = (slug: string) =>
     slug && !selected.includes(slug) && onChange([...selected, slug]);
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={pickerId}>{label}</Label>
       <div className="flex flex-wrap items-center gap-1.5">
         {selected.map((slug) => {
           const name = options.find((o) => o.slug === slug)?.name ?? slug;
@@ -66,7 +69,7 @@ export function ChipPicker({
           );
         })}
         <Combobox
-          id={id}
+          id={pickerId}
           options={options
             .filter(
               (o) => !selected.includes(o.slug) && !exclude.includes(o.slug),

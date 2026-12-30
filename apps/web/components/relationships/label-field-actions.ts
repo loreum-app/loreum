@@ -2,12 +2,12 @@ import { fireEvent, screen, within } from "@testing-library/react";
 
 /*
  * Test actions for the relationship label fields, which are comboboxes: a
- * trigger named by its label ("Label" or "Other side's label") that opens a
+ * trigger with a visible label ("Label" or "Other side's label") that opens a
  * popup of suggestions with a search box and a "Use" row for typed text.
  */
 
 export function labelField(name: string): HTMLElement {
-  return screen.getByRole("button", { name });
+  return screen.getByLabelText(name);
 }
 
 /** The text the label field shows, or "" when it shows its placeholder. */

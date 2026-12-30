@@ -119,11 +119,8 @@ describe("StatusSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add status" }));
     const rows = screen.getAllByRole("listitem");
     const added = within(rows[1]!);
-    await choose(added.getByRole("button", { name: "Status" }), /^Deceased$/);
-    await choose(
-      added.getByRole("button", { name: "Takes effect at" }),
-      /Battle of Endor/,
-    );
+    await choose(added.getByLabelText("Status"), /^Deceased$/);
+    await choose(added.getByLabelText("Takes effect at"), /Battle of Endor/);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -159,7 +156,7 @@ describe("StatusSection", () => {
       screen.getByRole("button", { name: "Edit status changes" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Add status" }));
-    await choose(screen.getByRole("button", { name: "Status" }), /^Alive$/);
+    await choose(screen.getByLabelText("Status"), /^Alive$/);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -175,12 +172,10 @@ describe("StatusSection", () => {
       screen.getByRole("button", { name: "Connect to an event" }),
     );
 
-    expect(screen.getByRole("button", { name: "Status" })).toHaveTextContent(
-      "Deceased",
+    expect(screen.getByLabelText("Status")).toHaveTextContent("Deceased");
+    expect(screen.getByLabelText("Takes effect at")).toHaveTextContent(
+      "Choose an event",
     );
-    expect(
-      screen.getByRole("button", { name: "Takes effect at" }),
-    ).toHaveTextContent("Choose an event");
   });
 
   it("shows no old status prompt once a status with the same label exists", () => {

@@ -33,6 +33,34 @@ function openPopup(triggerName: string) {
 }
 
 describe("Combobox", () => {
+  it("is named by its visible label and the chosen value", () => {
+    render(
+      <>
+        <label htmlFor="place">Location</label>
+        <Combobox
+          id="place"
+          options={LOCATIONS}
+          value="harbor"
+          onValueChange={vi.fn()}
+        />
+      </>,
+    );
+    expect(screen.getByRole("button")).toHaveAccessibleName("Location Harbor");
+    expect(screen.getByLabelText("Location")).toBe(screen.getByRole("button"));
+  });
+
+  it("is named by its aria-label and the placeholder while nothing is chosen", () => {
+    renderCombobox({ "aria-label": "Location" });
+    expect(screen.getByRole("button")).toHaveAccessibleName(
+      "Location Link a location...",
+    );
+  });
+
+  it("says its value once when nothing labels it", () => {
+    renderCombobox({ value: "harbor" });
+    expect(screen.getByRole("button")).toHaveAccessibleName("Harbor");
+  });
+
   it("clears the selection from the clear row while a value is selected", () => {
     const { onValueChange } = renderCombobox({ value: "harbor" });
     openPopup("Harbor");

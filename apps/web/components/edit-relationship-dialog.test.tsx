@@ -363,7 +363,7 @@ describe("EditRelationshipDialog", () => {
       screen.getByRole("checkbox", { name: "Same label both ways" }),
     ).toBeChecked();
     expect(
-      screen.queryByRole("button", { name: "Other side's label" }),
+      screen.queryByLabelText("Other side's label"),
     ).not.toBeInTheDocument();
 
     typeLabel("Label", "Sworn to");

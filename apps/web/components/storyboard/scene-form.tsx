@@ -405,8 +405,9 @@ export function SceneForm({
       />
       <div className="grid gap-4 @md:grid-cols-2">
         <div className="space-y-1.5">
-          <Label>Timeline event</Label>
+          <Label htmlFor={id("event")}>Timeline event</Label>
           <Combobox
+            id={id("event")}
             options={pickers.timelineEvents.map((e) => ({
               value: e.id,
               label: e.name,

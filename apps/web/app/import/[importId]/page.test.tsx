@@ -181,7 +181,7 @@ describe("the review", () => {
   it("changes one record of a folder to an organization, and keeps that when the folder changes", async () => {
     render(<ImportDetailPage />);
     const typeOfTam = await screen.findByRole("button", {
-      name: "Type of Tam: Character",
+      name: "Type of Tam Character",
     });
     fireEvent.click(typeOfTam);
     fireEvent.click(
@@ -201,7 +201,7 @@ describe("the review", () => {
       groups: { People: { kind: "LOCATION" } },
     });
     expect(
-      screen.getByRole("button", { name: "Type of Tam: Organization" }),
+      screen.getByRole("button", { name: "Type of Tam Organization" }),
     ).toBeInTheDocument();
   });
 

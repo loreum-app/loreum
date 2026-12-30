@@ -62,7 +62,7 @@ describe("Lore infobox panel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit infobox" }));
     });
 
-    fireEvent.click(screen.getAllByRole("button", { name: "None" })[0]!);
+    fireEvent.click(screen.getByLabelText("About the event"));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: /Battle of Yavin/,

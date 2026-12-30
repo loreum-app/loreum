@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import type {
   Era,
@@ -202,8 +202,9 @@ export function InfoboxPanel({
           <SectionForm section={section} className="p-4">
             <div className="space-y-4">
               <div className="space-y-1">
-                <Label>Category</Label>
+                <Label htmlFor="lore-category">Category</Label>
                 <CategoryPicker
+                  id="lore-category"
                   categories={categories}
                   value={values.category}
                   onValueChange={(category) =>
@@ -212,9 +213,10 @@ export function InfoboxPanel({
                 />
               </div>
               <div className="space-y-1">
-                <Label>Sub-article of</Label>
+                <Label htmlFor="lore-parent">Sub-article of</Label>
                 <div className="flex items-center gap-1.5">
                   <Combobox
+                    id="lore-parent"
                     options={parentOptions}
                     value={values.parentSlug}
                     onValueChange={(parentSlug) =>
@@ -315,11 +317,13 @@ function OptionalPicker({
   searchPlaceholder: string;
   error: string | null;
 }) {
+  const id = useId();
   return (
     <div className="space-y-1">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <div className="flex items-center gap-1.5">
         <Combobox
+          id={id}
           options={options}
           value={value}
           onValueChange={onValueChange}
