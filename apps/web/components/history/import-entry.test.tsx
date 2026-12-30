@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { HistoryEntry, HistoryImport } from "@loreum/types";
-import HistoryPage from "@/app/projects/[slug]/history/page";
+import HistoryPage from "@/app/projects/[slug]/(standard)/history/page";
 import { api, ApiError } from "@/lib/api";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));

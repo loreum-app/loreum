@@ -1154,7 +1154,7 @@ export function SheetDesigner({
     // On a phone, a field opens as its own screen.
     if (selectedDraft && mobileView === "fields" && mobileOpen) {
       return (
-        <div ref={top} className="space-y-4 p-4">
+        <div ref={top} className="space-y-4">
           {header}
           <Button
             variant="ghost"
@@ -1171,7 +1171,7 @@ export function SheetDesigner({
       );
     }
     return (
-      <div ref={top} className="space-y-4 p-4">
+      <div ref={top} className="space-y-4">
         {header}
         <div role="tablist" aria-label="Designer" className="flex gap-1">
           {(["fields", "preview"] as const).map((view) => (
@@ -1205,7 +1205,7 @@ export function SheetDesigner({
   return (
     // The list and the selected field's settings scroll separately, so the
     // settings and Save stay in view however far down the list the field is.
-    <div className="flex h-full flex-col gap-4 px-4 pt-4 md:px-6 md:pt-6">
+    <div data-fill-height className="flex h-full flex-col gap-4">
       {header}
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
         <div className="min-h-0 min-w-0 overflow-y-auto px-1 pb-6 [scrollbar-gutter:stable]">

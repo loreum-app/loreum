@@ -97,6 +97,19 @@ export interface UnlinkedNameCounts {
   linkable: number;
 }
 
+/** A record's name that authors said no to. */
+export interface RefusedName {
+  target: ReferenceTarget;
+  name: string;
+  /** No place of the name is suggested; otherwise only some were refused. */
+  never: boolean;
+  /**
+   * The places left out because of it at present. It can be 0 only for a name
+   * that is never suggested.
+   */
+  places: number;
+}
+
 /** Response of GET .../references/unlinked: the whole world, most places first. */
 export interface UnlinkedNamesSummary {
   named: (UnlinkedNameCounts & { target: ReferenceTarget })[];
@@ -105,8 +118,14 @@ export interface UnlinkedNamesSummary {
     name: string;
     candidates: ReferenceTarget[];
   })[];
-  /** Records and shared names in all; the lists may hold fewer. */
+  /** Records and shared names in all; the two lists may hold fewer. */
   total: number;
+  /**
+   * Every name with a refusal that still applies, by name. A refusal of a
+   * name that its record no longer has, or of a sentence that has changed,
+   * applies to nothing and isn't listed.
+   */
+  refused: RefusedName[];
 }
 
 /** Body of POST .../references/unlinked/link: chosen places, or all of a kind. */

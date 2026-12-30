@@ -77,7 +77,7 @@ export function AuthorDashboard() {
   const isEmpty = summary !== null && hasNoRecords(summary.counts);
 
   return (
-    <div className="space-y-4 p-4 md:p-6">
+    <div className="space-y-4">
       <div className="pb-2">
         <DashboardHeader hasQuests={hasQuests} onNewRecord={setCreating} />
       </div>

@@ -25,9 +25,11 @@ export default function ImportDocsPage() {
       <Steps
         items={[
           <>
-            Open <DocLink href="/import">Import</DocLink>, choose your files,
-            and choose a world to add them to or name a new one. One import can
-            have 50 MB of files and 5,000 records.
+            Press <Ui>Import files</Ui> at the top of your world&apos;s
+            Dashboard, or <Ui>Import</Ui> above your list of worlds. Both open{" "}
+            <DocLink href="/import">Import</DocLink>, where you choose your
+            files, and a world to add them to or the name of a new one. One
+            import can have 50 MB of files and 5,000 records.
           </>,
           <>
             Check the review. It counts what will be created and updated, and

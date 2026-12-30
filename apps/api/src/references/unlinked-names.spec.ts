@@ -949,4 +949,144 @@ describe("Names written without a link (integration)", () => {
       expect(JSON.stringify(rows)).not.toMatch(/kael|slept/i);
     });
   });
+
+  describe("the names left unlinked", () => {
+    const refusals = async () =>
+      (await summary()).refused.map(({ target, ...refusal }) => ({
+        id: target.id,
+        ...refusal,
+      }));
+
+    it("lists a name whose last place was refused, apart from the open names", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      await article("Watch", "- Kael\n- Kael\n\nThen Kael slept.");
+      const { places } = await placesOf(kael);
+      const no = { targets: [entityRef(kael)], dismissed: true };
+      await dismiss({ ...no, place: places[0]!.id });
+
+      const partly = await summary();
+      expect(partly.named).toMatchObject([{ places: 1 }]);
+      expect(partly.refused).toMatchObject([
+        { target: { name: "Kael" }, name: "Kael", never: false, places: 2 },
+      ]);
+
+      await dismiss({ ...no, place: places[2]!.id });
+
+      expect(await summary()).toMatchObject({
+        named: [],
+        shared: [],
+        total: 0,
+      });
+      expect(await refusals()).toEqual([
+        { id: kael.id, name: "Kael", never: false, places: 3 },
+      ]);
+
+      await dismiss({ ...no, place: places[0]!.id, dismissed: false });
+      await dismiss({ ...no, place: places[2]!.id, dismissed: false });
+      expect(await refusals()).toEqual([]);
+    });
+
+    it("lists a name that is never suggested, also when no text has it, until it is allowed again", async () => {
+      const will = await entity("CHARACTER", "Will", {
+        names: [{ name: "The Grey Smith", secret: true }],
+      });
+      const note = await article("One", "Will ran. The Grey Smith fell.");
+      const never = { targets: [entityRef(will)], dismissed: true };
+      await dismiss({ ...never, name: "Will" });
+      await dismiss({ ...never, name: "The Grey Smith" });
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 1 },
+        { id: will.id, name: "Will", never: true, places: 1 },
+      ]);
+
+      await call("patch", `/lore/${note.slug}`, {
+        content: "Nobody came.",
+      }).expect(200);
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 0 },
+        { id: will.id, name: "Will", never: true, places: 0 },
+      ]);
+
+      await dismiss({ ...never, name: "Will", dismissed: false });
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 0 },
+      ]);
+    });
+
+    it("lists each record of a shared name that was refused, and shows the places of one name alone", async () => {
+      const town = await entity("LOCATION", "Saltmere", {
+        names: [{ name: "The White Port" }],
+      });
+      const ship = await entity("ITEM", "Saltmere");
+      await article("One", "Saltmere burned. The White Port fell.");
+      const { places } = await placesOf(town);
+      for (const { id, words } of places) {
+        await dismiss({
+          targets:
+            words === "Saltmere"
+              ? [entityRef(town), entityRef(ship)]
+              : [entityRef(town)],
+          place: id,
+          dismissed: true,
+        });
+      }
+
+      const found = await refusals();
+      expect(found).toHaveLength(3);
+      expect(found).toEqual(
+        expect.arrayContaining([
+          { id: town.id, name: "Saltmere", never: false, places: 1 },
+          { id: ship.id, name: "Saltmere", never: false, places: 1 },
+          { id: town.id, name: "The White Port", never: false, places: 1 },
+        ]),
+      );
+      const ofOneName = await placesOf(
+        town,
+        "&dismissed=true&name=the%20white%20port",
+      );
+      expect(ofOneName.places.map(({ words }) => words)).toEqual([
+        "The White Port",
+      ]);
+      expect(ofOneName).toMatchObject({ total: 1, dismissed: 1 });
+    });
+
+    it("leaves out a refusal that hides nothing any more, and lists it again when the old name is back", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      const bram = await entity("CHARACTER", "Bram");
+      const note = await article("One", "Bram slept.");
+      const [place] = (await placesOf(bram)).places;
+      await dismiss({
+        targets: [entityRef(bram)],
+        place: place!.id,
+        dismissed: true,
+      });
+      await dismiss({
+        targets: [entityRef(kael)],
+        name: "Kael",
+        dismissed: true,
+      });
+      expect(await refusals()).toHaveLength(2);
+
+      await call("patch", `/lore/${note.slug}`, {
+        content: "Bram slept badly.",
+      }).expect(200);
+      const renamed = await call("patch", `/entities/${kael.slug}`, {
+        name: "Corin",
+      }).expect(200);
+      expect(await refusals()).toEqual([]);
+      expect((await summary()).named).toMatchObject([
+        { target: { id: bram.id }, places: 1 },
+      ]);
+
+      await call("patch", `/entities/${renamed.body.slug}`, {
+        name: "Kael",
+      }).expect(200);
+      expect(await refusals()).toEqual([
+        { id: kael.id, name: "Kael", never: true, places: 0 },
+      ]);
+
+      await call("delete", `/entities/${kael.slug}`).expect(204);
+      expect(await refusals()).toEqual([]);
+    });
+  });
 });

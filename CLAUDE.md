@@ -31,6 +31,7 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 ### Web (`apps/web`)
 
 - The signed-in workspace is under `app/projects/[slug]/` and the public wiki is under `app/worlds/[slug]/`. When the user describes a screen, confirm which of the two they mean.
+- A workspace page gets its width and padding from the route group its folder is in: `(standard)` for lists and records, `(narrow)` for forms and text, `(settings)` for the world's settings, and `(full)` for canvases and editors. The storyboard has the same groups below its own layout. `components/page-container.tsx` holds the widths, and a page in `(full)` uses it for a part that isn't a canvas. Pages set no outer width or padding of their own.
 - There are two timeline views. The workspace Gantt chart in `components/timeline-chart/` and `lib/timeline-chart/` already has zoom, dragging, and undo. The relationship map's time slider is `components/galaxy/galaxy-timeline.tsx`, part of the 3D map in `components/galaxy/`.
 - Text editing uses `components/rich-text/rich-text-editor.tsx`. Rendering uses `components/markdown.tsx`, and `components/references/` renders text with `[[links]]`.
 - Forms reuse `components/fields/` for custom field inputs, `components/calendar-date-field.tsx` for in-world dates, and the dialogs in `components/dialogs/`.

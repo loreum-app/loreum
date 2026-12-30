@@ -8,6 +8,7 @@ import { referenceKey } from "@loreum/references";
 import type {
   LinkUnlinkedNamesResult,
   ReferenceTarget,
+  RefusedName,
   UnlinkedNamePlace,
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
@@ -77,6 +78,8 @@ export interface PlacesOf {
   sources?: Source[];
   /** Only places that several records may be meant by, with this name. */
   sharedName?: string;
+  /** Only this one of the records' names. */
+  name?: string;
 }
 
 /** A place, with what the authors and the readers have to do with it. */
@@ -193,8 +196,23 @@ export class UnlinkedNamesService {
       }
       groups.set(key, group);
     };
-    await this.scan(projectId, {}, asker, (places) => {
+    const refused = new Map<string, RefusedName>();
+    const refusedAs = ({ target, name }: Candidate["found"]) => {
+      const key = `${recordKey(target)}\n${referenceKey(name)}`;
+      const listed = refused.get(key) ?? {
+        target,
+        name,
+        never: false,
+        places: 0,
+      };
+      refused.set(key, listed);
+      return listed;
+    };
+    const world = await this.scan(projectId, {}, asker, (places) => {
       for (const place of places) {
+        for (const { found, dismissed } of place.candidates) {
+          if (dismissed) refusedAs(found).places++;
+        }
         const open = openCandidates(place);
         if (isShared(place)) {
           count(shared, referenceKey(open[0]!.found.name), place, open);
@@ -203,6 +221,10 @@ export class UnlinkedNamesService {
         }
       }
     });
+    // These are listed even when no text has them at present.
+    for (const name of await world.slices.run(world.neverSuggested())) {
+      refusedAs(name).never = true;
+    }
     const mostFirst = (groups: Map<string, Group>) =>
       [...groups.values()]
         .sort((a, b) => b.places - a.places || a.name.localeCompare(b.name))
@@ -223,6 +245,11 @@ export class UnlinkedNamesService {
       ),
       shared: mostFirst(shared),
       total: named.size + shared.size,
+      refused: [...refused.values()].sort(
+        (a, b) =>
+          a.name.localeCompare(b.name) ||
+          a.target.name.localeCompare(b.target.name),
+      ),
     });
   }
 
@@ -514,7 +541,7 @@ export class UnlinkedNamesService {
     of: PlacesOf,
     { userId, signal }: Asker,
     visit: (places: JudgedPlace[], names: WorldNames) => void,
-  ): Promise<void> {
+  ): Promise<World> {
     const turn = {
       person: userId,
       world: projectId,
@@ -523,12 +550,13 @@ export class UnlinkedNamesService {
     };
     return this.turns.run(turn, async () => {
       const slices = new Slices(signal);
-      const { names, judge } = await this.loadWorld(
+      const world = await this.loadWorld(
         this.prisma,
         projectId,
         await this.loadReaders(projectId),
         slices,
       );
+      const { names, judge } = world;
       if (of.target && !names.target(of.target)) {
         throw new NotFoundException("Record not found");
       }
@@ -550,6 +578,7 @@ export class UnlinkedNamesService {
           visit(await slices.run(judged), names);
         }
       }
+      return world;
     });
   }
 
@@ -649,7 +678,19 @@ export class UnlinkedNamesService {
       }
       return judged;
     };
-    return { names, slices, judge };
+    const neverSuggested: World["neverSuggested"] = function* () {
+      const never: Candidate["found"][] = [];
+      const records = new Set([...refused.values()].flatMap((ids) => [...ids]));
+      let hashed = 0;
+      for (const record of records) {
+        for (const name of names.namesOf(record)) {
+          if (refused.get(nameHash(name.name))?.has(record)) never.push(name);
+          if (++hashed % 500 === 0) yield;
+        }
+      }
+      return never;
+    };
+    return { names, slices, judge, neverSuggested };
   }
 
   private async loadReaders(projectId: string): Promise<WorldReaders> {
@@ -708,6 +749,11 @@ interface World {
     places: Place[],
     wanted: (place: Place) => UnlinkedRecordRef | undefined,
   ) => Generator<void, JudgedPlace[]>;
+  /**
+   * The names that authors refused everywhere. Only hashes are stored, so the
+   * names of the records that have a refusal are hashed and compared.
+   */
+  neverSuggested: () => Generator<void, Candidate["found"][]>;
 }
 
 interface PickedLink {
@@ -732,13 +778,14 @@ const isSource = (source: { model: string; id: string }): source is Source =>
 /** The candidates of a place that a question is about. */
 function asked(
   place: JudgedPlace,
-  { target, sharedName }: PlacesOf,
+  { target, sharedName, name }: PlacesOf,
   dismissed: boolean,
 ): JudgedCandidate[] {
   if (sharedName && !hasSharedName(place, sharedName)) return [];
   return place.candidates.filter(
     (candidate) =>
       !!candidate.dismissed === dismissed &&
+      (!name || referenceKey(candidate.found.name) === referenceKey(name)) &&
       (!target || recordKey(candidate.target) === recordKey(target)),
   );
 }

@@ -80,7 +80,7 @@ export function ScriptSheetsSection() {
     );
   }
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <header>
         <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
           <SignalDot />
@@ -110,7 +110,7 @@ export function ScriptSheetsSection() {
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

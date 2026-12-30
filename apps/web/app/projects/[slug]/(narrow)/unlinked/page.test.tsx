@@ -1,0 +1,345 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WorldProvider } from "@/components/quests/test-world";
+import { api } from "@/lib/api";
+import UnlinkedNamesPage from "./page";
+
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useParams: () => ({ slug: "reach" }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(api).mockReset().mockResolvedValue({
+    named: [],
+    shared: [],
+    total: 0,
+    refused: [],
+  });
+});
+
+const kael = {
+  model: "Entity",
+  id: "kael",
+  name: "Kael",
+  slug: "kael",
+  kind: "CHARACTER",
+  itemTypeId: null,
+  itemTypeSlug: null,
+  itemTypeName: null,
+  summary: null,
+  imageUrl: null,
+  imageCrop: null,
+};
+const forge = { model: "LoreArticle", id: "forge" };
+
+/** A world where one text has "Kael" once, with what authors said no to. */
+function serveOnePlace(refusal: "place" | "name" | null, isInText = true) {
+  let dismissed = refusal;
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (options?.method === "PUT") {
+      const body = JSON.parse(options.body as string);
+      dismissed = body.dismissed ? (body.name ? "name" : "place") : null;
+      return undefined;
+    }
+    const refused = isInText && dismissed ? 1 : 0;
+    const open = isInText && !dismissed ? 1 : 0;
+    if (!path.includes("/places?")) {
+      const counts = { places: 1, records: 1, linkable: 1 };
+      return {
+        named: open ? [{ target: kael, ...counts }] : [],
+        shared: [],
+        total: open,
+        refused: dismissed
+          ? [
+              {
+                target: kael,
+                name: "Kael",
+                never: dismissed === "name",
+                places: refused,
+              },
+            ]
+          : [],
+      };
+    }
+    const listed = path.includes("dismissed=true") ? refused : open;
+    const counts = {
+      total: listed,
+      linkable: open,
+      linkableFirsts: open,
+      dismissed: refused,
+    };
+    return {
+      places: listed
+        ? [
+            {
+              id: "place-1",
+              source: {
+                ...forge,
+                title: "The Forge",
+                slug: "the-forge",
+                entityType: null,
+                itemTypeSlug: null,
+                parent: null,
+              },
+              field: "content",
+              inSection: false,
+              before: "Then ",
+              words: "Kael",
+              after: " slept.",
+              sure: true,
+              alike: 1,
+              candidates: [
+                {
+                  target: kael,
+                  name: "Kael",
+                  link: "[[Kael]]",
+                  noLink: null,
+                  warning: null,
+                  dismissed,
+                },
+              ],
+              moreCandidates: 0,
+            },
+          ]
+        : [],
+      records: listed,
+      byRecord: [{ ...forge, ...counts }],
+      ...counts,
+    };
+  });
+}
+
+const answers = () =>
+  vi
+    .mocked(api)
+    .mock.calls.filter(([, options]) => options?.method === "PUT")
+    .map(([, options]) => JSON.parse(options!.body as string));
+const searchesOfWorld = () =>
+  vi
+    .mocked(api)
+    .mock.calls.filter(([path]) => path.endsWith("/references/unlinked"));
+const leftUnlinked = () =>
+  screen.getByRole("heading", { name: "Names left unlinked" }).parentElement!;
+const ALL_LINKED = "Every name in your texts that matches a record is linked.";
+const NONE_WAITING = "No other names in your texts are waiting for a link.";
+
+const show = (props: Partial<Parameters<typeof WorldProvider>[0]> = {}) =>
+  render(
+    <WorldProvider {...props}>
+      <UnlinkedNamesPage />
+    </WorldProvider>,
+  );
+
+describe("the Unlinked names page", () => {
+  it("searches the world's texts for an author", async () => {
+    show();
+    expect(
+      await screen.findByText(
+        "Every name in your texts that matches a record is linked.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Names left unlinked")).toBeNull();
+  });
+
+  it("lists a refused place when no names are open, and offers it again above once it is taken back", async () => {
+    serveOnePlace("place");
+    show();
+    const row = await screen.findByRole("button", { name: /^Kael/ });
+    expect(leftUnlinked()).toContainElement(row);
+    expect(row).toHaveTextContent("Kaelfor Kael (Character)1 place refused");
+    expect(screen.getByText(NONE_WAITING)).toBeVisible();
+    expect(screen.queryByText(ALL_LINKED)).toBeNull();
+
+    fireEvent.click(row);
+    expect(await screen.findByText("Kael", { selector: "mark" })).toBeVisible();
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.some(([path]) =>
+          path.endsWith(
+            "/places?targetModel=Entity&targetId=kael&name=Kael&dismissed=true",
+          ),
+        ),
+    ).toBe(true);
+    const again = screen.getByRole("button", { name: "Offer again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+
+    expect(
+      await screen.findByRole("button", { name: /1 place in 1 text/ }),
+    ).toBeVisible();
+    expect(screen.queryByText("Names left unlinked")).toBeNull();
+    expect(screen.getByText('"Kael" is offered again.')).toHaveFocus();
+    expect(answers()).toEqual([
+      {
+        targets: [{ model: "Entity", id: "kael" }],
+        place: "place-1",
+        dismissed: false,
+      },
+    ]);
+  });
+
+  it("allows a name again that no text has at present", async () => {
+    serveOnePlace("name", false);
+    show();
+    const row = await screen.findByRole("button", { name: /^Kael/ });
+    expect(row).toHaveTextContent("Never suggested");
+    fireEvent.click(row);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: 'Offer "Kael" again everywhere',
+      }),
+    );
+
+    expect(await screen.findByText(ALL_LINKED)).toBeVisible();
+    expect(screen.queryByText("Names left unlinked")).toBeNull();
+    expect(answers()).toEqual([
+      {
+        targets: [{ model: "Entity", id: "kael" }],
+        name: "Kael",
+        dismissed: false,
+      },
+    ]);
+  });
+
+  it.each([
+    ["Not this one", "This place won't be suggested.", "1 place refused"],
+    ['Never "Kael"', `"Kael" won't be suggested anywhere.`, "Never suggested"],
+  ])(
+    "says where to change %s, and lists it there without another search of the world",
+    async (button, said, note) => {
+      serveOnePlace(null);
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: /^Kael/ }));
+      const no = await screen.findByRole("button", { name: button });
+      await waitFor(() => expect(no).toBeEnabled());
+
+      fireEvent.click(no);
+
+      const link = await screen.findByRole("link", {
+        name: "Names left unlinked",
+      });
+      expect(link).toHaveAttribute(
+        "href",
+        "/projects/reach/unlinked#left-unlinked",
+      );
+      expect(link.parentElement).toHaveTextContent(
+        `${said} You can change that under Names left unlinked.`,
+      );
+      expect(
+        within(leftUnlinked()).getByRole("button", { name: /^Kael/ }),
+      ).toHaveTextContent(note);
+      expect(searchesOfWorld()).toHaveLength(1);
+    },
+  );
+
+  it("shows what was refused in a read-only world, without a way to change it", async () => {
+    serveOnePlace("name", false);
+    show({ readOnly: true });
+    fireEvent.click(await screen.findByRole("button", { name: /^Kael/ }));
+
+    expect(
+      await screen.findByText(
+        "No text has this name without a link at present.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Offer/ })).toBeNull();
+  });
+
+  it("tells a player who can use it, and asks the server for nothing", () => {
+    show({ role: "PLAYER" });
+    expect(
+      screen.getByText("Only authors can look for unlinked names."),
+    ).toBeVisible();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("counts nothing beside a name once its last place is linked, and still offers to undo that", async () => {
+    const one = { total: 1, linkable: 1, linkableFirsts: 1, dismissed: 0 };
+    const none = { total: 0, linkable: 0, linkableFirsts: 0, dismissed: 0 };
+    let isLinked = false;
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.endsWith("/link")) {
+        isLinked = true;
+        return {
+          linked: 1,
+          gone: 0,
+          remaining: 0,
+          left: [],
+          changed: [forge],
+          historyEntryId: "entry-1",
+        };
+      }
+      if (!path.includes("/places?")) {
+        return {
+          named: [{ target: kael, places: 1, records: 1 }],
+          shared: [],
+          total: 1,
+          refused: [],
+        };
+      }
+      if (isLinked) {
+        return { places: [], records: 0, byRecord: [], ...none };
+      }
+      return {
+        places: [
+          {
+            id: "place-1",
+            source: {
+              ...forge,
+              title: "The Forge",
+              slug: "the-forge",
+              entityType: null,
+              itemTypeSlug: null,
+              parent: null,
+            },
+            field: "content",
+            inSection: false,
+            before: "Then ",
+            words: "Kael",
+            after: " slept.",
+            sure: true,
+            alike: 1,
+            candidates: [
+              {
+                target: kael,
+                name: "Kael",
+                link: "[[Kael]]",
+                noLink: null,
+                warning: null,
+                dismissed: null,
+              },
+            ],
+            moreCandidates: 0,
+          },
+        ],
+        records: 1,
+        byRecord: [{ ...forge, ...one }],
+        ...one,
+      };
+    });
+    show();
+    const heading = await screen.findByRole("button", { name: /^Kael/ });
+    expect(heading).toHaveTextContent("1 place in 1 text");
+    fireEvent.click(heading);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Link" }));
+
+    expect(await screen.findByText("Linked 1 place.")).toBeVisible();
+    await waitFor(() => expect(heading.textContent).toBe("Kael"));
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+});

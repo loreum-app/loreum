@@ -384,7 +384,7 @@ export function MembersPanel({
       : null;
 
   return (
-    <div className={cn("max-w-5xl space-y-5", hasSeats && "2xl:max-w-7xl")}>
+    <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="eyebrow text-muted-foreground">
