@@ -226,20 +226,6 @@ describe("MembersPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("links people who run the world to its setup, and not a player", async () => {
-    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
-    const { unmount } = renderPanel();
-    expect(
-      await screen.findByRole("link", { name: "Game setup" }),
-    ).toHaveAttribute("href", "/projects/saltmere/setup");
-    unmount();
-
-    serve(membersResponse({ userId: "mira", role: "PLAYER", isAdmin: false }));
-    renderPanel();
-    await screen.findByRole("table");
-    expect(screen.queryByRole("link", { name: "Game setup" })).toBeNull();
-  });
-
   it("shows a GM without admin rights a player's rights as words", async () => {
     serve(
       membersResponse(

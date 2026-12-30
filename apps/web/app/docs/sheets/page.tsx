@@ -32,7 +32,8 @@ export default function SheetsDocsPage() {
         Every type has a designer page where you add its fields, arrange them,
         and preview the sheet. To open it, go to the type&apos;s list, such as{" "}
         <Ui>Characters</Ui> or one of your custom types, and choose{" "}
-        <Ui>Fields and sheet</Ui>. On a record&apos;s page,{" "}
+        <Ui>Fields and sheet</Ui>, or choose the type under <Ui>Settings</Ui>,
+        then <Ui>Custom fields</Ui>. On a record&apos;s page,{" "}
         <Ui>Edit fields and sheet</Ui> opens the designer of that record&apos;s
         type. Only authors and GMs see these buttons; players can fill in their
         own characters&apos; sheets but can&apos;t change the fields.

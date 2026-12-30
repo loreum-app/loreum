@@ -79,7 +79,7 @@ export function DashboardHeader({
             </Link>
           )}
           {isAdmin && (
-            <Link href={`${base}/settings#export`} className={actionClass}>
+            <Link href={`${base}/settings/export`} className={actionClass}>
               <Download />
               Export
             </Link>

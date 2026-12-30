@@ -177,13 +177,15 @@ export default function WorldsDocsPage() {
         Characters, locations, organizations, and your own types can carry extra
         fields you define for each world, such as a rank, hit points, or a table
         of weapons. Open the type&apos;s list page and choose{" "}
-        <Ui>Fields and sheet</Ui> to design them. Each field is shown either in
-        the summary, beside the page&apos;s text and in the wiki&apos;s infobox,
-        or on the sheet in the main column, grouped by section. Fields can hold
-        text, numbers, choices, dates, links, dice, pools, tables, and values
-        calculated from a formula. In the workspace, a record whose sheet is
-        blank shows one line with <Ui>Fill in the sheet</Ui>, and the wiki shows
-        only the sheet fields that have a value.
+        <Ui>Fields and sheet</Ui> to design them, or choose the type under{" "}
+        <Ui>Settings</Ui>, then <Ui>Custom fields</Ui>. Each field is shown
+        either in the summary, beside the page&apos;s text and in the
+        wiki&apos;s infobox, or on the sheet in the main column, grouped by
+        section. Fields can hold text, numbers, choices, dates, links, dice,
+        pools, tables, and values calculated from a formula. In the workspace, a
+        record whose sheet is blank shows one line with{" "}
+        <Ui>Fill in the sheet</Ui>, and the wiki shows only the sheet fields
+        that have a value.
       </P>
       <P>
         <DocLink href="/docs/sheets">Sheets and formulas</DocLink> explains each

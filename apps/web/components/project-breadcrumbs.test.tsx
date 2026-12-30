@@ -4,6 +4,8 @@ import {
   BreadcrumbLabelsProvider,
   useBreadcrumbLabel,
 } from "@/lib/breadcrumb-labels";
+import { MembershipProvider } from "@/lib/members";
+import type { MyWorldMembership } from "@loreum/types";
 import { ProjectBreadcrumbs } from "./project-breadcrumbs";
 
 let pathname = "/projects/saltmere";
@@ -54,11 +56,35 @@ describe("the browser title in the workspace", () => {
 
   it("names the setup page for a game or a story", () => {
     const { unmount } = show("/projects/saltmere/setup");
-    expect(document.title).toBe("Game setup · Saltmere");
+    expect(document.title).toBe("Game setup · Settings · Saltmere");
     unmount();
     kind = "STORY";
     show("/projects/saltmere/setup");
-    expect(document.title).toBe("Reader setup · Saltmere");
+    expect(document.title).toBe("Reader setup · Settings · Saltmere");
+  });
+
+  it("leads from a type's fields back to the settings they are part of", () => {
+    show("/projects/saltmere/fields/creatures");
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Saltmere", "/projects/saltmere"],
+      ["Settings", "/projects/saltmere/settings"],
+      ["Custom fields", "/projects/saltmere/fields"],
+      ["Beasts", null],
+    ]);
+  });
+
+  it("leaves the settings out for a player, who has only the members", () => {
+    pathname = "/projects/saltmere/members";
+    render(
+      <MembershipProvider value={{ role: "PLAYER" } as MyWorldMembership}>
+        <ProjectBreadcrumbs projectName="Saltmere" projectSlug="saltmere" />
+      </MembershipProvider>,
+    );
+    expect(document.title).toBe("Members · Saltmere");
   });
 
   it("names a record, its list, and the world", () => {

@@ -73,7 +73,7 @@ export function WorldSetupPanel() {
   return (
     <div className="space-y-6">
       <div>
-        <h1>{setupLabel(project.kind)}</h1>
+        <h2 className="text-lg font-semibold">{setupLabel(project.kind)}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           What your {players} can see and do. Changes save as you make them.
         </p>

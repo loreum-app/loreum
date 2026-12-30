@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import type {
   CreatedInvite,
   Entity,
@@ -13,7 +13,7 @@ import type {
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
-import { Button, buttonVariants } from "@loreum/ui/button";
+import { Button } from "@loreum/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,12 +25,7 @@ import { Switch } from "@loreum/ui/switch";
 import { startViewingAs } from "@/lib/view-as-actions";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
-import {
-  playedAtTable,
-  roleLabel,
-  setupLabel,
-  withArticle,
-} from "@/lib/members";
+import { playedAtTable, roleLabel, withArticle } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
@@ -383,33 +378,26 @@ export function MembersPanel({
         }
       : null;
 
+  // Authors read the page under the title that all settings pages share.
+  const Title = viewer.role === "PLAYER" ? "h1" : "h2";
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="eyebrow text-muted-foreground">
-            {world.name} · Settings
-          </div>
-          <h1 className="mt-1">Members</h1>
+          <Title
+            className={cn(viewer.role !== "PLAYER" && "text-lg font-semibold")}
+          >
+            Members
+          </Title>
           {allowance && <UsageLine allowance={allowance} kind={world.kind} />}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {viewer.role !== "PLAYER" && (
-            <Link
-              href={`/projects/${world.slug}/setup`}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              <SlidersHorizontal className="size-4" />
-              {setupLabel(world.kind)}
-            </Link>
-          )}
-          {viewer.isAdmin && (
-            <Button onClick={() => setInviteOpen(true)}>
-              <Plus className="size-4" />
-              Invite
-            </Button>
-          )}
-        </div>
+        {viewer.isAdmin && (
+          <Button onClick={() => setInviteOpen(true)}>
+            <Plus className="size-4" />
+            Invite
+          </Button>
+        )}
       </div>
 
       {limitNotice && (
@@ -437,13 +425,7 @@ export function MembersPanel({
         </div>
       )}
 
-      <div
-        className={cn(
-          "space-y-5",
-          hasSeats &&
-            "2xl:grid 2xl:grid-cols-[minmax(0,1fr)_19rem] 2xl:items-start 2xl:gap-5 2xl:space-y-0",
-        )}
-      >
+      <div className="space-y-5">
         <SignalPanel
           label="People in this world"
           meta={rows === 1 ? "1 member" : `${rows} members`}

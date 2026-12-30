@@ -519,7 +519,9 @@ export function ProjectSidebar({
                 icon={Settings}
                 label="Settings"
                 href={`${basePath}/settings`}
-                active={["settings", "members", "setup"].some(isActive)}
+                active={["settings", "members", "setup", "fields"].some(
+                  isActive,
+                )}
                 onNavigate={handleNavClick}
               />
             )}

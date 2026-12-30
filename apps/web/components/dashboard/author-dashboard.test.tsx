@@ -412,7 +412,7 @@ describe("the Dashboard's buttons", () => {
     );
     expect(screen.getByRole("link", { name: "Export" })).toHaveAttribute(
       "href",
-      "/projects/reach/settings#export",
+      "/projects/reach/settings/export",
     );
     expect(screen.getByRole("link", { name: "Invite" })).toHaveAttribute(
       "href",

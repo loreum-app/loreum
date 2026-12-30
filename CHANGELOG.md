@@ -20,6 +20,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Before an undo in the history, Loreum says how many records it takes back.
 - The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
 - A world opens on a Dashboard with its counts, the progress of its scenes, the last changes, and what needs attention.
+- A world's settings share one menu, with members, reader or game setup, custom fields, API keys, and export.
 
 ### Fixes
 

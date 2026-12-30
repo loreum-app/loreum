@@ -163,10 +163,11 @@ export default function MembersDocsPage() {
 
       <H2 id="members-page">The Members page</H2>
       <P>
-        <Ui>Members</Ui> in the world sidebar lists everyone in the world and
-        every pending invite, with each person&apos;s role, characters, rights,
-        and status. Everyone in the world can open it. Those who can&apos;t
-        change anything see who to ask.
+        <Ui>Members</Ui>, under <Ui>Settings</Ui> in the world sidebar, lists
+        everyone in the world and every pending invite, with each person&apos;s
+        role, characters, rights, and status. Everyone in the world can open it,
+        and players find it in the sidebar itself. Those who can&apos;t change
+        anything see who to ask.
       </P>
       <P>Each person&apos;s actions menu offers what your role allows:</P>
       <List
@@ -227,10 +228,10 @@ export default function MembersDocsPage() {
 
       <H2 id="setup">Game setup</H2>
       <P>
-        <Ui>Game setup</Ui> in the world sidebar (<Ui>Reader setup</Ui> in a
-        story or a video game) has everything that decides what players see and
-        can do. Changes save as you make them, and everything except the
-        wiki&apos;s sheets needs admin rights.
+        <Ui>Game setup</Ui>, under <Ui>Settings</Ui> in the world sidebar (
+        <Ui>Reader setup</Ui> in a story or a video game), has everything that
+        decides what players see and can do. Changes save as you make them, and
+        everything except the wiki&apos;s sheets needs admin rights.
       </P>
       <List
         items={[
