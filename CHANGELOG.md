@@ -11,7 +11,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
 - A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
 - Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
-- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world, each with a stat sheet to fill in.
 - A character's species can link to a species record, and the species' page lists its characters.
 - Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree, from top to bottom or side to side.
 - Drag from a card in a skill tree or tech tree to an empty space to add what comes next.

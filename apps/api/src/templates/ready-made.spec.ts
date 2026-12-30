@@ -109,6 +109,47 @@ describe("Ready-made types (integration)", () => {
     expect([await types(), await characterFields()]).toEqual([[], []]);
   });
 
+  it("gives every type a sheet, and requires none of its fields", async () => {
+    await added([
+      "species",
+      "culture",
+      "language",
+      "magic_system",
+      "spell",
+      "technology",
+    ]);
+    const sheets = (await types()).map(({ name, fieldSchema }) => {
+      const sections = new Map<string, string[]>();
+      for (const { placement, section = "", label } of fieldSchema) {
+        if (placement !== "sheet") continue;
+        sections.set(section, [...(sections.get(section) ?? []), label]);
+      }
+      return [name, Object.fromEntries(sections)];
+    });
+    expect(Object.fromEntries(sheets)).toEqual({
+      Species: { "": ["Appearance", "Traits"] },
+      Cultures: { "": ["Values", "Taboos", "Rituals"] },
+      Languages: { "": ["Sound", "Words"] },
+      "Magic systems": { "How it works": ["Source", "Cost", "Limits"] },
+      "Spells and abilities": {
+        Basics: ["Type", "Level", "Target"],
+        Use: ["Cost", "Cooldown", "Range", "Duration"],
+        Effect: ["Damage or healing", "Effect"],
+        Ranks: ["Ranks"],
+      },
+      Technologies: {
+        Basics: ["Area", "Level"],
+        Research: ["Cost", "Time"],
+        Effect: ["Effect", "Unlocks"],
+      },
+    });
+    expect(
+      (await types()).flatMap(({ fieldSchema }) =>
+        fieldSchema.filter(({ required }) => required),
+      ),
+    ).toEqual([]);
+  });
+
   it("adds a link once the type it leads to is there", async () => {
     await added(["spell"]);
     const alone = await linksOf(
