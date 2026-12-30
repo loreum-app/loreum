@@ -60,7 +60,7 @@ export default function ChangeHistoryDocsPage() {
         items={[
           <>
             <Ui>History</Ui>, under <Ui>Tools</Ui> in the world sidebar, lists
-            every change in the world, newest first, and can be filtered by kind
+            every change in the world, newest first, and can be filtered by type
             of record.
           </>,
           <>

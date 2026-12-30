@@ -96,7 +96,7 @@ API: `http://localhost:3021` | Web: `http://localhost:3020` | Swagger: `http://l
 
 ## MCP Server
 
-Loreum is a remote MCP server. Every world has its own URL, shown under **Settings → Connect AI**:
+Loreum is a remote MCP server. Every world has its own URL, shown under **Settings → Connect AI and API keys**:
 
 ```
 https://api.loreum.app/v1/mcp/<project-slug>
