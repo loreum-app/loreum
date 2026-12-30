@@ -18,6 +18,7 @@ import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { worldMembersFixture, type Session } from "../test/world-members";
 import { readWorkbook } from "./files/xlsx";
 import { importTemplate } from "./import-template";
+import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { EMPTY_WORLD, type WorldTypes } from "./plan/world-snapshot";
 import { readSpreadsheets } from "./readers/spreadsheet";
 
@@ -38,6 +39,17 @@ async function headingsOf(file: Uint8Array): Promise<Record<string, string[]>> {
   );
 }
 
+/** What the instructions say, a row for each heading. */
+async function guideOf(file: Uint8Array): Promise<string[][]> {
+  const [guide] = await readWorkbook(file, FILE, 1_000);
+  return guide!.rows.map(({ cells }) =>
+    [0, 1, 2].map((index) => {
+      const cell = cells.get(index);
+      return cell && "text" in cell ? cell.text : "";
+    }),
+  );
+}
+
 /** The blank spreadsheet with rows written under its headings. */
 async function filled(file: Uint8Array, rows: Record<string, Row[]>) {
   const headings = await headingsOf(file);
@@ -49,19 +61,15 @@ async function filled(file: Uint8Array, rows: Record<string, Row[]>) {
   for (const [sheet, heading] of written) {
     expect(headings[sheet]).toContain(heading);
   }
-  const [guide] = await readWorkbook(file, FILE, 1_000);
+  const [guideName] = Object.keys(headings);
+  const [, ...guide] = await guideOf(file);
   return writeWorkbook(
     Object.entries(headings).map(([name, titles]) => ({
       name,
       columns: titles.map((title) => ({ title, width: 20 })),
       rows:
-        name === guide!.name
-          ? guide!.rows.slice(1).map(({ cells }) =>
-              titles.map((_title, index) => {
-                const cell = cells.get(index);
-                return cell && "text" in cell ? cell.text : "";
-              }),
-            )
+        name === guideName
+          ? guide
           : (rows[name] ?? []).map((record) =>
               titles.map((title) => record[title] ?? ""),
             ),
@@ -288,15 +296,7 @@ describe("The blank spreadsheet", () => {
     const headings = await headingsOf(file);
     expect(headings["Ship"]!.slice(-3)).toEqual(["Secret", "Crew", "Class"]);
 
-    const [guide] = await readWorkbook(file, FILE, 1_000);
-    const about = guide!.rows
-      .map(({ cells }) =>
-        [0, 1, 2].map((index) => {
-          const cell = cells.get(index);
-          return cell && "text" in cell ? cell.text : "";
-        }),
-      )
-      .filter(([sheet]) => sheet === "Ship");
+    const about = (await guideOf(file)).filter(([sheet]) => sheet === "Ship");
     expect(about).toEqual([
       [
         "Ship",
@@ -311,6 +311,86 @@ describe("The blank spreadsheet", () => {
       ],
     ]);
   });
+
+  it.each([
+    [
+      null,
+      " In a tabletop game, a player can read this for their own character, so put what that player must not know under Notes.",
+    ],
+    [
+      "TABLETOP",
+      " A player can read this for their own character, so put what that player must not know under Notes.",
+    ],
+    ["STORY", ""],
+    ["VIDEO_GAME", ""],
+  ] as const)(
+    "says who can read a character's secrets in a world of type %s",
+    async (kind, more) => {
+      const guide = await guideOf(
+        await importTemplate({ ...EMPTY_WORLD, kind }),
+      );
+      const help =
+        "What readers and players must not know yet. It stays hidden until you share it.";
+      expect(guide.filter(([, heading]) => heading === "Secret notes")).toEqual(
+        [
+          ["Every sheet except Lore", "Secret notes", help + more],
+          ["Lore", "Secret notes", help],
+        ],
+      );
+    },
+  );
+
+  it("says to put semicolons between options that hold commas", async () => {
+    const world = worldWith({
+      Spell: [
+        field("needs", "Needs", "multi_select", {
+          options: ["Salt", "Oil, lamp", "Ash"],
+        }),
+      ],
+    });
+    const guide = await guideOf(await importTemplate(world));
+    expect(guide.find(([, heading]) => heading === "Needs")![2]).toBe(
+      "One or more of these, with semicolons between them: Salt; Oil, lamp; Ash.",
+    );
+  });
+
+  it("hides no rows for the name of a type that sounds secret, only for other marks", async () => {
+    const world = worldWith({ "Secret Societies": [], Spoilers: [] });
+    const { records, warnings } = await readTemplate(world, {
+      "Secret Societies": [
+        { Name: "The Gulls" },
+        { Name: "Ember Choir", Secret: "yes" },
+        { Name: "The Oars", Tags: "secret" },
+      ],
+      Spoilers: [{ Name: "The flood" }],
+    });
+    expect(records.map(({ name, secret }) => [name, secret])).toEqual([
+      ["The Gulls", false],
+      ["Ember Choir", true],
+      ["The Oars", true],
+      ["The flood", false],
+    ]);
+    expect(warnings).toEqual([
+      {
+        message: expect.stringContaining('The tag "secret" may point'),
+        place: { file: `${FILE} › Secret Societies`, row: 4 },
+      },
+    ]);
+  });
+
+  it("is never refused for its instructions, however many types and fields the world has", async () => {
+    const fields = Array.from({ length: 100 }, (_, n) =>
+      field(`f${n}`, `Field ${n}`),
+    );
+    const world = worldWith(
+      Object.fromEntries(
+        Array.from({ length: 100 }, (_, n) => [`Type ${n}`, fields]),
+      ),
+    );
+    const sheets = await readWorkbook(await importTemplate(world), FILE, 0);
+    expect(sheets).toHaveLength(100);
+    expect(sheets[0]!.rows.length).toBeGreaterThan(8_500);
+  }, 60_000);
 
   it("writes headings that look like formulas as text", async () => {
     const file = await importTemplate(
@@ -554,18 +634,37 @@ describe("The blank spreadsheet of a world (integration)", () => {
     ]);
   });
 
-  it("is refused for a world that the person can't import into", async () => {
+  it("is refused with a reason, and without a file, to people who can't write in the world", async () => {
     const player = await people.join(owner, "saltmere", "PLAYER", "Pia");
     const stranger = await people.signIn("Sten");
-    for (const by of [player, stranger]) {
+    for (const [by, status] of [
+      [player, 403],
+      [stranger, 404],
+    ] as const) {
       const refused = await people
         .as(by, "post", "/v1/me/imports")
         .field("projectSlug", "saltmere")
-        .attach("files", Buffer.from("Name\nMara"), "a.csv");
-      expect(refused.status).toBeGreaterThanOrEqual(400);
-      const { status, body } = await template(by, "saltmere");
-      expect(status).toBe(refused.status);
-      expect(body.toString()).not.toContain("Ship");
+        .attach("files", Buffer.from("Name\nMara"), "a.csv")
+        .expect(status);
+      const { body, headers } = await template(by, "saltmere").expect(status);
+      expect(headers["content-type"]).toContain("application/json");
+      expect(headers["content-disposition"]).toBeUndefined();
+      expect(JSON.parse(body.toString()).message).toBe(refused.body.message);
+    }
+  });
+
+  it("is refused for a read-only world", async () => {
+    await prisma.project.update({
+      where: { slug: "saltmere" },
+      data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+    });
+    vi.stubEnv("BILLING_ENABLED", "true");
+    try {
+      const { body, headers } = await template(owner, "saltmere").expect(403);
+      expect(headers["content-disposition"]).toBeUndefined();
+      expect(JSON.parse(body.toString()).message).toBe(WORLD_READ_ONLY_MESSAGE);
+    } finally {
+      vi.stubEnv("BILLING_ENABLED", "false");
     }
   });
 });

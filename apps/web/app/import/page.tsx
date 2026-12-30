@@ -75,7 +75,7 @@ function ImportStart() {
             ...shared.filter(
               ({ role, status }) => role === "AUTHOR" && status === "ACTIVE",
             ),
-          ].map(({ slug, name }) => ({ slug, name })),
+          ].map(({ slug, name, kind }) => ({ slug, name, kind })),
         });
         setFailure(null);
       })

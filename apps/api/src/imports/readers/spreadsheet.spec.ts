@@ -7,6 +7,7 @@ const read = (
   files: Record<string, string>,
   choices: Record<string, ImportTableChoice> = {},
   maxRecords = 100,
+  typeNames: string[] = [],
 ) =>
   readSpreadsheets(
     Object.entries(files).map(([name, text]) => ({
@@ -14,10 +15,29 @@ const read = (
       bytes: strToU8(text),
     })),
     choices,
-    { maxRecords },
+    { maxRecords, typeNames },
   );
 
 describe("readSpreadsheets", () => {
+  it("doesn't hide the rows of a file for a name that is one of the world's types", async () => {
+    const files = {
+      "Secret Societies.csv": "Name,Secret\nThe Gulls,\nEmber,yes",
+    };
+    const hidden = async (typeNames: string[]) =>
+      (await read(files, {}, 100, typeNames)).records.map((r) => [
+        r.name,
+        r.secret,
+      ]);
+    expect(await hidden(["Secret Societies"])).toEqual([
+      ["The Gulls", false],
+      ["Ember", true],
+    ]);
+    expect(await hidden(["Secret Society"])).toEqual([
+      ["The Gulls", true],
+      ["Ember", true],
+    ]);
+  });
+
   it("matches columns by their headings, and keeps the others as fields", async () => {
     const { records, tables, warnings } = await read({
       "weapons.csv": [

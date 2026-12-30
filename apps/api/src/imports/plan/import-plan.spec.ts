@@ -355,6 +355,40 @@ describe("fields", () => {
     ]);
   });
 
+  it.each([
+    ["Fire, Ash", ["Fire", "Ash"]],
+    ["ash; Salt, sea, and sky", ["Ash", "Salt, sea, and sky"]],
+    ["Salt, sea, and sky, Fire, Fire", ["Salt, sea, and sky", "Fire"]],
+    // The longest option at the start would leave a word over.
+    ["Salt, sea, foam", ["Salt", "sea, foam"]],
+    ["Salt, sky", undefined],
+    ["Fire, ", undefined],
+  ])("choose from options that can hold commas: %s", (text, chosen) => {
+    const made = plan([{ name: "Mara", fields: [field("Magic", text)] }], {
+      into: world({
+        fields: {
+          ...EMPTY_WORLD.fields,
+          CHARACTER: [
+            {
+              key: "magic",
+              label: "Magic",
+              type: "multi_select",
+              options: [
+                "Fire",
+                "Ash",
+                "Salt",
+                "Salt, sea",
+                "sea, foam",
+                "Salt, sea, and sky",
+              ],
+            },
+          ],
+        },
+      }),
+    });
+    expect(entity(made).custom).toEqual(chosen ? { magic: chosen } : {});
+  });
+
   it("don't read a number out of text that isn't one", () => {
     const made = plan([
       { name: "Mara", fields: [field("Code", "007")] },

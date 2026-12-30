@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { IMPORT_LIMITS, type WorldImport } from "@loreum/types";
+import { IMPORT_LIMITS, type WorldImport, type WorldKind } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import { Input } from "@loreum/ui/input";
@@ -13,6 +13,7 @@ import { IMPORT_FILE_TYPES } from "@/lib/imports";
 export interface ImportWorld {
   slug: string;
   name: string;
+  kind: WorldKind;
 }
 
 /** The choice of a world that doesn't exist yet. */

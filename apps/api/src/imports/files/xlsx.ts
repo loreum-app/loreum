@@ -9,6 +9,7 @@ import { FileRefusal } from "./refusal";
 import {
   isGuide,
   MAX_COLUMNS,
+  MAX_GUIDE_ROWS,
   tooManyRows,
   type Cell,
   type Sheet,
@@ -37,7 +38,8 @@ const notAWorkbook = () =>
 
 /**
  * Reads the sheets of a workbook, with at most `maxRows` rows under their
- * headings in all. Numbers, dates, and the last results of formulas are read
+ * headings in all. The first sheet with Loreum's own instructions has a limit
+ * of its own (MAX_GUIDE_ROWS) and doesn't count. Numbers, dates, and the last results of formulas are read
  * as the text a person would type for them.
  */
 export async function readWorkbook(
@@ -68,12 +70,17 @@ export async function readWorkbook(
   };
   const read: Sheet[] = [];
   let rowsLeft = maxRows;
+  let hasGuide = false;
   for (const { name, hidden, path } of sheets) {
     const bytes = await part(path);
     if (!bytes) throw notAWorkbook();
-    const rows = sheetRows(bytes, context, rowsLeft, maxRows);
+    const rows = sheetRows(bytes, context, (rows) => {
+      const limit = !hasGuide && isGuide(rows) ? MAX_GUIDE_ROWS : rowsLeft;
+      if (rows.length - 1 > limit) throw new FileRefusal(tooManyRows(maxRows));
+    });
     if (!rows.length) continue;
-    if (!isGuide(rows)) rowsLeft -= rows.length - 1;
+    if (!hasGuide && isGuide(rows)) hasGuide = true;
+    else rowsLeft -= rows.length - 1;
     read.push({ name, hidden, rows });
   }
   return read;
@@ -192,8 +199,8 @@ interface CellContext {
 function sheetRows(
   bytes: Uint8Array,
   context: CellContext,
-  rowsLeft: number,
-  maxRows: number,
+  /** Called after each row with those read so far, to refuse too many. */
+  checkCount: (rows: readonly SheetRow[]) => void,
 ): SheetRow[] {
   const rows: SheetRow[] = [];
   let number = 0;
@@ -248,10 +255,8 @@ function sheetRows(
         }
         case "row":
           if (!cells.size) break;
-          if (rows.length > rowsLeft) {
-            throw new FileRefusal(tooManyRows(maxRows));
-          }
           rows.push({ number, cells });
+          checkCount(rows);
       }
     },
   });

@@ -69,7 +69,7 @@ export class WorldSnapshots {
     const [project, schemas, types] = await Promise.all([
       this.prisma.project.findUniqueOrThrow({
         where: { id: projectId },
-        select: { usePronouns: true },
+        select: { kind: true, usePronouns: true },
       }),
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
@@ -86,6 +86,7 @@ export class WorldSnapshots {
         schemas.find(({ entityType }) => entityType === kind)?.fieldSchema,
       );
     return {
+      kind: project.kind,
       usePronouns: project.usePronouns,
       fields: {
         CHARACTER: fieldsOf("CHARACTER"),
