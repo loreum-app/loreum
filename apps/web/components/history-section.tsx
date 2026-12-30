@@ -10,6 +10,7 @@ import { WorkspaceSection } from "@/components/workspace/section";
 import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { refusedByApi, undoFailureText } from "@/lib/undo-failure";
+import { previewedAfter } from "@/lib/undo-follow-up";
 import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
@@ -49,17 +50,18 @@ export function HistorySection({
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
-  /** An undo got no answer, and the list wasn't read since. */
-  const [unanswered, setUnanswered] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
+  /** The entry in the undo dialog, with what the list has learned since. */
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const isReading = useRef(false);
   /** Entries whose undo wasn't done yet when this page last heard of it. */
   const underway = useRef<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let stale = false;
+    isReading.current = true;
     fetchHistory(projectSlug, {
       targetModel,
       targetId,
@@ -70,9 +72,12 @@ export function HistorySection({
         if (stale) return;
         setData(res);
         setLoadError(null);
+        setPreviewEntry((shown) => previewedAfter(shown, res.entries));
         const isDone = res.entries.some(
-          ({ id, undoneByEntryId }) =>
-            undoneByEntryId !== null && underway.current.has(id),
+          ({ id, undoneByEntryId, undoOfEntryId }) =>
+            (undoneByEntryId !== null && underway.current.has(id)) ||
+            // The entry itself may have left the page by now.
+            (undoOfEntryId !== null && underway.current.has(undoOfEntryId)),
         );
         underway.current = new Set(
           res.entries.filter((entry) => entry.undoing).map(({ id }) => id),
@@ -86,7 +91,7 @@ export function HistorySection({
         );
       })
       .finally(() => {
-        if (!stale) setUnanswered(false);
+        if (!stale) isReading.current = false;
       });
 
     return () => {
@@ -96,13 +101,16 @@ export function HistorySection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectSlug, targetModel, targetId, page, refreshKey, reloadKey]);
 
+  /** Reads the list again, unless a read of it is still on its way. */
+  const readAgain = () => {
+    if (!isReading.current) setRefreshKey((k) => k + 1);
+  };
   // Of undos that this page didn't start, or got no answer to.
-  useReadAgainWhile(data?.entries.some(({ undoing }) => undoing) ?? false, () =>
-    setRefreshKey((k) => k + 1),
+  useReadAgainWhile(
+    (previewEntry?.undoing || data?.entries.some(({ undoing }) => undoing)) ??
+      false,
+    readAgain,
   );
-  // The dialog follows what the list has learned since it opened.
-  const previewed =
-    data?.entries.find(({ id }) => id === previewEntry?.id) ?? previewEntry;
 
   // Who knows a section is saved apart from the page's own saves, which bump
   // reloadKey.
@@ -134,7 +142,7 @@ export function HistorySection({
       setUndoError(undoFailureText(err));
       if (!refusedByApi(err)) {
         // The undo may still run, or be done. The list knows.
-        setUnanswered(true);
+        setPreviewEntry((shown) => shown && { ...shown, undoing: true });
         underway.current = new Set([...underway.current, previewEntry.id]);
         setRefreshKey((k) => k + 1);
       }
@@ -194,7 +202,10 @@ export function HistorySection({
               showRecord={false}
               onUndo={() => openPreview(entry)}
               onRestore={() => setRestoreEntry(entry)}
-              undoing={(undoing || unanswered) && entry.id === previewEntry?.id}
+              undoing={
+                entry.id === previewEntry?.id &&
+                (undoing || previewEntry.undoing)
+              }
             />
           </div>
         ))}
@@ -233,11 +244,11 @@ export function HistorySection({
 
       <UndoPreviewDialog
         projectSlug={projectSlug}
-        entry={previewed}
-        open={previewed !== null && previewed.undoneByEntryId === null}
+        entry={previewEntry}
+        open={previewEntry !== null}
         onOpenChange={(isOpen) => !isOpen && setPreviewEntry(null)}
         onConfirm={handleConfirmUndo}
-        confirming={undoing || unanswered}
+        confirming={undoing}
         error={undoError}
       />
       <RestoreTextDialog

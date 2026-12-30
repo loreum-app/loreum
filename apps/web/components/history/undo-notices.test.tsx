@@ -140,6 +140,7 @@ describe.each([
 ])("an undo that takes a while, on %s", (_where, page) => {
   /** The entry as the API lists it now. */
   let listed: HistoryEntry;
+  let rows: () => HistoryEntry[];
   const undos = () =>
     vi
       .mocked(api)
@@ -151,8 +152,9 @@ describe.each([
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     listed = entry;
+    rows = () => [listed];
     vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path !== UNDO) return { entries: [listed], total: 1 };
+      if (path !== UNDO) return { entries: rows(), total: 1 };
       if (init?.method !== "POST") return { notices: [] };
       listed = { ...entry, undoing: true };
       // The proxy gave up on the request; the server goes on.
@@ -201,6 +203,86 @@ describe.each([
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(undos()).toHaveLength(1);
   });
+
+  /** Confirms the undo, whose answer is lost, and waits for the list. */
+  async function loseTheAnswer() {
+    const dialog = await openUndo();
+    await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+    fireEvent.click(confirm(dialog));
+    await screen.findByText("(being undone)");
+    return dialog;
+  }
+
+  it("stays closed when the entry can be undone again later", async () => {
+    render(page());
+    await loseTheAnswer();
+    // Something else is being undone too, so the list is read on.
+    const other = { ...entry, id: "entry2", undoing: true };
+    rows = () => [listed, other];
+    listed = { ...entry, undoneByEntryId: "undo" };
+    await pollOnce();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    listed = entry;
+    await pollOnce();
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Undo" })[0]).toBeEnabled(),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the dialog when the entry has left the page meanwhile", async () => {
+    render(page());
+    await loseTheAnswer();
+
+    rows = () => [{ ...entry, id: "entry2", summary: "Edited the tides" }];
+    await pollOnce();
+
+    expect(await screen.findByText("Edited the tides")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("(undone)")).toBeNull();
+  });
+
+  it("can't be started again while the list can't be read either", async () => {
+    render(page());
+    const dialog = await openUndo();
+    await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+    rows = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    fireEvent.click(confirm(dialog));
+    await pollOnce();
+    expect(
+      within(dialog).getByRole("button", { name: "Undoing..." }),
+    ).toBeDisabled();
+
+    rows = () => [{ ...entry, undoneByEntryId: "undo" }];
+    await pollOnce();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("is followed to its end when the list takes longer to read than the pause between two reads", async () => {
+    listed = { ...entry, undoing: true };
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      const now = await answer(path, init);
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      return now;
+    });
+    render(page());
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(screen.getByText("(being undone)")).toBeInTheDocument();
+
+    listed = { ...entry, undoneByEntryId: "undo" };
+    // In small steps, because React renders at the end of each.
+    for (let step = 0; step < 24; step += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(500));
+    }
+
+    expect(screen.getByText("(undone)")).toBeInTheDocument();
+  });
 });
 
 it("reads the record again when its undo was done although the answer was lost", async () => {
@@ -228,12 +310,19 @@ it("reads the record again when its undo was done although the answer was lost",
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("reads the record again once an undo of it that was under way is done", async () => {
+it.each([
+  ["when it is done", { undoneByEntryId: "undo" }, []],
+  [
+    "when only its undo is still on the page",
+    null,
+    [{ undoOfEntryId: "entry1" }],
+  ],
+])("reads the record again once, %s", async (_when, own, others) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    let listed: HistoryEntry = { ...entry, undoing: true };
+    let rows: HistoryEntry[] = [{ ...entry, undoing: true }];
     vi.mocked(api).mockImplementation(async () => ({
-      entries: [listed],
+      entries: rows,
       total: 1,
     }));
     const onUndone = vi.fn();
@@ -247,8 +336,11 @@ it("reads the record again once an undo of it that was under way is done", async
     );
     await screen.findByText("(being undone)");
 
-    listed = { ...entry, undoneByEntryId: "undo" };
-    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    rows = [
+      ...others.map((fields) => ({ ...entry, id: "undo", ...fields })),
+      ...(own ? [{ ...entry, ...own }] : []),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     await waitFor(() => expect(onUndone).toHaveBeenCalledTimes(1));
   } finally {

@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -231,6 +232,32 @@ it.each([
       .map((link) => link.getAttribute("href")),
   ).toEqual(reader.hasProgress ? ["/import/import1"] : []);
   expect(screen.getByRole("button", { name: "Undo the rest" })).toBeDisabled();
+});
+
+it("follows a record of an open import that is being undone, until it is done", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([importRow()]);
+    const answer = vi.mocked(api).getMockImplementation()!;
+    let mara = entry("Mara", { undoing: true });
+    vi.mocked(api).mockImplementation(async (path, init) =>
+      path.includes("import=import1")
+        ? { entries: [mara], total: 1 }
+        : answer(path, init),
+    );
+    render(<HistoryPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show the changes" }),
+    );
+    await screen.findByText("(being undone)");
+
+    mara = entry("Mara", { undoneByEntryId: "undo" });
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+    expect(await screen.findByText("(undone)")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("offers no undo of an import that the reader can't undo, or of the undo of one", async () => {

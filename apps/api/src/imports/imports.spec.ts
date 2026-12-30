@@ -654,7 +654,9 @@ describe("Imports (integration)", () => {
         where: { projectId, operation: "UPDATE", operationId: null },
       });
       await undo(change.id).expect(200);
-      await undoImport(read.id).expect(202);
+      const { body: again } = await undoImport(read.id).expect(202);
+      // Only what is left counts, as when the history undoes the rest.
+      expect(again.progress.total).toBe(1);
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
     }, 90_000);

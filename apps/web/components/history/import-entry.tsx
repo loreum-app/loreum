@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
@@ -19,6 +19,7 @@ import { fetchHistory, undoHistoryEntry } from "@/lib/history";
 import { undoingLabel } from "@/lib/imports";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { undoFailureText } from "@/lib/undo-failure";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { cn } from "@/lib/utils";
 import { actorDisplay, entryTimes, RestoreWorldButton } from "./history-entry";
 
@@ -37,6 +38,7 @@ export function ImportEntryItem({
   data,
   targetModel,
   refreshKey,
+  onReadAgain,
   renderEntry,
   onUndone,
   onRestoreWorld,
@@ -49,6 +51,8 @@ export function ImportEntryItem({
   targetModel?: string;
   /** Changes when the history is read again, so the open list is too. */
   refreshKey: number;
+  /** Called for that over and over while a record in the list is being undone. */
+  onReadAgain: () => void;
   renderEntry: (entry: HistoryEntry) => React.ReactNode;
   /**
    * Called when entries of the import were undone here, with a sentence for
@@ -128,6 +132,7 @@ export function ImportEntryItem({
                 importId={data.id}
                 targetModel={targetModel}
                 refreshKey={refreshKey}
+                onReadAgain={onReadAgain}
                 renderEntry={renderEntry}
               />
             </div>
@@ -143,12 +148,14 @@ function ImportedRecords({
   importId,
   targetModel,
   refreshKey,
+  onReadAgain,
   renderEntry,
 }: {
   projectSlug: string;
   importId: string;
   targetModel?: string;
   refreshKey: number;
+  onReadAgain: () => void;
   renderEntry: (entry: HistoryEntry) => React.ReactNode;
 }) {
   const [list, setList] = useState<HistoryListResponse | null>(null);
@@ -156,27 +163,40 @@ function ImportedRecords({
   const [shown, setShown] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isReading = useRef(false);
 
   const read = (offset: number, limit: number) =>
     fetchHistory(projectSlug, { importId, targetModel, limit, offset });
 
   useEffect(() => {
     let stale = false;
-    read(0, Math.min(shown, MAX_PAGE_SIZE)).then(
-      (first) => {
-        if (stale) return;
-        setList(first);
-        setShown(Math.max(first.entries.length, PAGE_SIZE));
-        setError(null);
-      },
-      (err: unknown) => !stale && setError(failureText(err)),
-    );
+    isReading.current = true;
+    read(0, Math.min(shown, MAX_PAGE_SIZE))
+      .then(
+        (first) => {
+          if (stale) return;
+          setList(first);
+          setShown(Math.max(first.entries.length, PAGE_SIZE));
+          setError(null);
+        },
+        (err: unknown) => !stale && setError(failureText(err)),
+      )
+      .finally(() => {
+        if (!stale) isReading.current = false;
+      });
     return () => {
       stale = true;
     };
     // Only another list, or a change to it, is a reason to read it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectSlug, importId, targetModel, refreshKey]);
+
+  useReadAgainWhile(
+    list?.entries.some(({ undoing }) => undoing) ?? false,
+    () => {
+      if (!isReading.current) onReadAgain();
+    },
+  );
 
   const showMore = async (entries: HistoryEntry[]) => {
     setLoading(true);
