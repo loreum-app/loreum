@@ -4,7 +4,8 @@ import { api } from "@/lib/api";
 import { UnlinkedNamesSection } from "./unlinked-names-section";
 
 // Its own test covers the time that searches keep between them.
-vi.mock("./in-turn", () => ({
+vi.mock("./in-turn", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./in-turn")>()),
   atOnce: (search: () => Promise<unknown>) => search(),
   inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
 }));

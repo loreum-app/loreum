@@ -128,7 +128,7 @@ describe("Names written without a link (integration)", () => {
     return res.body as LinkUnlinkedNamesResult;
   }
   const dismiss = (body: object) =>
-    call("put", "/references/unlinked/dismissals", body).expect(204);
+    call("put", "/references/unlinked/dismissals", body).expect(200);
 
   async function contentOf({ slug: address }: Made) {
     const res = await call("get", `/lore/${address}`).expect(200);
@@ -271,6 +271,7 @@ describe("Names written without a link (integration)", () => {
           [one, two].map(({ id }) => ({ model: "LoreArticle", id })),
         ),
         historyEntryId: expect.any(String),
+        places: null,
       });
       expect(await contentOf(one)).toBe(
         "[[Ilsa Vane]]'s hammer. `Ilsa Vane` and [[Ilsa Vane]].",
@@ -338,6 +339,7 @@ describe("Names written without a link (integration)", () => {
         left: [],
         changed: [],
         historyEntryId: null,
+        places: null,
       });
       await link({ places: [{ id: places[0]!.id, target: entityRef(will) }] });
 
@@ -970,6 +972,51 @@ describe("Names written without a link (integration)", () => {
         expect((await summary()).refused).toEqual([]);
       },
     );
+
+    it("answers a no and a link with what the open list has left in the records it asks about", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      const note = await article(
+        "One",
+        "Kael slept. Then Kael woke. Kael ate.",
+      );
+      await article("Two", "Kael fell.");
+      const { places } = await placesOf(kael);
+      const target = entityRef(kael);
+      const source = { model: "LoreArticle", id: note.id };
+      const inNote = async () =>
+        (
+          await call(
+            "get",
+            `/references/unlinked/places?targetModel=Entity&targetId=${kael.id}&source=LoreArticle:${note.id}`,
+          ).expect(200)
+        ).body as UnlinkedNamePlaces;
+      const [first, second] = places.filter(
+        ({ source }) => source.id === note.id,
+      );
+
+      const refused = await dismiss({
+        targets: [target],
+        place: first!.id,
+        dismissed: true,
+        shown: { target, sources: [source] },
+      });
+      expect(refused.body.places).toMatchObject({ total: 2, dismissed: 1 });
+      expect(refused.body.places).toEqual(await inNote());
+
+      const linked = await link({
+        places: [{ id: second!.id, target }],
+        shown: { target },
+      });
+      expect(linked.places).toMatchObject({ total: 1, dismissed: 1 });
+      expect(linked.places).toEqual(await inNote());
+
+      const quiet = await dismiss({
+        targets: [target],
+        place: first!.id,
+        dismissed: false,
+      });
+      expect(quiet.body).toEqual({ places: null });
+    });
 
     it("stores none of the words", async () => {
       const kael = await entity("CHARACTER", "Kael");

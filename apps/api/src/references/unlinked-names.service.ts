@@ -2,14 +2,17 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
 import { MAX_NAME_CANDIDATES } from "@loreum/types";
 import type {
+  DismissUnlinkedNameResult,
   LinkUnlinkedNamesResult,
   ReferenceTarget,
   RefusedName,
+  ShownUnlinkedPlaces,
   UnlinkedNamePlace,
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
@@ -150,6 +153,7 @@ function sureLinks(
  */
 @Injectable()
 export class UnlinkedNamesService {
+  private readonly logger = new Logger(UnlinkedNamesService.name);
   private readonly turns = new ScanTurns();
 
   constructor(
@@ -360,6 +364,7 @@ export class UnlinkedNamesService {
         left: [],
         changed: [],
         historyEntryId: null,
+        places: null,
       };
     }
     const readers = await this.loadReaders(projectId);
@@ -396,19 +401,59 @@ export class UnlinkedNamesService {
       left: plan.left,
       changed: result.changed,
       historyEntryId,
+      places: await this.shownIn(
+        projectId,
+        result.changed,
+        request.shown,
+        asker,
+      ),
     };
+  }
+
+  /**
+   * What some records have of the list an author has open, after a change that
+   * is already saved. So a failure to read it must not fail the request.
+   */
+  private async shownIn(
+    projectId: string,
+    sources: Source[],
+    shown: ShownUnlinkedPlaces | undefined,
+    asker: Asker,
+  ): Promise<UnlinkedNamePlaces | null> {
+    if (!shown || !sources.length) return null;
+    const { target, sharedName, name, dismissed = false } = shown;
+    try {
+      return await this.places(
+        projectId,
+        { target, sharedName, name, sources },
+        { dismissed },
+        asker,
+      );
+    } catch (error) {
+      if (!asker.signal?.aborted) {
+        this.logger.warn(
+          `The places after a saved change couldn't be read: ${String(error)}`,
+        );
+      }
+      return null;
+    }
   }
 
   async dismiss(
     projectId: string,
-    { targets, place, name, dismissed }: DismissUnlinkedNameDto,
-  ): Promise<void> {
+    { targets, place, name, dismissed, shown }: DismissUnlinkedNameDto,
+    asker: Asker,
+  ): Promise<DismissUnlinkedNameResult> {
     if (!place === !name) {
       throw new BadRequestException("Send either a place or a name.");
     }
     await this.entitlements.assertProjectWritable(this.prisma, projectId);
     const address = place ? placeAddress(place) : null;
     if (place && !address) throw new BadRequestException("Unknown place.");
+    const sources = shown?.sources ?? [];
+    if (!sources.every(isSource)) {
+      throw new BadRequestException("Unknown kind of record.");
+    }
     const hash = address?.hash ?? nameHash(name!);
     const rows = targets.map(({ model, id }) => ({
       projectId,
@@ -420,13 +465,16 @@ export class UnlinkedNamesService {
       await this.prisma.unlinkedNameDismissal.deleteMany({
         where: { projectId, OR: rows },
       });
-      return;
+    } else {
+      await this.assertInWorld(projectId, targets);
+      await this.prisma.unlinkedNameDismissal.createMany({
+        data: rows,
+        skipDuplicates: true,
+      });
     }
-    await this.assertInWorld(projectId, targets);
-    await this.prisma.unlinkedNameDismissal.createMany({
-      data: rows,
-      skipDuplicates: true,
-    });
+    return {
+      places: await this.shownIn(projectId, sources, shown, asker),
+    };
   }
 
   private async assertInWorld(

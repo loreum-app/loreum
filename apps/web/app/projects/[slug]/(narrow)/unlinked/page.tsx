@@ -227,7 +227,8 @@ function Group({
     revision: number;
   } | null>(null);
   const found = last?.revision === revision ? last.found : null;
-  const target = candidates.find(({ id }) => id === meant)!;
+  // A new search of the world may not have the chosen record any more.
+  const target = candidates.find(({ id }) => id === meant) ?? candidates[0]!;
   const places = found?.total ?? counts.places;
   const records = found?.records ?? counts.records;
   const items = candidates.map((candidate) => ({
@@ -245,7 +246,7 @@ function Group({
       {shared && (
         <Select
           items={items}
-          value={meant}
+          value={target.id}
           onValueChange={(id) => id && setMeant(id)}
         >
           <SelectTrigger aria-label={`Which record "${name}" means`}>

@@ -61,6 +61,7 @@ export function corsOptionsDelegate(
         VIEW_AS_AT_HEADER,
       ],
       exposedHeaders: [
+        "Retry-After",
         HISTORY_ENTRY_HEADER,
         SHEET_VERSION_HEADER,
         SHEET_TEXTS_HEADER,

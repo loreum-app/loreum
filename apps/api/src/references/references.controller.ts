@@ -234,15 +234,19 @@ export class UnlinkedNamesController {
 
   @WorldAccess("author")
   @Put("dismissals")
-  @HttpCode(204)
   @ApiOperation({
     summary: "Say no to a place or a name, or take that back",
   })
   dismiss(
+    @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
     @Body() dto: DismissUnlinkedNameDto,
   ) {
-    return this.unlinked.dismiss(project.id, dto);
+    return this.unlinked.dismiss(project.id, dto, {
+      userId: user.id,
+      signal: untilClientLeaves(res),
+    });
   }
 }
 

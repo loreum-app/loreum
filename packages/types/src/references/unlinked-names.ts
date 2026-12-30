@@ -137,6 +137,18 @@ export interface UnlinkedNamesSummary {
   refused: RefusedName[];
 }
 
+/**
+ * The list of places that an author has open, as GET .../places was asked for
+ * it. The answer to a change then brings the list up to date, so no other
+ * search is needed.
+ */
+export interface ShownUnlinkedPlaces {
+  target?: UnlinkedRecordRef;
+  sharedName?: string;
+  name?: string;
+  dismissed?: boolean;
+}
+
 /** Body of POST .../references/unlinked/link: chosen places, or all of a kind. */
 export interface LinkUnlinkedNamesRequest {
   places?: { id: string; target: UnlinkedRecordRef }[];
@@ -153,6 +165,7 @@ export interface LinkUnlinkedNamesRequest {
     /** One place in each text that has no link to the record yet. */
     firstInEachText?: boolean;
   };
+  shown?: ShownUnlinkedPlaces;
 }
 
 export interface LinkUnlinkedNamesResult {
@@ -167,6 +180,11 @@ export interface LinkUnlinkedNamesResult {
   changed: TextRecordRef[];
   /** The history entry whose undo takes everything back; null for no change. */
   historyEntryId: string | null;
+  /**
+   * What the texts of the `changed` records have of the `shown` list now. Null
+   * without `shown`, or when the links were saved but this couldn't be read.
+   */
+  places: UnlinkedNamePlaces | null;
 }
 
 /** Body of PUT .../references/unlinked/dismissals. Send `place` or `name`. */
@@ -178,4 +196,11 @@ export interface DismissUnlinkedNameRequest {
   /** A candidate's name, to say no to it wherever it is written. */
   name?: string;
   dismissed: boolean;
+  /** With the records, at most 20, whose share of the list is wanted. */
+  shown?: ShownUnlinkedPlaces & { sources: TextRecordRef[] };
+}
+
+export interface DismissUnlinkedNameResult {
+  /** See LinkUnlinkedNamesResult.places; of the `shown.sources`. */
+  places: UnlinkedNamePlaces | null;
 }

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-28
+## [0.19.0] - 2026-12-30
 
 Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
 
@@ -36,6 +36,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Every page of a world is centered, with the same margins.
 - The button that chooses a file looks like a button.
 - Screen readers say what is chosen in lists that you can search.
+- When you do something too quickly, Loreum says so in plain words.
 
 ## [0.18.0] - 2026-12-28
 

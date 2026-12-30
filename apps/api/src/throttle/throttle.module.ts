@@ -6,6 +6,9 @@ import { LiveCredentials } from "./live-credentials";
 import { RedisThrottlerStorage } from "./redis-throttler-storage";
 import { DEFAULT_THROTTLERS } from "./throttle-tiers";
 
+const TOO_QUICKLY =
+  "You're doing that too quickly. Wait a moment and try again.";
+
 @Module({
   providers: [RedisThrottlerStorage],
   exports: [RedisThrottlerStorage],
@@ -26,6 +29,8 @@ class ThrottleStorageModule {}
       useFactory: (storage: RedisThrottlerStorage) => ({
         throttlers: DEFAULT_THROTTLERS,
         storage,
+        // The web app shows this to people as it is.
+        errorMessage: TOO_QUICKLY,
       }),
     }),
   ],

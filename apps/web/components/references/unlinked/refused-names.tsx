@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { RefusedName } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { api } from "@/lib/api";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { counted } from "./counted";
+import { patiently } from "./in-turn";
 import { NameRow } from "./name-row";
 import {
   errorMessage,
@@ -98,15 +99,40 @@ function RefusedRow({
           }
         />
       ) : (
-        <UnlinkedPlaceList
-          projectSlug={projectSlug}
-          query={{ target, refusedName: name }}
-          revision={revision}
-          onLoaded={({ total }) => setLast({ total, revision })}
-          onRefusal={onRefusal}
-        />
+        <RefusedPlaces revision={revision}>
+          <UnlinkedPlaceList
+            projectSlug={projectSlug}
+            query={{ target, refusedName: name }}
+            onLoaded={({ total }) => setLast({ total, revision })}
+            onRefusal={onRefusal}
+          />
+        </RefusedPlaces>
       )}
     </NameRow>
+  );
+}
+
+/**
+ * The places of an opened name. After a change from another list they are
+ * searched for again when the author asks, and not after each refusal: each
+ * search reads the whole world.
+ */
+function RefusedPlaces({
+  revision,
+  children,
+}: {
+  revision: number;
+  children: React.ReactNode;
+}) {
+  const [shown, setShown] = useState(revision);
+  if (shown === revision) return <Fragment key={shown}>{children}</Fragment>;
+  return (
+    <p className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+      The refused places of this name have changed.
+      <Button size="sm" variant="outline" onClick={() => setShown(revision)}>
+        Show them
+      </Button>
+    </p>
   );
 }
 
@@ -127,14 +153,16 @@ function AllowAgain({
     setSaving(true);
     setError(null);
     try {
-      await api(`/projects/${projectSlug}/references/unlinked/dismissals`, {
-        method: "PUT",
-        body: JSON.stringify({
-          targets: [{ model: target.model, id: target.id }],
-          name,
-          dismissed: false,
+      await patiently(() =>
+        api(`/projects/${projectSlug}/references/unlinked/dismissals`, {
+          method: "PUT",
+          body: JSON.stringify({
+            targets: [{ model: target.model, id: target.id }],
+            name,
+            dismissed: false,
+          }),
         }),
-      });
+      );
       onAllowed();
     } catch (err) {
       setError(errorMessage(err, "Couldn't save your answer."));
