@@ -2,22 +2,12 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
+Restore a whole world to an earlier moment, and find your way around the relationship map.
+
 ### Features
 
-- A family tree draws a character's parents, children, and partners from the world's relationships.
-- A relationship can say what it means in the family tree, for labels of your own.
-- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
-- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
-- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
-- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
-- A character's species can link to a species record, and the species' page lists its characters.
-- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
-- The game data export includes what needs what and what is strong against what.
-- The Consistency page lists events that readers can see but that name something hidden from them.
-- The game data export includes who is a parent, child, partner, or sibling of whom.
-- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
-- The history shows an import as one entry, which you can open or undo.
-- Before an undo in the history, Loreum says how many records it takes back.
 - You can restore a whole world to an earlier time, after a preview of everything that changes.
 - The relationship map opens with the whole world in view and names its most connected records.
 - Point at a record on the relationship map, or at a connection in its details, to see what it is connected to and how.
@@ -26,6 +16,25 @@
 - On a phone, the relationship map has more room, also with the phone on its side.
 - The relationship map's panels no longer cover each other on a tablet.
 - The relationship map fits itself to the window and the open panels until you move it.
+
+### Fixes
+
+- Searching and locating on the relationship map also show records that a large world leaves out.
+- The relationship map no longer turns by itself.
+- Maps no longer say "Between eras" in a world without eras.
+- Lines and symbols on the relationship map are easier to see in the light theme.
+- Screen readers say what the relationship map shows.
+
+## [0.20.0] - 2026-12-30
+
+Give your world its own calendar, and see who belongs to whom in a family tree.
+
+### Features
+
+- A family tree draws a character's parents, children, and partners from the world's relationships.
+- A relationship can say what it means in the family tree, for labels of your own.
+- The Consistency page lists events that readers can see but that name something hidden from them.
+- The game data export includes who is a parent, child, partner, or sibling of whom.
 
 ### Your world's own calendar
 
@@ -37,6 +46,23 @@
 - The time sliders on maps move by days or months when the story covers a short time.
 - Dates known only to the month no longer show as the first of the month on maps and the wiki.
 
+## [0.19.0] - 2026-12-28
+
+Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
+
+### Features
+
+- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
+- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
+- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
+- A character's species can link to a species record, and the species' page lists its characters.
+- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
+- The game data export includes what needs what and what is strong against what.
+- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+- The history shows an import as one entry, which you can open or undo.
+- Before an undo in the history, Loreum says how many records it takes back.
+
 ### Fixes
 
 - Two names that differ only by an underscore or a percent sign no longer count as the same name.
@@ -45,11 +71,6 @@
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
-- Searching and locating on the relationship map also show records that a large world leaves out.
-- The relationship map no longer turns by itself.
-- Maps no longer say "Between eras" in a world without eras.
-- Lines and symbols on the relationship map are easier to see in the light theme.
-- Screen readers say what the relationship map shows.
 
 ## [0.18.0] - 2026-12-28
 
