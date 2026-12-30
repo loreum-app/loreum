@@ -9,6 +9,8 @@ export interface InputFile {
 
 export interface ReadOptions {
   maxRecords: number;
+  /** The custom types of the world that the records go to. */
+  typeNames?: readonly string[];
   /** Keeps the contents of the proposal's picture with this number. */
   keepPicture: (picture: number, contents: Uint8Array) => Promise<void>;
 }

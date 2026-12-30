@@ -7,6 +7,7 @@ import {
 } from "../../common/workbook-xml";
 import { FileRefusal } from "./refusal";
 import {
+  isGuide,
   MAX_COLUMNS,
   tooManyRows,
   type Cell,
@@ -23,7 +24,7 @@ const MAX_PART_BYTES = 60 * 1024 * 1024;
  */
 const MAX_CHARACTERS = 20_000_000;
 /** The most sheets that are read. */
-const MAX_SHEETS = 50;
+export const MAX_SHEETS = 100;
 
 const tooLarge = (fileName: string) =>
   new FileRefusal(
@@ -72,7 +73,7 @@ export async function readWorkbook(
     if (!bytes) throw notAWorkbook();
     const rows = sheetRows(bytes, context, rowsLeft, maxRows);
     if (!rows.length) continue;
-    rowsLeft -= rows.length - 1;
+    if (!isGuide(rows)) rowsLeft -= rows.length - 1;
     read.push({ name, hidden, rows });
   }
   return read;

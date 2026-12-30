@@ -14,7 +14,7 @@ const read = (
       bytes: strToU8(text),
     })),
     choices,
-    maxRecords,
+    { maxRecords },
   );
 
 describe("readSpreadsheets", () => {

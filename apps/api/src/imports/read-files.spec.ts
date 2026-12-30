@@ -41,6 +41,7 @@ async function reading(
         })),
         tables: {},
         maxRecords: 5_000,
+        typeNames: [],
       },
       (number, contents) => {
         pictures[number] = contents.byteLength;

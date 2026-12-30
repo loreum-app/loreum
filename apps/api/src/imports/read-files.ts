@@ -13,6 +13,8 @@ export interface ReadJob {
   /** What the author chose for the sheets, by table id. */
   tables: Record<string, ImportTableChoice>;
   maxRecords: number;
+  /** The custom types of the world that the records go to. */
+  typeNames: string[];
 }
 
 export interface ReadResult {
