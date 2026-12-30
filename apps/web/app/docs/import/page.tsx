@@ -18,7 +18,7 @@ export default function ImportDocsPage() {
       <PageHeader
         eyebrow="Building your world"
         title="Import"
-        lede="Bring in a spreadsheet, Markdown notes, or a World Anvil export. You check what Loreum made of the files before anything is saved."
+        lede="Bring in a spreadsheet, Markdown notes, or a World Anvil export. You check the result before anything is added to your world."
       />
 
       <H2 id="steps">How it works</H2>
@@ -34,28 +34,32 @@ export default function ImportDocsPage() {
           <>
             Check the review. It counts what will be created and updated, and
             lists everything that Loreum couldn&apos;t use, with the file and
-            the row. Press a record&apos;s name to read it, rename it, or change
-            its kind.
+            the row. Under <Ui>Records</Ui>, you can change each record&apos;s
+            type, hide it, or choose not to import it. Press a record&apos;s
+            name to read or rename it.
           </>,
           <>
-            Press <Ui>Save</Ui>. Until then, nothing is in your world. An import
-            that you don&apos;t finish is deleted with its files after 7 days.
+            Press <Ui>Import</Ui>. Until then, nothing is in your world. An
+            import that you don&apos;t finish is deleted with its files after 7
+            days.
           </>,
         ]}
       />
       <P>
         You need to be the world&apos;s owner or one of its authors. Loreum
-        deletes the uploaded files once the import is saved or removed.
+        deletes the uploaded files once the import is done or removed.
       </P>
 
       <H2 id="same-name">Records with the same name</H2>
       <P>
-        When your world has a record of the same kind and name, you choose what
-        happens: leave the new one out, update the one you have, or make another
-        with a number after its name. At first, a spreadsheet updates the record
-        and the other files leave theirs out. An update replaces the texts and
-        fields that the file has, adds its tags, other names, and pictures, and
-        keeps the rest, your secret sections included.
+        When your world has a record of the same type and name, you choose what
+        happens. <Ui>Update the existing record</Ui> changes the record you
+        have. <Ui>Add as a new record</Ui> makes a second one with a number
+        after its name. <Ui>Don&apos;t import</Ui> skips it. Loreum suggests an
+        update for spreadsheets, and suggests skipping the record for other
+        files. An update replaces the texts and fields that the file has, adds
+        its tags, other names, and pictures, and keeps the rest, your secret
+        sections included.
       </P>
 
       <H2 id="secrets">Secrets</H2>
@@ -74,24 +78,46 @@ export default function ImportDocsPage() {
       <P>
         Loreum knows the common words for this in English, German, French,
         Spanish, Italian, and Portuguese. It can miss a mark in another language
-        or one of your own, so look through the records before you save. If you
-        aren&apos;t sure, choose <Ui>Import everything hidden</Ui> in the review
-        and open records in your world later. When the world is public or can be
-        opened by link, the review says beside <Ui>Save</Ui> how many records
-        everyone will be able to read.
+        or one of your own, so look through the records before you import them.
+        If you aren&apos;t sure, choose <Ui>Import everything hidden</Ui> in the
+        review and open records in your world later. When the world is public or
+        can be opened by link, the review says beside <Ui>Import</Ui> how many
+        records everyone will be able to read.
       </P>
 
       <H2 id="spreadsheets">Spreadsheets</H2>
       <P>
         Use a <Code>.csv</Code> or <Code>.xlsx</Code> file whose first row holds
-        the headings. Each row becomes a record, and each sheet one kind of
-        record. Loreum matches the columns by their headings, and you can change
-        each match under <Ui>Columns</Ui>. A column that matches nothing becomes
-        a field of its own. Separate several tags or other names with commas. A
-        column of notes or comments goes into Notes, which only you and your
-        co-authors can read. In a lore article, it becomes a secret section.
-        Formulas are imported as their last result.
+        the headings. Each row becomes a record, and each sheet one type of
+        record. Loreum matches the columns by their headings. Under{" "}
+        <Ui>Columns</Ui>, you see each column with its first values, and you can
+        change where it goes in Loreum. Formulas are imported as their last
+        result.
       </P>
+      <List
+        items={[
+          <>
+            A column that matches nothing goes into a field with its heading,
+            such as <Ui>Field &quot;Role&quot;</Ui>. Loreum fills the field that
+            matches, or adds a new one. In a lore article, it becomes one of the
+            facts.
+          </>,
+          <>Separate several tags or other names with commas.</>,
+          <>
+            Only authors can read <Ui>Notes</Ui>. <Ui>Secrets</Ui> are for
+            authors too, and for the player that a character belongs to. In a
+            lore article, both become secret sections.
+          </>,
+          <>
+            <Ui>Marks hidden records (yes/no)</Ui> is for a column that says
+            which records are secret. Yes hides the record. In a column named
+            Public, no hides the record.
+          </>,
+          <>
+            Choose <Ui>Don&apos;t import</Ui> to leave a column out.
+          </>,
+        ]}
+      />
 
       <H2 id="markdown">Markdown and Obsidian</H2>
       <P>
@@ -102,8 +128,10 @@ export default function ImportDocsPage() {
         items={[
           <>
             A <Code>type</Code> property or a folder such as <Ui>Characters</Ui>{" "}
-            decides the kind. Other notes become lore articles. You can change a
-            whole folder at once.
+            decides the type. Other notes become lore articles. You can change a
+            whole folder at once, and then single records under <Ui>Records</Ui>
+            . A record keeps the type that you choose for it, also when you
+            change its folder afterwards.
           </>,
           <>
             Properties become fields, <Code>aliases</Code> other names, and{" "}
@@ -138,7 +166,7 @@ export default function ImportDocsPage() {
       <H2 id="undo">Undoing an import</H2>
       <P>
         Choose <Ui>Undo this import</Ui> on the import&apos;s page. Loreum takes
-        back everything it saved, and you can leave the page meanwhile. The
+        back everything it imported, and you can leave the page meanwhile. The
         world&apos;s <DocLink href="/docs/change-history">history</DocLink>{" "}
         shows the import as one entry, with <Ui>Undo this import</Ui> for 7 days
         after you uploaded it.
@@ -148,11 +176,12 @@ export default function ImportDocsPage() {
         import and undo single ones, which other authors can do too. Loreum
         saves a large import in steps of up to 100 records and pictures, and
         undoing the first entry of a step takes back the whole step. If saving
-        stops partway, the page says what is saved already, and saving again
-        adds the rest. How far back you can undo depends on how much history
-        your plan keeps, so the oldest entries of a very large import can be out
-        of reach. The review tells you before you save when that will happen, or
-        when the import pushes older changes out of the history.
+        stops partway, the page says what is already in your world. Press{" "}
+        <Ui>Import</Ui> again to add the rest. How far back you can undo depends
+        on how much history your plan keeps, so the oldest entries of a very
+        large import can be out of reach. The review tells you before you import
+        when that will happen, or when the import pushes older changes out of
+        the history.
       </P>
 
       <H2 id="not-included">What isn&apos;t imported</H2>

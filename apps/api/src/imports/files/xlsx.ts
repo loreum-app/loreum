@@ -27,7 +27,7 @@ const MAX_SHEETS = 50;
 
 const tooLarge = (fileName: string) =>
   new FileRefusal(
-    `${fileName} is too large once unpacked. Split the sheet and import the parts one after another.`,
+    `${fileName} is too large to open. Split it into smaller files and import one at a time.`,
   );
 const notAWorkbook = () =>
   new FileRefusal(
@@ -114,7 +114,7 @@ function sheetList(workbook: Uint8Array | null, links: Uint8Array | null) {
   }
   if (listed.length > MAX_SHEETS) {
     throw new FileRefusal(
-      `This workbook has more than ${MAX_SHEETS} sheets. Split it and import the parts one after another.`,
+      `This workbook has more than ${MAX_SHEETS} sheets. Split it into smaller files and import one at a time.`,
     );
   }
   const sheets = listed.flatMap(({ id, ...sheet }) => {

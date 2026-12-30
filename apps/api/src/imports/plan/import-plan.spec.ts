@@ -230,6 +230,18 @@ describe("kinds", () => {
     expect(review(made).newTypes).toEqual([]);
   });
 
+  it("keep a record's own choice when its folder is changed afterwards", () => {
+    const people = [{ name: "Mara" }, { name: "The Tide Guild" }];
+    const kindsWith = (choices: ImportChoices) =>
+      plan(people, { choices }).records.map(({ kind }) => kind);
+    const records = { r2: { kind: "ORGANIZATION" as const } };
+
+    expect(kindsWith({ records })).toEqual(["CHARACTER", "ORGANIZATION"]);
+    expect(
+      kindsWith({ records, groups: { People: { kind: "LOCATION" } } }),
+    ).toEqual(["LOCATION", "ORGANIZATION"]);
+  });
+
   it("name the types that saving makes, spelled one way", () => {
     const made = plan([
       { name: "Oar", kind: "TYPE:Weapon" },
@@ -338,7 +350,7 @@ describe("fields", () => {
       {
         place: { file: "Mara.md" },
         message:
-          '"Rank" doesn\'t fit a field of Mara, so it is added to the text.',
+          '"Rank" can\'t be saved in a field of Mara, so Loreum adds it to the text.',
       },
     ]);
   });

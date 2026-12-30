@@ -125,7 +125,7 @@ function RecordDetails({
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${id}-kind`}>Kind</Label>
+          <Label htmlFor={`${id}-kind`}>Type</Label>
           <KindPicker
             id={`${id}-kind`}
             value={kind}
@@ -138,7 +138,7 @@ function RecordDetails({
       </div>
       {failed && (
         <p role="alert" className="text-sm text-destructive">
-          Couldn&apos;t load what this record holds.
+          Couldn&apos;t load this record.
         </p>
       )}
       {preview && <Contents preview={preview} />}

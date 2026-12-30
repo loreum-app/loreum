@@ -168,7 +168,7 @@ describe("readWorkbook", () => {
       },
     );
     expect(bytes.byteLength).toBeLessThan(10_000);
-    await expect(read(bytes)).rejects.toThrow("too large once unpacked");
+    await expect(read(bytes)).rejects.toThrow("too large to open");
   });
 
   it("refuses a workbook that declares entities, and files of another kind", async () => {

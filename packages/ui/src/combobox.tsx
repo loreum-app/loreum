@@ -48,6 +48,8 @@ interface ComboboxProps {
    * does. Enter on a focused row still activates that row.
    */
   createOnEnter?: boolean;
+  /** Names the trigger where no visible label does. */
+  "aria-label"?: string;
   /** Ids of elements that describe the trigger, such as a hint below it. */
   "aria-describedby"?: string;
   className?: string;
@@ -75,6 +77,7 @@ export function Combobox({
   searchFromValue = false,
   maxLength,
   createOnEnter = false,
+  "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
   className,
   disabled,
@@ -140,6 +143,7 @@ export function Combobox({
         id={id}
         disabled={disabled}
         data-placeholder={selected ? undefined : ""}
+        aria-label={ariaLabel}
         aria-describedby={ariaDescribedBy}
         className={cn(
           "flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input-fill/30 dark:hover:bg-input-fill/50",

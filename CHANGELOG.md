@@ -31,6 +31,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
 - Every page of a world is centered, with the same margins.
+- The button that chooses a file looks like a button.
 
 ## [0.18.0] - 2026-12-28
 

@@ -30,9 +30,9 @@ export function UndoImportDialog({
       onOpenChange={onOpenChange}
       title="Undo this import?"
       description={[
-        "What it created is deleted, and what it updated goes back to how it was. The world itself stays. This can't be taken back.",
+        "Loreum deletes the records that this import created. Records that the import updated go back to how they were. The world itself is not deleted. You can't reverse this.",
         outOfReach > 0 &&
-          `The world's history doesn't hold all of this import, so ${counted(outOfReach, "record")} ${outOfReach === 1 ? "stays" : "stay"} as ${outOfReach === 1 ? "it is" : "they are"}.`,
+          `${counted(outOfReach, "record")} can't be undone, because the world's history doesn't go back far enough.`,
       ]
         .filter(Boolean)
         .join(" ")}

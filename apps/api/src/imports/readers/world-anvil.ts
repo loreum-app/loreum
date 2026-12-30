@@ -129,7 +129,7 @@ export async function readWorldAnvil(
   const records = reader.records();
   if (!records.length) {
     throw new FileRefusal(
-      "These files hold no articles that Loreum knows how to read. World Anvil may have changed its export.",
+      "Loreum found no articles that it can read in these files. World Anvil may have changed its export format.",
     );
   }
   await shelf.fill(options.keepPicture);
@@ -249,13 +249,13 @@ class WorldAnvilReader {
     for (const [, json] of lost) {
       this.warnings.add(
         textOf(json.title) || "Secret",
-        "This secret belongs to no article in the files, so it was left out.",
+        "This secret isn't part of any article in the files, so it was left out.",
       );
     }
     if (this.missingPictures) {
       this.warnings.add(
         "Pictures",
-        `${this.missingPictures} ${this.missingPictures === 1 ? "picture is" : "pictures are"} named in the files, and World Anvil's export doesn't hold ${this.missingPictures === 1 ? "it" : "them"}. Download them from World Anvil and add them to the galleries.`,
+        `World Anvil's export doesn't include ${this.missingPictures} ${this.missingPictures === 1 ? "picture" : "pictures"} that your articles use. Download ${this.missingPictures === 1 ? "it" : "them"} from World Anvil and add ${this.missingPictures === 1 ? "it" : "them"} to the galleries.`,
       );
     }
     return records;
@@ -274,7 +274,7 @@ class WorldAnvilReader {
     if (name !== title) {
       this.warnings.add(
         file,
-        `Its name was changed to "${name}", because names can't be that long or hold those characters.`,
+        `Loreum changed the name to "${name}", because the original was too long or had characters that names can't have.`,
       );
     }
     const kind = KINDS.get(template) ?? "ARTICLE";
@@ -291,7 +291,7 @@ class WorldAnvilReader {
           else if (!this.secrets.has(id)) {
             this.warnings.add(
               file,
-              "It shows a secret that isn't in the files.",
+              "This article refers to a secret that isn't in the files.",
             );
           }
           return words ? hide(words) : "";
@@ -370,7 +370,7 @@ class WorldAnvilReader {
     if (leftOut.size) {
       this.warnings.add(
         file,
-        `Embedded parts were left out of its text: ${[...leftOut].join(", ")}.`,
+        `These embedded parts were left out of the text: ${[...leftOut].join(", ")}.`,
       );
     }
     const parts = [text, backstory].map((words) =>
@@ -543,7 +543,7 @@ class WorldAnvilReader {
     if (state !== "public" && state !== "private") {
       this.warnings.add(
         file,
-        "It doesn't say who can read it, so it is secret until you open it.",
+        "The file doesn't say who can read this article, so the article is hidden until you share it.",
       );
     }
     return (

@@ -35,26 +35,103 @@ export function importKindLabel(kind: ImportKind, count = 1): string {
   return KIND_LABELS[kind]?.[count === 1 ? 0 : 1] ?? kind.slice("TYPE:".length);
 }
 
-export const COLUMN_USE_LABELS: Record<ImportColumnUse, string> = {
-  ignore: "Leave out",
-  name: "Name",
-  otherNames: "Other names",
-  summary: "Summary",
-  description: "Description",
-  backstory: "Backstory",
-  notes: "Notes",
-  secrets: "Secrets",
-  tags: "Tags",
-  category: "Category",
-  secret: "Hides the record",
-  field: "A field of its own",
-};
+export interface ColumnUseOption {
+  use: ImportColumnUse;
+  label: string;
+  /** What the choice does, where its label doesn't say so. */
+  hint?: string;
+}
+
+/**
+ * Where a column's values can go, in groups for a menu. Only lore articles
+ * have a category, and only the other kinds have other names. The importer
+ * leaves such a column out, so the menu offers it only while it is `chosen`.
+ */
+export function columnUseGroups(
+  kind: ImportKind,
+  heading: string,
+  chosen: ImportColumnUse,
+): { label: string; options: ColumnUseOption[] }[] {
+  const isArticle = kind === "ARTICLE";
+  const secretSection = "Becomes a secret section of the article.";
+  const groups: { label: string; options: ColumnUseOption[] }[] = [
+    {
+      label: "Part of the record",
+      options: [
+        { use: "name", label: "Name" },
+        { use: "summary", label: "Summary" },
+        { use: "description", label: "Description" },
+        { use: "backstory", label: "Backstory" },
+        { use: "tags", label: "Tags" },
+        { use: "otherNames", label: "Other names" },
+        { use: "category", label: "Category" },
+      ],
+    },
+    {
+      label: "Only authors see",
+      options: [
+        {
+          use: "notes",
+          label: "Notes",
+          hint: isArticle ? secretSection : "Your own working notes.",
+        },
+        {
+          use: "secrets",
+          label: "Secrets",
+          hint: isArticle
+            ? secretSection
+            : kind === "CHARACTER"
+              ? "Hidden facts. A character's own player sees them too."
+              : "Hidden facts about the record.",
+        },
+      ],
+    },
+    {
+      label: "Other",
+      options: [
+        {
+          use: "field",
+          label: `Field "${heading}"`,
+          hint: isArticle
+            ? "Adds a line to the article's facts."
+            : "Uses the matching field, or adds a new one.",
+        },
+        {
+          use: "secret",
+          label: "Marks hidden records (yes/no)",
+          hint: "Yes hides the record. In a column named Public, no hides the record.",
+        },
+        { use: "ignore", label: "Don't import" },
+      ],
+    },
+  ];
+  return groups.map(({ label, options }) => ({
+    label,
+    options: options.filter(
+      ({ use }) => use === chosen || !unusedColumnReason(kind, use),
+    ),
+  }));
+}
+
+/** Why the importer leaves a column with this use out, or null when it doesn't. */
+export function unusedColumnReason(
+  kind: ImportKind,
+  use: ImportColumnUse,
+): string | null {
+  if (use === "category" && kind !== "ARTICLE") {
+    return "Only lore articles have a category, so this column isn't imported.";
+  }
+  if (use === "otherNames" && kind === "ARTICLE") {
+    return "Lore articles have no other names, so this column isn't imported.";
+  }
+  return null;
+}
 
 export const ACTION_LABELS: Record<ImportAction, string> = {
-  create: "Create",
-  update: "Update the one you have",
-  another: "Make another",
-  skip: "Leave out",
+  create: "Import",
+  update: "Update the existing record",
+  another: "Add as a new record",
+  skip: "Don't import",
 };
 
 /** What the author can do with a record, given what its name clashes with. */

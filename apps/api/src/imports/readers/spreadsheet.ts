@@ -231,7 +231,7 @@ function recordsOf(
       error: (heading) =>
         warnings.add(
           group,
-          `The column "${heading}" holds an error in this row, so it was left empty.`,
+          `The cell under "${heading}" contains a spreadsheet error, so it was left empty.`,
           row.number,
         ),
       unclear: (what) => warnings.hidUnclear(what, group, key, row.number),
@@ -264,7 +264,7 @@ function recordsOf(
     if (name !== given.replace(/\s+/g, " ").trim()) {
       warnings.add(
         group,
-        `Its name was changed to "${name}", because names can't be that long or hold those characters.`,
+        `Loreum changed the name to "${name}", because the original was too long or had characters that names can't have.`,
         row.number,
       );
     }

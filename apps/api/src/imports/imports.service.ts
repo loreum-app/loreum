@@ -61,13 +61,13 @@ const CANCELLED_CHECK_MS = 2_000;
 const PICTURE_BLOCK = 100;
 
 const UNEXPECTED =
-  "Something went wrong at Loreum, and it was reported to us. Try again in a moment.";
+  "Something went wrong, and the error was reported to us. Try again in a moment.";
 
 const STALLED = {
   SAVING:
-    "Saving stopped before it was done. What is saved stays saved; save again to go on.",
+    "The import stopped before it was done. The records imported so far are in your world. Press Import again to add the rest.",
   UNDOING:
-    "Undoing stopped before it was done. What is undone stays undone; undo the import again to go on.",
+    "The undo stopped before it was done. Undo the import again to finish.",
 };
 
 /** What a save or an undo that ends early goes back to. */
@@ -182,7 +182,7 @@ export class ImportsService {
     const total = uploads.reduce((sum, { size }) => sum + size, 0);
     if (total > IMPORT_LIMITS.bytes) {
       throw new BadRequestException(
-        "The files can have 50 MB together. Import them in parts.",
+        "One import can be up to 50 MB. Split the files into smaller imports.",
       );
     }
     const project =
@@ -272,7 +272,7 @@ export class ImportsService {
     );
     if (readAgain && (await this.hasSaved(row))) {
       throw new ConflictException(
-        "Part of this spreadsheet is saved already, so its columns can't be matched in another way. Start a new import for the rest.",
+        "Part of this spreadsheet is already imported, so you can't change its columns. Start a new import for the rest.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -314,12 +314,12 @@ export class ImportsService {
     }));
     if (!review.counts.length) {
       throw new BadRequestException(
-        "Every record is left out, so there is nothing to save.",
+        "Every record is set to Don't import. Choose at least one record to import.",
       );
     }
     if (!review.pictures.fit) {
       throw new BadRequestException(
-        "The pictures don't fit in the world owner's image storage. Import without pictures, or make room first.",
+        "The world's owner doesn't have enough image storage for these pictures. Import without pictures, or free up space first.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -353,7 +353,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state !== "DONE") {
       throw new ConflictException(
-        "Only an import that is saved can be undone. Load the page again.",
+        "This import isn't done, so it can't be undone. Reload the page.",
       );
     }
     if (!row.project) {
@@ -363,7 +363,7 @@ export class ImportsService {
     const parts = await this.savedParts.toUndo(row);
     if (!parts.length) {
       throw new ConflictException(
-        "The world's history holds nothing of this import that can be undone.",
+        "Nothing from this import can be undone any more.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -394,7 +394,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state === "SAVING") {
       throw new ConflictException(
-        "This import is being saved. Wait until it is done; you can undo it in the world's history.",
+        "This import is still running. You can undo it when it is done.",
       );
     }
     if (row.state === "UNDOING") {
@@ -590,7 +590,7 @@ export class ImportsService {
         state: "READY",
         choices: row.readyChoices,
         readyChoices: Prisma.DbNull,
-        error: `The files couldn't be read with your last choices, so the earlier ones are back. ${error}`,
+        error: `Loreum couldn't read the files with your last changes, so your earlier choices are back. ${error}`,
       });
       return;
     }
@@ -651,7 +651,7 @@ export class ImportsService {
     });
     if (running) {
       throw new ConflictException(
-        `Another import of yours is being ${running.state === "SAVING" ? "saved" : "undone"}. Wait until it is done.`,
+        `Another import of yours is being ${running.state === "SAVING" ? "added to a world" : "undone"}. Wait until it is done.`,
       );
     }
   }
@@ -719,7 +719,7 @@ export class ImportsService {
     });
     if (!count) {
       throw new ConflictException(
-        "This import changed in the meantime. Load the page again.",
+        "This import changed while you were working on it. Reload the page.",
       );
     }
   }
@@ -759,7 +759,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state !== "READY") {
       throw new ConflictException(
-        "This import isn't waiting for your review. Load the page again.",
+        "This import can't be changed now. Reload the page.",
       );
     }
     if (row.project) {

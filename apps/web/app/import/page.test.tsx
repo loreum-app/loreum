@@ -93,7 +93,9 @@ it("says that files are too large before they are sent", async () => {
   const big = new File(["x"], "vault.zip");
   Object.defineProperty(big, "size", { value: IMPORT_LIMITS.bytes + 1 });
   choose(big);
-  expect(screen.getByRole("alert")).toHaveTextContent("Import them in parts");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "split the files into smaller imports",
+  );
   expect(
     screen.getByRole("button", { name: "Upload and check" }),
   ).toBeDisabled();
@@ -128,7 +130,7 @@ it("lists an import whose parts were all undone as undone", async () => {
   answers["/me/imports"] = [one("kept", "possible"), one("gone", "done")];
   render(<ImportPage />);
   await screen.findByText("Your imports");
-  expect(screen.getByText(/^Saved · Saltmere/)).toBeInTheDocument();
+  expect(screen.getByText(/^Imported · Saltmere/)).toBeInTheDocument();
   expect(screen.getByText(/^Undone · Saltmere/)).toBeInTheDocument();
 });
 

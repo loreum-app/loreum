@@ -21,4 +21,4 @@ export interface Sheet {
 export const MAX_COLUMNS = 60;
 
 export const tooManyRows = (maxRows: number) =>
-  `One import can hold ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import the parts one after another.`;
+  `One import can hold ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import one part at a time.`;

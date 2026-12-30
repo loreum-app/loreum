@@ -96,12 +96,12 @@ describe("readFiles", () => {
     [
       "a spreadsheet together with notes",
       { "a.csv": "Name\nMara", "b.md": "x" },
-      "Import spreadsheets on their own",
+      "You can't import spreadsheets together with other files",
     ],
     [
       "an archive of spreadsheets",
       { "a.zip": zip({ "a.csv": "Name\nMara" }) },
-      "Unpack it and choose the spreadsheets themselves",
+      "Unzip it and upload the spreadsheets themselves",
     ],
     [
       "an archive of something else",
@@ -187,7 +187,7 @@ describe("readFiles", () => {
   it("refuses files that take too long to read", async () => {
     const { refused } = await reading({ "Mara.md": "A pilot." }, { workMs: 1 });
     expect(refused).toBe(
-      "These files are too large to read. Import them in parts.",
+      "These files are too large to read. Split them into smaller imports.",
     );
   });
 

@@ -176,7 +176,7 @@ export class ImportPlan {
     record.action = "skip";
     this.warn({
       place: proposed.place,
-      message: `${record.name} has more text than one record can hold, so it is left out. Split it into smaller ones.`,
+      message: `${record.name} has more text than one record can hold, so it is left out. Split it into smaller records.`,
     });
   }
 
@@ -232,7 +232,7 @@ export class ImportPlan {
         if (rest.length) {
           this.warn({
             place: proposed.place,
-            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} ${rest.length === 1 ? "doesn't" : "don't"} fit a field of ${proposed.name}, so ${rest.length === 1 ? "it is" : "they are"} added to the text.`,
+            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} can't be saved in ${rest.length === 1 ? "a field" : "fields"} of ${proposed.name}, so Loreum adds ${rest.length === 1 ? "it" : "them"} to the text.`,
           });
         }
       }

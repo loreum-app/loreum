@@ -151,7 +151,7 @@ describe("readVault", () => {
     expect(kept).toEqual([0, 1, 2]);
     expect(warnings.map((w) => w.message)).toEqual([
       "The picture lost.png isn't in the files.",
-      expect.stringContaining("became a link"),
+      expect.stringContaining("imported as a link"),
     ]);
   });
 
@@ -302,7 +302,7 @@ describe("readVault", () => {
       { name: "Caches", secret: false, tags: [], category: null },
     ]);
     expect(
-      warnings.map(({ message }) => message.split(" may mean")[0]),
+      warnings.map(({ message }) => message.split(" may point to")[0]),
     ).toEqual([
       'The name "Referee"',
       'The folder "Entwurf"',
@@ -326,7 +326,7 @@ describe("readVault", () => {
     });
     expect(records[0]!.text).not.toContain("Mira");
     expect(records[0]!.sections[0]!.body).toContain("Mira did it.");
-    expect(warnings[0]!.message).toMatch(/^HTML that is nested too deep/);
+    expect(warnings[0]!.message).toMatch(/^HTML that is too complex/);
   });
 
   it("reads lists of hundreds of thousands of tags and names", async () => {
@@ -423,7 +423,7 @@ describe("readVault", () => {
     expect(warnings).toEqual([
       {
         place: { file: "One.md" },
-        message: expect.stringContaining("can't be read"),
+        message: expect.stringContaining("couldn't read the properties"),
       },
     ]);
   });
@@ -452,7 +452,7 @@ describe("readVault", () => {
     expect(warnings.map((w) => [w.place.file, w.message])).toEqual([
       ["Templates", expect.stringContaining("1 note")],
       [".canvas", "1 file of this kind was left out."],
-      ["Note.md", expect.stringContaining("script parts were left out")],
+      ["Note.md", expect.stringContaining("left out: script")],
       ["Long.md", expect.stringContaining("too long")],
     ]);
   });
@@ -502,7 +502,7 @@ describe("a vault with one folder at its top", () => {
     expect(records[0]!.text).toMatch(
       /^```\nage: 34\n +more\n```\n\nA pilot\.$/,
     );
-    expect(warnings[0]!.message).toContain("can't be read");
+    expect(warnings[0]!.message).toContain("couldn't read the properties");
   });
 
   it("doesn't repeat a very long indent before every line of a quotation", async () => {

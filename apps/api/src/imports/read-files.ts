@@ -33,7 +33,8 @@ const WORK_MS = 60_000;
 /** How long a read may take in all. */
 const TOTAL_MS = 10 * 60_000;
 
-const TOO_LARGE = "These files are too large to read. Import them in parts.";
+const TOO_LARGE =
+  "These files are too large to read. Split them into smaller imports.";
 
 /**
  * Reads an author's files in a thread of its own. The queue's jobs run in the

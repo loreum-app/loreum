@@ -123,7 +123,7 @@ async function readNotes(
   if (templates) {
     warnings.add(
       "Templates",
-      `${templates} ${templates === 1 ? "note" : "notes"} in a folder of note templates ${templates === 1 ? "was" : "were"} left out.`,
+      `${templates} ${templates === 1 ? "note" : "notes"} in a templates folder ${templates === 1 ? "was" : "were"} left out.`,
     );
   }
   for (const [extension, count] of others) {
@@ -286,7 +286,7 @@ function recordOf(
   if (note.unread !== null) {
     warnings.add(
       file.path,
-      "The properties at the top of this note can't be read. They were kept in its text, and the record is secret until you open it.",
+      "Loreum couldn't read the properties at the top of this note. The properties stay in the text, and the record is hidden until you share it.",
     );
     hidden = true;
   }
@@ -295,7 +295,7 @@ function recordOf(
   if (safe !== name.trim()) {
     warnings.add(
       file.path,
-      `Its name was changed to "${safe}", because names can't be that long or hold those characters.`,
+      `Loreum changed the name to "${safe}", because the original was too long or had characters that names can't have.`,
     );
   }
   // Links in the vault use the file's name, so it stays findable.
@@ -312,7 +312,7 @@ function recordOf(
   if (read.leftOut.length) {
     warnings.add(
       file.path,
-      `Its ${read.leftOut.join(", ")} parts were left out, because Loreum doesn't keep scripts or embedded pages.`,
+      `These parts of the text were left out: ${read.leftOut.join(", ")}. Loreum doesn't import scripts or embedded pages.`,
     );
   }
   for (const mark of read.unclear) warnings.hidUnclear(mark, file.path, key);
@@ -387,7 +387,7 @@ function linksOf(
       if (!/^https?:/i.test(source)) return words;
       warnings.add(
         note.file.path,
-        "A picture on another website became a link. Loreum doesn't fetch pictures from addresses in a file.",
+        "A picture from another website was imported as a link. Loreum doesn't download pictures from other websites.",
       );
       return `[${words || "Picture"}](${source})`;
     }

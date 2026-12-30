@@ -52,7 +52,7 @@ function withinLimits(
     ];
     if (texts.some(({ length }) => length > TEXT_MAX)) {
       warn(
-        `${record.name} is too long to import, so it was left out. Split it into smaller ones.`,
+        `${record.name} is too long to import, so it was left out. Split it into smaller records.`,
       );
       leftOut.set(record.key, record.name);
       return [];
@@ -115,11 +115,15 @@ function fitted(
   const isLong = record.summary.length > SUMMARY_MAX;
   const longLabels = record.fields.filter((f) => f.label.length > LABEL_MAX);
   if (longLabels.length) {
-    warn("A property with a very long name was added to the text.");
+    warn(
+      "A property's name was too long for a field, so the property was added to the text.",
+    );
   }
   const cut = <T>(list: T[], most: number, what: string): T[] => {
     if (list.length <= most) return list;
-    warn(`Only its first ${most} ${what} are imported, of ${list.length}.`);
+    warn(
+      `This record has ${list.length} ${what}. Only the first ${most} are imported.`,
+    );
     return list.slice(0, most);
   };
   return {

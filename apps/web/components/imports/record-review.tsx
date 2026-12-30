@@ -21,10 +21,10 @@ import {
 import {
   ACTION_LABELS,
   actionsFor,
-  importKindLabel,
   placeLabel,
   withRecordChoices,
 } from "@/lib/imports";
+import { KindPicker } from "./kind-picker";
 import { RecordDialog } from "./record-dialog";
 
 const PAGE_SIZE = 50;
@@ -40,7 +40,7 @@ const FILTERS = {
     shows: ({ secret, secretTexts }: ImportRecord) => secret || secretTexts > 0,
   },
   skipped: {
-    label: "Left out",
+    label: "Not imported",
     shows: ({ action }: ImportRecord) => action === "skip",
   },
 } satisfies Record<
@@ -50,9 +50,9 @@ const FILTERS = {
 type Filter = keyof typeof FILTERS;
 
 const BULK: { action: ImportAction; label: string }[] = [
-  { action: "skip", label: "Leave them out" },
-  { action: "update", label: "Update the ones you have" },
-  { action: "another", label: "Make another of each" },
+  { action: "skip", label: "Don't import them" },
+  { action: "update", label: "Update the existing records" },
+  { action: "another", label: "Add them as new records" },
 ];
 
 /** Every record of the import, in pages, with what happens to each. */
@@ -105,11 +105,11 @@ export function RecordReview({
         <div className="mt-3 rounded-lg border p-4">
           <p className="text-sm">
             {inWorld.length === 1
-              ? "1 record has the name of one that is in the world."
-              : `${inWorld.length.toLocaleString("en")} records have the names of ones that are in the world.`}{" "}
+              ? "1 record has the same name as a record in your world."
+              : `${inWorld.length.toLocaleString("en")} records have the same names as records in your world.`}{" "}
             <span className="text-muted-foreground">
-              An update replaces the texts and fields that the file has, and
-              keeps the rest.
+              Updating a record replaces only the texts and fields that are in
+              your file.
             </span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -173,28 +173,39 @@ export function RecordReview({
           {shown.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE).map((record) => (
             <li
               key={record.key}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2"
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:grid md:grid-cols-[minmax(0,1fr)_11rem_auto_13rem]"
             >
-              <div className="relative min-w-48 flex-1">
+              <div className="relative w-full min-w-0">
                 <button
                   type="button"
                   onClick={() => setOpenKey(record.key)}
-                  className="text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
+                  className="max-w-full text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
                 >
                   {record.name}
                 </button>
                 <p className="text-xs break-words text-muted-foreground">
                   {[
-                    importKindLabel(record.kind),
                     placeLabel(record.place),
                     record.secretTexts > 0 &&
                       `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
-                    record.clash === "files" && "same name twice in the files",
+                    record.clash === "files" &&
+                      "another record in your files has this name",
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
               </div>
+              <KindPicker
+                aria-label={`Type of ${record.name}`}
+                value={
+                  (!record.saved && choices.records?.[record.key]?.kind) ||
+                  record.kind
+                }
+                types={types}
+                disabled={disabled || record.saved}
+                onChange={(kind) => change([record.key], { kind })}
+                className="w-44"
+              />
               <Label className="text-xs font-normal">
                 <Checkbox
                   checked={record.secret}
@@ -211,7 +222,7 @@ export function RecordReview({
               </Label>
               {record.saved ? (
                 <span className="w-52 text-xs text-muted-foreground">
-                  Saved already
+                  Already imported
                 </span>
               ) : (
                 <Select

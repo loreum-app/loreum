@@ -43,7 +43,7 @@ export function proposalFile(proposal: Proposal): Uint8Array<ArrayBuffer> {
 }
 
 const TOO_MUCH =
-  "These files hold too much text for one import. Import them in parts.";
+  "These files have too much text for one import. Split them into smaller imports.";
 
 function charactersIn(value: unknown): number {
   if (typeof value === "string") return value.length;
@@ -66,7 +66,7 @@ async function readBySource(
   }
   if (inputs.some(isSheet)) {
     throw new FileRefusal(
-      "Import spreadsheets on their own, and notes or a World Anvil export in another import.",
+      "You can't import spreadsheets together with other files. Import the spreadsheets first, and then the other files.",
     );
   }
   const tree = await openTree(inputs);
@@ -87,7 +87,7 @@ async function readBySource(
   }
   throw new FileRefusal(
     SHEET_EXTENSIONS.some((extension) => extensions.has(extension))
-      ? "This archive holds spreadsheets. Unpack it and choose the spreadsheets themselves."
+      ? "This .zip file contains spreadsheets. Unzip it and upload the spreadsheets themselves."
       : "Loreum found no Markdown notes, spreadsheets, or World Anvil articles in these files.",
   );
 }

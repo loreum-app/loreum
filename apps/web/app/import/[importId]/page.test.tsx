@@ -7,7 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ImportRecord, ImportReview, WorldImport } from "@loreum/types";
+import type {
+  ImportRecord,
+  ImportReview,
+  ImportTable,
+  WorldImport,
+} from "@loreum/types";
 import { ApiError, api } from "@/lib/api";
 import ImportDetailPage from "./page";
 
@@ -123,21 +128,21 @@ describe("the review", () => {
       state: "SAVING",
       progress: { done: 0, total: 1, secondsLeft: null },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save 1 record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 record" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Saving: 0 of 1",
+      "Importing: 0 of 1",
     );
     expect(sent.map(({ path }) => path)).toEqual(["POST /me/imports/i1/save"]);
   });
 
   it("says beside the button how many records everyone will read, only for a world they can open", async () => {
     const { unmount } = render(<ImportDetailPage />);
-    await screen.findByRole("button", { name: "Save 1 record" });
+    await screen.findByRole("button", { name: "Import 1 record" });
     expect(screen.queryByText(/can be read by everyone/)).toBeNull();
     unmount();
     stored = imported({ review: review({ audience: "public", open: 1_200 }) });
     render(<ImportDetailPage />);
-    const save = await screen.findByRole("button", { name: "Save 1 record" });
+    const save = await screen.findByRole("button", { name: "Import 1 record" });
     expect(save.parentElement).toHaveTextContent(
       "1,200 of these records can be read by everyone, because the world is public.",
     );
@@ -159,7 +164,9 @@ describe("the review", () => {
   it("changes every record that clashes with the world at once", async () => {
     render(<ImportDetailPage />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Update the ones you have" }),
+      await screen.findByRole("button", {
+        name: "Update the existing records",
+      }),
     );
     await waitFor(() =>
       expect(sent).toEqual([
@@ -169,6 +176,34 @@ describe("the review", () => {
         },
       ]),
     );
+  });
+
+  it("changes one record of a folder to an organization, and keeps that when the folder changes", async () => {
+    render(<ImportDetailPage />);
+    const typeOfTam = await screen.findByRole("button", {
+      name: "Type of Tam",
+    });
+    expect(typeOfTam).toHaveTextContent("Character");
+    fireEvent.click(typeOfTam);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Organization" }),
+    );
+    await waitFor(() =>
+      expect(sent.map(({ body }) => body)).toEqual([
+        { records: { n2: { kind: "ORGANIZATION" } } },
+      ]),
+    );
+
+    fireEvent.click(screen.getByLabelText(/^People/));
+    fireEvent.click(await screen.findByRole("button", { name: "Location" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({
+      records: { n2: { kind: "ORGANIZATION" } },
+      groups: { People: { kind: "LOCATION" } },
+    });
+    expect(
+      screen.getByRole("button", { name: "Type of Tam" }),
+    ).toHaveTextContent("Organization");
   });
 
   it("keeps the choices made while an earlier one is sent", async () => {
@@ -198,9 +233,11 @@ describe("the review", () => {
       review: review({ pictures: { count: 2, bytes: 5_000, fit: false } }),
     });
     render(<ImportDetailPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("don't fit");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "doesn't have enough image storage",
+    );
     expect(
-      screen.getByRole("button", { name: "Save 1 record" }),
+      screen.getByRole("button", { name: "Import 1 record" }),
     ).toBeDisabled();
     fireEvent.click(
       screen.getByRole("checkbox", { name: /Import the pictures/ }),
@@ -210,7 +247,9 @@ describe("the review", () => {
 
   it("shows a refused save beside the button, until something changes", async () => {
     render(<ImportDetailPage />);
-    const button = await screen.findByRole("button", { name: "Save 1 record" });
+    const button = await screen.findByRole("button", {
+      name: "Import 1 record",
+    });
     mockedApi.mockRejectedValueOnce(new ApiError(409, {}, "One at a time."));
     fireEvent.click(button);
     const alert = await screen.findByRole("alert");
@@ -231,13 +270,13 @@ describe("the review", () => {
       "Your plan allows 1 project.",
     );
     expect(
-      screen.getByRole("button", { name: "Save 1 record" }),
+      screen.getByRole("button", { name: "Import 1 record" }),
     ).toBeDisabled();
   });
 
   it("says what the plan's history limit means only when it matters", async () => {
     const { unmount } = render(<ImportDetailPage />);
-    await screen.findByText("What will be saved");
+    await screen.findByText("What will be imported");
     expect(screen.queryByText(/to the world's history/)).toBeNull();
     unmount();
 
@@ -258,15 +297,15 @@ describe("the review", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Older changes are deleted from the history/),
+      screen.getByText(/Importing removes the oldest changes from the history/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/won't be able to undo all of this import/),
-    ).toHaveTextContent("2,000 changes on this plan");
+    expect(screen.getByText(/too large to undo completely/)).toHaveTextContent(
+      "the last 2,000 changes on this world's plan",
+    );
   });
 
-  it("matches the columns of a spreadsheet only when they are applied", async () => {
-    stored = imported({
+  const spreadsheet = (given: Partial<ImportTable> = {}) =>
+    imported({
       source: "SPREADSHEET",
       tables: [
         {
@@ -279,12 +318,93 @@ describe("the review", () => {
             { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
             { index: 1, heading: "Plans", samples: ["Flee"], use: "field" },
           ],
+          ...given,
         },
       ],
     });
+
+  /** The menu for the Plans column, as its groups with their options. */
+  const placesForPlans = async () => {
+    fireEvent.click(
+      await screen.findByRole("combobox", { name: "Where Plans goes" }),
+    );
+    const menu = await screen.findByRole("listbox");
+    return within(menu)
+      .getAllByRole("group")
+      .map((group) => ({
+        group: document.getElementById(group.getAttribute("aria-labelledby")!)!
+          .textContent,
+        options: within(group)
+          .getAllByRole("option")
+          .map((option) => option.getAttribute("aria-label")),
+      }));
+  };
+
+  it("groups the places a character's column can go, and names the field by the heading", async () => {
+    stored = spreadsheet();
+    render(<ImportDetailPage />);
+    expect(await placesForPlans()).toEqual([
+      {
+        group: "Part of the record",
+        options: [
+          "Name",
+          "Summary",
+          "Description",
+          "Backstory",
+          "Tags",
+          "Other names",
+        ],
+      },
+      { group: "Only authors see", options: ["Notes", "Secrets"] },
+      {
+        group: "Other",
+        options: [
+          'Field "Plans"',
+          "Marks hidden records (yes/no)",
+          "Don't import",
+        ],
+      },
+    ]);
+  });
+
+  it("offers a category and no other names for lore articles", async () => {
+    stored = spreadsheet({ kind: "ARTICLE" });
+    render(<ImportDetailPage />);
+    expect((await placesForPlans())[0]).toEqual({
+      group: "Part of the record",
+      options: [
+        "Name",
+        "Summary",
+        "Description",
+        "Backstory",
+        "Tags",
+        "Category",
+      ],
+    });
+  });
+
+  it("says that a category isn't imported for a character", async () => {
+    stored = spreadsheet({
+      columns: [
+        { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
+        { index: 1, heading: "Category", samples: ["Crew"], use: "category" },
+      ],
+    });
+    render(<ImportDetailPage />);
+    const menu = await screen.findByRole("combobox", {
+      name: "Where Category goes",
+    });
+    expect(menu).toHaveTextContent("Category");
+    expect(menu).toHaveAccessibleDescription(
+      "Only lore articles have a category, so this column isn't imported.",
+    );
+  });
+
+  it("matches the columns of a spreadsheet only when they are applied", async () => {
+    stored = spreadsheet();
     render(<ImportDetailPage />);
     fireEvent.click(
-      await screen.findByRole("combobox", { name: "Plans goes into" }),
+      await screen.findByRole("combobox", { name: "Where Plans goes" }),
     );
     const secrets = await screen.findByRole("option", { name: "Secrets" });
     fireEvent.pointerDown(secrets);
@@ -292,7 +412,7 @@ describe("the review", () => {
     expect(sent).toEqual([]);
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Read again with these columns",
+        name: "Apply changes",
       }),
     );
     await waitFor(() =>
@@ -311,7 +431,7 @@ it("looks again while the files are being read", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Reading the files");
   stored = imported();
   await act(() => vi.advanceTimersByTimeAsync(2_000));
-  expect(screen.getByText("What will be saved")).toBeInTheDocument();
+  expect(screen.getByText("What will be imported")).toBeInTheDocument();
 });
 
 it("says about how long saving still takes", async () => {
@@ -321,7 +441,7 @@ it("says about how long saving still takes", async () => {
   });
   render(<ImportDetailPage />);
   expect(await screen.findByRole("status")).toHaveTextContent(
-    "Saving: 200 of 1,400, about 3 minutes left",
+    "Importing: 200 of 1,400, about 3 minutes left",
   );
 });
 
@@ -424,7 +544,7 @@ describe("the result", () => {
       await screen.findByRole("button", { name: "Undo this import" }),
     );
     expect(
-      await screen.findByText(/so 100 records stay as they are/),
+      await screen.findByText(/100 records can't be undone, because/),
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -441,7 +561,7 @@ describe("the result", () => {
       },
     });
     render(<ImportDetailPage />);
-    await screen.findByText("The import is saved");
+    await screen.findByText("The import is done");
     expect(
       screen.queryByRole("button", { name: "Undo this import" }),
     ).toBeNull();
@@ -462,9 +582,9 @@ describe("the result", () => {
       await screen.findByText(/^1 hidden record and 1 secret text\./),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/The rest is saved when you press this/),
+      screen.getByText(/Press Import to add the remaining records to Saltmere/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing is saved until/)).toBeNull();
+    expect(screen.queryByText(/Nothing is added to/)).toBeNull();
   });
 
   it("says that a part is saved when saving stopped", async () => {
@@ -474,9 +594,11 @@ describe("the result", () => {
     });
     render(<ImportDetailPage />);
     expect(
-      await screen.findByText("Part of the import is saved"),
+      await screen.findByText("Part of the import is done"),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("couldn't be saved");
-    expect(screen.getByText(/Save again to add the rest/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Press Import below to add the rest/),
+    ).toBeInTheDocument();
   });
 });
