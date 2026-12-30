@@ -1,5 +1,6 @@
 import type {
   HistoryEntry,
+  HistoryImport,
   HistoryListResponse,
   UndoneEntry,
   UndoPreview,
@@ -19,7 +20,8 @@ export interface HistoryQuery {
 
 /**
  * What an API from before 0.17.0 doesn't send, or for `undoes` and `import`
- * before 0.19.0, and for `restore` and `canRestoreBefore` before 0.21.0.
+ * before 0.19.0, for `restore` and `canRestoreBefore` before 0.21.0, and for
+ * `undoing` and an import's `hasProgress` before 0.22.0.
  */
 type AddedFields =
   | "contributors"
@@ -28,9 +30,15 @@ type AddedFields =
   | "undoes"
   | "restore"
   | "canRestoreBefore"
+  | "undoing"
   | "import";
 type StoredEntry = Omit<HistoryEntry, AddedFields> &
-  Partial<Pick<HistoryEntry, AddedFields>>;
+  Partial<Pick<HistoryEntry, Exclude<AddedFields, "import">>> & {
+    import?:
+      | (Omit<HistoryImport, "hasProgress"> &
+          Partial<Pick<HistoryImport, "hasProgress">>)
+      | null;
+  };
 
 /**
  * One page of a world's history, newest first. During a deploy or after a
@@ -63,7 +71,8 @@ export async function fetchHistory(
       undoes: entry.undoes ?? null,
       restore: entry.restore ?? null,
       canRestoreBefore: entry.canRestoreBefore ?? false,
-      import: entry.import ?? null,
+      undoing: entry.undoing ?? false,
+      import: entry.import ? { hasProgress: false, ...entry.import } : null,
     })),
     total,
   };

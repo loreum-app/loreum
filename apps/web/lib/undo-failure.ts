@@ -7,7 +7,7 @@ const PROXY_STATUSES = new Set([502, 504, 520, 521, 522, 523, 524]);
  * Whether the API itself refused. It always answers in JSON; a proxy sends a
  * page of its own, such as a 503 while a release is switched.
  */
-function refusedByApi(error: unknown): error is ApiError {
+export function refusedByApi(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
     !PROXY_STATUSES.has(error.status) &&

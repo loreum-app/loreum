@@ -90,6 +90,8 @@ export interface HistoryEntry {
   undoes: number | null;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
+  /** An undo that takes the entry back is running now. */
+  undoing: boolean;
   /** False for entries recorded before undo existed, and for project creation. */
   reversible: boolean;
   actorType: string;
@@ -163,6 +165,8 @@ export interface HistoryImport {
    * partly undone import that `canUndo` is false for. Empty on others.
    */
   left: string[];
+  /** An undo runs whose progress the reader can see on the import's own page. */
+  hasProgress: boolean;
 }
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */

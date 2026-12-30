@@ -16,6 +16,8 @@ Restore a whole world to an earlier moment, and find your way around the relatio
 - On a phone, the relationship map has more room, also with the phone on its side.
 - The relationship map's panels no longer cover each other on a tablet.
 - The relationship map fits itself to the window and the open panels until you move it.
+- The history shows which changes are being undone, and a long undo says that it is still running.
+- Undoing the rest of an import shows how far it is.
 
 ### Fixes
 
@@ -24,6 +26,7 @@ Restore a whole world to an earlier moment, and find your way around the relatio
 - Maps no longer say "Between eras" in a world without eras.
 - Lines and symbols on the relationship map are easier to see in the light theme.
 - Screen readers say what the relationship map shows.
+- A name whose last place you linked no longer shows a count of zero.
 
 ## [0.20.0] - 2026-12-30
 

@@ -1,6 +1,7 @@
 import type { WorldRestore } from "@loreum/types";
 import type request from "supertest";
-import { expect, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { expect } from "vitest";
 import type { PrismaService } from "../prisma/prisma.service";
 
 type Call = (
@@ -11,18 +12,17 @@ type Call = (
 
 /** Restores a world through the API, as an admin's page does. */
 export function restoresOf(call: Call) {
-  /** The restore once no job works on it. */
-  const settled = (id: string): Promise<WorldRestore> =>
-    vi.waitFor(
-      async () => {
-        const { body } = await call("get", `/restores/${id}`).expect(200);
-        if (["planning", "applying"].includes(body.status)) {
-          throw new Error(body.status);
-        }
-        return body as WorldRestore;
-      },
-      { timeout: 30_000, interval: 50 },
-    );
+  /**
+   * The restore once no job works on it. Only the time limit of the test ends
+   * the wait, however slow the machine is.
+   */
+  const settled = async (id: string): Promise<WorldRestore> => {
+    for (;;) {
+      const { body } = await call("get", `/restores/${id}`).expect(200);
+      if (!["planning", "applying"].includes(body.status)) return body;
+      await sleep(50);
+    }
+  };
 
   const previewBefore = async (beforeEntryId: string) => {
     const { body } = await call("post", "/restores", { beforeEntryId }).expect(

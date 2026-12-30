@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import { bbcodeToMarkdown } from "./bbcode";
 
 const read = (source: string) =>
@@ -127,8 +128,8 @@ describe("bbcodeToMarkdown", () => {
     ["spoilers whose values never end", "[spoiler:".repeat(50_000)],
     ["spoilers with the wrong end", "[spoiler]a[/subcontainer]".repeat(20_000)],
   ])("reads a long run of %s in little time", (_what, source) => {
-    const started = performance.now();
+    const before = workTime();
     read(source);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
   });
 });

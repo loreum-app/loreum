@@ -82,6 +82,11 @@ export default function ChangeHistoryDocsPage() {
         tells you how many before you confirm.
       </P>
       <P>
+        Undoing a very large change can take a few minutes. It goes on if you
+        leave the page, and the history marks the change as being undone until
+        it is done.
+      </P>
+      <P>
         An <DocLink href="/docs/import">import</DocLink> is one entry, however
         many records it saved. Choose <Ui>Show the changes</Ui> to see each of
         them, or <Ui>Undo this import</Ui> to take back all of them.

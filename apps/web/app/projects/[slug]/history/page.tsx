@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { ApiError } from "@/lib/api";
@@ -15,7 +15,9 @@ import {
 } from "@loreum/ui/select";
 import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
-import { undoFailureText } from "@/lib/undo-failure";
+import { refusedByApi, undoFailureText } from "@/lib/undo-failure";
+import { previewedAfter } from "@/lib/undo-follow-up";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { ImportEntryItem } from "@/components/history/import-entry";
@@ -64,10 +66,12 @@ export default function HistoryPage() {
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
+  /** The entry in the undo dialog, with what the list has learned since. */
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
+  const isReading = useRef(false);
   const router = useRouter();
   const [startingRestore, setStartingRestore] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -76,6 +80,7 @@ export default function HistoryPage() {
 
   useEffect(() => {
     let stale = false;
+    isReading.current = true;
     fetchHistory(params.slug, {
       targetModel,
       limit: PAGE_SIZE,
@@ -85,6 +90,7 @@ export default function HistoryPage() {
         if (stale) return;
         setData(res);
         setLoadError(null);
+        setPreviewEntry((shown) => previewedAfter(shown, res.entries));
       })
       .catch((err) => {
         if (stale) return;
@@ -93,13 +99,26 @@ export default function HistoryPage() {
         );
       })
       .finally(() => {
-        if (!stale) setLoading(false);
+        if (stale) return;
+        isReading.current = false;
+        setLoading(false);
       });
 
     return () => {
       stale = true;
     };
   }, [params.slug, page, targetModel, refreshKey]);
+
+  /** Reads the list again, unless a read of it is still on its way. */
+  const readAgain = () => {
+    if (!isReading.current) setRefreshKey((k) => k + 1);
+  };
+  // Of undos that this page didn't start, or got no answer to.
+  useReadAgainWhile(
+    (previewEntry?.undoing || data?.entries.some(({ undoing }) => undoing)) ??
+      false,
+    readAgain,
+  );
 
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
 
@@ -117,6 +136,11 @@ export default function HistoryPage() {
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setUndoError(undoFailureText(err));
+      if (!refusedByApi(err)) {
+        // The undo may still run, or be done. The list knows.
+        setPreviewEntry((shown) => shown && { ...shown, undoing: true });
+        setRefreshKey((k) => k + 1);
+      }
     } finally {
       setUndoing(null);
     }
@@ -149,7 +173,10 @@ export default function HistoryPage() {
       onUndo={() => openPreview(entry)}
       onRestore={() => setRestoreEntry(entry)}
       onRestoreWorld={restoreWorldBefore(entry)}
-      undoing={undoing === entry.id}
+      undoing={
+        undoing === entry.id ||
+        (previewEntry?.undoing && entry.id === previewEntry.id)
+      }
     />
   );
 
@@ -246,6 +273,7 @@ export default function HistoryPage() {
                     data={entry.import}
                     targetModel={targetModel}
                     refreshKey={refreshKey}
+                    onReadAgain={readAgain}
                     renderEntry={renderEntry}
                     onUndone={(unshared) => {
                       setNotices(unshared);
@@ -301,7 +329,7 @@ export default function HistoryPage() {
       <UndoPreviewDialog
         projectSlug={params.slug}
         entry={previewEntry}
-        open={!!previewEntry}
+        open={previewEntry !== null}
         onOpenChange={(open) => {
           if (!open) setPreviewEntry(null);
         }}

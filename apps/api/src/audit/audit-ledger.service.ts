@@ -206,6 +206,7 @@ import {
   restoreOf,
   type UndoMember,
 } from "./undo-entries";
+import { showUndoUnderway, undosUnderway } from "./undo-underway";
 import {
   NOTHING_UNSHARED,
   planUnsharing,
@@ -1453,7 +1454,7 @@ export class AuditLedgerService {
   ): Promise<Described<T>[]> {
     if (entries.length === 0) return [];
     const personIds = withoutRepeats(entries.flatMap(writersOf));
-    const [context, persons, texts, restores] = await Promise.all([
+    const [context, persons, texts, restores, underway] = await Promise.all([
       this.describeContext(projectId, entries),
       personIds.length === 0
         ? Promise.resolve([])
@@ -1465,6 +1466,12 @@ export class AuditLedgerService {
       player ? null : this.restorableTexts(projectId, entries),
       // Nor may they know of a restore.
       player ? new Map<string, never>() : this.restoresOf(entries),
+      undosUnderway(
+        this.prisma,
+        entries
+          .filter(({ undoneByEntryId }) => undoneByEntryId === null)
+          .flatMap(({ id, operationId }) => [id, operationId ?? id]),
+      ),
     ]);
     const people = new Map(
       persons.map((p): [string, HistoryPerson] => [
@@ -1485,6 +1492,11 @@ export class AuditLedgerService {
         contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
         restorableTexts: texts?.get(entry.id) ?? [],
         canRestoreBefore: false,
+        // Undoing the entry that opens an operation undoes all of it.
+        undoing:
+          entry.undoneByEntryId === null &&
+          (underway.has(entry.id) ||
+            (entry.operationId !== null && underway.has(entry.operationId))),
       };
     });
   }
@@ -1907,6 +1919,7 @@ export class AuditLedgerService {
         },
       });
       await lockCalendar(tx, projectId, changesWorld ? "alone" : "shared");
+      await showUndoUnderway(tx, entryId);
       // Undoing a rename changes names and rewrites text like a rename does,
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
@@ -2745,6 +2758,8 @@ interface ListedEntry {
   id: string;
   targetModel: string;
   targetId: string;
+  operationId: string | null;
+  undoneByEntryId: string | null;
   actorUserId: string | null;
   contributorUserIds: string[];
   batch: boolean;
@@ -2759,7 +2774,7 @@ type Described<T> = Omit<T, "restoreId"> &
   EntryDescription &
   EntryPeople &
   EntryTexts &
-  Pick<HistoryEntry, "restore" | "canRestoreBefore">;
+  Pick<HistoryEntry, "restore" | "canRestoreBefore" | "undoing">;
 
 export interface EntryPeople {
   /** The person who made the entry or opened the sitting. */

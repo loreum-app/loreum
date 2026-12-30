@@ -121,10 +121,12 @@ export function HistoryEntryItem({
    * this change, when the person may do that.
    */
   onRestoreWorld?: () => void;
+  /** This page's own undo of the entry runs, which the list can't know yet. */
   undoing?: boolean;
 }) {
   const readOnly = useWorldReadOnly();
   const isUndone = !!entry.undoneByEntryId;
+  const isUndoing = undoing || entry.undoing;
   const listed = listedChanges(entry);
   const [only] = entry.changes;
   const summaryDetail =
@@ -138,9 +140,9 @@ export function HistoryEntryItem({
             {entry.restore?.opens
               ? `Restored the world to ${formatHistoryDate(entry.restore.at)}`
               : entry.summary}
-            {isUndone && (
+            {(isUndone || isUndoing) && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
-                (undone)
+                {isUndone ? "(undone)" : "(being undone)"}
               </span>
             )}
           </p>
@@ -161,7 +163,7 @@ export function HistoryEntryItem({
               size="sm"
               variant="ghost"
               onClick={onUndo}
-              disabled={undoing}
+              disabled={isUndoing}
             >
               <Undo2 className="mr-1 size-3.5" />
               Undo

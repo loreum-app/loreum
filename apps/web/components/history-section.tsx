@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ApiError, onWorldWrite } from "@/lib/api";
 import { fetchHistory, undoHistoryEntry } from "@/lib/history";
@@ -9,7 +9,9 @@ import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
-import { undoFailureText } from "@/lib/undo-failure";
+import { refusedByApi, undoFailureText } from "@/lib/undo-failure";
+import { previewedAfter } from "@/lib/undo-follow-up";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
@@ -49,12 +51,17 @@ export function HistorySection({
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
+  /** The entry in the undo dialog, with what the list has learned since. */
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const isReading = useRef(false);
+  /** Entries whose undo wasn't done yet when this page last heard of it. */
+  const underway = useRef<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let stale = false;
+    isReading.current = true;
     fetchHistory(projectSlug, {
       targetModel,
       targetId,
@@ -65,18 +72,45 @@ export function HistorySection({
         if (stale) return;
         setData(res);
         setLoadError(null);
+        setPreviewEntry((shown) => previewedAfter(shown, res.entries));
+        const isDone = res.entries.some(
+          ({ id, undoneByEntryId, undoOfEntryId }) =>
+            (undoneByEntryId !== null && underway.current.has(id)) ||
+            // The entry itself may have left the page by now.
+            (undoOfEntryId !== null && underway.current.has(undoOfEntryId)),
+        );
+        underway.current = new Set(
+          res.entries.filter((entry) => entry.undoing).map(({ id }) => id),
+        );
+        if (isDone) onUndone?.();
       })
       .catch((err) => {
         if (stale) return;
         setLoadError(
           err instanceof ApiError ? err.message : "Couldn't load history",
         );
+      })
+      .finally(() => {
+        if (!stale) isReading.current = false;
       });
 
     return () => {
       stale = true;
     };
+    // onUndone is told of each undo once, whichever function it is by then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectSlug, targetModel, targetId, page, refreshKey, reloadKey]);
+
+  /** Reads the list again, unless a read of it is still on its way. */
+  const readAgain = () => {
+    if (!isReading.current) setRefreshKey((k) => k + 1);
+  };
+  // Of undos that this page didn't start, or got no answer to.
+  useReadAgainWhile(
+    (previewEntry?.undoing || data?.entries.some(({ undoing }) => undoing)) ??
+      false,
+    readAgain,
+  );
 
   // Who knows a section is saved apart from the page's own saves, which bump
   // reloadKey.
@@ -106,6 +140,12 @@ export function HistorySection({
       onUndone?.();
     } catch (err) {
       setUndoError(undoFailureText(err));
+      if (!refusedByApi(err)) {
+        // The undo may still run, or be done. The list knows.
+        setPreviewEntry((shown) => shown && { ...shown, undoing: true });
+        underway.current = new Set([...underway.current, previewEntry.id]);
+        setRefreshKey((k) => k + 1);
+      }
     } finally {
       setUndoing(false);
     }
@@ -162,6 +202,10 @@ export function HistorySection({
               showRecord={false}
               onUndo={() => openPreview(entry)}
               onRestore={() => setRestoreEntry(entry)}
+              undoing={
+                entry.id === previewEntry?.id &&
+                (undoing || previewEntry.undoing)
+              }
             />
           </div>
         ))}

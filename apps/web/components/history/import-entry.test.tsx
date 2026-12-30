@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -37,6 +38,7 @@ const entry = (id: string, fields: Partial<HistoryEntry>): HistoryEntry => ({
   import: null,
   restore: null,
   canRestoreBefore: false,
+  undoing: false,
   undoneByEntryId: null,
   undoOfEntryId: null,
   reversible: true,
@@ -61,6 +63,7 @@ const imported: HistoryImport = {
   undone: "none",
   canUndo: true,
   left: [],
+  hasProgress: false,
 };
 const importRow = (data: Partial<HistoryImport> = {}) =>
   entry("row", {
@@ -178,7 +181,23 @@ it("undoes the rest of a partly undone import, one part after the other", async 
   fireEvent.click(undoRest);
   const dialog = await screen.findByRole("dialog");
   serve([importRow({ undone: "all", canUndo: false })]);
+  const answer = vi.mocked(api).getMockImplementation()!;
+  let finishSecond!: () => void;
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path === "/projects/saltmere/history/a/undo") {
+      await new Promise<void>((resolve) => (finishSecond = resolve));
+    }
+    return answer(path, init);
+  });
   fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));
+
+  expect(await within(dialog).findByRole("status")).toHaveTextContent(
+    "Undoing part 2 of 2...",
+  );
+  const bar = within(dialog).getByRole("progressbar");
+  expect(bar).toHaveAttribute("aria-valuenow", "1");
+  expect(bar).toHaveAttribute("aria-valuemax", "2");
+  finishSecond();
 
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Undo the rest" })).toBeNull(),
@@ -187,6 +206,58 @@ it("undoes the rest of a partly undone import, one part after the other", async 
     "/projects/saltmere/history/b/undo",
     "/projects/saltmere/history/a/undo",
   ]);
+});
+
+it.each([
+  [
+    "leads its author to the progress of",
+    { canUndo: false, hasProgress: true },
+  ],
+  ["only says so to others of", { canUndo: false, hasProgress: false }],
+])("%s an import that is being undone", async (_what, reader) => {
+  serve([
+    {
+      ...importRow({ undone: "partly", left: ["a"], ...reader }),
+      undoing: true,
+    },
+  ]);
+  render(<HistoryPage />);
+
+  expect(await screen.findByText("Imported 2 records")).toHaveTextContent(
+    "(being undone)",
+  );
+  expect(
+    screen
+      .queryAllByRole("link", { name: "See the progress" })
+      .map((link) => link.getAttribute("href")),
+  ).toEqual(reader.hasProgress ? ["/import/import1"] : []);
+  expect(screen.getByRole("button", { name: "Undo the rest" })).toBeDisabled();
+});
+
+it("follows a record of an open import that is being undone, until it is done", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([importRow()]);
+    const answer = vi.mocked(api).getMockImplementation()!;
+    let mara = entry("Mara", { undoing: true });
+    vi.mocked(api).mockImplementation(async (path, init) =>
+      path.includes("import=import1")
+        ? { entries: [mara], total: 1 }
+        : answer(path, init),
+    );
+    render(<HistoryPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show the changes" }),
+    );
+    await screen.findByText("(being undone)");
+
+    mara = entry("Mara", { undoneByEntryId: "undo" });
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+    expect(await screen.findByText("(undone)")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("offers no undo of an import that the reader can't undo, or of the undo of one", async () => {
