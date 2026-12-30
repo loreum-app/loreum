@@ -348,7 +348,7 @@ newer one added a column to. While the older release is live after a rollback,
 such an undo fails and changes nothing. It works again once the newer release
 is live.
 
-- **Unreleased, invented calendars:** An expand-only migration and no maintenance
+- **0.20.0, invented calendars:** An expand-only migration and no maintenance
   window. `20270420000000_invented_calendars` adds nullable columns to
   `projects`, `eras`, `timeline_events`, `entity_names`, `entity_statuses`,
   `relationships`, `map_region_shapes`, and `knowledge_grants`, without
@@ -373,7 +373,7 @@ is live.
   only after a rollback. Before one, move the cutoff of each such world to
   before that date.
 
-- **Unreleased, family tree:** Expand only, and no maintenance window.
+- **0.20.0, family tree:** Expand only, and no maintenance window.
   `20270415000000_relationship_family` adds `family` to `relationships`, empty
   in every row. It gives up after waiting 5 seconds for a lock, and then changes
   nothing. If it fails with "canceling statement due to lock timeout", run
@@ -382,7 +382,7 @@ is live.
   relationship that it deletes and brings back itself loses its place in the
   family tree when only an author's choice put it there.
 
-- **Unreleased, imports:** Two expand-only migrations, no environment variables
+- **0.19.0, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
   `imports` table, and `20270411000100_import_history` the nullable `importId`
   to `ledger_entries`. Each gives up after waiting 5 seconds for a lock, and
@@ -404,7 +404,7 @@ is live.
   until this release runs again. Meanwhile 0.18.0 logs "Unknown maintenance job:
   import-sweep" every hour, which does no harm.
 
-- **Unreleased, unlinked names:** Expand-only, with no environment variables,
+- **0.19.0, unlinked names:** Expand-only, with no environment variables,
   backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
   adds a table. It gives up after waiting 5 seconds for a lock, and then changes
   nothing. If it fails with "canceling statement due to lock timeout", run
@@ -412,14 +412,14 @@ is live.
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
 
-- **Unreleased, characters of a species:** Expand only, and no maintenance
+- **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with
   `CREATE INDEX CONCURRENTLY`. If it fails, run
   `DROP INDEX CONCURRENTLY IF EXISTS "characters_species_idx";` and
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_characters_species_index`,
   and then the migrations again.
 
-- **Unreleased, ready-made types and the relationship chart:** Expand only, and
+- **0.19.0, ready-made types and the relationship chart:** Expand only, and
   no maintenance window. `20270403000000_ready_made_types_and_meanings` adds
   `readyMade` to `item_types` and `meaning` to `relationships`, both empty in
   every row. It gives up after waiting 5 seconds for a lock, and then changes
@@ -435,7 +435,7 @@ is live.
   meaning, such as "needs" or "strong against". It shows a
   character's species record in their fields, and not beside their role.
 
-- **Unreleased, voice scripts and translations:** Expand only, and no
+- **0.19.0, voice scripts and translations:** Expand only, and no
   maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
   and `script_texts` tables, which the previous release doesn't read. It gives
   up after waiting 5 seconds for a lock, and then changes nothing. If it fails
@@ -446,7 +446,7 @@ is live.
   these records out, and an incremental export fails for a world whose marks or
   translations changed after its cursor.
 
-- **Unreleased, complete history:** An expand-only migration and no
+- **0.19.0, complete history:** An expand-only migration and no
   maintenance window. `20270402000000_complete_history` adds `replacedRows`,
   `rowsVersion`, `rowsXactId`, and `restoreId` to `ledger_entries` and
   `historyCompleteFrom` and `restoringUntil` to `projects`, without rewriting

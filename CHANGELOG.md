@@ -2,22 +2,16 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
+Give your world its own calendar, and see who belongs to whom in a family tree.
+
 ### Features
 
 - A family tree draws a character's parents, children, and partners from the world's relationships.
 - A relationship can say what it means in the family tree, for labels of your own.
-- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
-- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
-- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
-- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
-- A character's species can link to a species record, and the species' page lists its characters.
-- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
-- The game data export includes what needs what and what is strong against what.
 - The Consistency page lists events that readers can see but that name something hidden from them.
 - The game data export includes who is a parent, child, partner, or sibling of whom.
-- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
-- The history shows an import as one entry, which you can open or undo.
-- Before an undo in the history, Loreum says how many records it takes back.
 
 ### Your world's own calendar
 
@@ -28,6 +22,23 @@
 - Date fields take words, such as a month and a year, and open a month to choose from.
 - The time sliders on maps move by days or months when the story covers a short time.
 - Dates known only to the month no longer show as the first of the month on maps and the wiki.
+
+## [0.19.0] - 2026-12-28
+
+Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
+
+### Features
+
+- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
+- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
+- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
+- A character's species can link to a species record, and the species' page lists its characters.
+- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
+- The game data export includes what needs what and what is strong against what.
+- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+- The history shows an import as one entry, which you can open or undo.
+- Before an undo in the history, Loreum says how many records it takes back.
 
 ### Fixes
 
