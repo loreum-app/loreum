@@ -27,6 +27,7 @@ it("names the buttons that turn the pages", async () => {
         import: null,
         restore: null,
         canRestoreBefore: false,
+        undoing: false,
         undoneByEntryId: null,
         undoOfEntryId: null,
         reversible: false,

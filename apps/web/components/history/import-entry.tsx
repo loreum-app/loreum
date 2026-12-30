@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
   HistoryEntry,
@@ -9,11 +10,13 @@ import type {
   ImportPart,
   WorldImport,
 } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { Undo2 } from "lucide-react";
 import { UndoImportDialog } from "@/components/imports/undo-import-dialog";
+import { WorkProgress } from "@/components/work-progress";
 import { api, ApiError } from "@/lib/api";
 import { fetchHistory, undoHistoryEntry } from "@/lib/history";
+import { undoingLabel } from "@/lib/imports";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { undoFailureText } from "@/lib/undo-failure";
 import { cn } from "@/lib/utils";
@@ -69,9 +72,13 @@ export function ImportEntryItem({
         <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.summary}
-            {data.undone !== "none" && !data.isUndo && (
+            {(entry.undoing || data.undone !== "none") && !data.isUndo && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
-                {data.undone === "all" ? "(undone)" : "(partly undone)"}
+                {entry.undoing
+                  ? "(being undone)"
+                  : data.undone === "all"
+                    ? "(undone)"
+                    : "(partly undone)"}
               </span>
             )}
           </p>
@@ -80,13 +87,22 @@ export function ImportEntryItem({
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
-          {data.canUndo && (
+          {data.hasProgress && (
+            <Link
+              href={`/import/${data.id}`}
+              className={buttonVariants({ size: "sm", variant: "ghost" })}
+            >
+              See the progress
+            </Link>
+          )}
+          {data.canUndo && !entry.undoing && (
             <UndoImport importId={data.id} partly={data.undone === "partly"} />
           )}
           {data.left.length > 0 && (
             <UndoRest
               projectSlug={projectSlug}
               entryIds={data.left}
+              underway={entry.undoing}
               onUndone={onUndone}
             />
           )}
@@ -221,28 +237,40 @@ const UNDO_REST = "Undo the rest";
 function UndoRest({
   projectSlug,
   entryIds,
+  underway,
   onUndone,
 }: {
   projectSlug: string;
   entryIds: readonly string[];
+  /** An undo of the import runs already, here or elsewhere. */
+  underway: boolean;
   onUndone: (notices: string[]) => void;
 }) {
   const readOnly = useWorldReadOnly();
   const [confirming, setConfirming] = useState(false);
+  const [progress, setProgress] = useState<WorldImport["progress"] | null>(
+    null,
+  );
   if (readOnly) return null;
 
   const undo = async () => {
     const notices: string[] = [];
     let done = 0;
+    const show = () =>
+      setProgress({ done, total: entryIds.length, secondsLeft: null });
+    show();
     try {
       for (const id of entryIds) {
         notices.push(...(await undoHistoryEntry(projectSlug, id)));
         done += 1;
+        show();
       }
     } catch (err) {
       // The dialog shows the reason, and the list what was undone until then.
       if (done) onUndone(notices);
       throw new Error(undoFailureText(err));
+    } finally {
+      setProgress(null);
     }
     onUndone(notices);
   };
@@ -253,6 +281,7 @@ function UndoRest({
         size="sm"
         variant="ghost"
         className="shrink-0"
+        disabled={underway}
         onClick={() => setConfirming(true)}
       >
         <Undo2 className="mr-1 size-3.5" />
@@ -263,7 +292,17 @@ function UndoRest({
         onOpenChange={setConfirming}
         parts={[]}
         onUndo={undo}
-      />
+        pendingLabel="Undoing..."
+      >
+        {progress && (
+          <WorkProgress
+            title={undoingLabel(progress)}
+            progress={progress}
+            note="Keep this page open. If you leave it, the undo stops after this part, and you can undo the rest later."
+            className="mt-2"
+          />
+        )}
+      </UndoImportDialog>
     </>
   );
 }

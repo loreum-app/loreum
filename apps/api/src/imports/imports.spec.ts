@@ -572,6 +572,17 @@ describe("Imports (integration)", () => {
     it("takes back every part in a job, the newest first", async () => {
       const read = await start(twoParts);
       await save(read.id);
+      const coAuthor = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      const history = async (by: Session) => {
+        const { body } = await people
+          .as(by, "get", "/v1/projects/saltmere/history")
+          .expect(200);
+        return (body as HistoryListResponse).entries.flatMap(
+          ({ undoing, import: data }) =>
+            data && !data.isUndo ? [{ undoing, ...data }] : [],
+        );
+      };
+      const inHistory: unknown[] = [];
       const atSecond: unknown[] = [];
       let showAnswer!: () => void;
       const isAnswered = new Promise<void>((resolve) => (showAnswer = resolve));
@@ -584,6 +595,7 @@ describe("Imports (integration)", () => {
           `/v1/me/imports/${read.id}`,
         );
         atSecond.push(body.state, body.progress, await countPeople());
+        inHistory.push(...(await history(owner)), ...(await history(coAuthor)));
       });
 
       const { status, body } = await undoImport(read.id);
@@ -599,6 +611,14 @@ describe("Imports (integration)", () => {
         "UNDOING",
         { done: 1, total: 2, secondsLeft: expect.any(Number) },
         PART_SIZE,
+      ]);
+      const partly = { undoing: true, undone: "partly", canUndo: false };
+      expect(inHistory).toEqual([
+        expect.objectContaining({ ...partly, hasProgress: true }),
+        expect.objectContaining({ ...partly, hasProgress: false }),
+      ]);
+      expect(await history(owner)).toEqual([
+        expect.objectContaining({ undoing: false, undone: "all" }),
       ]);
       expect(undone).toMatchObject({
         state: "DONE",
@@ -671,6 +691,7 @@ describe("Imports (integration)", () => {
         undone: "none",
         canUndo: true,
         left: [],
+        hasProgress: false,
       };
       const edit = {
         summary: "Added description",
@@ -747,6 +768,7 @@ describe("Imports (integration)", () => {
         isUndo: false,
         records: PART_SIZE + 20,
         undone: "partly",
+        hasProgress: false,
       };
 
       await undo(newest!.id).expect(200);

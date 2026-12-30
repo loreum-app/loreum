@@ -13,6 +13,7 @@ import type {
   WorldImport,
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 
 /** The files that the file picker offers. */
 export const IMPORT_FILE_TYPES = ".csv,.xlsx,.md,.markdown,.zip,.json";
@@ -94,7 +95,14 @@ export function timeLeftLabel(seconds: number): string {
   return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
 }
 
-const POLL_MS = 1_500;
+/** Which of its parts an undo takes back now. */
+export function undoingLabel({
+  done,
+  total,
+}: Pick<WorldImport["progress"], "done" | "total">): string {
+  if (total < 2) return "Undoing the import";
+  return `Undoing part ${Math.min(done + 1, total)} of ${total}`;
+}
 
 /**
  * One import, read again while a job works on it. `choose` sends the author's
@@ -136,12 +144,7 @@ export function useImport(id: string) {
     void reload();
   }, [reload]);
 
-  const busy = data !== null && isBusy(data);
-  useEffect(() => {
-    if (!busy) return;
-    const timer = window.setInterval(() => void reload(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [busy, reload]);
+  useReadAgainWhile(data !== null && isBusy(data), reload);
 
   const choose = useCallback(
     async (next: ImportChoices) => {

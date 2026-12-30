@@ -15,7 +15,8 @@ import {
 } from "@loreum/ui/select";
 import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
-import { undoFailureText } from "@/lib/undo-failure";
+import { refusedByApi, undoFailureText } from "@/lib/undo-failure";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { ImportEntryItem } from "@/components/history/import-entry";
@@ -63,6 +64,8 @@ export default function HistoryPage() {
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
+  /** An undo got no answer, and the list wasn't read since. */
+  const [unanswered, setUnanswered] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
@@ -93,13 +96,23 @@ export default function HistoryPage() {
         );
       })
       .finally(() => {
-        if (!stale) setLoading(false);
+        if (stale) return;
+        setLoading(false);
+        setUnanswered(false);
       });
 
     return () => {
       stale = true;
     };
   }, [params.slug, page, targetModel, refreshKey]);
+
+  // Of undos that this page didn't start, or got no answer to.
+  useReadAgainWhile(data?.entries.some(({ undoing }) => undoing) ?? false, () =>
+    setRefreshKey((k) => k + 1),
+  );
+  // The dialog follows what the list has learned since it opened.
+  const previewed =
+    data?.entries.find(({ id }) => id === previewEntry?.id) ?? previewEntry;
 
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
 
@@ -117,6 +130,11 @@ export default function HistoryPage() {
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setUndoError(undoFailureText(err));
+      if (!refusedByApi(err)) {
+        // The undo may still run, or be done. The list knows.
+        setUnanswered(true);
+        setRefreshKey((k) => k + 1);
+      }
     } finally {
       setUndoing(null);
     }
@@ -149,7 +167,9 @@ export default function HistoryPage() {
       onUndo={() => openPreview(entry)}
       onRestore={() => setRestoreEntry(entry)}
       onRestoreWorld={restoreWorldBefore(entry)}
-      undoing={undoing === entry.id}
+      undoing={
+        undoing === entry.id || (unanswered && entry.id === previewEntry?.id)
+      }
     />
   );
 
@@ -300,15 +320,15 @@ export default function HistoryPage() {
       )}
       <UndoPreviewDialog
         projectSlug={params.slug}
-        entry={previewEntry}
-        open={!!previewEntry}
+        entry={previewed}
+        open={previewed !== null && previewed.undoneByEntryId === null}
         onOpenChange={(open) => {
           if (!open) setPreviewEntry(null);
         }}
         onConfirm={() => {
           if (previewEntry) handleUndo(previewEntry.id);
         }}
-        confirming={!!undoing}
+        confirming={!!undoing || unanswered}
         error={undoError}
       />
       <RestoreTextDialog

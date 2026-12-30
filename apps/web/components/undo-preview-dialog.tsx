@@ -13,6 +13,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Undo2 } from "lucide-react";
 import { ChangeList } from "@/components/history/history-entry";
+import { WorkProgress } from "@/components/work-progress";
 import { ApiError } from "@/lib/api";
 import { previewUndo } from "@/lib/history";
 
@@ -35,6 +36,30 @@ function consequence(entry: HistoryEntry): string {
         ? `Undoing this reverses these changes to ${subject}:`
         : `Undoing this returns ${subject} to its previous state.`;
   }
+}
+
+/** Most undos are done before this, and need no more than the button's word. */
+const LONG_WAIT_MS = 2_000;
+
+/** Says that an undo goes on. The server can't tell how far it is. */
+function LongUndo({ undoes }: { undoes: number | null }) {
+  const [isLong, setIsLong] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIsLong(true), LONG_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!isLong) return null;
+  return (
+    <WorkProgress
+      title={
+        undoes !== null && undoes > 1
+          ? `Undoing ${undoes.toLocaleString("en")} records`
+          : "Undoing"
+      }
+      note="This undo is a single step, so Loreum can't show how far it is. A very large one can take a few minutes, and it goes on if you leave this page."
+      className="mt-2"
+    />
+  );
 }
 
 interface UndoPreviewDialogProps {
@@ -86,7 +111,8 @@ function UndoPreviewContent({
     };
   }, [projectSlug, entry.id]);
 
-  const problem = error ?? previewError;
+  const isWorking = confirming || entry.undoing;
+  const problem = isWorking ? null : (error ?? previewError);
   return (
     <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto">
       <DialogHeader>
@@ -117,6 +143,8 @@ function UndoPreviewContent({
         </p>
       )}
 
+      {isWorking && <LongUndo undoes={entry.undoes} />}
+
       <DialogFooter>
         <Button
           variant="outline"
@@ -125,9 +153,9 @@ function UndoPreviewContent({
         >
           Cancel
         </Button>
-        <Button onClick={onConfirm} disabled={confirming || !notices}>
+        <Button onClick={onConfirm} disabled={isWorking || !notices}>
           <Undo2 className="mr-1 h-4 w-4" />
-          {confirming ? "Undoing..." : "Confirm undo"}
+          {isWorking ? "Undoing..." : "Confirm undo"}
         </Button>
       </DialogFooter>
     </DialogContent>

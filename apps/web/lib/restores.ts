@@ -11,6 +11,7 @@ import type {
   WorldRestore,
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 
 /** What happens to a record, as the preview says it. */
 export const HEADINGS: Record<RestoreHeading, string> = {
@@ -98,8 +99,6 @@ export function fetchRestoreRecords(
 const isBusy = ({ status }: WorldRestore) =>
   status === "planning" || status === "applying";
 
-const POLL_MS = 1_500;
-
 /** One restore, read again while a job works on it. */
 export function useRestore(slug: string, id: string) {
   const [restore, setRestore] = useState<WorldRestore | null>(null);
@@ -122,12 +121,7 @@ export function useRestore(slug: string, id: string) {
     void reload();
   }, [reload]);
 
-  const busy = restore !== null && isBusy(restore);
-  useEffect(() => {
-    if (!busy) return;
-    const timer = window.setInterval(() => void reload(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [busy, reload]);
+  useReadAgainWhile(restore !== null && isBusy(restore), reload);
 
   const change = async (request: () => Promise<WorldRestore | void>) => {
     setSending(true);

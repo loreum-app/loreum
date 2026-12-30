@@ -1,6 +1,7 @@
 import type { HistoryImport } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
+import { undosUnderway } from "./undo-underway";
 
 /*
  * An import writes an entry for each record, and so does its undo. The
@@ -105,7 +106,7 @@ export async function withImports<T extends FoldableEntry>(
   const ids = [
     ...new Set([...standing.values()].map(({ importId }) => importId)),
   ];
-  const [counts, undoable, left] = ids.length
+  const [counts, kept, left] = ids.length
     ? await Promise.all([
         prisma.$queryRaw<
           {
@@ -126,13 +127,18 @@ export async function withImports<T extends FoldableEntry>(
           WHERE "projectId" = ${projectId} AND "importId" = ANY(${ids})
           GROUP BY 1, 2`,
         prisma.worldImport.findMany({
-          where: { id: { in: ids }, projectId, userId, state: "DONE" },
-          select: { id: true },
+          where: { id: { in: ids }, projectId },
+          select: { id: true, userId: true, state: true },
         }),
         entriesLeft(prisma, projectId, ids, retained),
       ])
     : [[], [], []];
-  const mine = new Set(undoable.map(({ id }) => id));
+  const keptById = new Map(kept.map((one) => [one.id, one]));
+  // Someone can also undo the parts one after the other, without the import.
+  const underway = await undosUnderway(
+    prisma,
+    left.map(({ id }) => id),
+  );
   const undoneOf = new Map(
     counts
       .filter(({ isUndo }) => !isUndo)
@@ -152,7 +158,9 @@ export async function withImports<T extends FoldableEntry>(
     const ofImport = isUndo
       ? []
       : left.filter((entry) => entry.importId === importId);
-    const canUndo = mine.has(importId) && ofImport.length > 0;
+    const work = keptById.get(importId);
+    const isOwn = work?.userId === userId;
+    const canUndo = isOwn && work?.state === "DONE" && ofImport.length > 0;
     const shown: HistoryImport = {
       id: importId,
       isUndo,
@@ -160,6 +168,7 @@ export async function withImports<T extends FoldableEntry>(
       undone,
       canUndo,
       left: undone === "partly" && !canUndo ? ofImport.map(({ id }) => id) : [],
+      hasProgress: isOwn && work?.state === "UNDOING",
     };
     return {
       ...entry,
@@ -176,6 +185,10 @@ export async function withImports<T extends FoldableEntry>(
       reversible: false,
       undoes: null,
       undoneByEntryId: undone === "all" ? entry.undoneByEntryId : null,
+      undoing:
+        !isUndo &&
+        (work?.state === "UNDOING" ||
+          ofImport.some(({ id }) => underway.has(id))),
       lastChangedAt: lastMade > entry.createdAt ? lastMade : null,
     };
   });
