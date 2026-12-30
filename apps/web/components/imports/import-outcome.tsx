@@ -34,8 +34,8 @@ export function ImportOutcome({
         {undone
           ? "The import was undone"
           : done
-            ? "The import is saved"
-            : "Part of the import is saved"}
+            ? "The import is done"
+            : "Part of the import is done"}
       </h2>
       {!undone && (
         <p className="mt-1 text-sm text-muted-foreground">
@@ -45,10 +45,13 @@ export function ImportOutcome({
             pictures && `${counted(pictures, "picture")} added`,
           ]
             .filter(Boolean)
-            .join(", ") || "Every record of it was undone"}
-          . {!done && data.state === "READY" && "Save again to add the rest. "}
+            .join(", ") || "Every record from this import was undone"}
+          .{" "}
+          {!done &&
+            data.state === "READY" &&
+            "Press Import below to add the rest. "}
           {parts.length > 1 &&
-            `It was saved in ${parts.length} parts, and the world's history lists every change in them.`}
+            `The records were added in ${parts.length} parts. You can see every change in the world's history.`}
         </p>
       )}
       {world && (
@@ -70,7 +73,7 @@ export function ImportOutcome({
         </div>
       )}
       <WarningList
-        title="Notes from saving"
+        title="Problems during the import"
         warnings={warnings}
         more={moreWarnings}
       />

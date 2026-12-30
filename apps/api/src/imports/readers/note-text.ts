@@ -170,7 +170,7 @@ function withReferences(text: string): string {
 }
 
 /** Named in a warning about hidden words. */
-export const TOO_DEEP = "HTML that is nested too deep to read";
+export const TOO_DEEP = "HTML that is too complex to read";
 
 /**
  * Boxes between lines of colons, ":::spoiler" to ":::". The secret ones are

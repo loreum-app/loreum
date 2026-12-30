@@ -183,7 +183,7 @@ describe("readWorldAnvil", () => {
       {
         place: { file: "Lost" },
         message:
-          "This secret belongs to no article in the files, so it was left out.",
+          "This secret isn't part of any article in the files, so it was left out.",
       },
     ]);
   });
@@ -218,7 +218,7 @@ describe("readWorldAnvil", () => {
       {
         place: { file: "Pictures" },
         message:
-          "1 picture is named in the files, and World Anvil's export doesn't hold it. Download them from World Anvil and add them to the galleries.",
+          "World Anvil's export doesn't include 1 picture that your articles use. Download it from World Anvil and add it to the galleries.",
       },
     ]);
   });
@@ -269,7 +269,7 @@ describe("readWorldAnvil", () => {
 
   it("refuses an export without articles, and one with too many", async () => {
     await expect(read({ "a.json": { some: "thing" } })).rejects.toThrow(
-      "no articles that Loreum knows",
+      "found no articles that it can read",
     );
     await expect(
       read({ "a.json": [person(), person()] }, { maxRecords: 1 }),

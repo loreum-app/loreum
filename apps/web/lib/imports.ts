@@ -94,12 +94,12 @@ export function columnUseGroups(
           label: `Field "${heading}"`,
           hint: isArticle
             ? "Adds a line to the article's facts."
-            : "Fills the field that matches, or adds a new one.",
+            : "Uses the matching field, or adds a new one.",
         },
         {
           use: "secret",
           label: "Marks hidden records (yes/no)",
-          hint: "Yes hides the record. Under a heading such as Public, no hides it.",
+          hint: "Yes hides the record. In a column named Public, no hides the record.",
         },
         { use: "ignore", label: "Don't import" },
       ],
@@ -128,10 +128,10 @@ export function unusedColumnReason(
 }
 
 export const ACTION_LABELS: Record<ImportAction, string> = {
-  create: "Create",
-  update: "Update the one you have",
-  another: "Make another",
-  skip: "Leave out",
+  create: "Import",
+  update: "Update the existing record",
+  another: "Add as a new record",
+  skip: "Don't import",
 };
 
 /** What the author can do with a record, given what its name clashes with. */

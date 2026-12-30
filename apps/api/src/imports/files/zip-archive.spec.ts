@@ -46,7 +46,7 @@ describe("ZipArchive", () => {
     async (path) => {
       await expect(
         ZipArchive.open(zipSync({ [path]: strToU8("x") }), "vault.zip"),
-      ).rejects.toThrow("leads out of the archive");
+      ).rejects.toThrow("unsafe path");
     },
   );
 
@@ -55,7 +55,7 @@ describe("ZipArchive", () => {
       zipSync({ "a.md": strToU8("one"), "b.md": strToU8("two") }),
     );
     await expect(ZipArchive.open(bytes, "vault.zip")).rejects.toThrow(
-      "two files with the same path",
+      "two files with the same name in the same folder",
     );
   });
 
@@ -84,7 +84,7 @@ describe("ZipArchive", () => {
     );
     for (const path of ["1", "2", "3", "4"]) await archive.read(path, 60 * MB);
     await expect(archive.read("5", 60 * MB)).rejects.toThrow(
-      "bomb.zip is too large once unpacked",
+      "bomb.zip is too large to open",
     );
   });
 

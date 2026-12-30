@@ -40,7 +40,7 @@ const FILTERS = {
     shows: ({ secret, secretTexts }: ImportRecord) => secret || secretTexts > 0,
   },
   skipped: {
-    label: "Left out",
+    label: "Not imported",
     shows: ({ action }: ImportRecord) => action === "skip",
   },
 } satisfies Record<
@@ -50,9 +50,9 @@ const FILTERS = {
 type Filter = keyof typeof FILTERS;
 
 const BULK: { action: ImportAction; label: string }[] = [
-  { action: "skip", label: "Leave them out" },
-  { action: "update", label: "Update the ones you have" },
-  { action: "another", label: "Make another of each" },
+  { action: "skip", label: "Don't import them" },
+  { action: "update", label: "Update the existing records" },
+  { action: "another", label: "Add them as new records" },
 ];
 
 /** Every record of the import, in pages, with what happens to each. */
@@ -105,11 +105,11 @@ export function RecordReview({
         <div className="mt-3 rounded-lg border p-4">
           <p className="text-sm">
             {inWorld.length === 1
-              ? "1 record has the name of one that is in the world."
-              : `${inWorld.length.toLocaleString("en")} records have the names of ones that are in the world.`}{" "}
+              ? "1 record has the same name as a record in your world."
+              : `${inWorld.length.toLocaleString("en")} records have the same names as records in your world.`}{" "}
             <span className="text-muted-foreground">
-              An update replaces the texts and fields that the file has, and
-              keeps the rest.
+              Updating a record replaces only the texts and fields that are in
+              your file.
             </span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -189,7 +189,8 @@ export function RecordReview({
                     placeLabel(record.place),
                     record.secretTexts > 0 &&
                       `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
-                    record.clash === "files" && "same name twice in the files",
+                    record.clash === "files" &&
+                      "another record in your files has this name",
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -211,7 +212,7 @@ export function RecordReview({
               </Label>
               {record.saved ? (
                 <span className="w-52 text-xs text-muted-foreground">
-                  Saved already
+                  Already imported
                 </span>
               ) : (
                 <Select

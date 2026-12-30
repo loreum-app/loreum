@@ -106,9 +106,9 @@ function ImportStart() {
     <div className="mx-auto max-w-3xl px-4 py-10">
       <h1>Import</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Bring in a spreadsheet, Markdown notes, or a World Anvil export. You see
-        what Loreum made of the files, and can change it, before anything is
-        saved. <DocLink href="/docs/import">How importing works</DocLink>
+        Bring in a spreadsheet, Markdown notes, or a World Anvil export. You can
+        check and change the result before anything is added to your world.{" "}
+        <DocLink href="/docs/import">How importing works</DocLink>
       </p>
       <ImportList
         imports={loaded.imports}

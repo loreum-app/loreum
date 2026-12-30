@@ -580,7 +580,7 @@ describe("Imports (integration)", () => {
         result: { parts: [{ undo: "possible" }, { undo: "done" }] },
       });
       expect(stopped.error).toMatch(
-        /P5.*Loreum undid 1 of 2 parts of this import, the newest first\./,
+        /P5.*Loreum undid 1 of 2 parts of this import, starting with the newest\./,
       );
       expect(await countPeople()).toBe(PART_SIZE);
 
@@ -823,7 +823,7 @@ describe("Imports (integration)", () => {
       const stalled = await settled(read.id);
 
       expect(stalled.state).toBe("DONE");
-      expect(stalled.error).toMatch(/^Undoing stopped before it was done\./);
+      expect(stalled.error).toMatch(/^The undo stopped before it was done\./);
       await undoImport(read.id).expect(202);
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
@@ -887,7 +887,7 @@ describe("Imports (integration)", () => {
     await stalled(11);
     const { body } = await now();
     expect(body.state).toBe("READY");
-    expect(body.error).toMatch(/^Saving stopped before it was done\./);
+    expect(body.error).toMatch(/^The import stopped before it was done\./);
     expect((await save(read.id)).state).toBe("DONE");
   }, 40_000);
 
@@ -989,7 +989,7 @@ describe("Imports (integration)", () => {
     const failed = await settled(read.id);
 
     expect(failed).toMatchObject({ state: "READY", choices: earlier });
-    expect(failed.error).toContain("the earlier ones are back");
+    expect(failed.error).toContain("your earlier choices are back");
     expect(failed.review!.records).toEqual([
       expect.objectContaining({ name: "Mara", secret: true }),
     ]);
@@ -1069,7 +1069,7 @@ describe("Imports (integration)", () => {
     const stopped = await save(read.id);
 
     expect(stopped).toMatchObject({ state: "READY", result: null });
-    expect(stopped.error).toMatch(/^B \(B\.md\) couldn't be saved\./);
+    expect(stopped.error).toMatch(/^B \(B\.md\) couldn't be imported\./);
     expect(await prisma.loreArticle.count({ where: { projectId } })).toBe(0);
     // It can be saved once the reason is gone.
     vi.restoreAllMocks();

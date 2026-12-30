@@ -338,7 +338,7 @@ describe("fields", () => {
       {
         place: { file: "Mara.md" },
         message:
-          '"Rank" doesn\'t fit a field of Mara, so it is added to the text.',
+          '"Rank" can\'t be saved in a field of Mara, so Loreum adds it to the text.',
       },
     ]);
   });

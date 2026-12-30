@@ -29,7 +29,7 @@ export class ZipArchive {
       // yauzl's words for a path such as "../a" or "/a".
       /^(absolute path|invalid relative path)/.test(error.message)
         ? new FileRefusal(
-            `${fileName} holds a file whose path leads out of the archive, so Loreum won't open it.`,
+            `${fileName} contains a file with an unsafe path, so Loreum can't import it.`,
           )
         : new FileRefusal(
             `${fileName} can't be opened. It may be damaged, or not a .zip file.`,
@@ -43,7 +43,7 @@ export class ZipArchive {
     });
     if (zip.entryCount > MAX_ENTRIES) {
       throw new FileRefusal(
-        `${fileName} holds more than ${MAX_ENTRIES.toLocaleString("en-US")} files. Make a smaller archive.`,
+        `${fileName} contains more than ${MAX_ENTRIES.toLocaleString("en-US")} files. Make a smaller file.`,
       );
     }
     const archive = new ZipArchive(zip, fileName);
@@ -71,7 +71,7 @@ export class ZipArchive {
       .join("/");
     if (this.byPath.has(path)) {
       throw new FileRefusal(
-        `${this.fileName} holds two files with the same path, so Loreum can't tell which one is meant.`,
+        `${this.fileName} contains two files with the same name in the same folder. Rename or remove one of them.`,
       );
     }
     this.byPath.set(path, entry);
@@ -97,7 +97,7 @@ export class ZipArchive {
     if (!entry || entry.uncompressedSize > maxBytes) return null;
     if (entry.isEncrypted()) {
       throw new FileRefusal(
-        `${this.fileName} has a password. Make an archive without one.`,
+        `${this.fileName} has a password. Make a file without a password.`,
       );
     }
     try {
@@ -115,7 +115,7 @@ export class ZipArchive {
         this.unpacked += chunk.byteLength;
         if (this.unpacked > MAX_UNPACKED_BYTES) {
           throw new FileRefusal(
-            `${this.fileName} is too large once unpacked. Make a smaller archive.`,
+            `${this.fileName} is too large to open. Make a smaller file.`,
           );
         }
         // Leaving the loop closes the stream, which stops the unpacking.

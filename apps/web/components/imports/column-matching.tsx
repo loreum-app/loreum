@@ -58,10 +58,9 @@ export function ColumnMatching({
         Columns
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Each line is a column of your spreadsheet, and beside it is where its
-        values go in Loreum. Loreum matched them by their headings, so change
-        what isn&apos;t right. Two columns that go into Name, such as a first
-        and a last name, make one name.
+        Loreum guessed where each column of your spreadsheet goes, and you can
+        change that here. If first and last names are in separate columns, set
+        both columns to Name.
       </p>
       {tables.map((table, index) => {
         const kind = changed[table.id]?.kind ?? table.kind;
@@ -124,8 +123,8 @@ export function ColumnMatching({
             </table>
             {names.length === 0 && (
               <p role="alert" className="border-t p-4 text-sm text-destructive">
-                No column holds the names, so no row of this sheet can be
-                imported.
+                Choose the column that holds the names. Loreum can&apos;t import
+                rows without a name.
               </p>
             )}
           </div>
@@ -138,7 +137,7 @@ export function ColumnMatching({
             disabled={disabled}
             onClick={() => onApply(changed)}
           >
-            Read again with these columns
+            Apply changes
           </Button>
           <Button
             type="button"
@@ -146,7 +145,7 @@ export function ColumnMatching({
             disabled={disabled}
             onClick={() => setChanged({})}
           >
-            Put them back
+            Discard changes
           </Button>
         </div>
       )}
@@ -174,7 +173,7 @@ function ColumnRow({
   const firstValues = samples.join(", ");
   const note =
     use === "secret"
-      ? "When Loreum can't tell what a value means, it hides the record and puts the value in Secrets."
+      ? "If a value is unclear, Loreum hides the record and saves the value under Secrets."
       : unusedColumnReason(kind, use);
 
   return (

@@ -26,12 +26,12 @@ const KINDS_OF_FILES = [
   {
     title: "Markdown notes",
     files: ".zip of the folder, or .md files",
-    text: "Folders, properties, tags, links, and pictures come along. An Obsidian vault works.",
+    text: "Loreum also imports folders, properties, tags, links, and pictures. You can upload an Obsidian vault.",
   },
   {
     title: "World Anvil",
-    files: ".zip or .json from its export",
-    text: "World Anvil doesn't publish a description of its export, so check the result with care.",
+    files: ".zip or .json from World Anvil",
+    text: "World Anvil doesn't document its export format, so check the result carefully.",
   },
 ];
 
@@ -58,9 +58,9 @@ export function UploadForm({
   const bytes = files.reduce((total, { size }) => total + size, 0);
   const tooMuch =
     bytes > IMPORT_LIMITS.bytes
-      ? `These files have ${formatBytes(bytes)} together, and one import can have ${formatBytes(IMPORT_LIMITS.bytes)}. Import them in parts.`
+      ? `These files are ${formatBytes(bytes)} in total. One import can be up to ${formatBytes(IMPORT_LIMITS.bytes)}, so split the files into smaller imports.`
       : files.length > IMPORT_LIMITS.files
-        ? `One import can have ${IMPORT_LIMITS.files} files. Put the folder in a .zip file.`
+        ? `One import can have up to ${IMPORT_LIMITS.files} files. Put them in a .zip file and upload that.`
         : null;
   const ready =
     files.length > 0 && !tooMuch && (world !== NEW_WORLD || name.trim() !== "");
@@ -139,7 +139,8 @@ export function UploadForm({
             disabled={uploading}
           />
           <p className="text-xs text-muted-foreground">
-            The world is made when you save the import, and it starts private.
+            Loreum creates the world when you finish the import. The new world
+            is private.
           </p>
         </div>
       )}

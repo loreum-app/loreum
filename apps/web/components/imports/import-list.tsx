@@ -11,9 +11,9 @@ import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 
 const STATES: Record<ImportState, string> = {
   READING: "Reading the files",
-  READY: "Waiting for you to check it",
-  SAVING: "Saving",
-  DONE: "Saved",
+  READY: "Ready for you to review",
+  SAVING: "Importing",
+  DONE: "Imported",
   UNDOING: "Undoing",
   FAILED: "The files couldn't be read",
 };
@@ -97,8 +97,8 @@ export function RemoveImportDialog({
       title="Remove this import?"
       description={
         saved
-          ? "What it saved stays in the world. The import's uploaded files and this list entry are deleted."
-          : "The uploaded files and your choices are deleted. Nothing of it is in a world."
+          ? "The imported records stay in your world. Loreum deletes the uploaded files and removes the import from your list."
+          : "Loreum deletes the uploaded files and your choices. No records from this import are in your world."
       }
       confirmLabel="Remove"
       onConfirm={async () => {

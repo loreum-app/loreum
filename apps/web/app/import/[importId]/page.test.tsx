@@ -128,21 +128,21 @@ describe("the review", () => {
       state: "SAVING",
       progress: { done: 0, total: 1, secondsLeft: null },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save 1 record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 record" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Saving: 0 of 1",
+      "Importing: 0 of 1",
     );
     expect(sent.map(({ path }) => path)).toEqual(["POST /me/imports/i1/save"]);
   });
 
   it("says beside the button how many records everyone will read, only for a world they can open", async () => {
     const { unmount } = render(<ImportDetailPage />);
-    await screen.findByRole("button", { name: "Save 1 record" });
+    await screen.findByRole("button", { name: "Import 1 record" });
     expect(screen.queryByText(/can be read by everyone/)).toBeNull();
     unmount();
     stored = imported({ review: review({ audience: "public", open: 1_200 }) });
     render(<ImportDetailPage />);
-    const save = await screen.findByRole("button", { name: "Save 1 record" });
+    const save = await screen.findByRole("button", { name: "Import 1 record" });
     expect(save.parentElement).toHaveTextContent(
       "1,200 of these records can be read by everyone, because the world is public.",
     );
@@ -164,7 +164,9 @@ describe("the review", () => {
   it("changes every record that clashes with the world at once", async () => {
     render(<ImportDetailPage />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Update the ones you have" }),
+      await screen.findByRole("button", {
+        name: "Update the existing records",
+      }),
     );
     await waitFor(() =>
       expect(sent).toEqual([
@@ -203,9 +205,11 @@ describe("the review", () => {
       review: review({ pictures: { count: 2, bytes: 5_000, fit: false } }),
     });
     render(<ImportDetailPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("don't fit");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "doesn't have enough image storage",
+    );
     expect(
-      screen.getByRole("button", { name: "Save 1 record" }),
+      screen.getByRole("button", { name: "Import 1 record" }),
     ).toBeDisabled();
     fireEvent.click(
       screen.getByRole("checkbox", { name: /Import the pictures/ }),
@@ -215,7 +219,9 @@ describe("the review", () => {
 
   it("shows a refused save beside the button, until something changes", async () => {
     render(<ImportDetailPage />);
-    const button = await screen.findByRole("button", { name: "Save 1 record" });
+    const button = await screen.findByRole("button", {
+      name: "Import 1 record",
+    });
     mockedApi.mockRejectedValueOnce(new ApiError(409, {}, "One at a time."));
     fireEvent.click(button);
     const alert = await screen.findByRole("alert");
@@ -236,13 +242,13 @@ describe("the review", () => {
       "Your plan allows 1 project.",
     );
     expect(
-      screen.getByRole("button", { name: "Save 1 record" }),
+      screen.getByRole("button", { name: "Import 1 record" }),
     ).toBeDisabled();
   });
 
   it("says what the plan's history limit means only when it matters", async () => {
     const { unmount } = render(<ImportDetailPage />);
-    await screen.findByText("What will be saved");
+    await screen.findByText("What will be imported");
     expect(screen.queryByText(/to the world's history/)).toBeNull();
     unmount();
 
@@ -263,11 +269,11 @@ describe("the review", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Older changes are deleted from the history/),
+      screen.getByText(/Importing removes the oldest changes from the history/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/won't be able to undo all of this import/),
-    ).toHaveTextContent("2,000 changes on this plan");
+    expect(screen.getByText(/too large to undo completely/)).toHaveTextContent(
+      "the last 2,000 changes on this world's plan",
+    );
   });
 
   const spreadsheet = (given: Partial<ImportTable> = {}) =>
@@ -295,13 +301,15 @@ describe("the review", () => {
       await screen.findByRole("combobox", { name: "Where Plans goes" }),
     );
     const menu = await screen.findByRole("listbox");
-    return within(menu).getAllByRole("group").map((group) => ({
-      group: document.getElementById(group.getAttribute("aria-labelledby")!)!
-        .textContent,
-      options: within(group)
-        .getAllByRole("option")
-        .map((option) => option.getAttribute("aria-label")),
-    }));
+    return within(menu)
+      .getAllByRole("group")
+      .map((group) => ({
+        group: document.getElementById(group.getAttribute("aria-labelledby")!)!
+          .textContent,
+        options: within(group)
+          .getAllByRole("option")
+          .map((option) => option.getAttribute("aria-label")),
+      }));
   };
 
   it("groups the places a character's column can go, and names the field by the heading", async () => {
@@ -376,7 +384,7 @@ describe("the review", () => {
     expect(sent).toEqual([]);
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Read again with these columns",
+        name: "Apply changes",
       }),
     );
     await waitFor(() =>
@@ -395,7 +403,7 @@ it("looks again while the files are being read", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Reading the files");
   stored = imported();
   await act(() => vi.advanceTimersByTimeAsync(2_000));
-  expect(screen.getByText("What will be saved")).toBeInTheDocument();
+  expect(screen.getByText("What will be imported")).toBeInTheDocument();
 });
 
 it("says about how long saving still takes", async () => {
@@ -405,7 +413,7 @@ it("says about how long saving still takes", async () => {
   });
   render(<ImportDetailPage />);
   expect(await screen.findByRole("status")).toHaveTextContent(
-    "Saving: 200 of 1,400, about 3 minutes left",
+    "Importing: 200 of 1,400, about 3 minutes left",
   );
 });
 
@@ -508,7 +516,7 @@ describe("the result", () => {
       await screen.findByRole("button", { name: "Undo this import" }),
     );
     expect(
-      await screen.findByText(/so 100 records stay as they are/),
+      await screen.findByText(/100 records can't be undone, because/),
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -525,7 +533,7 @@ describe("the result", () => {
       },
     });
     render(<ImportDetailPage />);
-    await screen.findByText("The import is saved");
+    await screen.findByText("The import is done");
     expect(
       screen.queryByRole("button", { name: "Undo this import" }),
     ).toBeNull();
@@ -546,9 +554,9 @@ describe("the result", () => {
       await screen.findByText(/^1 hidden record and 1 secret text\./),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/The rest is saved when you press this/),
+      screen.getByText(/Press Import to add the remaining records to Saltmere/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing is saved until/)).toBeNull();
+    expect(screen.queryByText(/Nothing is added to/)).toBeNull();
   });
 
   it("says that a part is saved when saving stopped", async () => {
@@ -558,9 +566,11 @@ describe("the result", () => {
     });
     render(<ImportDetailPage />);
     expect(
-      await screen.findByText("Part of the import is saved"),
+      await screen.findByText("Part of the import is done"),
     ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("couldn't be saved");
-    expect(screen.getByText(/Save again to add the rest/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Press Import below to add the rest/),
+    ).toBeInTheDocument();
   });
 });

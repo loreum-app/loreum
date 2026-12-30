@@ -68,13 +68,13 @@ export function ImportReviewForm({
     <>
       <section aria-labelledby={`${id}-sum`} className="mt-8">
         <h2 id={`${id}-sum`} className="text-lg">
-          What will be saved
+          What will be imported
         </h2>
         {review.counts.length > 0 ? (
           <table className="mt-3 w-full max-w-md text-left text-sm">
             <thead className="text-xs text-muted-foreground">
               <tr>
-                <th className="py-1 font-medium">Kind</th>
+                <th className="py-1 font-medium">Type</th>
                 <th className="py-1 text-right font-medium">New</th>
                 <th className="py-1 text-right font-medium">Updated</th>
               </tr>
@@ -103,12 +103,14 @@ export function ImportReviewForm({
           </table>
         ) : (
           <p className="mt-2 text-sm text-muted-foreground">
-            Every record is left out.
+            No records will be imported.
           </p>
         )}
         <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
           {review.skipped > 0 && (
-            <li>{review.skipped.toLocaleString("en")} left out</li>
+            <li>
+              {review.skipped.toLocaleString("en")} won&apos;t be imported
+            </li>
           )}
           {(hidden > 0 || secretTexts > 0) && (
             <li>
@@ -142,8 +144,9 @@ export function ImportReviewForm({
             id={`${id}-all-secret`}
             className="mt-1 text-sm text-muted-foreground"
           >
-            Only you and your co-authors see the records, also the ones that are
-            updated, until you share them.
+            Only you and your co-authors will see the imported records until you
+            share them. This includes records in your world that the import
+            updates.
           </p>
         </div>
         {(review.pictures.count > 0 || !picturesOn) && (
@@ -162,8 +165,8 @@ export function ImportReviewForm({
             </Label>
             {!review.pictures.fit && (
               <p role="alert" className="mt-1 text-sm text-destructive">
-                These pictures don&apos;t fit in the image storage of the
-                world&apos;s owner. Import without them, or make room first.
+                The world&apos;s owner doesn&apos;t have enough image storage
+                for these pictures. Import without them, or free up space first.
               </p>
             )}
           </div>
@@ -207,8 +210,10 @@ export function ImportReviewForm({
             {data.source === "WORLD_ANVIL" ? "Templates" : "Folders"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Loreum guessed what the records in each one are. A record that you
-            change on its own below keeps its own kind.
+            Loreum guessed what each{" "}
+            {data.source === "WORLD_ANVIL" ? "template" : "folder"} holds, and
+            you can change them here. Change individual imports in the Records
+            section below.
           </p>
           <ul className="mt-3 divide-y rounded-lg border">
             {groups.map(({ group, kind, count }, index) => (
@@ -266,13 +271,12 @@ export function ImportReviewForm({
         >
           {saving
             ? "Starting..."
-            : `Save ${toSave.toLocaleString("en")} ${toSave === 1 ? "record" : "records"}`}
+            : `Import ${toSave.toLocaleString("en")} ${toSave === 1 ? "record" : "records"}`}
         </Button>
         <p className="text-sm text-muted-foreground">
-          Into {world}.{" "}
           {partSaved
-            ? "The rest is saved when you press this."
-            : "Nothing is saved until you press this."}
+            ? `Press Import to add the remaining records to ${world}.`
+            : `Nothing is added to ${world} until you press Import.`}
         </p>
         {review.audience !== "members" && review.open > 0 && (
           <p className="w-full text-sm font-medium">
@@ -302,14 +306,15 @@ function HistoryNotice({ history }: Pick<ImportReview, "history">) {
       <ul className="mt-1 list-disc space-y-1 pl-5">
         {history.losesEarlier && (
           <li>
-            Older changes are deleted from the history to make room, so you
-            can&apos;t undo those any more. The world itself keeps them.
+            Importing removes the oldest changes from the history. You
+            won&apos;t be able to undo those changes, but your records stay as
+            they are.
           </li>
         )}
         {!history.canUndoAll && (
           <li>
-            You won&apos;t be able to undo all of this import. The history holds{" "}
-            {limit} changes on this plan, and each undo adds to it as well.
+            This import is too large to undo completely. The history keeps only
+            the last {limit} changes on this world&apos;s plan.
           </li>
         )}
       </ul>

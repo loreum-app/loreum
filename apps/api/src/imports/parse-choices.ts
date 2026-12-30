@@ -120,7 +120,7 @@ function nameOf(value: unknown): string {
     !isReferenceSafeName(value)
   ) {
     refuse(
-      `A name needs 1 to ${IMPORT_LIMITS.nameLength} characters, without [[, ]], |, or line breaks.`,
+      `A name needs 1 to ${IMPORT_LIMITS.nameLength} characters. It can't contain [[, ]], |, or line breaks.`,
     );
   }
   return value.trim();
@@ -138,7 +138,7 @@ function kindOf(value: unknown): ImportKind {
     !isReferenceSafeName(name)
   ) {
     refuse(
-      `A type's name needs 1 to ${IMPORT_TYPE_NAME_MAX} characters, without colons, [[, ]], or |.`,
+      `A type's name needs 1 to ${IMPORT_TYPE_NAME_MAX} characters. It can't contain colons, [[, ]], or |.`,
     );
   }
   return `TYPE:${name}`;

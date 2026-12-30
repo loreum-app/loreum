@@ -69,7 +69,7 @@ export class Warnings {
         : `${keys.length.toLocaleString("en-US")} records${rowsLabel(rows)}`;
       hidden.add(
         file,
-        `${mark} may mean that readers mustn't see something, so it is hidden in ${records}. Open what they may see.`,
+        `${mark} may point to a secret, so Loreum hid content in ${records}. If the content isn't secret, you can show it to readers.`,
         isOne ? rows[0] : undefined,
       );
     }
@@ -93,5 +93,5 @@ export function extensionOf(path: string): string {
 
 export const tooManyRecords = (maxRecords: number) =>
   new FileRefusal(
-    `One import can hold ${maxRecords.toLocaleString("en-US")} records. Import the files in parts.`,
+    `One import can hold ${maxRecords.toLocaleString("en-US")} records. Split the files into smaller imports.`,
   );

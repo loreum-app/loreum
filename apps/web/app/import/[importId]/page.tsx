@@ -55,7 +55,7 @@ function ImportSteps({ id }: { id: string }) {
           href="/import"
           className={buttonVariants({ variant: "outline", className: "mt-4" })}
         >
-          Start a new one
+          Start a new import
         </Link>
       </div>
     );
@@ -107,25 +107,25 @@ function ImportSteps({ id }: { id: string }) {
       {data.state === "READING" && (
         <Progress
           title="Reading the files"
-          note="You can leave this page. The import waits for you."
+          note="You can leave this page and come back later."
         />
       )}
       {data.state === "SAVING" && (
         <Progress
           title={
             data.progress.total > 0
-              ? `Saving: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
-              : "Saving"
+              ? `Importing: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
+              : "Importing"
           }
           progress={data.progress}
-          note="You can leave this page. Saving goes on without it."
+          note="You can leave this page. The import will continue."
         />
       )}
       {data.state === "UNDOING" && (
         <Progress
           title={undoingLabel(data)}
           progress={data.progress}
-          note="You can leave this page. The undo goes on without it."
+          note="You can leave this page. The undo will continue."
         />
       )}
       {data.state === "FAILED" && (

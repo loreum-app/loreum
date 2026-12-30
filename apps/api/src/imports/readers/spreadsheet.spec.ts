@@ -121,15 +121,15 @@ describe("readSpreadsheets", () => {
       "b.csv": "Name,Spoiler\nTomas,\nMira,She lies",
     });
     const hidden =
-      'The column "Spoiler" may mean that readers mustn\'t see something, so it is hidden in';
+      'The column "Spoiler" may point to a secret, so Loreum hid content in';
     expect(warnings).toEqual([
       {
         place: { file: "a.csv" },
-        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). Open what they may see.`,
+        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). If the content isn't secret, you can show it to readers.`,
       },
       {
         place: { file: "b.csv", row: 3 },
-        message: `${hidden} this record. Open what they may see.`,
+        message: `${hidden} this record. If the content isn't secret, you can show it to readers.`,
       },
     ]);
   });
