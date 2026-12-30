@@ -71,7 +71,7 @@ interface CreateRelationshipDialogProps {
   initialTargetSlug?: string;
   /** Opens as a membership with its labels pre-filled. */
   initialKind?: RelationshipKind;
-  /** Opens with this meaning and its labels, for a line of the chart. */
+  /** Opens with this meaning and its labels, for a line of a skill or tech tree. */
   initialMeaning?: RelationshipMeaning;
 }
 

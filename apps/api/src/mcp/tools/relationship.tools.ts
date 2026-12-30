@@ -27,7 +27,7 @@ const meaningArg = z
   .nullable()
   .optional()
   .describe(
-    "Puts the relationship in the chart of what needs what, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
+    "Puts the relationship in the skill or tech tree, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
   );
 
 // Label lengths are checked by the service, which counts the trimmed text and

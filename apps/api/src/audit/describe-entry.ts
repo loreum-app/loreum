@@ -341,7 +341,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     secret,
     knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
-    meaning: short("In the chart", RELATIONSHIP_MEANING),
+    meaning: short("In a skill or tech tree", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.

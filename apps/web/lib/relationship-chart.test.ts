@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Entity, Relationship, RelationshipMeaning } from "@loreum/types";
 import {
+  CHART_CARD,
   chartLayout,
   linkChoices,
   needCircles,
   relationshipChart,
+  TREE_DIRECTIONS,
   type RelationshipChart,
+  type TreeDirection,
 } from "./relationship-chart";
 
 function record(
@@ -41,7 +44,7 @@ const shown = ({ cards, lines }: RelationshipChart) => ({
   lines: lines.map((l) => l.id),
 });
 
-describe("choosing what the chart shows", () => {
+describe("choosing what the tree shows", () => {
   const entities = [
     record("Fire", "schools"),
     record("Water", "schools"),
@@ -139,42 +142,83 @@ describe("choosing what the chart shows", () => {
 });
 
 describe("placing the cards", () => {
-  const columns = (relationships: Relationship[], names: string[]) => {
-    const chart = relationshipChart(
+  const spells = (relationships: Relationship[], names: string[]) =>
+    relationshipChart(
       names.map((name) => record(name)),
       relationships,
       { type: "spells", link: null },
     );
-    const places = chartLayout(chart);
-    const xs = [...new Set([...places.values()].map(({ x }) => x))].sort(
+  /** Each card's step along one axis, counted from 0. */
+  const steps = (
+    chart: RelationshipChart,
+    direction: TreeDirection,
+    axis: "x" | "y",
+  ) => {
+    const places = chartLayout(chart, direction);
+    const values = [...new Set([...places.values()].map((p) => p[axis]))].sort(
       (a, b) => a - b,
     );
     return Object.fromEntries(
-      [...places].map(([id, { x }]) => [id, xs.indexOf(x)]),
+      [...places].map(([id, place]) => [id, values.indexOf(place[axis])]),
     );
   };
 
-  it("puts what is needed left of everything that needs it", () => {
-    expect(
-      columns(
-        [
-          line("inferno", "needs", "blaze"),
-          line("inferno", "needs", "ember"),
-          line("blaze", "needs", "ember"),
-        ],
-        ["Blaze", "Ember", "Inferno"],
-      ),
-    ).toEqual({ ember: 0, blaze: 1, inferno: 2 });
+  it("puts what is needed above or left of everything that needs it", () => {
+    const chart = spells(
+      [
+        line("inferno", "needs", "blaze"),
+        line("inferno", "needs", "ember"),
+        line("blaze", "needs", "ember"),
+      ],
+      ["Blaze", "Ember", "Inferno"],
+    );
+    const order = { ember: 0, blaze: 1, inferno: 2 };
+    expect([steps(chart, "down", "y"), steps(chart, "across", "x")]).toEqual([
+      order,
+      order,
+    ]);
   });
+
+  it("centers a card over the four that need it, without overlaps", () => {
+    const chart = spells(
+      ["a", "b", "c", "d"].map((id) => line(id, "needs", "root")),
+      ["Root", "A", "B", "C", "D"],
+    );
+    const places = chartLayout(chart, "down");
+    const xs = ["a", "b", "c", "d"].map((id) => places.get(id)!.x);
+    expect(places.get("root")!.x).toBe((xs[0]! + xs[3]!) / 2);
+    expect(xs.slice(1).every((x, i) => x - xs[i]! > CHART_CARD.width)).toBe(
+      true,
+    );
+  });
+
+  it.each(TREE_DIRECTIONS)(
+    "puts cards without a line in rows below a tree that reads %s",
+    (direction) => {
+      const loose = ["C1", "C2", "C3", "C4", "C5", "C6"];
+      const places = chartLayout(
+        spells([line("blaze", "needs", "ember")], ["Blaze", "Ember", ...loose]),
+        direction,
+      );
+      const top = (id: string) => places.get(id)!.y;
+      expect(top("c1")).toBeGreaterThan(Math.max(top("blaze"), top("ember")));
+      expect(top("c5")).toBe(top("c1"));
+      expect(top("c6")).toBeGreaterThan(top("c1"));
+    },
+  );
 
   it("keeps requirements in order when strengths go in a ring", () => {
     expect(
-      columns(
-        [
-          line("blaze", "strong_against", "ember"),
-          line("blaze", "needs", "ember"),
-        ],
-        ["Blaze", "Ember"],
+      steps(
+        spells(
+          [
+            line("blaze", "strong_against", "ember"),
+            line("blaze", "needs", "ember"),
+          ],
+          ["Blaze", "Ember"],
+        ),
+        "down",
+        "y",
       ),
     ).toEqual({ ember: 0, blaze: 1 });
   });

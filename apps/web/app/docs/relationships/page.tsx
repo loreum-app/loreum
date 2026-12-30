@@ -99,30 +99,32 @@ export default function RelationshipsDocsPage() {
         and a membership that has ended is listed as former.
       </P>
 
-      <H2 id="chart">What needs what</H2>
+      <H2 id="chart">Skill trees and tech trees</H2>
       <P>
         A relationship can also say that one record needs another, or is strong
         against it. You can use this for a skill tree, a tech tree, or a ring of
         elements: the spell Blaze needs the spell Ember, and fire is strong
-        against ice. Choose it under <Ui>In the chart</Ui> in the relationship
-        dialog, which offers it when one of the two is an entry of a custom
-        type. The labels stay your own words.
+        against ice. Choose it under <Ui>In a skill or tech tree</Ui> in the
+        relationship dialog, which offers it when one of the two is an entry of
+        a custom type. The labels stay your own words.
       </P>
       <P>
-        Open <Ui>Chart</Ui> on the Relationships page, or on the list page of a
-        custom type, to see these relationships as a flowchart. Loreum places
-        what is needed to the left of what needs it.
+        Open <Ui>Skill and tech trees</Ui> on the Relationships page, or{" "}
+        <Ui>Skill tree</Ui> on the list page of a custom type. What is needed
+        first is at the top. Choose <Ui>Side to side</Ui> to have it on the left
+        instead.
       </P>
       <List
         items={[
-          "Drag from one card's side to another card to draw a line, and choose what it means",
+          "Point at a card to see its dots, and drag from a dot to another card to draw a line",
+          "Drag from a dot to an empty space to add a new record with its line: the dot where the tree starts adds something the card needs, and the others add something that needs the card",
           "Click a line to change or delete its relationship",
-          "Narrow the chart to one type, and then to one link, such as the spells of one school",
+          "Narrow the tree to one type, and then to one link, such as the spells of one school",
         ]}
       />
       <P>
         When records need each other in a circle, nobody could ever get any of
-        them, so Loreum names them above the chart. On a phone the chart is a
+        them, so Loreum names them above the tree. On a phone the tree is a
         list. The <DocLink href="/docs/export">game data export</DocLink> has a
         table of these relationships.
       </P>

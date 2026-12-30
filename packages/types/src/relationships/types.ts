@@ -3,8 +3,8 @@ import type { EntityNameBound } from "../entities/types";
 export type RelationshipKind = "general" | "membership";
 
 /**
- * What a relationship says of its source and target, for the chart and the
- * game data export: the source needs the target, or is strong against it.
+ * What a relationship says of its source and target, for skill and tech
+ * trees and the game data export: the source needs the target, or is strong against it.
  */
 export const RELATIONSHIP_MEANINGS = ["needs", "strong_against"] as const;
 export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];

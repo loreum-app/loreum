@@ -14,7 +14,7 @@ import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
 import { singularTypeName } from "@/lib/type-noun";
-import { chartHref } from "@/lib/relationship-chart";
+import { chartHref, treeName } from "@/lib/relationship-chart";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -26,7 +26,14 @@ import type { Entity, ItemType as SharedItemType } from "@loreum/types";
 
 type ItemType = Pick<
   SharedItemType,
-  "id" | "name" | "slug" | "description" | "icon" | "color" | "fieldSchema"
+  | "id"
+  | "name"
+  | "slug"
+  | "description"
+  | "icon"
+  | "color"
+  | "fieldSchema"
+  | "readyMade"
 >;
 
 /** How many field values a row shows as chips. */
@@ -60,6 +67,7 @@ const UNTYPED_TYPE: ItemType = {
   icon: null,
   color: null,
   fieldSchema: [],
+  readyMade: null,
 };
 
 export default function CustomTypePage() {
@@ -182,10 +190,9 @@ export default function CustomTypePage() {
               </Link>
               <Link
                 href={chartHref(params.slug, itemType.slug)}
-                title="See and draw what needs what, for skill trees and tech trees"
                 className={buttonVariants({ variant: "outline" })}
               >
-                Chart
+                {treeName(itemType)}
               </Link>
               {newButton}
             </>

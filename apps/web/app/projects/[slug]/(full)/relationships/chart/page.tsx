@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plus, TriangleAlert, X } from "lucide-react";
 import type {
+  CreateEntityRequest,
+  CreateLinkedEntityRequest,
   CreateRelationshipRequest,
   Entity,
   Relationship,
@@ -24,20 +26,29 @@ import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { LoadFailure } from "@/components/load-failure";
-import type { NewLine } from "@/components/relationships/chart/chart-canvas";
+import type {
+  NewCard,
+  NewLine,
+} from "@/components/relationships/chart/chart-canvas";
 import { ChartList } from "@/components/relationships/chart-list";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, apiWithHistoryEntry } from "@/lib/api";
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { undoHistoryEntry } from "@/lib/history";
 import { useLivePage } from "@/lib/live/live-page";
+import { storedMapChoice } from "@/lib/maps/stored-choice";
 import { failureMessage } from "@/lib/quests/api";
 import {
   chartHref,
   linkChoices,
   needCircles,
   relationshipChart,
+  TREE_DIRECTIONS,
+  treeName,
+  usualDirection,
+  type TreeDirection,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
 import { singularTypeName } from "@/lib/type-noun";
@@ -62,7 +73,15 @@ interface World {
   relationships: Relationship[];
 }
 
-/** The outcome of the last change, shown over the chart. */
+/** The direction a reader chose for a tree; null for the usual one. */
+const useStoredDirection = storedMapChoice<TreeDirection | null>(
+  "loreum:tree-direction:",
+  (stored) =>
+    TREE_DIRECTIONS.find((value) => JSON.stringify(value) === stored) ?? null,
+  null,
+);
+
+/** The outcome of the last change, shown over the tree. */
 type Notice =
   | { kind: "done"; text: string; historyEntryId: string | null }
   | { kind: "failed"; text: string };
@@ -89,7 +108,11 @@ export default function RelationshipChartPage() {
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
   const [editing, setEditing] = useState<Relationship | null>(null);
   const [adding, setAdding] = useState<"record" | "line" | null>(null);
+  /** The card a new record was drawn from, while its dialog is open. */
+  const [addingTo, setAddingTo] = useState<NewCard | null>(null);
+  const [reveal, setReveal] = useState<readonly string[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const { project } = useProject();
 
   const readWorld = useCallback(async (): Promise<World> => {
     const [entities, relationships] = await Promise.all([
@@ -108,7 +131,7 @@ export default function RelationshipChartPage() {
         setLoadError(null);
       },
       (error: unknown) => {
-        if (!stale) setLoadError(failureMessage(error, "load the chart"));
+        if (!stale) setLoadError(failureMessage(error, "load the tree"));
       },
     );
     return () => {
@@ -122,8 +145,14 @@ export default function RelationshipChartPage() {
     show: setWorld,
   });
 
-  // The address keeps the choice, so a chart can be opened and shared by link.
+  // The address keeps the choice, so a tree can be opened and shared by link.
   const type = types?.find((t) => t.slug === search.get("type")) ?? null;
+  const name = treeName(type);
+  useBreadcrumbLabel(name);
+  const [chosenDirection, setDirection] = useStoredDirection(
+    `${project.id}/${type?.id ?? "all"}`,
+  );
+  const direction = chosenDirection ?? usualDirection(type);
   const links = useMemo(
     () => (type && world ? linkChoices(type, world.entities) : []),
     [type, world],
@@ -192,6 +221,35 @@ export default function RelationshipChartPage() {
     }
   };
 
+  /** Saves a new record with its line to the card it was drawn from. */
+  const addCard = async (
+    { card, newIs }: NewCard,
+    entity: CreateEntityRequest,
+  ): Promise<Entity> => {
+    const { label, targetLabel } = MEANING_LABELS.needs;
+    const body: CreateLinkedEntityRequest = {
+      entity,
+      otherEntitySlug: card.entity.slug,
+      newEntityIs: newIs === "needing" ? "source" : "target",
+      label,
+      targetLabel,
+      meaning: "needs",
+    };
+    const { data: created, historyEntryId } = await apiWithHistoryEntry<Entity>(
+      `/projects/${slug}/relationships/new-entity`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+    const [needing, needed] =
+      newIs === "needing" ? [created, card.entity] : [card.entity, created];
+    setNotice({
+      kind: "done",
+      text: `${meaningText("needs", needing.name, needed.name)}.`,
+      historyEntryId,
+    });
+    setReveal([card.entity.id, created.id]);
+    return created;
+  };
+
   const undo = async (historyEntryId: string) => {
     setNotice(null);
     try {
@@ -200,7 +258,7 @@ export default function RelationshipChartPage() {
     } catch (error) {
       setNotice({
         kind: "failed",
-        text: undoFailureText(error, "Couldn't undo the line. "),
+        text: undoFailureText(error, "Couldn't undo it. "),
       });
     }
   };
@@ -248,7 +306,7 @@ export default function RelationshipChartPage() {
         >
           <ArrowLeft />
         </Button>
-        <h1 className="text-base md:text-[22px]">Chart</h1>
+        <h1 className="text-base md:text-[22px]">{name}</h1>
         <Select
           items={typeItems}
           value={type?.slug ?? ALL}
@@ -308,8 +366,7 @@ export default function RelationshipChartPage() {
         >
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
           {listOfNames.format(circle.map((entity) => entity.name))} need each
-          other in a circle, so nobody can ever get any of them. Remove one of
-          the lines between them.
+          other, so nobody can ever get them. Remove one of the lines.
         </p>
       ))}
       {loadError !== null && (
@@ -329,8 +386,8 @@ export default function RelationshipChartPage() {
             {!readOnly && (
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
                 {type
-                  ? "Create a few, then draw lines between them to make a skill tree or a tech tree."
-                  : "Skill trees and tech trees are drawn here. A line says that one record needs another, or is strong against it. Choose a type above to draw between its records, or add a line."}
+                  ? "Create a few, then draw lines between them to make a skill tree or tech tree."
+                  : "Draw a skill tree or tech tree here. Choose a type above, or add a line."}
               </p>
             )}
           </div>
@@ -339,6 +396,7 @@ export default function RelationshipChartPage() {
             <div className="mx-auto max-w-2xl">
               <ChartList
                 projectSlug={slug}
+                label={name}
                 chart={chart}
                 onOpenLine={openLine}
               />
@@ -349,10 +407,15 @@ export default function RelationshipChartPage() {
             // Another choice fits its own cards into view.
             key={`${type?.slug} ${link?.entityId}`}
             projectSlug={slug}
+            label={name}
             chart={chart}
+            direction={direction}
+            reveal={reveal}
             readOnly={readOnly}
             onOpenLine={setEditing}
+            onDirectionChange={setDirection}
             onAddLine={(line) => void addLine(line)}
+            onAddCard={setAddingTo}
           />
         )}
         {notice && (
@@ -396,6 +459,25 @@ export default function RelationshipChartPage() {
           itemTypeId={type.id}
           onCreated={() => {
             setAdding(null);
+            reload();
+          }}
+        />
+      )}
+      {addingTo && (
+        <CreateEntityDialog
+          open
+          onOpenChange={(open) => !open && setAddingTo(null)}
+          projectSlug={slug}
+          description={
+            addingTo.newIs === "needing"
+              ? `It will need ${addingTo.card.entity.name}.`
+              : `${addingTo.card.entity.name} will need it.`
+          }
+          defaultType={type ? "ITEM" : addingTo.card.entity.type}
+          itemTypeId={type?.id ?? addingTo.card.entity.item?.itemType?.id}
+          create={(entity) => addCard(addingTo, entity)}
+          onCreated={() => {
+            setAddingTo(null);
             reload();
           }}
         />

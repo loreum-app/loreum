@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Entity,
@@ -7,6 +8,7 @@ import type {
   RelationshipMeaning,
 } from "@loreum/types";
 import type { ChartCanvasProps } from "@/components/relationships/chart/chart-canvas";
+import type { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { api, apiWithHistoryEntry } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { WorldProvider } from "@/components/quests/test-world";
@@ -42,23 +44,79 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 // jsdom has no layout, so the flowchart is a stand-in that draws one line.
 vi.mock("@/components/relationships/chart/chart-canvas", () => ({
-  default: ({ chart, onAddLine }: ChartCanvasProps) => (
-    <button
-      type="button"
-      onClick={() =>
-        onAddLine({
-          meaning: "needs",
-          source: chart.cards[0]!,
-          target: chart.cards[1]!,
-        })
-      }
-    >
-      Draw between {chart.cards.map((card) => card.entity.name).join(" and ")}
-    </button>
+  default: ({
+    chart,
+    direction,
+    onDirectionChange,
+    onAddLine,
+    onAddCard,
+  }: ChartCanvasProps) => (
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          onAddLine({
+            meaning: "needs",
+            source: chart.cards[0]!,
+            target: chart.cards[1]!,
+          })
+        }
+      >
+        Draw between {chart.cards.map((card) => card.entity.name).join(" and ")}
+      </button>
+      <button
+        type="button"
+        onClick={() => onAddCard({ card: chart.cards[0]!, newIs: "needing" })}
+      >
+        Drag to empty space
+      </button>
+      <button
+        type="button"
+        onClick={() => onAddCard({ card: chart.cards[0]!, newIs: "needed" })}
+      >
+        Drag to empty space from the start
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onDirectionChange(direction === "down" ? "across" : "down")
+        }
+      >
+        Reads {direction}
+      </button>
+    </>
   ),
 }));
 vi.mock("@/components/dialogs/create-entity-dialog", () => ({
-  CreateEntityDialog: () => null,
+  CreateEntityDialog: ({
+    open,
+    defaultType,
+    itemTypeId,
+    description,
+    create,
+    onCreated,
+    onOpenChange,
+  }: ComponentProps<typeof CreateEntityDialog>) =>
+    open && (
+      <div role="dialog">
+        <p>{description}</p>
+        <button
+          type="button"
+          onClick={() =>
+            void create!({
+              type: defaultType!,
+              name: "Inferno",
+              ...(itemTypeId && { item: { itemTypeId } }),
+            }).then(onCreated)
+          }
+        >
+          Create Inferno
+        </button>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Cancel
+        </button>
+      </div>
+    ),
 }));
 vi.mock("@/components/dialogs/create-relationship-dialog", () => ({
   CreateRelationshipDialog: () => null,
@@ -77,6 +135,13 @@ const SPELLS = {
   slug: "spells",
   fieldSchema: [],
 } as unknown as ItemTypeWithCount;
+const TECHNOLOGIES = {
+  ...SPELLS,
+  id: "t2",
+  name: "Inventions",
+  slug: "inventions",
+  readyMade: "technology",
+} as ItemTypeWithCount;
 
 const spell = (name: string) =>
   ({
@@ -106,6 +171,8 @@ let relationships: Relationship[];
 beforeEach(() => {
   address.query = "";
   address.mobile = false;
+  window.localStorage.clear();
+  vi.mocked(apiWithHistoryEntry).mockReset();
   relationships = [];
   vi.mocked(api).mockImplementation(async (path) =>
     path.endsWith("/entities")
@@ -118,11 +185,11 @@ beforeEach(() => {
 
 function open() {
   const nothing = () => undefined;
-  render(
+  return render(
     <WorldProvider liveUpdates>
       <CustomTypesValueProvider
         value={{
-          types: [SPELLS],
+          types: [SPELLS, TECHNOLOGIES],
           error: null,
           reload: nothing,
           upsert: nothing,
@@ -135,8 +202,113 @@ function open() {
   );
 }
 
-describe("the relationship chart", () => {
-  it("explains an empty chart", async () => {
+describe("the skill tree page", () => {
+  it.each([
+    ["", "Skill and tech trees", "Reads down"],
+    ["type=spells", "Skill tree", "Reads down"],
+    ["type=inventions", "Tech tree", "Reads across"],
+  ])("with ?%s is called %s", async (query, title, reads) => {
+    address.query = query;
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/entities")
+        ? [
+            ...["Ember", "Blaze"].map(spell),
+            { ...spell("Forge"), item: { itemType: TECHNOLOGIES } },
+          ]
+        : [line("Blaze", "needs", "Ember")],
+    );
+    open();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: reads })).toBeVisible();
+  });
+
+  it("remembers the direction chosen for a type", async () => {
+    address.query = "type=spells";
+    const { unmount } = open();
+    fireEvent.click(await screen.findByRole("button", { name: "Reads down" }));
+    expect(screen.getByRole("button", { name: "Reads across" })).toBeVisible();
+    unmount();
+    open();
+    expect(
+      await screen.findByRole("button", { name: "Reads across" }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    [
+      "Drag to empty space",
+      "It will need Blaze.",
+      "source",
+      "Inferno needs Blaze.",
+    ],
+    [
+      "Drag to empty space from the start",
+      "Blaze will need it.",
+      "target",
+      "Blaze needs Inferno.",
+    ],
+  ])(
+    "%s saves a new record of the type with its line",
+    async (drag, says, newEntityIs, done) => {
+      address.query = "type=spells";
+      vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+        data: spell("Inferno"),
+        historyEntryId: "entry-2",
+      });
+      open();
+      fireEvent.click(await screen.findByRole("button", { name: drag }));
+      expect(screen.getByRole("dialog")).toHaveTextContent(says);
+      fireEvent.click(screen.getByRole("button", { name: "Create Inferno" }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent(done);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const [path, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+      expect([path, JSON.parse(options!.body as string)]).toEqual([
+        "/projects/reach/relationships/new-entity",
+        {
+          entity: { type: "ITEM", name: "Inferno", item: { itemTypeId: "t1" } },
+          otherEntitySlug: "blaze",
+          newEntityIs,
+          label: "Needs",
+          targetLabel: "Needed by",
+          meaning: "needs",
+        },
+      ]);
+    },
+  );
+
+  it("uses the dragged card's type when no type is chosen, and saves nothing on cancel", async () => {
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/entities")
+        ? [{ ...spell("Aria"), type: "CHARACTER", item: null }, spell("Blaze")]
+        : [line("Blaze", "needs", "Aria")],
+    );
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: spell("Inferno"),
+      historyEntryId: null,
+    });
+    open();
+    const drag = await screen.findByRole("button", {
+      name: "Drag to empty space",
+    });
+    fireEvent.click(drag);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+
+    fireEvent.click(drag);
+    fireEvent.click(screen.getByRole("button", { name: "Create Inferno" }));
+    await screen.findByRole("status");
+    const [, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+    expect(JSON.parse(options!.body as string).entity).toEqual({
+      type: "CHARACTER",
+      name: "Inferno",
+    });
+  });
+
+  it("explains an empty tree", async () => {
     open();
     expect(await screen.findByText("No lines yet")).toBeInTheDocument();
   });
@@ -185,7 +357,7 @@ describe("the relationship chart", () => {
     ];
     open();
     expect(
-      await screen.findByText(/Blaze and Ember need each other in a circle/),
+      await screen.findByText(/Blaze and Ember need each other, so/),
     ).toBeInTheDocument();
   });
 
@@ -196,7 +368,9 @@ describe("the relationship chart", () => {
       line("Blaze", "strong_against", "Spark"),
     ];
     open();
-    const list = await screen.findByRole("list", { name: "Chart" });
+    const list = await screen.findByRole("list", {
+      name: "Skill and tech trees",
+    });
     expect(
       within(list)
         .getAllByRole("listitem")
@@ -220,7 +394,7 @@ describe("the relationship chart", () => {
     await act(async () => tellChanged());
 
     expect(
-      within(await screen.findByRole("list", { name: "Chart" }))
+      within(await screen.findByRole("list", { name: "Skill and tech trees" }))
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(["EmberNeeded by Blaze", "BlazeNeeds Ember"]);

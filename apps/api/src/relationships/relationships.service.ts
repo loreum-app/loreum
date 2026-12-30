@@ -23,6 +23,7 @@ import { AuditContext } from "../audit/audit.types";
 import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   loadRelationships,
@@ -136,6 +137,46 @@ export class RelationshipsService {
         historyEntryId: ledger.entryIdFor("Relationship", created.id) ?? null,
       };
     });
+  }
+
+  /**
+   * Creates an entity and its relationship to an existing one, both or
+   * neither. The history entry undoes both.
+   */
+  async createLinkedEntity(
+    projectId: string,
+    dto: CreateLinkedEntityDto,
+    audit: AuditContext,
+  ) {
+    const { result: entity, historyEntryId } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      async () => {
+        const created = await this.entitiesService.create(
+          projectId,
+          dto.entity,
+          audit,
+        );
+        const [source, target] =
+          dto.newEntityIs === "source"
+            ? [created.slug, dto.otherEntitySlug]
+            : [dto.otherEntitySlug, created.slug];
+        await this.create(
+          projectId,
+          {
+            sourceEntitySlug: source,
+            targetEntitySlug: target,
+            label: dto.label,
+            targetLabel: dto.targetLabel,
+            meaning: dto.meaning,
+          },
+          audit,
+        );
+        return created;
+      },
+      { lockRenames: false },
+    );
+    return { entity, historyEntryId };
   }
 
   /**

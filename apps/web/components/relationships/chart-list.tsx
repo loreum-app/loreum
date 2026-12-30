@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { Relationship } from "@loreum/types";
 import { SecretBadge } from "@/components/secret-controls";
 import { entityPath } from "@/lib/references";
-import { chartLayout, type RelationshipChart } from "@/lib/relationship-chart";
+import { readingOrder, type RelationshipChart } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
 
 /** Each record's lines, by the record's id. */
@@ -42,28 +42,25 @@ function groupsOf(own: readonly Relationship[], id: string) {
 }
 
 /**
- * The chart as a list, for narrow screens and for reading it in order: what
+ * The tree as a list, for narrow screens and for reading it in order: what
  * is needed comes before what needs it.
  */
 export function ChartList({
   projectSlug,
+  label,
   chart,
   onOpenLine,
 }: {
   projectSlug: string;
+  label: string;
   chart: RelationshipChart;
   /** Opens a line for editing. Without it, the other records are plain text. */
   onOpenLine?: (relationship: Relationship) => void;
 }) {
-  const places = chartLayout(chart);
   const lines = linesById(chart);
-  const cards = [...chart.cards].sort((a, b) => {
-    const [left, right] = [places.get(a.entity.id)!, places.get(b.entity.id)!];
-    return left.x - right.x || left.y - right.y;
-  });
   return (
-    <ul aria-label="Chart" className="divide-y rounded-xl border bg-card">
-      {cards.map(({ entity }) => (
+    <ul aria-label={label} className="divide-y rounded-xl border bg-card">
+      {readingOrder(chart).map(({ entity }) => (
         <li key={entity.id} className="space-y-1.5 px-4 py-3">
           <div className="flex items-center gap-2">
             <Link

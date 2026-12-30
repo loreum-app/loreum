@@ -30,7 +30,7 @@ import { api, ApiError } from "@/lib/api";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { useLivePage } from "@/lib/live/live-page";
 import { entityPath } from "@/lib/references";
-import { chartHref } from "@/lib/relationship-chart";
+import { chartHref, treeName } from "@/lib/relationship-chart";
 import { useRouteParams } from "@/lib/use-route-params";
 import { cn } from "@/lib/utils";
 import { useWorldReadOnly } from "@/lib/project-context";
@@ -270,7 +270,7 @@ export default function RelationshipsPage() {
       <span className="max-sm:sr-only">New relationship</span>
     </Button>
   );
-  const chartLink = (
+  const treeLink = (
     <Link
       href={chartHref(slug)}
       className={cn(
@@ -279,13 +279,13 @@ export default function RelationshipsPage() {
       )}
     >
       <Workflow />
-      <span className="max-sm:sr-only">Chart</span>
+      <span className="max-sm:sr-only">{treeName(null)}</span>
     </Link>
   );
   const toolbar = (
     <>
       <GalaxyViewToggle view={view} onChange={writeAddressView} />
-      {chartLink}
+      {treeLink}
       {newRelationship}
     </>
   );

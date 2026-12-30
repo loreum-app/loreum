@@ -416,7 +416,7 @@ export async function writeMarkdown(
               from && `from ${from}`,
               to && `until ${to}`,
               row.meaning &&
-                `in the chart: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
+                `in a skill or tech tree: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
               row.secret && "secret",
             ].filter(Boolean);
             const description = oneLine(shown(row.description));

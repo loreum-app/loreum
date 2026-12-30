@@ -1,5 +1,8 @@
 import type { ExpectsValues } from "../api/types";
-import type { EntityNameBoundInput } from "../entities/request";
+import type {
+  CreateEntityRequest,
+  EntityNameBoundInput,
+} from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
 import type { RelationshipKind, RelationshipMeaning } from "./types";
 
@@ -25,6 +28,19 @@ export interface CreateRelationshipRequest {
   end?: EntityNameBoundInput | null;
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
+}
+
+/** A new entity and its first relationship, saved together. */
+export interface CreateLinkedEntityRequest {
+  entity: CreateEntityRequest;
+  /** The entity that the new one is related to. */
+  otherEntitySlug: string;
+  /** Which end of the relationship the new entity is. */
+  newEntityIs: "source" | "target";
+  label: string;
+  /** The label read from the target side. */
+  targetLabel: string;
+  meaning?: RelationshipMeaning;
 }
 
 export interface UpdateRelationshipRequest extends ExpectsValues {
