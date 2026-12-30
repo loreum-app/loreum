@@ -227,7 +227,7 @@ describe("Rate limiting (integration)", () => {
       refused.map(() => ({
         statusCode: 429,
         error: "rate_limited",
-        message: "ThrottlerException: Too Many Requests",
+        message: "You're doing that too quickly. Wait a moment and try again.",
       })),
     );
 
