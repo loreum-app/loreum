@@ -205,9 +205,11 @@ function Group({
             className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90"
           />
           <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {counted(places, "place")} in {counted(records, "text")}
-          </span>
+          {places > 0 && (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {counted(places, "place")} in {counted(records, "text")}
+            </span>
+          )}
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 border-t px-4 py-4">
           {shared && (
