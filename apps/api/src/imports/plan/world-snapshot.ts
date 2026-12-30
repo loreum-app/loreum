@@ -1,7 +1,9 @@
-import type { FieldDefinition, ImportKind } from "@loreum/types";
+import type { FieldDefinition, ImportKind, WorldKind } from "@loreum/types";
 
 /** The types of a world with their fields. */
 export interface WorldTypes {
+  /** What the world is made for; null for one that doesn't exist yet. */
+  kind: WorldKind | null;
   usePronouns: boolean;
   /** The custom fields of the built-in types. */
   fields: Record<BuiltInKind, FieldDefinition[]>;
@@ -31,6 +33,7 @@ export interface WorldRecord {
 }
 
 export const EMPTY_WORLD: WorldSnapshot = {
+  kind: null,
   usePronouns: false,
   fields: { CHARACTER: [], LOCATION: [], ORGANIZATION: [] },
   types: [],

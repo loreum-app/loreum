@@ -1,4 +1,5 @@
 import type { ImportWorld } from "@/components/imports/upload-form";
+import { playedAtTable } from "@/lib/members";
 
 /*
  * Instructions that a person gives to an AI app of their own. Loreum sends
@@ -6,10 +7,33 @@ import type { ImportWorld } from "@/components/imports/upload-form";
  * spreadsheet is made by apps/api/src/imports/import-template.ts.
  */
 
+/** A name that can't end the quotation it stands in, or start a new line. */
+const quotable = (name: string) =>
+  name
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .replace(
+      /["\u201c-\u201f\u00ab\u00bb\u2033\u2036\u300c-\u300f\u301d-\u301f\uff02]/g,
+      "'",
+    )
+    .trim();
+
+/**
+ * Where to put what a character's own player must not know. Empty for a world
+ * that isn't played at a table. `world` is null for a new one.
+ */
+function ownPlayerRule(
+  world: ImportWorld | null,
+  secrets: string,
+  notes: string,
+): string {
+  if (world && !playedAtTable(world.kind)) return "";
+  return ` ${world ? "A" : "In a tabletop game, a"} player can read ${secrets} of their own character, so put what that player must not know in ${notes}.`;
+}
+
 /** For an AI app that is connected to this world. */
-export function connectedAppInstructions({ name, slug }: ImportWorld): string {
-  const world = `"${name.replace(/\s+/g, " ").trim()}"`;
-  return `Bring my notes into my Loreum world ${world}. Use the Loreum connector for this world.
+export function connectedAppInstructions(world: ImportWorld): string {
+  const { name, slug } = world;
+  return `Bring my notes into my Loreum world with the slug "${slug}". Its name is "${quotable(name)}". Use the Loreum connector for this world.
 
 BEFORE YOU ADD ANYTHING
 
@@ -24,7 +48,7 @@ ADD THINGS IN THIS ORDER
 
 1. Records, with the entities tool: characters, locations, organizations, and the world's own types.
 2. Relationships between them, with the relationships tool.
-3. Timeline events, with the timeline tool. Follow the date guide that get_project returns in timeline.dateGuide. If my notes give no date, don't make one up.
+3. Timeline events, with the timeline tool. Follow the date guide that get_project returns in timeline.dateGuide. Every event needs a date. Leave out the events that my notes give no date for. Don't make one up.
 4. Quests, with the quests tool, if you have it.
 5. Lore articles, with the lore tool.
 
@@ -36,17 +60,21 @@ RULES
 - Keep my own words where you can.
 - When a text mentions another record, link to it by its exact name in double square brackets, such as [[Mara Voss]].
 - Don't replace or delete what is in the world already unless I agreed to it in the plan.
-- Hide what my notes call secret. Set secret to true on a record, a relationship, or an event that is secret as a whole. Put a secret about an open record in its secrets field. Notes that are only for me go in its notes field. Lore articles and events have neither field, so put those texts in a secret section there, with sections.
+- Hide what my notes call secret. Set secret to true on a record, a relationship, or an event that is secret as a whole. Put a secret about an open record in its secrets field. Notes that are only for me go in its notes field.${ownPlayerRule(world, "the secrets field", "its notes field")} Lore articles and events have neither field, so put those texts in a secret section there, with sections.
 - Quests start hidden from players. Leave them hidden.
 - If you aren't sure whether something is secret, ask me. Don't add it as open.
 
 WHEN YOU ARE DONE
 
-Give me a list of what you added, by type. Then list what you left out, and why.`;
+Give me a list of what you added, by type. Then list the events you left out because they have no date. Then list what else you left out, and why.`;
 }
 
-/** For any AI chat that can read files and make a spreadsheet. */
-export const SPREADSHEET_INSTRUCTIONS = `Put my notes into the blank Loreum spreadsheet. I will give you the spreadsheet and my notes. If one of them is missing, or you can't open it, ask me for it.
+/**
+ * For any AI chat that can read files and make a spreadsheet. `world` is null
+ * for a new one.
+ */
+export function spreadsheetInstructions(world: ImportWorld | null): string {
+  return `Put my notes into the blank Loreum spreadsheet. I will give you the spreadsheet and my notes. If one of them is missing, or you can't open it, ask me for it.
 
 Start with the sheet called Instructions. It explains every heading. Then read all of my notes before you fill anything in.
 
@@ -57,7 +85,7 @@ HOW TO FILL IT IN
 - Keep the names of the sheets and all headings exactly as they are. Don't add, move, or rename columns.
 - Put commas between tags, and between other names.
 - Write yes in the Secret column to hide a whole record from readers and players.
-- Put text that is only for me as the author in the Notes column. Put secrets about a record in the Secret notes column.
+- Put text that is only for me as the author in the Notes column. Put secrets about a record in the Secret notes column.${ownPlayerRule(world, "the Secret notes", "the Notes column")}
 - If you aren't sure whether something is secret, treat it as secret and tell me.
 - When a text mentions another record, write its exact name in double square brackets, such as [[Mara Voss]].
 
@@ -71,3 +99,4 @@ RULES
 WHEN YOU ARE DONE
 
 Give me the filled spreadsheet back as an .xlsx file. Then list what you left out, what you weren't sure about, and what you marked as secret.`;
+}

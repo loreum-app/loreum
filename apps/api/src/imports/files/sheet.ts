@@ -26,6 +26,13 @@ export const MAX_COLUMNS = 100;
  */
 export const GUIDE_MARK = "Loreum import instructions";
 
+/**
+ * The most rows that those instructions take. They don't count as rows of the
+ * import. The longest that import-template.ts writes, with a full workbook of
+ * full sheets, has about 9,100.
+ */
+export const MAX_GUIDE_ROWS = 10_000;
+
 /** Whether these are the rows of those instructions, which hold no records. */
 export function isGuide([titles]: readonly SheetRow[]): boolean {
   const first = titles?.cells.get(0);

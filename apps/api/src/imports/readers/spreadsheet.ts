@@ -58,14 +58,22 @@ export async function readSpreadsheets(
       extensionOf(input.name) === "xlsx"
         ? await readWorkbook(input.bytes, input.name, rowsLeft)
         : [readCsv(input.bytes, rowsLeft)];
+    const guide = sheets.find((sheet) => isGuide(sheet.rows));
     for (const sheet of sheets) {
       const [titles, ...rows] = sheet.rows;
-      if (!titles || !rows.length || isGuide(sheet.rows)) continue;
+      if (!titles || !rows.length || sheet === guide) continue;
       rowsLeft -= rows.length;
+      if (isGuide(sheet.rows)) continue;
       const id = `t${tables.length + 1}`;
       const table = tableOf(id, input.name, sheet, ownTypes, choices[id] ?? {});
       tables.push(table);
-      for (const record of recordsOf(table, sheet.hidden, rows, warnings)) {
+      for (const record of recordsOf(
+        table,
+        sheet.hidden,
+        ownTypeOf(sheet.name, input.name, ownTypes) !== undefined,
+        rows,
+        warnings,
+      )) {
         records.push(record);
       }
     }
@@ -154,14 +162,23 @@ function letters(index: number): string {
   );
 }
 
+const withoutEnding = (file: string) => file.replace(/\.[^.]+$/, "");
+
+/** The world's type whose sheet this is, by its name or that of a CSV file. */
+const ownTypeOf = (
+  sheet: string | null,
+  file: string,
+  ownTypes: ReadonlyMap<string, string>,
+) => ownTypes.get((sheet ?? withoutEnding(file)).trim().toLowerCase());
+
 /** What the sheet's name, or else the file's, says that its rows are. */
 function kindOfTable(
   sheet: string | null,
   file: string,
   ownTypes: ReadonlyMap<string, string>,
 ): ImportKind {
-  const names = [sheet ?? "", file.replace(/\.[^.]+$/, "")];
-  const ownType = ownTypes.get((sheet ?? names[1]!).trim().toLowerCase());
+  const names = [sheet ?? "", withoutEnding(file)];
+  const ownType = ownTypeOf(sheet, file, ownTypes);
   if (ownType) return `TYPE:${ownType}`;
   for (const name of names) {
     const known =
@@ -186,11 +203,15 @@ function kindOfTable(
 function recordsOf(
   table: ImportTable,
   hidden: boolean,
+  /** Whether the table's name is that of a type, and so says nothing else. */
+  isNamedAsType: boolean,
   rows: readonly SheetRow[],
   warnings: Warnings,
 ): ProposedRecord[] {
   const group = nameOf(table);
-  const names = [table.sheet ?? "", table.file.replace(/\.[^.]+$/, "")];
+  const names = [table.sheet, withoutEnding(table.file)]
+    .filter((name) => name !== null)
+    .slice(isNamedAsType ? 1 : 0);
   return rows.flatMap((row): ProposedRecord[] => {
     const key = `${table.id}r${row.number}`;
     const draft = draftOf(table, row, {

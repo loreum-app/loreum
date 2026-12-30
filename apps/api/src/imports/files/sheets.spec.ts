@@ -159,6 +159,29 @@ describe("readWorkbook", () => {
     await expect(read(bytes, 3)).rejects.toThrow("can hold 3 rows");
   });
 
+  it("gives one sheet of Loreum's instructions a limit of its own, and counts any other", async () => {
+    const guide = (count: number) =>
+      Array.from(
+        { length: count },
+        () =>
+          '<row><c t="inlineStr"><is><t>Loreum import instructions</t></is></c></row>',
+      ).join("");
+    const records = "<row><c><v>1</v></c></row>".repeat(3);
+    // Wherever it stands, and however full the import is.
+    expect(
+      await read(workbook({ Records: records, Guide: guide(10_001) }), 2),
+    ).toHaveLength(2);
+    await expect(read(workbook({ Guide: guide(10_002) }), 2)).rejects.toThrow(
+      "can hold 2 rows",
+    );
+    await expect(
+      read(workbook({ Guide: guide(5), Copy: guide(4) }), 2),
+    ).rejects.toThrow("can hold 2 rows");
+    await expect(
+      read(workbook({ Guide: guide(5), Copy: guide(3), Records: records }), 2),
+    ).rejects.toThrow("can hold 2 rows");
+  });
+
   it("refuses a small workbook whose cells share one long text", async () => {
     const row = `<row>${'<c t="s"><v>0</v></c>'.repeat(50)}</row>`;
     const bytes = workbook(

@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@loreum/ui/button";
 import { ApiError, downloadFile } from "@/lib/api";
 import {
   connectedAppInstructions,
-  SPREADSHEET_INSTRUCTIONS,
+  spreadsheetInstructions,
 } from "@/lib/import-instructions";
 import { CopyButton } from "@/components/copy-button";
 import { DocLink } from "@/components/docs/prose";
@@ -97,7 +97,7 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
               icon={Copy}
               onOutcome={setOutcome}
             >
-              {() => SPREADSHEET_INSTRUCTIONS}
+              {() => spreadsheetInstructions(world)}
             </CopyButton>
           </div>
           <p>
@@ -105,7 +105,7 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
               ? `The file has the types and fields of ${world.name}.`
               : "The file has sheets for characters, locations, organizations, and lore."}
           </p>
-          <Instructions text={SPREADSHEET_INSTRUCTIONS} />
+          <Instructions text={spreadsheetInstructions(world)} />
         </Route>
       </div>
       <p role="status" className="sr-only">

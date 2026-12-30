@@ -1,4 +1,8 @@
-import type { FieldDefinition, ImportKind } from "@loreum/types";
+import {
+  WORLD_KIND_RULES,
+  type FieldDefinition,
+  type ImportKind,
+} from "@loreum/types";
 import { writeWorkbook, type SheetToWrite } from "../script-sheets/xlsx";
 import { GUIDE_MARK, MAX_COLUMNS } from "./files/sheet";
 import { MAX_SHEETS } from "./files/xlsx";
@@ -28,17 +32,18 @@ const TAGS = {
   help: "Short words to group records by. Put commas between them.",
   width: 24,
 };
+const SECRETS = {
+  heading: headingFor("secrets"),
+  help: "What readers and players must not know yet. It stays hidden until you share it.",
+  width: 40,
+};
 const HIDDEN = [
   {
     heading: headingFor("notes"),
     help: "Notes for you and your co-authors. Loreum hides them from everyone else.",
     width: 40,
   },
-  {
-    heading: headingFor("secrets"),
-    help: "What readers and players must not know yet. It stays hidden until you share it.",
-    width: 40,
-  },
+  SECRETS,
   {
     heading: headingFor("secret"),
     help: "Write yes to hide the whole record from readers and players. Leave it empty to show it.",
@@ -94,6 +99,12 @@ const RULES = [
   "Loreum doesn't import this sheet. You can keep it or delete it.",
 ];
 
+/** What else to know of a record's secrets where players have characters. */
+function ownPlayerHelp({ kind }: WorldTypes): string {
+  if (kind && !WORLD_KIND_RULES[kind].playedAtTable) return "";
+  return ` ${kind ? "A" : "In a tabletop game, a"} player can read this for their own character, so put what that player must not know under ${headingFor("notes")}.`;
+}
+
 /**
  * A blank spreadsheet with a sheet for each type and headings that reading a
  * spreadsheet matches without help (readers/spreadsheet.ts). Its first sheet
@@ -121,10 +132,10 @@ export function importTemplate(world: WorldTypes): Promise<Buffer> {
     ],
     rows: [
       ...RULES.map((rule) => ["How it works", "", rule]),
-      ...RECORD_COLUMNS.map(({ heading, help }) => [
+      ...RECORD_COLUMNS.map((column) => [
         "Every sheet except Lore",
-        heading,
-        help,
+        column.heading,
+        column === SECRETS ? column.help + ownPlayerHelp(world) : column.help,
       ]),
       ...LORE_COLUMNS.map(({ heading, help }) => ["Lore", heading, help]),
       ...written.flatMap(({ name, own, left }) => [
@@ -212,6 +223,11 @@ function helpFor(field: FieldDefinition): string {
     .join(" ");
 }
 
+const hasComma = (options: readonly string[]) =>
+  options.some((option) => option.includes(","));
+const listed = (options: readonly string[]) =>
+  options.join(hasComma(options) ? "; " : ", ");
+
 function valueHelp({ type, options = [], min, max }: FieldDefinition): string {
   switch (type) {
     case "number":
@@ -231,9 +247,9 @@ function valueHelp({ type, options = [], min, max }: FieldDefinition): string {
     case "dice":
       return "Dice, such as 2d6+3.";
     case "select":
-      return `One of these: ${options.join(", ")}.`;
+      return `One of these: ${listed(options)}.`;
     case "multi_select":
-      return `One or more of these, with commas between them: ${options.join(", ")}.`;
+      return `One or more of these, with ${hasComma(options) ? "semicolons" : "commas"} between them: ${listed(options)}.`;
     default:
       return "In your own words.";
   }

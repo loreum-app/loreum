@@ -32,11 +32,22 @@ beforeEach(() => {
   answers = {
     "/me/imports": [],
     "/projects": [
-      { slug: "saltmere", name: "Saltmere", readOnlySince: null },
+      {
+        slug: "saltmere",
+        name: "Saltmere",
+        kind: "STORY",
+        readOnlySince: null,
+      },
       { slug: "full", name: "Read only", readOnlySince: "2026-12-01" },
     ],
     "/memberships": [
-      { slug: "ember", name: "Ember", role: "AUTHOR", status: "ACTIVE" },
+      {
+        slug: "ember",
+        name: "Ember",
+        kind: "STORY",
+        role: "AUTHOR",
+        status: "ACTIVE",
+      },
       { slug: "played", name: "Played", role: "PLAYER", status: "ACTIVE" },
     ],
   };
