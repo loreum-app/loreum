@@ -25,6 +25,19 @@ function untilNextStart(): number {
   );
 }
 
+const hasBegun = () => {
+  starts = [...starts, Date.now()].slice(-8);
+};
+
+/**
+ * Runs a search of a few records' texts at once. It has a higher limit of its
+ * own, but the API counts it when it limits those of a whole world.
+ */
+export function atOnce<T>(search: () => Promise<T>): Promise<T> {
+  hasBegun();
+  return search();
+}
+
 /**
  * Runs searches of a whole world one after another, no faster than the API
  * takes them, however many lists ask for one at once. A search that isn't
@@ -37,10 +50,12 @@ export function inTurn<T>(
   return new Promise<T>((resolve, reject) => {
     last = last.then(async () => {
       if (signal.aborted) return;
-      const wait = untilNextStart();
-      if (wait) await pause(wait);
+      // Others can begin at once in the meantime, which makes the wait longer.
+      for (let wait = untilNextStart(); wait > 0; wait = untilNextStart()) {
+        await pause(wait);
+      }
       if (signal.aborted) return;
-      starts = [...starts, Date.now()].slice(-8);
+      hasBegun();
       await search().then(resolve, reject);
     });
   });

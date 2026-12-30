@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { inTurn } from "./in-turn";
+import { atOnce, inTurn } from "./in-turn";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -37,4 +37,19 @@ it("starts at most two searches a second and eight in ten seconds, without those
     ["h", 3300],
     ["i", 10100],
   ]);
+});
+
+it("leaves time for the searches of single records, which the API counts too", async () => {
+  // Long after the searches of the test above.
+  vi.setSystemTime(Date.now() + 60_000);
+  const from = Date.now();
+  let started: number | null = null;
+  for (let i = 0; i < 8; i++) void atOnce(async () => {});
+
+  void inTurn(new AbortController().signal, async () => {
+    started = Date.now() - from;
+  });
+  await vi.runAllTimersAsync();
+
+  expect(started).toBe(10100);
 });
