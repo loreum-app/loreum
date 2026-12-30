@@ -357,13 +357,7 @@ export function UnlinkedPlaceList({
         });
         const { data } = found!;
         if (dismissed) {
-          setSaidNo(
-            byName
-              ? `"${byName}" won't be suggested anywhere.`
-              : place.alike > 1
-                ? `These ${place.alike} places won't be suggested.`
-                : "This place won't be suggested.",
-          );
+          setSaidNo(saidNoText(place, candidates.length, byName));
         }
         onRefusal?.({
           dismissed,
@@ -800,6 +794,24 @@ function linkedText({ linked, gone }: { linked: number; gone: number }) {
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+/** What a no covers: a place, or a name, of the records that were listed. */
+function saidNoText(
+  { alike, moreCandidates }: UnlinkedNamePlace,
+  listed: number,
+  name?: string,
+) {
+  if (moreCandidates) {
+    const records = `${counted(listed, "record")} listed`;
+    return name
+      ? `"${name}" won't be suggested for the ${records}.`
+      : `The ${records} won't be suggested here.`;
+  }
+  if (name) return `"${name}" won't be suggested anywhere.`;
+  return alike > 1
+    ? `These ${alike} places won't be suggested.`
+    : "This place won't be suggested.";
 }
 
 function noLinkText({ noLink, target }: UnlinkedNameCandidate) {

@@ -12,6 +12,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type {
   LinkUnlinkedNamesResult,
+  UnlinkedNamePlace,
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
 } from "@loreum/types";
@@ -24,7 +25,6 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { MAX_LINKED_RECORDS } from "./dto/unlinked-names.dto";
-import { MAX_CANDIDATES } from "./unlinked-names.service";
 
 type Method = "get" | "post" | "patch" | "put" | "delete";
 type Session = { cookie: string; csrfToken: string; userId: string };
@@ -505,7 +505,7 @@ describe("Names written without a link (integration)", () => {
 
     it("lists the first of many records that share a name, and always the one asked about", async () => {
       await prisma.entity.createMany({
-        data: Array.from({ length: MAX_CANDIDATES + 10 }, (_, i) => ({
+        data: Array.from({ length: 60 }, (_, i) => ({
           projectId,
           type: "CHARACTER" as const,
           name: "Guard",
@@ -517,8 +517,8 @@ describe("Names written without a link (integration)", () => {
 
       const { places } = await placesOf(last);
 
-      expect(places[0]).toMatchObject({ moreCandidates: 10 });
-      expect(places[0]!.candidates).toHaveLength(MAX_CANDIDATES + 1);
+      expect(places[0]).toMatchObject({ moreCandidates: 11 });
+      expect(places[0]!.candidates).toHaveLength(50);
       await link({ places: [{ id: places[0]!.id, target: entityRef(last) }] });
       expect(await contentOf(note)).toBe("[[Location:Guard|Guard]] fell.");
     });
@@ -932,6 +932,44 @@ describe("Names written without a link (integration)", () => {
         "[[Location:Saltmere|Saltmere]] burned.",
       );
     });
+
+    async function guards(count: number) {
+      await prisma.entity.createMany({
+        data: Array.from({ length: count }, (_, i) => ({
+          projectId,
+          type: "CHARACTER" as const,
+          name: "Guard",
+          slug: `guard-${i}`,
+        })),
+      });
+    }
+
+    it.each([
+      ["a place", ({ id }: UnlinkedNamePlace) => ({ place: id })],
+      ["the name everywhere", () => ({ name: "Guard" })],
+    ])(
+      "takes a no to %s for as many records as a place offers, and takes it back",
+      async (_, no) => {
+        await guards(59);
+        const asked = await entity("LOCATION", "Guard");
+        await article("One", "Guard fell.");
+        const [place] = (await placesOf(asked)).places;
+        const answer = {
+          targets: place!.candidates.map(({ target }) => entityRef(target)),
+          ...no(place!),
+        };
+
+        await dismiss({ ...answer, dismissed: true });
+
+        expect(answer.targets).toHaveLength(50);
+        expect(await placesOf(asked)).toMatchObject({ total: 0, dismissed: 1 });
+        expect((await summary()).refused).toHaveLength(50);
+
+        await dismiss({ ...answer, dismissed: false });
+        expect(await placesOf(asked)).toMatchObject({ total: 1, dismissed: 0 });
+        expect((await summary()).refused).toEqual([]);
+      },
+    );
 
     it("stores none of the words", async () => {
       const kael = await entity("CHARACTER", "Kael");

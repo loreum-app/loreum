@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
+import { MAX_NAME_CANDIDATES } from "@loreum/types";
 import type {
   LinkUnlinkedNamesResult,
   ReferenceTarget,
@@ -61,8 +62,6 @@ const PAGE = 100;
 /** Places in one response, and records with places. */
 const MAX_PLACES = 100;
 const MAX_GROUPS = 500;
-/** Records for one name that a place offers, besides the one asked about. */
-export const MAX_CANDIDATES = 50;
 /** Records that an answer names for the next requests to link in. */
 const MAX_LEFT = 1_000;
 
@@ -651,13 +650,22 @@ export class UnlinkedNamesService {
       wanted: string | null,
     ): JudgedPlace => {
       const candidates: JudgedCandidate[] = [];
-      const listed = { open: 0, dismissed: 0 };
+      const room = {
+        open: MAX_NAME_CANDIDATES,
+        dismissed: MAX_NAME_CANDIDATES,
+      };
+      const kindOf = (candidate: Candidate) =>
+        refusal(place, candidate) ? "dismissed" : "open";
+      // The record asked about has one of the seats, wherever it comes.
+      const asked =
+        wanted && place.candidates.find(({ found }) => found.id === wanted);
+      if (asked) room[kindOf(asked)]--;
       let moreCandidates = 0;
       for (const candidate of place.candidates) {
         const dismissed = refusal(place, candidate);
         const kind = dismissed ? "dismissed" : "open";
-        if (candidate.found.id === wanted || listed[kind] < MAX_CANDIDATES) {
-          listed[kind]++;
+        if (candidate === asked || room[kind] > 0) {
+          if (candidate !== asked) room[kind]--;
           candidates.push({
             ...candidate,
             ...readers.judge(source, place.text, candidate),
