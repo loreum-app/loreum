@@ -7,6 +7,10 @@
 - The history shows which changes are being undone, and a long undo says that it is still running.
 - Undoing the rest of an import shows how far it is.
 
+### Fixes
+
+- A name whose last place you linked no longer shows a count of zero.
+
 ## [0.21.0] - 2026-12-30
 
 Restore a whole world to an earlier moment, and find your way around the relationship map.
