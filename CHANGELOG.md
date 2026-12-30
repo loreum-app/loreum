@@ -22,6 +22,8 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
 - A world opens on a Dashboard with its counts, the progress of its scenes, the last changes, and what needs attention.
 - A world's settings share one menu, with members, reader or game setup, custom fields, API keys, and export.
+- Adding a type opens one dialog, where you choose a ready-made type or make your own with its icon and color.
+- The Entities heading in the sidebar opens the Entities page.
 - Edit each part of a scene's outline by itself, right where it is shown.
 - Add a scene's characters first, then mark whose point of view it is told from, in novels only.
 
