@@ -640,7 +640,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Import from other tools",
         description:
-          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil",
+          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil, or use your own AI app for notes in other formats",
         status: "done",
       },
       {
