@@ -33,6 +33,7 @@ import {
 } from "@loreum/ui/sidebar";
 import { useDecodedPathname } from "@/lib/use-route-params";
 import { useMembership, useWorldAccess } from "@/lib/members";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 
 interface Tool {
   icon: LucideIcon;
@@ -43,6 +44,7 @@ interface Tool {
 /** The tools the signed-in person may use in a world. */
 function useTools(projectSlug: string): Tool[] {
   const { canAuthor } = useWorldAccess();
+  const canImport = useImportsAvailable();
   // A player, or an author viewing the world as one.
   const playerView = useMembership()?.role === "PLAYER";
   const base = `/projects/${projectSlug}`;
@@ -54,7 +56,7 @@ function useTools(projectSlug: string): Tool[] {
   const history = { icon: History, label: "History", href: `${base}/history` };
   if (playerView) return [worldBible, history];
   return [
-    ...(canAuthor
+    ...(canAuthor && canImport
       ? [
           {
             icon: FileUp,

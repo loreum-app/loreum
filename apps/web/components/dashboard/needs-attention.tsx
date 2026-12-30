@@ -25,21 +25,21 @@ export function NeedsAttention({
   const base = `/projects/${projectSlug}`;
   const check = useRequest(
     useCallback(
-      () =>
-        api<WorldCheckResult>(`/projects/${projectSlug}/consistency`).then(
-          ({ problems, cutShort }) => {
-            const open = problems.filter(({ dismissed }) => !dismissed).length;
-            // Dismissed problems come last, so a list that ends with one has
-            // every open problem in it.
-            return { open, more: cutShort && open === problems.length };
-          },
-        ),
+      (signal: AbortSignal) =>
+        api<WorldCheckResult>(`/projects/${projectSlug}/consistency`, {
+          signal,
+        }).then(({ problems, cutShort }) => {
+          const open = problems.filter(({ dismissed }) => !dismissed).length;
+          // Dismissed problems come last, so a list that ends with one has
+          // every open problem in it.
+          return { open, more: cutShort && open === problems.length };
+        }),
       [projectSlug],
     ),
     "Couldn't check the world's consistency.",
   );
 
-  // The check is refused while another one runs, or after many in a minute.
+  // The check is refused after many in a minute.
   // Its page is still the place to look then, so the row stays, uncounted.
   const unchecked = check.error !== null && check.data === null;
   const loading = check.data === null && !unchecked;

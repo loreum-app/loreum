@@ -1112,7 +1112,7 @@ function Person({
       >
         {pending ? name[0] : initials}
       </span>
-      <div className="min-w-0">
+      <div className="min-w-36 wrap-anywhere">
         <div className="font-medium">
           {name}
           {you && (
@@ -1121,7 +1121,7 @@ function Person({
             </span>
           )}
         </div>
-        <div className="truncate font-mono text-[11.5px] text-muted-foreground">
+        <div className="font-mono text-[11.5px] text-muted-foreground">
           {detail}
         </div>
       </div>

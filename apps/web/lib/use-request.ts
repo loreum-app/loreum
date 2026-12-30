@@ -13,11 +13,12 @@ export interface RequestState<T> {
 
 /**
  * Loads what one part of a page shows. `load` starts again whenever it is a
- * new function, so callers wrap it in useCallback. With `refreshOnWriteTo`, it
+ * new function, so callers wrap it in useCallback. Its signal fires once the
+ * answer is no longer wanted, such as when the person leaves the page. With `refreshOnWriteTo`, it
  * also loads again after each change that this tab saves in that world.
  */
 export function useRequest<T>(
-  load: () => Promise<T>,
+  load: (signal: AbortSignal) => Promise<T>,
   failureMessage: string,
   { refreshOnWriteTo }: { refreshOnWriteTo?: string } = {},
 ): RequestState<T> {
@@ -27,21 +28,20 @@ export function useRequest<T>(
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
-    let stale = false;
-    load().then(
+    const request = new AbortController();
+    const { signal } = request;
+    load(signal).then(
       (loaded) => {
-        if (stale) return;
+        if (signal.aborted) return;
         setData(loaded);
         setError(null);
       },
       (err: unknown) => {
-        if (stale) return;
+        if (signal.aborted) return;
         setError(err instanceof ApiError ? err.message : failureMessage);
       },
     );
-    return () => {
-      stale = true;
-    };
+    return () => request.abort();
   }, [load, failureMessage, attempt]);
 
   useEffect(() => {

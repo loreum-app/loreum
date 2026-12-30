@@ -11,6 +11,7 @@ import { api, ApiError } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
 import { roleLabel } from "@/lib/members";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { LostTexts } from "@/components/co-editing/kept-texts-notice";
@@ -20,6 +21,7 @@ import { FileUp, Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 export default function ProjectsPage() {
   const { user, loading: authLoading, refresh } = useAuth();
   const router = useRouter();
+  const canImport = useImportsAvailable();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
   // Worlds others own that the user is a member of; the API answers 404
@@ -107,13 +109,15 @@ export default function ProjectsPage() {
           <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
         <div className="flex gap-3">
-          <Link
-            href="/import"
-            className={buttonVariants({ variant: "outline" })}
-          >
-            <FileUp className="mr-1 h-4 w-4" />
-            Import
-          </Link>
+          {canImport && (
+            <Link
+              href="/import"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <FileUp className="mr-1 h-4 w-4" />
+              Import
+            </Link>
+          )}
           <Link href="/projects/new" className={buttonVariants()}>
             <Plus className="mr-1 h-4 w-4" />
             New world

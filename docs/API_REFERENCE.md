@@ -1411,7 +1411,7 @@ What may be wrong in a world, for its authors: problems can tell secrets, so a p
 
 #### `GET /projects/:projectSlug/consistency` - Built
 
-Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. Limited to a few checks a minute, and 409 while a check of the world is running.
+Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. One check of a world runs at a time: a request that comes while one runs waits for the next, which reads the world after the request came and answers everyone who waits. Limited to a few checks a minute.
 
 #### `POST /projects/:projectSlug/consistency/dismissals` and `DELETE /projects/:projectSlug/consistency/dismissals/:key` - Built
 
@@ -2217,7 +2217,7 @@ Two credentials are accepted as `Authorization: Bearer …`:
 | Credential         | Prefix  | How you get it                                                                    | Notes                                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | OAuth access token | `lrma_` | The MCP client runs the OAuth 2.1 flow; the user approves in the web consent page | Bound to one project URL (RFC 8707). Rejected everywhere else, including `/v1/mcp`. |
-| Project API key    | `lrm_`  | Settings → API keys                                                               | For scripts / header-only clients. Must match the project in the URL.               |
+| Project API key    | `lrm_`  | Settings → Connect AI and API keys                                                | For scripts / header-only clients. Must match the project in the URL.               |
 
 Unauthenticated or invalid requests get `401` with
 

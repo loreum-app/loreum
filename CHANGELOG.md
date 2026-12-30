@@ -31,6 +31,8 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
+- Two people can check the same world's consistency at once.
+- The account page's link to a world's credit opens the credit.
 - Every page of a world is centered, with the same margins.
 - The button that chooses a file looks like a button.
 
