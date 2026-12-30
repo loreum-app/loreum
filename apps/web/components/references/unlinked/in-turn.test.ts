@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api";
 import { atOnce, inTurn } from "./in-turn";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -52,4 +53,60 @@ it("leaves time for the searches of single records, which the API counts too", a
   await vi.runAllTimersAsync();
 
   expect(started).toBe(10100);
+});
+
+const refused = () => new ApiError(429, {}, "Too quickly", 40);
+
+it("sends a refused search again after the time the API gives, and the next one after it", async () => {
+  vi.setSystemTime(Date.now() + 120_000);
+  const from = Date.now();
+  const started: [string, number][] = [];
+  const { signal } = new AbortController();
+  const answers = [() => Promise.reject(refused()), async () => "found"];
+
+  const first = inTurn(signal, () => {
+    started.push(["first", Date.now() - from]);
+    return answers.shift()!();
+  });
+  void inTurn(signal, async () => {
+    started.push(["second", Date.now() - from]);
+  });
+  await vi.runAllTimersAsync();
+
+  expect(await first).toBe("found");
+  expect(started).toEqual([
+    ["first", 0],
+    ["first", 40_000],
+    ["second", 40_000],
+  ]);
+});
+
+it("gives up after three refusals, and at once on another error", async () => {
+  vi.setSystemTime(Date.now() + 240_000);
+  const search = vi.fn(() => Promise.reject(refused()));
+  const ended = atOnce(search).catch((err: Error) => err.message);
+  await vi.runAllTimersAsync();
+  expect(await ended).toBe("Too quickly");
+  expect(search).toHaveBeenCalledTimes(3);
+
+  const broken = vi.fn(() => Promise.reject(new ApiError(500, {}, "Broken")));
+  await expect(atOnce(broken)).rejects.toThrow("Broken");
+  expect(broken).toHaveBeenCalledTimes(1);
+});
+
+it("lets the next search go on when nobody waits for a refused one any more", async () => {
+  vi.setSystemTime(Date.now() + 360_000);
+  const from = Date.now();
+  const left = new AbortController();
+  let started: number | null = null;
+  inTurn(left.signal, () => Promise.reject(refused())).catch(() => {});
+  void inTurn(new AbortController().signal, async () => {
+    started = Date.now() - from;
+  });
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  left.abort();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(started).toBe(5_000);
 });

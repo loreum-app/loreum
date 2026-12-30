@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type {
+  DismissUnlinkedNameResult,
   LinkUnlinkedNamesRequest,
   LinkUnlinkedNamesResult,
   ReferenceTargetModel,
+  ShownUnlinkedPlaces,
   TextRecordRef,
   UnlinkedNameCandidate,
   UnlinkedNamePlace,
@@ -52,6 +54,8 @@ const refOf = ({ target: { model, id } }: UnlinkedNameCandidate) => ({
   model,
   id,
 });
+
+const SEARCHING = "Searching the texts...";
 
 /** Where the Unlinked names page lists what authors said no to. */
 export const LEFT_UNLINKED_ID = "left-unlinked";
@@ -153,7 +157,7 @@ export function UnlinkedPlaceList({
     currentSearch.current = searchKey;
     const load = () =>
       api<UnlinkedNamePlaces>(`${base}/places?${search}`, { signal });
-    (isWholeWorld ? inTurn(signal, load) : atOnce(load))
+    (isWholeWorld ? inTurn(signal, load) : atOnce(load, signal))
       .then((data) => {
         if (signal.aborted) return;
         show(data, wantsDismissed);
@@ -171,30 +175,45 @@ export function UnlinkedPlaceList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, search, reload, revision]);
 
+  /** The list as it is shown, for the API to answer a change with its share. */
+  const shownList = (): ShownUnlinkedPlaces => ({
+    ...("target" in query && {
+      target: { model: query.target.model, id: query.target.id },
+      sharedName: query.sharedName,
+      name: query.refusedName,
+    }),
+    dismissed: found?.dismissed ?? false,
+  });
+
   /**
-   * Brings the list up to date after these records changed. It reads only
-   * them again when it can, and otherwise searches everything anew.
+   * Brings the list up to date after these records changed, with what the
+   * answer to the change says they have now. Without that it reads only them
+   * again when it can. It searches everything anew when other places have to
+   * come up, or when the list was replaced meanwhile.
    */
-  const update = async (records: TextRecordRef[]) => {
+  const update = async (
+    records: TextRecordRef[],
+    answer: UnlinkedNamePlaces | null = null,
+  ) => {
     if (!found || !records.length) return;
     // Another search began since, and may have missed this change.
     const isReplaced = () => currentSearch.current !== searchKey;
     const { data, dismissed } = found;
-    const readAgain = async () =>
-      withRecordsReadAgain(
-        data,
-        records,
-        await atOnce(() =>
-          api<UnlinkedNamePlaces>(
-            `${base}/places?${searchOf(query, dismissed, records)}`,
-          ),
+    const readAgain = () => {
+      setWorking(SEARCHING);
+      return atOnce(() =>
+        api<UnlinkedNamePlaces>(
+          `${base}/places?${searchOf(query, dismissed, records)}`,
         ),
       );
+    };
     // A whole search that fails says so itself.
-    const updated =
-      records.length <= RECORDS_AT_ONCE && !isReplaced()
+    const read =
+      answer ??
+      (records.length <= RECORDS_AT_ONCE && !isReplaced()
         ? await readAgain().catch(() => null)
-        : null;
+        : null);
+    const updated = read && withRecordsReadAgain(data, records, read);
     if (updated && !isReplaced()) show(updated, dismissed);
     else setReload((n) => n + 1);
   };
@@ -230,6 +249,7 @@ export function UnlinkedPlaceList({
         const entryIds: string[] = [];
         const records: TextRecordRef[] = [];
         let last: LinkUnlinkedNamesResult | null = null;
+        let steps = 0;
         try {
           for (let step = next(null); step; step = next(last)) {
             if (last) {
@@ -241,6 +261,7 @@ export function UnlinkedPlaceList({
               method: "POST",
               body: JSON.stringify(step.request),
             });
+            steps++;
             sum.linked += last.linked;
             sum.gone += last.gone;
             records.push(...last.changed);
@@ -257,7 +278,7 @@ export function UnlinkedPlaceList({
           }
           if (sum.linked) onChanged?.();
           if (sum.gone) setReload((n) => n + 1);
-          else await update(records);
+          else await update(records, steps === 1 ? last?.places : null);
         }
       },
       "Couldn't add the links.",
@@ -268,6 +289,7 @@ export function UnlinkedPlaceList({
     warningsSeen: boolean,
   ) => {
     const groups = inGroups(places, ({ place }) => place.source);
+    const shown = groups.length === 1 ? shownList() : undefined;
     return link(() => {
       const group = groups.shift();
       return group
@@ -279,6 +301,7 @@ export function UnlinkedPlaceList({
                 target: refOf(candidate),
               })),
               warningsSeen,
+              shown,
             },
           }
         : null;
@@ -291,6 +314,11 @@ export function UnlinkedPlaceList({
     let left: TextRecordRef[] = [];
     let leftAreAll = false;
     let isWhole = true;
+    // More records take several steps, and a search at the end.
+    const shown =
+      found && found.data.byRecord.length <= RECORDS_AT_ONCE
+        ? shownList()
+        : undefined;
     return link((last) => {
       if (last) {
         done += last.linked;
@@ -303,7 +331,10 @@ export function UnlinkedPlaceList({
       }
       isWhole = !left.length;
       const sources = left.splice(0, RECORDS_AT_ONCE);
-      return { of, request: { all: isWhole ? all : { ...all, sources } } };
+      return {
+        of,
+        request: { all: isWhole ? all : { ...all, sources }, shown },
+      };
     });
   };
 
@@ -358,15 +389,30 @@ export function UnlinkedPlaceList({
               byName: name,
             }
           : refusalOf(place);
-        await api(`${base}/dismissals`, {
-          method: "PUT",
-          body: JSON.stringify({
-            targets: candidates.map(refOf),
-            ...(byName ? { name: byName } : { place: place.id }),
-            dismissed,
-          }),
-        });
         const { data } = found!;
+        const isWhole = data.total <= data.places.length;
+        /** The records whose places change; null when others must come up. */
+        const changed = !byName
+          ? [place.source]
+          : isWhole
+            ? data.byRecord
+            : null;
+        const sources =
+          changed && changed.length <= RECORDS_AT_ONCE
+            ? changed.map(({ model, id }) => ({ model, id }))
+            : null;
+        const answer = await api<DismissUnlinkedNameResult>(
+          `${base}/dismissals`,
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              targets: candidates.map(refOf),
+              ...(byName ? { name: byName } : { place: place.id }),
+              dismissed,
+              ...(sources && { shown: { ...shownList(), sources } }),
+            }),
+          },
+        );
         if (dismissed) {
           setSaidNo(saidNoText(place, candidates.length, byName));
         }
@@ -382,9 +428,8 @@ export function UnlinkedPlaceList({
         });
         // Nothing is left of a refused name that was taken back.
         if (refusedName && byName) return;
-        if (!byName) await update([place.source]);
-        else if (data.total > data.places.length) setReload((n) => n + 1);
-        else await update(data.byRecord);
+        if (changed) await update(changed, answer.places);
+        else setReload((n) => n + 1);
       },
       "Couldn't save your answer.",
     );
@@ -466,9 +511,7 @@ export function UnlinkedPlaceList({
           </p>
         )}
         {busy && !error && (
-          <p className="text-muted-foreground">
-            {working ?? "Searching the texts..."}
-          </p>
+          <p className="text-muted-foreground">{working ?? SEARCHING}</p>
         )}
       </div>
       {error && (

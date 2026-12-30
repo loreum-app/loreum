@@ -29,11 +29,19 @@ function getCsrfToken(): string | undefined {
 export class ApiError extends Error {
   status: number;
   body: unknown;
-  constructor(status: number, body: unknown, message: string) {
+  /** How long the API asks to wait before another try, if it says so. */
+  retryAfterSeconds: number | null;
+  constructor(
+    status: number,
+    body: unknown,
+    message: string,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -193,7 +201,13 @@ async function request(path: string, options?: RequestInit): Promise<Response> {
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, body, message);
+    const retryAfter = Number(res.headers.get("Retry-After") ?? NaN);
+    throw new ApiError(
+      res.status,
+      body,
+      message,
+      Number.isFinite(retryAfter) ? retryAfter : null,
+    );
   }
   return res;
 }

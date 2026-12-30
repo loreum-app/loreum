@@ -100,7 +100,9 @@ whose secret name "Wraith" is, even when another record is openly called that.
 the sentence, and the words, never the words themselves. A place comes back when
 its sentence changes. Places that read the same, such as the lines of a list,
 have the same hash, because linking one would renumber the others; the button
-says how many a no covers. "Ignore this name" keeps a row without a text and hides
+says how many a no covers. The answer to a no or a link says what the open list
+has left in the changed records, so going through a list needs no other search
+of the world. "Ignore this name" keeps a row without a text and hides
 every place of that name for that record. Both can be taken back.
 
 The Unlinked names page lists every name with a no that still applies, for each

@@ -56,7 +56,7 @@ function serveOnePlace(refusal: "place" | "name" | null, isInText = true) {
     if (options?.method === "PUT") {
       const body = JSON.parse(options.body as string);
       dismissed = body.dismissed ? (body.name ? "name" : "place") : null;
-      return undefined;
+      return { places: null };
     }
     const refused = isInText && dismissed ? 1 : 0;
     const open = isInText && !dismissed ? 1 : 0;
@@ -146,7 +146,7 @@ function serveNames(names: Record<string, "open" | "refused">) {
     if (options?.method === "PUT") {
       const { place, dismissed } = JSON.parse(options.body as string);
       world[place] = dismissed ? "refused" : "open";
-      return undefined;
+      return { places: null };
     }
     if (!path.includes("/places?")) {
       return {
@@ -326,6 +326,12 @@ describe("the Unlinked names page", () => {
         targets: [{ model: "Entity", id: "kael" }],
         place: "place-1",
         dismissed: false,
+        shown: {
+          target: { model: "Entity", id: "kael" },
+          name: "Kael",
+          dismissed: true,
+          sources: [forge],
+        },
       },
     ]);
   });
@@ -473,6 +479,53 @@ describe("the Unlinked names page", () => {
     expect(
       within(leftUnlinked()).getByRole("button", { name: /^Aldo/ }),
     ).toHaveTextContent("1 place refused");
+  });
+
+  it("goes on with another record of a shared name when the chosen one is gone from the world", async () => {
+    const guard = (id: string) => ({ ...kael, id, slug: id, name: "Guard" });
+    let isDeleted = false;
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (options?.method === "PUT") {
+        isDeleted = true;
+        return { places: null };
+      }
+      if (path.includes("/places?")) {
+        const none = { linkable: 0, linkableFirsts: 0, dismissed: 0 };
+        return { places: [], total: 0, records: 0, byRecord: [], ...none };
+      }
+      return {
+        named: [],
+        shared: [
+          {
+            name: "Guard",
+            places: 1,
+            records: 1,
+            linkable: 0,
+            candidates: (isDeleted ? ["b", "c"] : ["a", "b", "c"]).map(guard),
+          },
+        ],
+        total: 1,
+        refused: isDeleted
+          ? []
+          : [{ target: kael, name: "Kael", never: true, places: 0 }],
+      };
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /^Guard/ }));
+    await waitFor(() => expect(searchesFor("a&sharedName=Guard")).toBe(1));
+
+    // Any new search of the world finds out that a co-author deleted it.
+    fireEvent.click(screen.getByRole("button", { name: /^Kael/ }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: 'Offer "Kael" again everywhere',
+      }),
+    );
+
+    await waitFor(() => expect(searchesFor("b&sharedName=Guard")).toBe(1));
+    expect(
+      screen.getByRole("combobox", { name: 'Which record "Guard" means' }),
+    ).toHaveTextContent("Guard (Character)");
   });
 
   it("shows what was refused in a read-only world, without a way to change it", async () => {

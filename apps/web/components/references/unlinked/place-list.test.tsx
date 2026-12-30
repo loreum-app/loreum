@@ -94,6 +94,8 @@ const answerWith = (
 };
 
 const forge = { model: "LoreArticle", id: "forge" };
+/** The open list, which a change names so its answer can bring it up to date. */
+const shown = { target: { model: "Entity", id: "kael" }, dismissed: false };
 let linkResult: Partial<LinkUnlinkedNamesResult>[];
 
 const searches = () =>
@@ -141,7 +143,9 @@ beforeEach(() => {
           historyEntryId: "entry-1",
           ...linkResult.shift(),
         }
-      : answer,
+      : options?.method === "PUT"
+        ? { places: null }
+        : answer,
   );
 });
 
@@ -163,6 +167,7 @@ describe("Names without a link", () => {
         {
           places: [{ id: "place-1", target: { model: "Entity", id: "kael" } }],
           warningsSeen: false,
+          shown,
         },
       ],
     ]);
@@ -258,9 +263,10 @@ describe("Names without a link", () => {
     await waitFor(() => expect(sent("PUT")).toHaveLength(2));
 
     const targets = [{ model: "Entity", id: "kael" }];
+    const asked = { ...shown, sources: [forge] };
     expect(sent("PUT").map(([, body]) => body)).toEqual([
-      { targets, place: "place-1", dismissed: true },
-      { targets, name: "Kael", dismissed: true },
+      { targets, place: "place-1", dismissed: true, shown: asked },
+      { targets, name: "Kael", dismissed: true, shown: asked },
     ]);
   });
 
@@ -359,9 +365,9 @@ describe("Names without a link", () => {
     expect(await screen.findByText("Linked 30 places.")).toBeVisible();
     const all = { target: { model: "Entity", id: "kael" } };
     expect(sent("POST").map(([, body]) => body)).toEqual([
-      { all },
-      { all: { ...all, sources: left.slice(0, 20) } },
-      { all: { ...all, sources: left.slice(20) } },
+      { all, shown },
+      { all: { ...all, sources: left.slice(0, 20) }, shown },
+      { all: { ...all, sources: left.slice(20) }, shown },
     ]);
 
     await waitFor(() =>
@@ -463,6 +469,71 @@ describe("Names without a link", () => {
     );
     expect(searches()).toEqual([WHOLE_WORLD, WHOLE_WORLD, WHOLE_WORLD]);
   });
+
+  it("searches the world once for 30 places refused and 5 linked, with 40 to go through", async () => {
+    const inText = (n: number) => ({
+      model: "LoreArticle" as const,
+      id: `text-${n}`,
+    });
+    const one = { total: 1, linkable: 1, linkableFirsts: 1, dismissed: 0 };
+    const all = Array.from({ length: 40 }, (_, n) =>
+      place({
+        id: `place-${n}`,
+        source: { ...place({}).source, ...inText(n), title: `Text ${n}` },
+      }),
+    );
+    answerWith(all, {
+      records: 40,
+      linkableFirsts: 40,
+      byRecord: all.map((_, n) => ({ ...inText(n), ...one })),
+    });
+    const none = { total: 0, linkable: 0, linkableFirsts: 0 };
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (!options?.method) return answer;
+      const isLink = path.endsWith("/link");
+      const { place: refused, places } = JSON.parse(options.body as string);
+      const n = Number((refused ?? places[0].id).split("-")[1]);
+      const left = { ...none, dismissed: isLink ? 0 : 1 };
+      return {
+        linked: 1,
+        gone: 0,
+        remaining: 0,
+        left: [],
+        changed: [inText(n)],
+        historyEntryId: `entry-${n}`,
+        places: {
+          ...left,
+          places: [],
+          records: 0,
+          byRecord: [{ ...inText(n), ...left }],
+        },
+      };
+    });
+    show();
+
+    for (let n = 0; n < 35; n++) {
+      // By text, because looking for roles among 40 places is slow.
+      const buttons = await waitFor(() => {
+        const found = screen.getAllByText(n < 30 ? "Not this one" : "Link");
+        expect(found).toHaveLength(40 - n);
+        expect(found[0]).toBeEnabled();
+        return found;
+      });
+      fireEvent.click(buttons[0]!);
+    }
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("listitem")).toHaveLength(5),
+    );
+    expect(screen.getByText("Text 35")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Link all 5" })).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "Show 30 places an author said no to",
+      }),
+    ).toBeVisible();
+    expect(searches()).toEqual([WHOLE_WORLD]);
+  }, 20_000);
 
   it("shows places without any way to change them in a read-only world", async () => {
     readOnly.value = true;

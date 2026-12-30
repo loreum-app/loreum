@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { RefusedName } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { api } from "@/lib/api";
@@ -98,15 +98,40 @@ function RefusedRow({
           }
         />
       ) : (
-        <UnlinkedPlaceList
-          projectSlug={projectSlug}
-          query={{ target, refusedName: name }}
-          revision={revision}
-          onLoaded={({ total }) => setLast({ total, revision })}
-          onRefusal={onRefusal}
-        />
+        <RefusedPlaces revision={revision}>
+          <UnlinkedPlaceList
+            projectSlug={projectSlug}
+            query={{ target, refusedName: name }}
+            onLoaded={({ total }) => setLast({ total, revision })}
+            onRefusal={onRefusal}
+          />
+        </RefusedPlaces>
       )}
     </NameRow>
+  );
+}
+
+/**
+ * The places of an opened name. After a change from another list they are
+ * searched for again when the author asks, and not after each refusal: each
+ * search reads the whole world.
+ */
+function RefusedPlaces({
+  revision,
+  children,
+}: {
+  revision: number;
+  children: React.ReactNode;
+}) {
+  const [shown, setShown] = useState(revision);
+  if (shown === revision) return <Fragment key={shown}>{children}</Fragment>;
+  return (
+    <p className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+      The refused places of this name have changed.
+      <Button size="sm" variant="outline" onClick={() => setShown(revision)}>
+        Show them
+      </Button>
+    </p>
   );
 }
 
