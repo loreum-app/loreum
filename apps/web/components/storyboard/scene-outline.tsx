@@ -3,28 +3,38 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ageText } from "@loreum/references";
-import type { SceneCastSuggestion } from "@loreum/types";
+import type { SceneCastSuggestion, WorkFormat } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import { ApiError } from "@/lib/api";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { appHrefForEntity } from "@/lib/references";
 import { InlineReferences } from "@/components/references/inline-references";
-import { RestoredDraftNote } from "@/components/restored-draft-note";
 import {
+  EDIT_ON_HOVER,
+  GIVES_WAY_ON_HOVER,
   SectionEditButton,
-  sectionDraftKey,
-  useSectionEdit,
+  SectionForm,
+  type SectionEdit,
 } from "@/components/workspace/section-edit";
 import { SmoothHeight } from "@/components/workspace/smooth-height";
+import { cn } from "@/lib/utils";
+import { PovMark } from "./pov-mark";
 import {
-  SceneForm,
+  CastField,
+  DescriptionField,
+  LocationsField,
+  PlotlinesField,
+  StyleNotesField,
+  TimelineEventField,
+} from "./scene-fields";
+import {
+  castOf,
   sceneConflictWords,
-  sceneFormValues,
-  sceneUpdateBody,
   useScenePickers,
   type OutlineScene,
 } from "./scene-form";
+import { splitOutlineDraft, useOutlineField } from "./scene-outline-fields";
 
 /** A scene's outline as the API sends it with the scene. */
 export interface SceneOutlineRecord extends OutlineScene {
@@ -33,13 +43,14 @@ export interface SceneOutlineRecord extends OutlineScene {
 }
 
 /**
- * The outline of the scene being written, with its form: beside the text, or
- * over it in a drawer where there is no room. An open form keeps its changes
- * when the outline is hidden or moves.
+ * The outline of the scene being written: beside the text, or over it in a
+ * drawer where there is no room. Each part is edited by itself, in its place.
+ * An open form keeps its changes when the outline is hidden or moves.
  */
 export function SceneOutline({
   projectSlug,
   scene,
+  format,
   beside,
   drawerOpen,
   onDrawerOpenChange,
@@ -48,6 +59,8 @@ export function SceneOutline({
 }: {
   projectSlug: string;
   scene: SceneOutlineRecord;
+  /** The format of the scene's work. */
+  format: WorkFormat;
   beside: boolean;
   drawerOpen: boolean;
   onDrawerOpenChange: (open: boolean) => void;
@@ -62,24 +75,39 @@ export function SceneOutline({
   /** Suggestions being added, whose buttons wait for the server. */
   const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
 
-  // The form's choices load while it is open, and name what it chose.
-  const [editing, setEditing] = useState(false);
-  const { pickers, dialog } = useScenePickers(projectSlug, editing, scene);
-  const section = useSectionEdit({
-    draftKey: sectionDraftKey(project.id, scene.id, "outline"),
-    initial: sceneFormValues(scene),
-    meanwhile: sceneConflictWords(pickers),
-    onSave: (values) => {
-      // The status has its own control above the text.
-      const update: Record<string, unknown> = sceneUpdateBody(values);
-      delete update.draftStatus;
-      return save(update);
-    },
-  });
-  if (section.editing !== editing) setEditing(section.editing);
+  useState(() => splitOutlineDraft(project.id, scene));
 
-  const povs = scene.characters.filter((c) => c.isPov);
-  const others = scene.characters.filter((c) => !c.isPov);
+  // The choices load while a form that needs them is open, and name what it
+  // chose.
+  const [choosing, setChoosing] = useState(false);
+  const { pickers, dialog } = useScenePickers(projectSlug, choosing, scene);
+  const shared = {
+    projectId: project.id,
+    scene,
+    words: sceneConflictWords(pickers),
+    save,
+  };
+  const description = useOutlineField("description", shared);
+  const cast = useOutlineField("cast", shared);
+  const locations = useOutlineField("locationSlugs", shared);
+  const plotlines = useOutlineField("plotlineSlugs", shared);
+  const timelineEvent = useOutlineField("timelineEventId", shared);
+  const styleNotes = useOutlineField("styleNotes", shared);
+  const chooses = [cast, locations, plotlines, timelineEvent].some(
+    (section) => section.editing,
+  );
+  if (chooses !== choosing) setChoosing(chooses);
+  /** Which forms are open, for sliding to the height of what is shown. */
+  const openForms = [
+    description,
+    cast,
+    locations,
+    plotlines,
+    timelineEvent,
+    styleNotes,
+  ]
+    .map((section) => section.editing)
+    .join();
 
   async function addToCast(suggestion: SceneCastSuggestion) {
     setCastError(null);
@@ -101,24 +129,36 @@ export function SceneOutline({
     }
   }
 
-  const facts = (
+  const outline = (
     <>
-      <div>
-        {scene.description ? (
-          <p className="leading-relaxed">
-            <InlineReferences
-              projectSlug={projectSlug}
-              text={scene.description}
-            />
-          </p>
-        ) : (
-          <p className="text-muted-foreground">No description yet.</p>
-        )}
-      </div>
-      <dl className="divide-y rounded-xl border">
-        <OutlineFact label="POV">
-          {povs.length
-            ? povs.map((c, i) => (
+      <SmoothHeight view={openForms}>
+        <dl className="divide-y rounded-xl border">
+          <OutlineRow
+            label="Description"
+            section={description}
+            form={
+              <DescriptionField
+                {...description.input}
+                projectSlug={projectSlug}
+              />
+            }
+          >
+            {scene.description && (
+              <InlineReferences
+                projectSlug={projectSlug}
+                text={scene.description}
+              />
+            )}
+          </OutlineRow>
+          <OutlineRow
+            label="Characters"
+            section={cast}
+            form={
+              <CastField {...cast.input} pickers={pickers} format={format} />
+            }
+          >
+            {scene.characters.length > 0 &&
+              castOf(scene).map((c, i) => (
                 <span key={c.entityId}>
                   {i > 0 && ", "}
                   <Link
@@ -133,142 +173,111 @@ export function SceneOutline({
                       ({ageText(c.entity.age)})
                     </span>
                   )}
-                </span>
-              ))
-            : null}
-        </OutlineFact>
-        <OutlineFact
-          label={scene.locations.length > 1 ? "Locations" : "Location"}
-        >
-          {scene.locations.length ? (
-            <LinkList
-              items={scene.locations.map((l) => ({
-                key: l.id,
-                name: l.name,
-                href: `/projects/${projectSlug}/entities/locations/${l.slug}`,
-              }))}
-            />
-          ) : null}
-        </OutlineFact>
-        <OutlineFact label="Characters">
-          {others.length
-            ? others.map((c, i) => (
-                <span key={c.entityId}>
-                  {i > 0 && ", "}
-                  <Link
-                    className="hover:underline"
-                    href={appHrefForEntity(projectSlug, c.entity)}
-                  >
-                    {c.entity.displayName ?? c.entity.name}
-                  </Link>
-                  {c.entity.age && (
-                    <span className="font-normal text-muted-foreground">
+                  {c.isPov && (
+                    <>
                       {" "}
-                      ({ageText(c.entity.age)})
-                    </span>
+                      <PovMark />
+                    </>
                   )}
                 </span>
-              ))
-            : null}
-        </OutlineFact>
-        {!readOnly && scene.castSuggestions?.length ? (
-          <OutlineFact label="Mentioned in the text">
-            <span className="flex flex-wrap justify-end gap-1">
-              {scene.castSuggestions.map((s) => (
-                <Button
-                  key={s.id}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={adding.has(s.id)}
-                  onClick={() => void addToCast(s)}
-                >
-                  {adding.has(s.id) ? `Adding ${s.name}...` : `Add ${s.name}`}
-                </Button>
               ))}
-            </span>
-            {castError ? (
-              <span role="alert" className="block text-destructive">
-                {castError}
-              </span>
-            ) : null}
-          </OutlineFact>
-        ) : null}
-        <OutlineFact
-          label={scene.plotlines.length > 1 ? "Plotlines" : "Plotline"}
-        >
-          {scene.plotlines.length ? (
-            <LinkList
-              items={scene.plotlines.map((p) => ({
-                key: p.id,
-                name: p.name,
-                href: `/projects/${projectSlug}/storyboard/plotlines/${p.slug}`,
-              }))}
-            />
+          </OutlineRow>
+          {!readOnly && scene.castSuggestions?.length ? (
+            <div className="space-y-2 px-3 py-2">
+              <dt className="text-muted-foreground">Mentioned in the text</dt>
+              <dd className="flex flex-wrap gap-1">
+                {scene.castSuggestions.map((s) => (
+                  <Button
+                    key={s.id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={adding.has(s.id)}
+                    onClick={() => void addToCast(s)}
+                  >
+                    {adding.has(s.id) ? `Adding ${s.name}...` : `Add ${s.name}`}
+                  </Button>
+                ))}
+                {castError ? (
+                  <span role="alert" className="block text-destructive">
+                    {castError}
+                  </span>
+                ) : null}
+              </dd>
+            </div>
           ) : null}
-        </OutlineFact>
-        <OutlineFact label="Timeline event">
-          {scene.timelineEvent?.name ?? null}
-        </OutlineFact>
-        <OutlineFact label="Saved words">
-          {scene.wordCount.toLocaleString("en-US")}
-        </OutlineFact>
-      </dl>
+          <OutlineRow
+            label={scene.locations.length > 1 ? "Locations" : "Location"}
+            section={locations}
+            form={<LocationsField {...locations.input} pickers={pickers} />}
+          >
+            {scene.locations.length > 0 && (
+              <LinkList
+                items={scene.locations.map((l) => ({
+                  key: l.id,
+                  name: l.name,
+                  href: `/projects/${projectSlug}/entities/locations/${l.slug}`,
+                }))}
+              />
+            )}
+          </OutlineRow>
+          <OutlineRow
+            label={scene.plotlines.length > 1 ? "Plotlines" : "Plotline"}
+            section={plotlines}
+            form={<PlotlinesField {...plotlines.input} pickers={pickers} />}
+          >
+            {scene.plotlines.length > 0 && (
+              <LinkList
+                items={scene.plotlines.map((p) => ({
+                  key: p.id,
+                  name: p.name,
+                  href: `/projects/${projectSlug}/storyboard/plotlines/${p.slug}`,
+                }))}
+              />
+            )}
+          </OutlineRow>
+          <OutlineRow
+            label="Timeline event"
+            section={timelineEvent}
+            form={
+              <TimelineEventField {...timelineEvent.input} pickers={pickers} />
+            }
+          >
+            {scene.timelineEvent?.name}
+          </OutlineRow>
+          <OutlineRow
+            label="Style notes"
+            section={styleNotes}
+            form={
+              <StyleNotesField
+                {...styleNotes.input}
+                projectSlug={projectSlug}
+              />
+            }
+          >
+            {scene.styleNotes && (
+              <InlineReferences
+                projectSlug={projectSlug}
+                text={scene.styleNotes}
+              />
+            )}
+          </OutlineRow>
+          <div className="flex justify-between gap-4 px-3 py-2">
+            <dt className="text-muted-foreground">Saved words</dt>
+            <dd className="font-medium">
+              {scene.wordCount.toLocaleString("en-US")}
+            </dd>
+          </div>
+        </dl>
+      </SmoothHeight>
       {!readOnly && (
         <Link
           href={`/projects/${projectSlug}/unlinked?in=Scene:${scene.id}`}
-          className="block text-muted-foreground hover:text-foreground hover:underline"
+          className="inline-block text-muted-foreground hover:text-foreground hover:underline"
         >
           Find names without a link
         </Link>
       )}
-      {scene.styleNotes && (
-        <div>
-          <p className="eyebrow text-muted-foreground">Style notes</p>
-          <p className="mt-2 leading-relaxed text-muted-foreground">
-            <InlineReferences
-              projectSlug={projectSlug}
-              text={scene.styleNotes}
-            />
-          </p>
-        </div>
-      )}
-    </>
-  );
-
-  const outline = (heading: React.ReactNode) => (
-    <>
-      <div className="flex min-h-7 items-center gap-2">
-        {heading}
-        <SectionEditButton section={section} label="outline" />
-      </div>
-      <SmoothHeight view={section.editing}>
-        {section.editing ? (
-          <div {...section.formProps}>
-            {section.restoredDraft && <RestoredDraftNote className="mb-4" />}
-            <SceneForm
-              projectSlug={projectSlug}
-              idPrefix="outline"
-              values={section.values}
-              onChange={section.setValues}
-              pickers={pickers}
-              onSubmit={() => void section.save()}
-              onCancel={section.cancel}
-              submitLabel="Save"
-              submitting={section.saving}
-              conflicts={section.conflicts}
-              withStatus={false}
-            />
-            {section.error && (
-              <p role="alert" className="mt-3 text-destructive">
-                {section.error}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-5">{facts}</div>
-        )}
-      </SmoothHeight>
     </>
   );
 
@@ -280,7 +289,8 @@ export function SceneOutline({
               long the text is. Its height leaves out the bars above it. The
               padding leaves room for focus rings. */}
           <div className="-m-1 space-y-3 p-1 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto">
-            {outline(<p className="eyebrow text-muted-foreground">Outline</p>)}
+            <p className="eyebrow text-muted-foreground">Outline</p>
+            {outline}
           </div>
         </aside>
       )}
@@ -290,14 +300,13 @@ export function SceneOutline({
         <Sheet open={drawerOpen} onOpenChange={onDrawerOpenChange}>
           <SheetContent
             side="right"
-            className="overflow-y-auto p-5"
+            className="block space-y-3 overflow-y-auto p-5"
             finalFocus={drawerButton}
           >
-            {outline(
-              <SheetTitle className="eyebrow text-muted-foreground">
-                Outline
-              </SheetTitle>,
-            )}
+            <SheetTitle className="eyebrow text-muted-foreground">
+              Outline
+            </SheetTitle>
+            {outline}
           </SheetContent>
         </Sheet>
       )}
@@ -306,19 +315,65 @@ export function SceneOutline({
   );
 }
 
-function OutlineFact({
+/**
+ * One part of the outline: its value under its name, or None beside it. The
+ * edit button has no room of its own, so nothing moves when it appears.
+ */
+function OutlineRow<T>({
   label,
+  section,
+  form,
   children,
 }: {
   label: string;
-  children: React.ReactNode;
+  section: SectionEdit<T>;
+  /** The input, shown while editing. */
+  form: React.ReactNode;
+  /** The value; nothing where there is none. */
+  children?: React.ReactNode;
 }) {
+  const readOnly = useWorldReadOnly();
+  const empty = !children;
+  if (section.editing) {
+    return (
+      <div className="px-3 py-3">
+        <dt className="sr-only">{label}</dt>
+        <dd>
+          <SectionForm section={section}>{form}</SectionForm>
+        </dd>
+      </div>
+    );
+  }
   return (
-    <div className="flex items-baseline justify-between gap-4 px-3 py-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">
-        {children ?? <span className="text-muted-foreground">None</span>}
-      </dd>
+    <div
+      className={cn(
+        "group/part relative px-3 py-2",
+        empty && "flex justify-between gap-4",
+      )}
+    >
+      <dt className="text-muted-foreground">
+        {label}
+        <SectionEditButton
+          section={section}
+          label={label.toLowerCase()}
+          empty={empty}
+          className={cn("absolute top-1 right-1", EDIT_ON_HOVER)}
+        />
+      </dt>
+      {empty ? (
+        <dd
+          className={cn(
+            "text-muted-foreground",
+            !readOnly && GIVES_WAY_ON_HOVER,
+          )}
+        >
+          None
+        </dd>
+      ) : (
+        <dd className="mt-0.5 leading-relaxed font-medium wrap-anywhere">
+          {children}
+        </dd>
+      )}
     </div>
   );
 }

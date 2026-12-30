@@ -22,6 +22,8 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
 - A world opens on a Dashboard with its counts, the progress of its scenes, the last changes, and what needs attention.
 - A world's settings share one menu, with members, reader or game setup, custom fields, API keys, and export.
+- Edit each part of a scene's outline by itself, right where it is shown.
+- Add a scene's characters first, then mark whose point of view it is told from, in novels only.
 
 ### Fixes
 
@@ -36,6 +38,10 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Every page of a world is centered, with the same margins.
 - The button that chooses a file looks like a button.
 - Long type names show in full in the sidebar.
+- A character chosen both as the POV and as a character no longer seems to disappear from the scene.
+- Saving a scene keeps the roles of its characters.
+- Pressing Enter in a list that you can search chooses the first match.
+- Text links react only where their text is.
 - Screen readers say what is chosen in lists that you can search.
 - When you do something too quickly, Loreum says so in plain words.
 

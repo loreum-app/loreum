@@ -119,7 +119,7 @@ export default function StoryboardDocsPage() {
       <P>A scene belongs to a chapter and records:</P>
       <List
         items={[
-          "Its point-of-view character and the other characters present",
+          "The characters in it and, in a novel, whose point of view it is told from",
           "Where it takes place and the timeline event it happens during",
           "The plotline it advances",
           <>
@@ -171,11 +171,16 @@ export default function StoryboardDocsPage() {
       <H2 id="manuscript">Writing the manuscript</H2>
       <P>
         Open a scene from its work to write it. The writing view gives the prose
-        a wide editor and keeps the scene&apos;s outline, POV, location, and
-        characters in a side panel you can hide. On a phone, the panel opens
-        over the text from the button at the top. Choose Edit in the panel to
-        change the outline without leaving the text. Type <Code>[[</Code> to
-        link a character, place, or event, as in any other text field.
+        a wide editor and keeps the scene&apos;s outline, with its characters
+        and location, in a side panel you can hide. On a phone, the panel opens
+        over the text from the button at the top. Point at a part of the outline
+        and choose Add or Edit to change it without leaving the text. Type{" "}
+        <Code>[[</Code> to link a character, place, or event, as in any other
+        text field.
+      </P>
+      <P>
+        In a novel, add the characters first, then choose POV on the one whose
+        point of view the scene is told from.
       </P>
       <P>
         The text saves by itself while you write, and the line under it says

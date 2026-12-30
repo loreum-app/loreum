@@ -203,7 +203,7 @@ function LoreRow({
         <Link
           href={`/projects/${projectSlug}/lore/${article.slug}`}
           className={cn(
-            "block truncate hover:underline hover:decoration-signal hover:underline-offset-4",
+            "block w-fit max-w-full truncate hover:underline hover:decoration-signal hover:underline-offset-4",
             depth === 0 ? "font-medium" : "text-sm",
           )}
         >

@@ -205,7 +205,15 @@ function LoadedGrid({
   const activeRow = rows.find(({ id }) => id === active.rowId) ?? null;
   const activeColumn = columns.find(({ id }) => id === active.columnId) ?? null;
 
-  const { part, parts } = WORK_FORMAT_RULES[grid.work.format];
+  const { part, parts, pov } = WORK_FORMAT_RULES[grid.work.format];
+  // A work of another format can still have marks from when it was a novel.
+  const hasPov =
+    pov ||
+    built.rows.some(
+      (row) =>
+        row.kind !== "part" &&
+        [...row.marks.values()].some(({ kind }) => kind === "pov"),
+    );
   const hasQuests = built.rows.some(({ kind }) => kind === "quest");
   const rowNoun = hasQuests
     ? { one: "row", many: "rows" }
@@ -498,6 +506,7 @@ function LoadedGrid({
           </div>
           <Legend
             axis={axis}
+            hasPov={hasPov}
             hasQuests={hasQuests}
             rowNoun={rowNoun.many}
             partNoun={partNouns(grid.work.format).one}
@@ -583,12 +592,14 @@ function AddColumn({
 
 function Legend({
   axis,
+  hasPov,
   hasQuests,
   rowNoun,
   partNoun,
   readOnly,
 }: {
   axis: GridAxis;
+  hasPov: boolean;
   hasQuests: boolean;
   rowNoun: string;
   partNoun: string;
@@ -596,7 +607,11 @@ function Legend({
 }) {
   const kinds: GridMark["kind"][] =
     axis === "characters"
-      ? ["pov", "in", ...(hasQuests ? (["gives"] as const) : [])]
+      ? [
+          ...(hasPov ? (["pov"] as const) : []),
+          "in",
+          ...(hasQuests ? (["gives"] as const) : []),
+        ]
       : axis === "plotlines"
         ? ["main", "in", "point"]
         : ["main", "in"];

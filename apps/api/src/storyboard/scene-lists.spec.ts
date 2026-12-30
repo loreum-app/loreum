@@ -63,6 +63,7 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
       ["LOCATION", "Coruscant"],
       ["CHARACTER", "Obi-Wan"],
       ["CHARACTER", "Anakin"],
+      ["CHARACTER", "Padme"],
     ]) {
       await call("post", "/entities", { type, name }).expect(201);
     }
@@ -107,6 +108,20 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
         .map((c) => c.entity.slug)
         .sort(),
     };
+  }
+
+  /** Everyone in the scene, by slug. */
+  async function cast(sceneId: string) {
+    const rows = await prisma.sceneCharacter.findMany({
+      where: { sceneId },
+      orderBy: { entity: { slug: "asc" } },
+      select: { isPov: true, role: true, entity: { select: { slug: true } } },
+    });
+    return rows.map(({ entity, isPov, role }) => ({
+      slug: entity.slug,
+      isPov,
+      role,
+    }));
   }
 
   async function duel(extra: object = {}) {
@@ -332,6 +347,47 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
     expect(await read(id)).toMatchObject({
       locations: ["mustafar", "polis-massa"],
       plotlines: ["the-fall", "the-rise"],
+    });
+  });
+
+  it("keeps what each character does in the scene when the cast is saved again", async () => {
+    const id = await duel({ characterSlugs: ["padme"] });
+    await prisma.sceneCharacter.updateMany({
+      where: { sceneId: id },
+      data: { role: "Duelist" },
+    });
+
+    await call("patch", `/storyboard/scenes/${id}`, {
+      povCharacterSlugs: ["padme"],
+      characterSlugs: ["obi-wan"],
+    }).expect(200);
+
+    expect(await cast(id)).toEqual([
+      { slug: "obi-wan", isPov: false, role: "Duelist" },
+      { slug: "padme", isPov: true, role: "Duelist" },
+    ]);
+  });
+
+  it("keeps the others in the cast when only the POV characters are sent, and the other way around", async () => {
+    const id = await duel({ characterSlugs: ["padme"] });
+
+    await call("patch", `/storyboard/scenes/${id}`, {
+      povCharacterSlug: "anakin",
+    }).expect(200);
+    const afterPov = await cast(id);
+    await call("patch", `/storyboard/scenes/${id}`, {
+      characterSlugs: ["obi-wan", "anakin"],
+    }).expect(200);
+
+    expect({ afterPov, afterCast: await cast(id) }).toEqual({
+      afterPov: [
+        { slug: "anakin", isPov: true, role: null },
+        { slug: "padme", isPov: false, role: null },
+      ],
+      afterCast: [
+        { slug: "anakin", isPov: true, role: null },
+        { slug: "obi-wan", isPov: false, role: null },
+      ],
     });
   });
 
