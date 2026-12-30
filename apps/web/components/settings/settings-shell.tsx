@@ -16,7 +16,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <h1 className="mb-5">Settings</h1>
-      <div className="gap-8 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <div className="gap-8 xl:grid xl:grid-cols-[13rem_minmax(0,1fr)]">
         <SettingsMenu hasMembers={membership !== null} />
         <div className="min-w-0">{children}</div>
       </div>
@@ -53,8 +53,8 @@ function SettingsMenu({ hasMembers }: { hasMembers: boolean }) {
   ];
 
   return (
-    <nav aria-label="Settings" className="mb-8 lg:mb-0">
-      <ul className="grid grid-cols-2 gap-0.5 lg:grid-cols-1">
+    <nav aria-label="Settings" className="mb-8 xl:mb-0">
+      <ul className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 xl:grid-cols-1">
         {pages.map(({ label, href }) => (
           <li key={href}>
             <Link
