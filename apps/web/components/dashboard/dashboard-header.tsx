@@ -9,6 +9,7 @@ import { VisibilitySelect } from "@/components/visibility-select";
 import { api, ApiError } from "@/lib/api";
 import { useMembership, useWorldAccess } from "@/lib/members";
 import { useProject } from "@/lib/project-context";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import type { NewRecord } from "./create-record-dialog";
 import { NewRecordMenu } from "./new-record-menu";
 
@@ -24,6 +25,7 @@ export function DashboardHeader({
 }) {
   const { project, setProject } = useProject();
   const { isAdmin, canAuthor } = useWorldAccess();
+  const canImport = useImportsAvailable();
   // The API hides the members routes while collaboration is off.
   const hasMembers = useMembership() !== null;
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +71,7 @@ export function DashboardHeader({
               <ExternalLink className="size-3.5 text-muted-foreground" />
             </Link>
           )}
-          {canAuthor && (
+          {canAuthor && canImport && (
             <Link
               href={`/import?world=${encodeURIComponent(project.slug)}`}
               className={actionClass}

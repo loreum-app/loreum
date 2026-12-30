@@ -28,6 +28,12 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "reach" }),
 }));
 
+/** Whether the server has importing turned on. */
+const imports = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/use-imports-available", () => ({
+  useImportsAvailable: () => imports.on,
+}));
+
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "dana" } }),
 }));
@@ -136,6 +142,7 @@ let answers: Record<string, unknown>;
 
 beforeEach(() => {
   push.mockReset();
+  imports.on = true;
   answers = {
     "/projects/reach/summary": SUMMARY,
     "/projects/reach/history": { entries: [RENAMED], total: 1 },
@@ -385,6 +392,21 @@ describe("what needs attention", () => {
     expect(screen.queryByText("Nothing needs attention.")).toBeNull();
   });
 
+  it("calls its check off when the person leaves the page", async () => {
+    let signal: AbortSignal | null | undefined;
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (path !== "/projects/reach/consistency") return answer(path, init);
+      signal = init?.signal;
+      return new Promise(() => {});
+    }) as unknown as typeof api);
+    const { unmount } = renderDashboard();
+    await waitFor(() => expect(signal?.aborted).toBe(false));
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("checks the world once, though its figures load again", async () => {
     answers["/projects/reach/summary"] = new ApiError(500, null, "Try later");
     renderDashboard();
@@ -482,6 +504,24 @@ describe("the Dashboard's buttons", () => {
       ),
     );
   }, 30_000);
+});
+
+describe("the Dashboard while the server has importing turned off", () => {
+  it("offers no import beside the title", async () => {
+    imports.on = false;
+    renderDashboard();
+    await part("Writing");
+
+    expect(actions()).toEqual(["Export", "Invite", "New"]);
+  });
+
+  it("offers no import to start a world with", async () => {
+    imports.on = false;
+    answers["/projects/reach/summary"] = EMPTY;
+    renderDashboard();
+
+    expect(linksIn(await part("Add your first records"))).toEqual([]);
+  });
 });
 
 describe("the Dashboard of a world without records", () => {

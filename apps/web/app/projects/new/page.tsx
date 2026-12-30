@@ -29,6 +29,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { newWorldPath, signUpPath } from "@/lib/return-to";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import {
   VISIBILITY_OPTIONS,
@@ -292,6 +293,7 @@ function NewWorldForm({
     open(project);
   };
 
+  const canImport = useImportsAvailable();
   const locked = submitting || createdWithProblems !== null;
   let section = 0;
   const nextSection = () => String(++section).padStart(2, "0");
@@ -307,15 +309,21 @@ function NewWorldForm({
       </Link>
       <h1 className="mt-4">New world</h1>
       <p className="text-sm text-muted-foreground">
-        Start from a template or a blank world, then give it a name. To start
-        from a spreadsheet, Markdown notes, or a World Anvil export,{" "}
-        <Link
-          href="/import"
-          className="underline underline-offset-4 hover:text-foreground"
-        >
-          import your files
-        </Link>
-        .
+        Start from a template or a blank world, then give it a name.
+        {canImport && (
+          <>
+            {" "}
+            To start from a spreadsheet, Markdown notes, or a World Anvil
+            export,{" "}
+            <Link
+              href="/import"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              import your files
+            </Link>
+            .
+          </>
+        )}
       </p>
       {showRestored && <RestoredDraftNote className="mt-2" />}
 

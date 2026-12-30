@@ -24,6 +24,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 // Without a membership, the world's owner has the owner's access.
+/** Whether the server has importing turned on. */
+const imports = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/use-imports-available", () => ({
+  useImportsAvailable: () => imports.on,
+}));
+
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "dana" } }),
 }));
@@ -95,6 +101,7 @@ function stubViewport({ phone }: { phone: boolean }) {
 beforeEach(() => {
   address.path = "/projects/saltmere";
   stubViewport({ phone: false });
+  imports.on = true;
   vi.mocked(api).mockReset();
   vi.mocked(api).mockResolvedValue([]);
 });
@@ -304,6 +311,13 @@ describe("ProjectSidebar", () => {
       ...SALTMERE,
       readOnlySince: "2026-02-01T00:00:00.000Z",
     });
+
+    expect(await openTools()).toEqual(AUTHOR_PAGES);
+  });
+
+  it("doesn't offer Import files while the server has importing turned off", async () => {
+    imports.on = false;
+    renderSidebar(membership("OWNER"));
 
     expect(await openTools()).toEqual(AUTHOR_PAGES);
   });

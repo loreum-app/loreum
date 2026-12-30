@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { BookOpen, FileUp, MapPin, Users, type LucideIcon } from "lucide-react";
 import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import type { NewRecord } from "./create-record-dialog";
 
 const tileClass =
@@ -67,6 +68,7 @@ export function GettingStarted({
   projectSlug: string;
   onNewRecord: (record: NewRecord) => void;
 }) {
+  const canImport = useImportsAvailable();
   return (
     <section>
       <h2 className="text-base">Add your first records</h2>
@@ -82,18 +84,20 @@ export function GettingStarted({
             </button>
           </li>
         ))}
-        <li>
-          <Link
-            href={`/import?world=${encodeURIComponent(projectSlug)}`}
-            className={tileClass}
-          >
-            <TileText
-              icon={FileUp}
-              title="Import files"
-              description="Spreadsheets, Markdown notes, and World Anvil exports"
-            />
-          </Link>
-        </li>
+        {canImport && (
+          <li>
+            <Link
+              href={`/import?world=${encodeURIComponent(projectSlug)}`}
+              className={tileClass}
+            >
+              <TileText
+                icon={FileUp}
+                title="Import files"
+                description="Spreadsheets, Markdown notes, and World Anvil exports"
+              />
+            </Link>
+          </li>
+        )}
       </ul>
     </section>
   );
