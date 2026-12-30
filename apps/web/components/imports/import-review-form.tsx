@@ -109,7 +109,9 @@ export function ImportReviewForm({
         <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
           {review.skipped > 0 && (
             <li>
-              {review.skipped.toLocaleString("en")} won&apos;t be imported
+              {review.skipped.toLocaleString("en")}{" "}
+              {review.skipped === 1 ? "record" : "records"} won&apos;t be
+              imported
             </li>
           )}
           {(hidden > 0 || secretTexts > 0) && (
@@ -313,8 +315,9 @@ function HistoryNotice({ history }: Pick<ImportReview, "history">) {
         )}
         {!history.canUndoAll && (
           <li>
-            This import is too large to undo completely. The history keeps only
-            the last {limit} changes on this world&apos;s plan.
+            You won&apos;t be able to undo all of this import. The history keeps
+            the last {limit} changes on this world&apos;s plan, and each undo
+            counts as a change too.
           </li>
         )}
       </ul>

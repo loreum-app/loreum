@@ -364,6 +364,37 @@ describe("Imports (integration)", () => {
     );
   }, 40_000);
 
+  it("keeps the type of a row when its sheet's type or columns change", async () => {
+    const read = await start({
+      "list.csv": "Name,Kept under\nMara,Crew\nThe Tide Guild,Trade",
+    });
+    const records = { t1r3: { kind: "ARTICLE" } };
+    const shown = async (tables: object) => {
+      await choose(read.id, { records, tables }).expect(200);
+      const { review } = await settled(read.id);
+      return review!.records.map(({ name, kind }) => [name, kind]);
+    };
+
+    expect(await shown({ t1: { kind: "LOCATION" } })).toEqual([
+      ["Mara", "LOCATION"],
+      ["The Tide Guild", "ARTICLE"],
+    ]);
+    expect(
+      await shown({ t1: { kind: "LOCATION", columns: { 1: "category" } } }),
+    ).toEqual([
+      ["Mara", "LOCATION"],
+      ["The Tide Guild", "ARTICLE"],
+    ]);
+
+    // Only the row that is a lore article gets the category.
+    expect((await save(read.id)).state).toBe("DONE");
+    expect(
+      await prisma.loreArticle.findMany({
+        select: { title: true, category: { select: { name: true } } },
+      }),
+    ).toEqual([{ title: "The Tide Guild", category: { name: "Trade" } }]);
+  }, 40_000);
+
   it("says why files can't be read, and deletes them", async () => {
     const read = await start({ "notes.zip": strToU8("not a zip") });
     expect(read).toMatchObject({ state: "FAILED", review: null });
@@ -580,7 +611,7 @@ describe("Imports (integration)", () => {
         result: { parts: [{ undo: "possible" }, { undo: "done" }] },
       });
       expect(stopped.error).toMatch(
-        /P5.*Loreum undid 1 of 2 parts of this import, starting with the newest\./,
+        /P5.*Loreum undid 1 of 2 parts of this import, starting with the newest\. The other part is unchanged\./,
       );
       expect(await countPeople()).toBe(PART_SIZE);
 

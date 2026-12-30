@@ -408,7 +408,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state === "SAVING") {
       throw new ConflictException(
-        "This import is still running. You can undo it when it is done.",
+        "This import is still running, so it can't be removed yet. When it is done, you can undo it or remove it.",
       );
     }
     if (row.state === "UNDOING") {

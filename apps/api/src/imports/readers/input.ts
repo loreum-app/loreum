@@ -34,7 +34,12 @@ export class Warnings {
   /** Marks that may hide something, with where each was found. */
   private readonly unclear = new Map<
     string,
-    { mark: string; file: string; keys: string[]; rows: number[] }
+    {
+      message: (records: HiddenRecords) => string;
+      file: string;
+      keys: string[];
+      rows: number[];
+    }
   >();
 
   add(file: string, message: string, row?: number): void {
@@ -48,13 +53,46 @@ export class Warnings {
   }
 
   /**
-   * Something was hidden in the record with this key because of a mark, such
-   * as `The tag "secret-society"`, that may not mean it. A mark is listed
-   * once, or once for each sheet when the record is a row of one.
+   * The record with this key was hidden because of a mark, such as `The tag
+   * "secret-society"`, that may not mean it. A mark is listed once, or once
+   * for each sheet when the record is a row of one.
    */
-  hidUnclear(mark: string, file: string, key: string, row?: number): void {
-    const id = row === undefined ? mark : `${mark}\n${file}`;
-    const known = this.unclear.get(id) ?? { mark, file, keys: [], rows: [] };
+  hidRecord(mark: string, file: string, key: string, row?: number): void {
+    this.hid(
+      `${mark} may mean a secret`,
+      ({ isOne, these }) =>
+        `${mark} may mean a secret, so Loreum hid ${these}. If ${isOne ? "it isn't" : "they aren't"} secret, untick Hidden for ${isOne ? "it" : "them"} under Records.`,
+      { file, key, row },
+    );
+  }
+
+  /** The same for a part of the record's text, such as what a heading holds. */
+  hidText(mark: string, file: string, key: string): void {
+    this.hid(
+      `${mark} may mean a secret text`,
+      ({ these }) =>
+        `${mark} may mean a secret, so Loreum made its text a secret section in ${these}. If the text isn't secret, share it after the import.`,
+      { file, key },
+    );
+  }
+
+  /** The record's text was hidden because its HTML can't be read. */
+  hidUnreadable(file: string, key: string, row?: number): void {
+    this.hid(
+      "HTML",
+      ({ isOne, these }) =>
+        `Loreum couldn't read the HTML in ${these}, so it hid the text in case it holds ${isOne ? "a secret" : "secrets"}.`,
+      { file, key, row },
+    );
+  }
+
+  private hid(
+    reason: string,
+    message: (records: HiddenRecords) => string,
+    { file, key, row }: { file: string; key: string; row?: number },
+  ): void {
+    const id = row === undefined ? reason : `${reason}\n${file}`;
+    const known = this.unclear.get(id) ?? { message, file, keys: [], rows: [] };
     this.unclear.set(id, known);
     if (known.keys.at(-1) === key) return;
     known.keys.push(key);
@@ -64,19 +102,21 @@ export class Warnings {
   /** The unclear marks first: they need the author's decision. */
   all(): ImportWarning[] {
     const hidden = new Warnings();
-    for (const { mark, file, keys, rows } of this.unclear.values()) {
+    for (const { message, file, keys, rows } of this.unclear.values()) {
       const isOne = keys.length === 1;
-      const records = isOne
+      const these = isOne
         ? "this record"
         : `${keys.length.toLocaleString("en-US")} records${rowsLabel(rows)}`;
-      hidden.add(
-        file,
-        `${mark} may point to a secret, so Loreum hid content in ${records}. If the content isn't secret, you can show it to readers.`,
-        isOne ? rows[0] : undefined,
-      );
+      hidden.add(file, message({ isOne, these }), isOne ? rows[0] : undefined);
     }
     return [...hidden.list, ...this.list];
   }
+}
+
+/** The records that a mark hid, as a sentence names them. */
+interface HiddenRecords {
+  isOne: boolean;
+  these: string;
 }
 
 /** The most rows that a warning about several of them names. */

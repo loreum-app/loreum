@@ -84,7 +84,7 @@ describe("ZipArchive", () => {
     );
     for (const path of ["1", "2", "3", "4"]) await archive.read(path, 60 * MB);
     await expect(archive.read("5", 60 * MB)).rejects.toThrow(
-      "bomb.zip is too large to open",
+      "bomb.zip is too large when unzipped. Put fewer files in it",
     );
   });
 

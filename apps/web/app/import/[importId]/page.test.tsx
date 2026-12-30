@@ -181,9 +181,8 @@ describe("the review", () => {
   it("changes one record of a folder to an organization, and keeps that when the folder changes", async () => {
     render(<ImportDetailPage />);
     const typeOfTam = await screen.findByRole("button", {
-      name: "Type of Tam",
+      name: "Type of Tam: Character",
     });
-    expect(typeOfTam).toHaveTextContent("Character");
     fireEvent.click(typeOfTam);
     fireEvent.click(
       await screen.findByRole("button", { name: "Organization" }),
@@ -202,8 +201,8 @@ describe("the review", () => {
       groups: { People: { kind: "LOCATION" } },
     });
     expect(
-      screen.getByRole("button", { name: "Type of Tam" }),
-    ).toHaveTextContent("Organization");
+      screen.getByRole("button", { name: "Type of Tam: Organization" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps the choices made while an earlier one is sent", async () => {
@@ -299,8 +298,10 @@ describe("the review", () => {
     expect(
       screen.getByText(/Importing removes the oldest changes from the history/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/too large to undo completely/)).toHaveTextContent(
-      "the last 2,000 changes on this world's plan",
+    expect(
+      screen.getByText(/won't be able to undo all of this import/),
+    ).toHaveTextContent(
+      "the last 2,000 changes on this world's plan, and each undo counts as a change too.",
     );
   });
 
@@ -340,7 +341,7 @@ describe("the review", () => {
       }));
   };
 
-  it("groups the places a character's column can go, and names the field by the heading", async () => {
+  it("groups the places a column can go, and names the field by the heading", async () => {
     stored = spreadsheet();
     render(<ImportDetailPage />);
     expect(await placesForPlans()).toEqual([
@@ -353,9 +354,10 @@ describe("the review", () => {
           "Backstory",
           "Tags",
           "Other names",
+          "Category",
         ],
       },
-      { group: "Only authors see", options: ["Notes", "Secrets"] },
+      { group: "Hidden from readers", options: ["Notes", "Secrets"] },
       {
         group: "Other",
         options: [
@@ -367,23 +369,7 @@ describe("the review", () => {
     ]);
   });
 
-  it("offers a category and no other names for lore articles", async () => {
-    stored = spreadsheet({ kind: "ARTICLE" });
-    render(<ImportDetailPage />);
-    expect((await placesForPlans())[0]).toEqual({
-      group: "Part of the record",
-      options: [
-        "Name",
-        "Summary",
-        "Description",
-        "Backstory",
-        "Tags",
-        "Category",
-      ],
-    });
-  });
-
-  it("says that a category isn't imported for a character", async () => {
+  it("says that a category in a sheet of characters is only for rows that are lore articles", async () => {
     stored = spreadsheet({
       columns: [
         { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
@@ -396,7 +382,7 @@ describe("the review", () => {
     });
     expect(menu).toHaveTextContent("Category");
     expect(menu).toHaveAccessibleDescription(
-      "Only lore articles have a category, so this column isn't imported.",
+      "Only lore articles have a category, so Loreum imports this column only for rows that are lore articles.",
     );
   });
 
@@ -590,13 +576,13 @@ describe("the result", () => {
   it("says that a part is saved when saving stopped", async () => {
     stored = imported({
       result: { ...result, created: 100, parts: [result.parts[0]!] },
-      error: "Tam (People/Tam.md) couldn't be saved.",
+      error: "Tam (People/Tam.md) couldn't be imported.",
     });
     render(<ImportDetailPage />);
     expect(
       await screen.findByText("Part of the import is done"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("couldn't be saved");
+    expect(screen.getByRole("alert")).toHaveTextContent("couldn't be imported");
     expect(
       screen.getByText(/Press Import below to add the rest/),
     ).toBeInTheDocument();

@@ -28,7 +28,6 @@ import {
 } from "./input";
 import { found } from "./record-limits";
 import { nameKey, otherNamesOf, safeName } from "./names";
-import { TOO_DEEP } from "./note-text";
 import { PictureShelf } from "./picture-shelf";
 
 /*
@@ -299,7 +298,7 @@ class WorldAnvilReader {
         hide,
       });
       for (const embed of converted.leftOut) leftOut.add(embed);
-      if (converted.isTooDeep) this.warnings.hidUnclear(TOO_DEEP, file, key);
+      if (converted.isTooDeep) this.warnings.hidUnreadable(file, key);
       return converted.text;
     };
     const open = (source: string) =>
@@ -514,7 +513,7 @@ class WorldAnvilReader {
     category: string | null,
   ): boolean {
     const hides = (what: string, mark: string | null) => {
-      if (mark === "unclear") this.warnings.hidUnclear(what, file, key);
+      if (mark === "unclear") this.warnings.hidRecord(what, file, key);
       return mark === "hidden" || mark === "unclear";
     };
     const isMarked = [

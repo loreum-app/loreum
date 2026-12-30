@@ -26,6 +26,8 @@ export interface NoteText {
   leftOut: string[];
   /** Headings and boxes that were hidden though they may not mean it. */
   unclear: string[];
+  /** The HTML is nested too deep to read, so what it holds was hidden. */
+  isTooDeep: boolean;
 }
 
 /** Turns one note's Markdown into the Markdown that Loreum keeps. */
@@ -91,7 +93,6 @@ export function noteText(
     comment: (words) => hidden.hide(words),
     picture: links.picture,
   });
-  if (html.isTooDeep) unclear.add(TOO_DEEP);
   const { open, parts } = takeHeadings(
     html.text,
     name,
@@ -125,6 +126,7 @@ export function noteText(
     tags,
     leftOut: html.leftOut,
     unclear: [...unclear],
+    isTooDeep: html.isTooDeep,
   };
 }
 
@@ -168,9 +170,6 @@ function withReferences(text: string): string {
     ...unused.map(([key, address]) => `[${key}]: ${address}`),
   ].join("\n");
 }
-
-/** Named in a warning about hidden words. */
-export const TOO_DEEP = "HTML that is too complex to read";
 
 /**
  * Boxes between lines of colons, ":::spoiler" to ":::". The secret ones are

@@ -43,18 +43,14 @@ export interface ColumnUseOption {
 }
 
 /**
- * Where a column's values can go, in groups for a menu. Only lore articles
- * have a category, and only the other kinds have other names. The importer
- * leaves such a column out, so the menu offers it only while it is `chosen`.
+ * Where a column's values can go, in groups for a menu. The rows of a sheet
+ * can have types of their own, so every choice is there for every sheet, and
+ * the hints say what differs for a lore article.
  */
 export function columnUseGroups(
-  kind: ImportKind,
   heading: string,
-  chosen: ImportColumnUse,
 ): { label: string; options: ColumnUseOption[] }[] {
-  const isArticle = kind === "ARTICLE";
-  const secretSection = "Becomes a secret section of the article.";
-  const groups: { label: string; options: ColumnUseOption[] }[] = [
+  return [
     {
       label: "Part of the record",
       options: [
@@ -63,26 +59,30 @@ export function columnUseGroups(
         { use: "description", label: "Description" },
         { use: "backstory", label: "Backstory" },
         { use: "tags", label: "Tags" },
-        { use: "otherNames", label: "Other names" },
-        { use: "category", label: "Category" },
+        {
+          use: "otherNames",
+          label: "Other names",
+          hint: "Lore articles don't have these.",
+        },
+        {
+          use: "category",
+          label: "Category",
+          hint: "Only lore articles have one.",
+        },
       ],
     },
     {
-      label: "Only authors see",
+      label: "Hidden from readers",
       options: [
         {
           use: "notes",
           label: "Notes",
-          hint: isArticle ? secretSection : "Your own working notes.",
+          hint: "Your own working notes. In a lore article, they become a secret section.",
         },
         {
           use: "secrets",
           label: "Secrets",
-          hint: isArticle
-            ? secretSection
-            : kind === "CHARACTER"
-              ? "Hidden facts. A character's own player sees them too."
-              : "Hidden facts about the record.",
+          hint: "Hidden facts. A character's own player sees them too. In a lore article, they become a secret section.",
         },
       ],
     },
@@ -92,9 +92,7 @@ export function columnUseGroups(
         {
           use: "field",
           label: `Field "${heading}"`,
-          hint: isArticle
-            ? "Adds a line to the article's facts."
-            : "Uses the matching field, or adds a new one.",
+          hint: "Uses the matching field, or adds a new one. In a lore article, it becomes one of the facts.",
         },
         {
           use: "secret",
@@ -105,24 +103,21 @@ export function columnUseGroups(
       ],
     },
   ];
-  return groups.map(({ label, options }) => ({
-    label,
-    options: options.filter(
-      ({ use }) => use === chosen || !unusedColumnReason(kind, use),
-    ),
-  }));
 }
 
-/** Why the importer leaves a column with this use out, or null when it doesn't. */
-export function unusedColumnReason(
+/**
+ * Which rows the importer uses a column for, when it isn't the rows of the
+ * sheet's own type. Null when it uses the column for those.
+ */
+export function columnRowsNote(
   kind: ImportKind,
   use: ImportColumnUse,
 ): string | null {
   if (use === "category" && kind !== "ARTICLE") {
-    return "Only lore articles have a category, so this column isn't imported.";
+    return "Only lore articles have a category, so Loreum imports this column only for rows that are lore articles.";
   }
   if (use === "otherNames" && kind === "ARTICLE") {
-    return "Lore articles have no other names, so this column isn't imported.";
+    return "Lore articles don't have other names, so Loreum imports this column only for rows that aren't lore articles.";
   }
   return null;
 }
@@ -268,7 +263,7 @@ export function useImport(id: string) {
       setError(null);
     } catch (err) {
       setSaveError(
-        err instanceof ApiError ? err.message : "Couldn't start saving.",
+        err instanceof ApiError ? err.message : "Couldn't start the import.",
       );
     }
   }, [id, show]);

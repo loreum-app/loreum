@@ -21,6 +21,7 @@ import {
 import {
   ACTION_LABELS,
   actionsFor,
+  importKindLabel,
   placeLabel,
   withRecordChoices,
 } from "@/lib/imports";
@@ -108,8 +109,8 @@ export function RecordReview({
               ? "1 record has the same name as a record in your world."
               : `${inWorld.length.toLocaleString("en")} records have the same names as records in your world.`}{" "}
             <span className="text-muted-foreground">
-              Updating a record replaces only the texts and fields that are in
-              your file.
+              An update replaces the texts and fields that your file has, adds
+              its tags and other names, and keeps everything else.
             </span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -170,89 +171,91 @@ export function RecordReview({
         </p>
       ) : (
         <ul className="mt-4 divide-y rounded-lg border">
-          {shown.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE).map((record) => (
-            <li
-              key={record.key}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:grid md:grid-cols-[minmax(0,1fr)_11rem_auto_13rem]"
-            >
-              <div className="relative w-full min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setOpenKey(record.key)}
-                  className="max-w-full text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
-                >
-                  {record.name}
-                </button>
-                <p className="text-xs break-words text-muted-foreground">
-                  {[
-                    placeLabel(record.place),
-                    record.secretTexts > 0 &&
-                      `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
-                    record.clash === "files" &&
-                      "another record in your files has this name",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-              <KindPicker
-                aria-label={`Type of ${record.name}`}
-                value={
-                  (!record.saved && choices.records?.[record.key]?.kind) ||
-                  record.kind
-                }
-                types={types}
-                disabled={disabled || record.saved}
-                onChange={(kind) => change([record.key], { kind })}
-                className="w-44"
-              />
-              <Label className="text-xs font-normal">
-                <Checkbox
-                  checked={record.secret}
-                  disabled={
-                    disabled || record.saved || choices.allSecret === true
-                  }
-                  onCheckedChange={(checked) =>
-                    change([record.key], { secret: checked === true })
-                  }
-                />
-                <span>
-                  Hidden<span className="sr-only">: {record.name}</span>
-                </span>
-              </Label>
-              {record.saved ? (
-                <span className="w-52 text-xs text-muted-foreground">
-                  Already imported
-                </span>
-              ) : (
-                <Select
-                  value={record.action}
-                  disabled={disabled}
-                  onValueChange={(next) => {
-                    const action = actionsFor(record.clash).find(
-                      (one) => one === next,
-                    );
-                    if (action) change([record.key], { action });
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label={`What to do with ${record.name}`}
-                    className="w-52"
+          {shown.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE).map((record) => {
+            const kind =
+              (!record.saved && choices.records?.[record.key]?.kind) ||
+              record.kind;
+            return (
+              <li
+                key={record.key}
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:grid md:grid-cols-[minmax(0,1fr)_11rem_auto_13rem]"
+              >
+                <div className="relative w-full min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setOpenKey(record.key)}
+                    className="max-w-full text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
                   >
-                    <SelectValue>{ACTION_LABELS[record.action]}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {actionsFor(record.clash).map((action) => (
-                      <SelectItem key={action} value={action}>
-                        {ACTION_LABELS[action]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </li>
-          ))}
+                    {record.name}
+                  </button>
+                  <p className="text-xs break-words text-muted-foreground">
+                    {[
+                      placeLabel(record.place),
+                      record.secretTexts > 0 &&
+                        `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
+                      record.clash === "files" &&
+                        "another record in your files has this name",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <KindPicker
+                  aria-label={`Type of ${record.name}: ${importKindLabel(kind)}`}
+                  value={kind}
+                  types={types}
+                  disabled={disabled || record.saved}
+                  onChange={(next) => change([record.key], { kind: next })}
+                  className="w-44"
+                />
+                <Label className="text-xs font-normal">
+                  <Checkbox
+                    checked={record.secret}
+                    disabled={
+                      disabled || record.saved || choices.allSecret === true
+                    }
+                    onCheckedChange={(checked) =>
+                      change([record.key], { secret: checked === true })
+                    }
+                  />
+                  <span>
+                    Hidden<span className="sr-only">: {record.name}</span>
+                  </span>
+                </Label>
+                {record.saved ? (
+                  <span className="w-52 text-xs text-muted-foreground">
+                    Already imported
+                  </span>
+                ) : (
+                  <Select
+                    value={record.action}
+                    disabled={disabled}
+                    onValueChange={(next) => {
+                      const action = actionsFor(record.clash).find(
+                        (one) => one === next,
+                      );
+                      if (action) change([record.key], { action });
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={`What to do with ${record.name}`}
+                      className="w-52"
+                    >
+                      <SelectValue>{ACTION_LABELS[record.action]}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {actionsFor(record.clash).map((action) => (
+                        <SelectItem key={action} value={action}>
+                          {ACTION_LABELS[action]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {pages > 1 && (

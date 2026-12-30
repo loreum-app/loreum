@@ -27,9 +27,7 @@ const MAX_CHARACTERS = 20_000_000;
 export const MAX_SHEETS = 100;
 
 const tooLarge = (fileName: string) =>
-  new FileRefusal(
-    `${fileName} is too large to open. Split it into smaller files and import one at a time.`,
-  );
+  `${fileName} is too large to open. Move some of its rows or sheets to another spreadsheet, and import that separately.`;
 const notAWorkbook = () =>
   new FileRefusal(
     "This file isn't an Excel workbook. Save the sheet as .xlsx and upload that file.",
@@ -45,12 +43,12 @@ export async function readWorkbook(
   fileName: string,
   maxRows: number,
 ): Promise<Sheet[]> {
-  const archive = await ZipArchive.open(file, fileName);
+  const archive = await ZipArchive.open(file, fileName, tooLarge(fileName));
   const part = async (path: string) => {
     if (!archive.has(path)) return null;
     const bytes = await archive.read(path, MAX_PART_BYTES);
     if (bytes) return bytes;
-    throw tooLarge(fileName);
+    throw new FileRefusal(tooLarge(fileName));
   };
   const { sheets, from1904 } = sheetList(
     await part("xl/workbook.xml"),
@@ -63,7 +61,9 @@ export async function readWorkbook(
     from1904,
     countCharacters: (count) => {
       characters += count;
-      if (characters > MAX_CHARACTERS) throw tooLarge(fileName);
+      if (characters > MAX_CHARACTERS) {
+        throw new FileRefusal(tooLarge(fileName));
+      }
     },
   };
   const read: Sheet[] = [];

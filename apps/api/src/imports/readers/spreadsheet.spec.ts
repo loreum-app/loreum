@@ -120,16 +120,15 @@ describe("readSpreadsheets", () => {
       "a.csv": `Name,Spoiler\n${Array.from({ length: 7 }, (_, n) => `P${n},Dies`).join("\n")}`,
       "b.csv": "Name,Spoiler\nTomas,\nMira,She lies",
     });
-    const hidden =
-      'The column "Spoiler" may point to a secret, so Loreum hid content in';
+    const hidden = 'The column "Spoiler" may mean a secret, so Loreum hid';
     expect(warnings).toEqual([
       {
         place: { file: "a.csv" },
-        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). If the content isn't secret, you can show it to readers.`,
+        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). If they aren't secret, untick Hidden for them under Records.`,
       },
       {
         place: { file: "b.csv", row: 3 },
-        message: `${hidden} this record. If the content isn't secret, you can show it to readers.`,
+        message: `${hidden} this record. If it isn't secret, untick Hidden for it under Records.`,
       },
     ]);
   });

@@ -45,7 +45,7 @@ export async function openTree(
   }
   if (own.some(({ path }) => path.length > PATH_MAX)) {
     throw new FileRefusal(
-      `The path of a folder is longer than ${PATH_MAX} characters. Give the folders shorter names.`,
+      `A file's folder names and file name are longer than ${PATH_MAX} characters together. Give them shorter names.`,
     );
   }
   const root = sharedRoot(own);

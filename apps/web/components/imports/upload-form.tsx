@@ -138,8 +138,8 @@ export function UploadForm({
             disabled={uploading}
           />
           <p className="text-xs text-muted-foreground">
-            Loreum creates the world when you finish the import. The new world
-            is private.
+            Loreum creates the world when you press Import on the next page. The
+            new world is private.
           </p>
         </div>
       )}

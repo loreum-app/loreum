@@ -211,7 +211,7 @@ function recordOf(
   let hidden = false;
   /** Whether a mark hides something. One that isn't clear is listed. */
   const hides = (what: string, mark: "hidden" | "unclear" | null): boolean => {
-    if (mark === "unclear") warnings.hidUnclear(what, file.path, key);
+    if (mark === "unclear") warnings.hidRecord(what, file.path, key);
     return mark !== null;
   };
   const labelled = (property: string, words: string) =>
@@ -315,7 +315,8 @@ function recordOf(
       `These parts of the text were left out: ${read.leftOut.join(", ")}. Loreum doesn't import scripts or embedded pages.`,
     );
   }
-  for (const mark of read.unclear) warnings.hidUnclear(mark, file.path, key);
+  for (const mark of read.unclear) warnings.hidText(mark, file.path, key);
+  if (read.isTooDeep) warnings.hidUnreadable(file.path, key);
   const cleanTags = [
     ...new Map(
       tags

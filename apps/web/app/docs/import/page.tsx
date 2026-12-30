@@ -134,9 +134,9 @@ export default function ImportDocsPage() {
         Spanish, Italian, and Portuguese. It can miss a mark in another language
         or one of your own, so look through the records before you import them.
         If you aren&apos;t sure, choose <Ui>Import everything hidden</Ui> in the
-        review and open records in your world later. When the world is public or
-        can be opened by link, the review says beside <Ui>Import</Ui> how many
-        records everyone will be able to read.
+        review and share records in your world later. When the world is public
+        or can be opened by link, the review says beside <Ui>Import</Ui> how
+        many records everyone will be able to read.
       </P>
 
       <H2 id="spreadsheets">Spreadsheets</H2>
@@ -157,6 +157,11 @@ export default function ImportDocsPage() {
             facts.
           </>,
           <>Separate several tags or other names with commas.</>,
+          <>
+            A category is only for lore articles, and other names are only for
+            the other types. Loreum imports such a column for the rows that can
+            have it.
+          </>,
           <>
             Only authors can read <Ui>Notes</Ui>. <Ui>Secrets</Ui> are for
             authors too, and for the player that a character belongs to. In a
@@ -213,8 +218,8 @@ export default function ImportDocsPage() {
       <Callout title="Check the result">
         World Anvil hasn&apos;t published a description of its export file.
         Loreum reads it from what is publicly known about it, so compare the
-        review with your world before you save. The export doesn&apos;t contain
-        your pictures, so add those afterwards.
+        review with your world before you import it. The export doesn&apos;t
+        contain your pictures, so add those afterwards.
       </Callout>
 
       <H2 id="undo">Undoing an import</H2>
@@ -227,10 +232,10 @@ export default function ImportDocsPage() {
       </P>
       <P>
         Choose <Ui>Show the changes</Ui> on that entry to see each record of the
-        import and undo single ones, which other authors can do too. Loreum
-        saves a large import in steps of up to 100 records and pictures, and
-        undoing the first entry of a step takes back the whole step. If saving
-        stops partway, the page says what is already in your world. Press{" "}
+        import and undo single ones, which other authors can do too. Loreum adds
+        a large import to your world in steps of up to 100 records and pictures,
+        and undoing the first entry of a step takes back the whole step. If the
+        import stops partway, the page says what is already in your world. Press{" "}
         <Ui>Import</Ui> again to add the rest. How far back you can undo depends
         on how much history your plan keeps, so the oldest entries of a very
         large import can be out of reach. The review tells you before you import

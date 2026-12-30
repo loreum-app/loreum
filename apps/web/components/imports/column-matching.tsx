@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { columnUseGroups, unusedColumnReason } from "@/lib/imports";
+import { columnRowsNote, columnUseGroups } from "@/lib/imports";
 import { KindPicker } from "./kind-picker";
 
 type Tables = NonNullable<ImportChoices["tables"]>;
@@ -168,13 +168,13 @@ function ColumnRow({
   onChange: (use: ImportColumnUse) => void;
 }) {
   const id = useId();
-  const groups = columnUseGroups(kind, heading, use);
+  const groups = columnUseGroups(heading);
   const options = groups.flatMap((group) => group.options);
   const firstValues = samples.join(", ");
   const note =
     use === "secret"
-      ? "If a value is unclear, Loreum hides the record and saves the value under Secrets."
-      : unusedColumnReason(kind, use);
+      ? "If Loreum can't tell what a value means, it hides the record and saves the value under Secrets."
+      : columnRowsNote(kind, use);
 
   return (
     <tr>

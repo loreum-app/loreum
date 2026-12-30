@@ -30,7 +30,6 @@ import { found } from "./record-limits";
 import { fieldLabel, guessedUse } from "./headings";
 import { kindNamed, knownKind } from "./kinds";
 import { otherNamesOf, safeName } from "./names";
-import { TOO_DEEP } from "./note-text";
 import { typeSheets } from "./type-sheets";
 
 export const SHEET_EXTENSIONS = ["csv", "tsv", "xlsx"];
@@ -201,7 +200,7 @@ function recordsOf(
           `The cell under "${heading}" contains a spreadsheet error, so it was left empty.`,
           row.number,
         ),
-      unclear: (what) => warnings.hidUnclear(what, group, key, row.number),
+      unclear: (what) => warnings.hidRecord(what, group, key, row.number),
     });
     const given = draft.names.join(" ");
     for (const [what, name, mark] of [
@@ -216,7 +215,7 @@ function recordsOf(
     ]) {
       if (mark !== null) draft.secret = true;
       if (mark === "unclear") {
-        warnings.hidUnclear(`The ${what} "${name}"`, group, key, row.number);
+        warnings.hidRecord(`The ${what} "${name}"`, group, key, row.number);
       }
     }
     const name = safeName(given);
@@ -237,7 +236,7 @@ function recordsOf(
     }
     const texts = cleanTexts(draft.texts);
     if (texts.isTooDeep) {
-      warnings.hidUnclear(TOO_DEEP, group, key, row.number);
+      warnings.hidUnreadable(group, key, row.number);
     }
     return [
       proposedRecord({
