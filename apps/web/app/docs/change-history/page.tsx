@@ -59,8 +59,9 @@ export default function ChangeHistoryDocsPage() {
       <List
         items={[
           <>
-            <Ui>History</Ui> in the world sidebar lists every change in the
-            world, newest first, and can be filtered by kind of record.
+            <Ui>History</Ui>, under <Ui>Tools</Ui> in the world sidebar, lists
+            every change in the world, newest first, and can be filtered by kind
+            of record.
           </>,
           <>
             Entity and lore pages have a <Ui>Change history</Ui> card with the

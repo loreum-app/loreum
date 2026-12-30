@@ -511,7 +511,8 @@ export default function MapsDocsPage() {
         <DocLink href="/docs/change-history">change history</DocLink>.{" "}
         <Ui>Undo</Ui> at the top of the map, or <Ui>Ctrl</Ui> + <Ui>Z</Ui>,
         undoes your changes from this visit one at a time, most recent first.
-        Older changes can be undone from <Ui>History</Ui> in the world sidebar.
+        Older changes can be undone from <Ui>History</Ui>, under <Ui>Tools</Ui>{" "}
+        in the world sidebar.
       </P>
       <P>
         <Ui>Delete map</Ui> (the bin) removes the map with its layers, regions,

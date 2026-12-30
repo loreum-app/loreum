@@ -1,7 +1,15 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyWorldMembership, Project } from "@loreum/types";
-import { SidebarProvider } from "@loreum/ui/sidebar";
+import { SidebarProvider, useSidebar } from "@loreum/ui/sidebar";
 import { api, ApiError } from "@/lib/api";
 import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
@@ -9,9 +17,15 @@ import { MembershipProvider } from "@/lib/members";
 import { ProjectProvider } from "@/lib/project-context";
 import { ProjectSidebar } from "./project-sidebar";
 
+const address = vi.hoisted(() => ({ path: "" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
-  usePathname: () => "/projects/saltmere",
+  usePathname: () => address.path,
+}));
+
+// Without a membership, the world's owner has the owner's access.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "dana" } }),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -67,16 +81,20 @@ function membership(
   };
 }
 
-beforeEach(() => {
-  // The sidebar asks whether the viewport is a phone's.
+function stubViewport({ phone }: { phone: boolean }) {
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
-      matches: false,
+      matches: phone,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     })),
   );
+}
+
+beforeEach(() => {
+  address.path = "/projects/saltmere";
+  stubViewport({ phone: false });
   vi.mocked(api).mockReset();
   vi.mocked(api).mockResolvedValue([]);
 });
@@ -85,7 +103,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderSidebar(member: MyWorldMembership, project = SALTMERE) {
+/** The phone's sidebar is closed until its button is pressed. */
+function OpenOnPhone() {
+  const { isMobile, setOpenMobile } = useSidebar();
+  useEffect(() => {
+    if (isMobile) setOpenMobile(true);
+  }, [isMobile, setOpenMobile]);
+  return null;
+}
+
+function renderSidebar(member: MyWorldMembership | null, project = SALTMERE) {
   render(
     <MembershipProvider value={member}>
       <ProjectProvider value={{ project, setProject: vi.fn() }}>
@@ -102,6 +129,7 @@ function renderSidebar(member: MyWorldMembership, project = SALTMERE) {
             value={{ colors: null, error: null, setColor: vi.fn() }}
           >
             <SidebarProvider>
+              <OpenOnPhone />
               <ProjectSidebar projectSlug="saltmere" projectName="Saltmere" />
             </SidebarProvider>
           </BuiltInTypeColorsValueProvider>
@@ -115,7 +143,7 @@ function renderSidebar(member: MyWorldMembership, project = SALTMERE) {
 function navigation(): string[] {
   return screen
     .getAllByRole("link")
-    .concat(screen.queryAllByRole("button", { name: "Add new type" }))
+    .concat(screen.queryAllByRole("button", { name: /^(Tools|Add new type)$/ }))
     .map((element) => element.textContent!.trim());
 }
 
@@ -124,7 +152,7 @@ describe("ProjectSidebar", () => {
     renderSidebar(membership("OWNER"));
 
     expect(navigation()).toEqual([
-      "WorldSaltmere",
+      "Dashboard",
       "Characters",
       "Locations",
       "Organizations",
@@ -133,16 +161,10 @@ describe("ProjectSidebar", () => {
       "Maps",
       "Lore",
       "Storyboard",
-      "History",
-      "World bible",
-      "Unlinked names",
-      "Style Guide",
-      "Consistency",
-      "Settings",
       "Notes",
-      "Members",
-      "Game setup",
+      "Settings",
       "Add new type",
+      "Tools",
     ]);
   });
 
@@ -150,7 +172,7 @@ describe("ProjectSidebar", () => {
     renderSidebar(membership("PLAYER"));
 
     expect(navigation()).toEqual([
-      "WorldSaltmerePlayer",
+      "Dashboard",
       "Characters",
       "Locations",
       "Organizations",
@@ -158,10 +180,9 @@ describe("ProjectSidebar", () => {
       "Timeline",
       "Maps",
       "Lore",
-      "History",
-      "World bible",
       "Notes",
       "Members",
+      "Tools",
     ]);
   });
 
@@ -169,7 +190,7 @@ describe("ProjectSidebar", () => {
     const open = { ...SALTMERE, playersSeeStoryboard: true };
     renderSidebar(membership("PLAYER"), open);
     expect(navigation()).toEqual([
-      "WorldSaltmerePlayer",
+      "Dashboard",
       "Characters",
       "Locations",
       "Organizations",
@@ -178,10 +199,9 @@ describe("ProjectSidebar", () => {
       "Maps",
       "Lore",
       "Storyboard",
-      "History",
-      "World bible",
       "Notes",
       "Members",
+      "Tools",
     ]);
     cleanup();
 
@@ -240,5 +260,102 @@ describe("ProjectSidebar", () => {
     renderSidebar(membership("OWNER"), { ...SALTMERE, kind: "STORY" });
 
     expect(api).not.toHaveBeenCalledWith("/projects/saltmere/quests");
+  });
+
+  /** Opens Tools and reads its entries, in order. */
+  async function openTools(): Promise<Record<string, string | null>> {
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    const menu = await screen.findByRole("menu", { name: "Tools" });
+    return Object.fromEntries(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => [item.textContent!, item.getAttribute("href")]),
+    );
+  }
+
+  const AUTHOR_PAGES = {
+    "World bible": "/projects/saltmere/world-bible",
+    "Unlinked names": "/projects/saltmere/unlinked",
+    Consistency: "/projects/saltmere/consistency",
+    "Style Guide": "/projects/saltmere/style-guide",
+    History: "/projects/saltmere/history",
+  };
+
+  it("lists an author's tools under Tools", async () => {
+    renderSidebar(membership("AUTHOR"));
+
+    expect(await openTools()).toEqual({
+      "Import files": "/import?world=saltmere",
+      ...AUTHOR_PAGES,
+    });
+  });
+
+  it("offers a player only the tools players can use", async () => {
+    renderSidebar(membership("PLAYER"));
+
+    expect(await openTools()).toEqual({
+      "World bible": "/projects/saltmere/world-bible",
+      History: "/projects/saltmere/history",
+    });
+  });
+
+  it("doesn't offer Import files in a read-only world", async () => {
+    renderSidebar(membership("OWNER"), {
+      ...SALTMERE,
+      readOnlySince: "2026-02-01T00:00:00.000Z",
+    });
+
+    expect(await openTools()).toEqual(AUTHOR_PAGES);
+  });
+
+  it("gives the owner every tool while the world has no members", async () => {
+    renderSidebar(null);
+
+    expect(screen.queryByRole("link", { name: "Notes" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    expect(await openTools()).toEqual({
+      "Import files": "/import?world=saltmere",
+      ...AUTHOR_PAGES,
+    });
+  });
+
+  it("highlights Tools and the open page of its menu", async () => {
+    address.path = "/projects/saltmere/history";
+    renderSidebar(membership("OWNER"));
+
+    expect(screen.getByRole("button", { name: "Tools" })).toHaveAttribute(
+      "data-active",
+    );
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    await openTools();
+    expect(
+      screen
+        .getAllByRole("menuitem")
+        .filter((item) => item.getAttribute("aria-current") === "page")
+        .map((item) => item.textContent),
+    ).toEqual(["History"]);
+  });
+
+  it("opens Tools inside the menu on a phone", async () => {
+    stubViewport({ phone: true });
+    renderSidebar(membership("PLAYER"));
+    const tools = await screen.findByRole("button", { name: "Tools" });
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "History" })).toBeNull();
+
+    fireEvent.click(tools);
+
+    expect(tools).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "World bible" })).toHaveAttribute(
+      "href",
+      "/projects/saltmere/world-bible",
+    );
+    expect(screen.getByRole("link", { name: "History" })).toHaveAttribute(
+      "href",
+      "/projects/saltmere/history",
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

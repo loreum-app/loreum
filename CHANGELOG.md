@@ -18,6 +18,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 - The history shows an import as one entry, which you can open or undo.
 - Before an undo in the history, Loreum says how many records it takes back.
+- The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
 
 ### Fixes
 

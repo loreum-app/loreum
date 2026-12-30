@@ -6,7 +6,6 @@ import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { confirmDiscard } from "@/lib/unsaved-changes";
-import { SignalDot } from "@/components/signal-panel";
 import {
   Sidebar,
   SidebarContent,
@@ -34,12 +33,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { SidebarTools } from "@/components/sidebar-tools";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
-import { roleLabel, setupLabel, useMembership } from "@/lib/members";
+import { roleLabel, useMembership } from "@/lib/members";
 import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
 import { QuestIcon } from "@/components/quests/icons";
 import {
@@ -47,6 +47,7 @@ import {
   type EditableEntityType,
 } from "@/components/dialogs/edit-entity-type-dialog";
 import {
+  House,
   Users,
   MapPin,
   Building2,
@@ -57,18 +58,12 @@ import {
   MapPinned,
   ChevronRight,
   Plus,
-  Printer,
   Check,
   X,
   Settings,
-  History,
-  ListChecks,
-  Link2Off,
-  BookOpen,
   MoreHorizontal,
   PackageOpen,
   Pencil,
-  SlidersHorizontal,
   Trash2,
   NotebookPen,
   type LucideIcon,
@@ -88,6 +83,34 @@ function BuiltInTypeIcon({
       className="h-4 w-4"
       style={color ? { color } : undefined}
     />
+  );
+}
+
+/** One of the sidebar's links to a page of the world. */
+function PageLink({
+  icon: Icon,
+  label,
+  href,
+  active,
+  onNavigate,
+}: {
+  icon: LucideIcon;
+  label: string;
+  href: string;
+  active: boolean;
+  onNavigate: () => void;
+}) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={active}
+        aria-current={active ? "page" : undefined}
+        render={<Link href={href} onClick={onNavigate} />}
+      >
+        <Icon className="h-4 w-4" />
+        {label}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
@@ -252,29 +275,27 @@ export function ProjectSidebar({
     <Sidebar className="top-14 h-[calc(100svh-3.5rem)]">
       {/* The collapse control lives in the workspace header, which stays put
           while content scrolls; a second one here was just a spare bar. */}
-      {/* The whole sidebar scrolls as one, from the world's name to Game setup. */}
+      {/* The whole sidebar scrolls as one, from the world's name to Settings. */}
       <SidebarContent>
         <SidebarHeader>
+          <div className="px-2 pt-1 pb-1.5">
+            <p className="truncate font-display text-base font-semibold tracking-[-0.02em]">
+              {projectName}
+            </p>
+            {membership?.role === "PLAYER" && (
+              <span className="mt-1 inline-block rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
+                {roleLabel(membership.world.kind, membership.role)}
+              </span>
+            )}
+          </div>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link href={basePath} onClick={handleNavClick} />}
-                className="h-auto flex-col items-start gap-1 py-2"
-              >
-                <span className="eyebrow flex items-center gap-2 text-muted-foreground">
-                  <SignalDot />
-                  World
-                </span>
-                <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
-                  {projectName}
-                </span>
-                {membership?.role === "PLAYER" && (
-                  <span className="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
-                    {roleLabel(membership.world.kind, membership.role)}
-                  </span>
-                )}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <PageLink
+              icon={House}
+              label="Dashboard"
+              href={basePath}
+              active={pathname === basePath}
+              onNavigate={handleNavClick}
+            />
           </SidebarMenu>
         </SidebarHeader>
         {/* Entities group with collapsible */}
@@ -453,154 +474,54 @@ export function ProjectSidebar({
                   ) &&
                   (hasQuests || !item.quests),
               )
-              .map((item) => {
-                const fullPath = `${basePath}/${item.href}`;
-                return (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton
-                      isActive={
-                        isActive(item.href) ||
-                        (item.otherPages?.some(isActive) ?? false)
-                      }
-                      render={<Link href={fullPath} onClick={handleNavClick} />}
-                    >
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
+              .map((item) => (
+                <PageLink
+                  key={item.href}
+                  icon={item.icon}
+                  label={item.label}
+                  href={`${basePath}/${item.href}`}
+                  active={
+                    isActive(item.href) ||
+                    (item.otherPages?.some(isActive) ?? false)
+                  }
+                  onNavigate={handleNavClick}
+                />
+              ))}
           </SidebarMenu>
         </SidebarGroup>
         {/* At the bottom while there is room, and after the rest otherwise. */}
         <SidebarFooter className="mt-auto">
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                isActive={isActive("history")}
-                render={
-                  <Link href={`${basePath}/history`} onClick={handleNavClick} />
-                }
-              >
-                <History className="h-4 w-4" />
-                History
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                isActive={isActive("world-bible")}
-                render={
-                  <Link
-                    href={`${basePath}/world-bible`}
-                    onClick={handleNavClick}
-                  />
-                }
-              >
-                <Printer className="h-4 w-4" />
-                World bible
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            {!playerView && (
-              <>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("unlinked")}
-                    render={
-                      <Link
-                        href={`${basePath}/unlinked`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <Link2Off className="h-4 w-4" />
-                    Unlinked names
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("style-guide")}
-                    render={
-                      <Link
-                        href={`${basePath}/style-guide`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    Style Guide
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("consistency")}
-                    render={
-                      <Link
-                        href={`${basePath}/consistency`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <ListChecks className="h-4 w-4" />
-                    Consistency
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("settings")}
-                    render={
-                      <Link
-                        href={`${basePath}/settings`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <Settings className="h-4 w-4" />
-                    Settings
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </>
-            )}
             {membership && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("notes")}
-                  render={
-                    <Link href={`${basePath}/notes`} onClick={handleNavClick} />
-                  }
-                >
-                  <NotebookPen className="h-4 w-4" />
-                  Notes
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              <PageLink
+                icon={NotebookPen}
+                label="Notes"
+                href={`${basePath}/notes`}
+                active={isActive("notes")}
+                onNavigate={handleNavClick}
+              />
             )}
-            {membership && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("members")}
-                  render={
-                    <Link
-                      href={`${basePath}/members`}
-                      onClick={handleNavClick}
-                    />
-                  }
-                >
-                  <Users className="h-4 w-4" />
-                  Members
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-            {membership && !playerView && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("setup")}
-                  render={
-                    <Link href={`${basePath}/setup`} onClick={handleNavClick} />
-                  }
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  {setupLabel(project.kind)}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+            <SidebarTools
+              projectSlug={projectSlug}
+              onNavigate={handleNavClick}
+            />
+            {/* Players have no Settings to find the members under. */}
+            {playerView ? (
+              <PageLink
+                icon={Users}
+                label="Members"
+                href={`${basePath}/members`}
+                active={isActive("members")}
+                onNavigate={handleNavClick}
+              />
+            ) : (
+              <PageLink
+                icon={Settings}
+                label="Settings"
+                href={`${basePath}/settings`}
+                active={["settings", "members", "setup"].some(isActive)}
+                onNavigate={handleNavClick}
+              />
             )}
           </SidebarMenu>
         </SidebarFooter>
