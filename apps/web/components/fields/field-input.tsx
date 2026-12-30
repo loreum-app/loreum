@@ -389,19 +389,11 @@ export function FieldInput({
       }));
       const resolved = (entities ?? []).some((e) => e.id === text);
       const quests = target === QUEST_REF_TARGET;
-      const labelId = `${id}-label`;
       return (
-        <div className="space-y-1" role="group" aria-labelledby={labelId}>
-          <p id={labelId} className="text-sm font-medium">
-            {field.label}
-            {field.required && (
-              <span aria-hidden className="text-muted-foreground">
-                {" "}
-                *
-              </span>
-            )}
-          </p>
+        <div className="space-y-1">
+          {label}
           <Combobox
+            id={id}
             options={options}
             value={resolved ? text : ""}
             onValueChange={(v) => onChange(v || null)}

@@ -235,7 +235,7 @@ describe("RelationshipFields", () => {
 
     expect(sameBothWays()).toBeChecked();
     expect(
-      screen.queryByRole("button", { name: "Other side's label" }),
+      screen.queryByLabelText("Other side's label"),
     ).not.toBeInTheDocument();
     expect(labelField("Label")).toHaveAccessibleDescription(
       "How Anakin Skywalker and Leia Organa relate to each other.",

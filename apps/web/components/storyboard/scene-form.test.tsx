@@ -53,9 +53,7 @@ describe("Scene form cast", () => {
 
   it("offers items as well as characters to add to the cast", () => {
     const { onChange } = renderForm([]);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add character or item..." }),
-    );
+    fireEvent.click(screen.getByLabelText("Characters"));
 
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {

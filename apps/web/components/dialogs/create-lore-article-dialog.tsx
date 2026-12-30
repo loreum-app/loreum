@@ -138,8 +138,9 @@ export function CreateLoreArticleDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label>Category</Label>
+              <Label htmlFor="new-lore-category">Category</Label>
               <CategoryPicker
+                id="new-lore-category"
                 categories={categories}
                 value={category}
                 onValueChange={setCategory}

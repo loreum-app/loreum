@@ -35,6 +35,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - The account page's link to a world's credit opens the credit.
 - Every page of a world is centered, with the same margins.
 - The button that chooses a file looks like a button.
+- Screen readers say what is chosen in lists that you can search.
 
 ## [0.18.0] - 2026-12-28
 

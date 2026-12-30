@@ -271,7 +271,7 @@ describe("a quest on a phone", () => {
   it("opens the path that leads nowhere yet, and connects it to a card", async () => {
     await renderEditor();
     fireEvent.click(button("1 path leads nowhere yet"));
-    fireEvent.click(await screen.findByRole("button", { name: "Leads to" }));
+    fireEvent.click(await screen.findByLabelText("Leads to"));
     fireEvent.click(
       await screen.findByRole("button", { name: /^Relay restored/ }),
     );

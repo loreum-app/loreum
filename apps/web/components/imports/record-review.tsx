@@ -21,7 +21,6 @@ import {
 import {
   ACTION_LABELS,
   actionsFor,
-  importKindLabel,
   placeLabel,
   withRecordChoices,
 } from "@/lib/imports";
@@ -201,7 +200,7 @@ export function RecordReview({
                   </p>
                 </div>
                 <KindPicker
-                  aria-label={`Type of ${record.name}: ${importKindLabel(kind)}`}
+                  aria-label={`Type of ${record.name}`}
                   value={kind}
                   types={types}
                   disabled={disabled || record.saved}
