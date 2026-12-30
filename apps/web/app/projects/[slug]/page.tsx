@@ -10,6 +10,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { useMembership, useWorldAccess } from "@/lib/members";
 import { PlayerHome } from "@/components/members/player-home";
 import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
+import { buttonVariants } from "@loreum/ui/button";
 import {
   FileUp,
   Users,
@@ -112,9 +113,9 @@ function AuthorDashboard() {
           {canAuthor && (
             <Link
               href={`/import?world=${encodeURIComponent(params.slug)}`}
-              className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+              className={buttonVariants({ variant: "outline" })}
             >
-              <FileUp className="h-3.5 w-3.5" />
+              <FileUp className="mr-1 h-4 w-4" />
               Import files
             </Link>
           )}
