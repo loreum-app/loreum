@@ -64,10 +64,14 @@ export function entryTimes(entry: HistoryEntry): string {
   }`;
 }
 
+/** The kind of record an entry is about, as a label: "Character". */
+export function recordKind(entry: HistoryEntry): string {
+  return entry.record.kind.charAt(0).toUpperCase() + entry.record.kind.slice(1);
+}
+
 /** "Character: Brother Ostin", or "Style guide" for records without a name. */
 export function recordDisplay(entry: HistoryEntry): string {
-  const kind =
-    entry.record.kind.charAt(0).toUpperCase() + entry.record.kind.slice(1);
+  const kind = recordKind(entry);
   return entry.record.name ? `${kind}: ${entry.record.name}` : kind;
 }
 

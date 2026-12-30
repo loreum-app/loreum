@@ -105,7 +105,7 @@ export default function MembersDocsPage() {
       <Steps
         items={[
           <>
-            Choose <Ui>Members</Ui> in the world sidebar, then <Ui>Invite</Ui>.
+            Press <Ui>Invite</Ui> at the top of the world&apos;s Dashboard.
           </>,
           <>
             Under <Ui>Invite as</Ui>, keep <Ui>Player</Ui>. The GM choice says{" "}

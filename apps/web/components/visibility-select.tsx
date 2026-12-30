@@ -48,6 +48,8 @@ interface VisibilitySelectProps {
   onChange: (value: ProjectVisibility) => void;
   className?: string;
   disabled?: boolean;
+  /** Names the select where no label on the page does. */
+  "aria-label"?: string;
 }
 
 export function VisibilitySelect({
@@ -56,6 +58,7 @@ export function VisibilitySelect({
   onChange,
   className,
   disabled,
+  "aria-label": ariaLabel,
 }: VisibilitySelectProps) {
   return (
     <Select
@@ -65,7 +68,7 @@ export function VisibilitySelect({
       }}
       disabled={disabled}
     >
-      <SelectTrigger id={id} className={className}>
+      <SelectTrigger id={id} className={className} aria-label={ariaLabel}>
         {/* The trigger shows the stored value unless it is given a label. */}
         <SelectValue>{visibilityLabel(value)}</SelectValue>
       </SelectTrigger>

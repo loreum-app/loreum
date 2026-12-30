@@ -8,7 +8,9 @@ import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { BuiltInEntityList } from "./built-in-entity-list";
 import LocationsPage from "../locations/page";
 
+const address = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(address.query),
   useParams: () => ({ slug: "reach" }),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/projects/reach/entities/characters",
@@ -83,6 +85,7 @@ function characterIconColors(container: HTMLElement) {
 
 describe("BuiltInEntityList", () => {
   beforeEach(() => {
+    address.query = "";
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation(serve as unknown as typeof api);
   });
@@ -140,6 +143,28 @@ describe("BuiltInEntityList", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       /^Characters1$/,
     );
+  });
+
+  it("shows only the entities without a description when the address asks for them", async () => {
+    address.query = "missing=description";
+    const described = {
+      ...mara,
+      id: "e2",
+      name: "Odo Fenn",
+      slug: "odo-fenn",
+      description: "A retired sailor.",
+    };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/entities?type=CHARACTER"
+        ? Promise.resolve([mara, described])
+        : serve(url, init)) as unknown as typeof api);
+    renderCharacters();
+
+    expect(await screen.findByText("Mara Vell")).toBeInTheDocument();
+    expect(screen.queryByText("Odo Fenn")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Show all characters" }),
+    ).toHaveAttribute("href", "/projects/reach/entities/characters");
   });
 
   it("filters the list by kind and shows each entity's kind", async () => {

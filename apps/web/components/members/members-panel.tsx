@@ -65,12 +65,17 @@ type Pending =
  * the plan's seats and places. The owner and Authors/GMs with admin rights
  * manage players; only the owner changes roles and admin rights.
  */
-export function MembersPanel() {
+export function MembersPanel({
+  startInviting = false,
+}: {
+  /** Opens the invite form as soon as the members have loaded. */
+  startInviting?: boolean;
+}) {
   const { project } = useProject();
   const [data, setData] = useState<WorldMembersResponse | null>(null);
   const [characters, setCharacters] = useState<Entity[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(startInviting);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [resent, setResent] = useState<CreatedInvite | null>(null);

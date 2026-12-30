@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import {
   fireEvent,
   render,
@@ -123,10 +124,10 @@ function serve(response: WorldMembersResponse) {
   });
 }
 
-function renderPanel() {
+function renderPanel(props: ComponentProps<typeof MembersPanel> = {}) {
   return render(
     <ProjectProvider value={{ project: SALTMERE, setProject: () => {} }}>
-      <MembersPanel />
+      <MembersPanel {...props} />
     </ProjectProvider>,
   );
 }
@@ -440,6 +441,14 @@ describe("MembersPanel", () => {
         }),
       },
     );
+  });
+
+  it("opens the invite form when a link to the page asks for it", async () => {
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    renderPanel({ startInviting: true });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Email")).toBeInTheDocument();
   });
 
   it("asks for an address before sending an invite", async () => {

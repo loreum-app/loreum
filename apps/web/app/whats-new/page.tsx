@@ -17,6 +17,7 @@ const releases = [
       "Add ready-made types for species, cultures, languages, magic systems, spells, and technologies",
       "Say what needs what and what is strong against what, and see it as a skill tree or tech tree",
       "Download voice scripts and translation sheets, and upload the finished translations",
+      "Open a world on its new Dashboard, with counts, the progress of your scenes, the last changes, and what needs attention",
     ],
   },
   {

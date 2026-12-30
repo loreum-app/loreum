@@ -23,8 +23,8 @@ export default function PublicWikiDocsPage() {
 
       <H2 id="visibility">Visibility</H2>
       <P>
-        Set visibility under <Ui>Settings</Ui> in the world sidebar. You can
-        change it at any time.
+        Set visibility at the top of the world&apos;s Dashboard, or under{" "}
+        <Ui>Settings</Ui> in the world sidebar. You can change it at any time.
       </P>
       <DefinitionTable
         head={["Setting", "Who can see the wiki"]}

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
@@ -18,6 +19,7 @@ import { designerPath, entityTypeRoute } from "@/lib/sheet-designer";
 import { useMembership } from "@/lib/members";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
+import { MissingFilterNotice } from "@/components/workspace/missing-filter-notice";
 
 const ROUTE: Record<BuiltInEntityType, string> = {
   CHARACTER: "characters",
@@ -75,6 +77,8 @@ export function BuiltInEntityList({
     membership?.role === "PLAYER" ? membership.characters.map((c) => c.id) : [],
   );
   const [showHidden, setShowHidden] = useState(false);
+  // The Dashboard links here for the entities that have no description.
+  const undescribedOnly = useSearchParams().get("missing") === "description";
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
   const noun = title.toLowerCase();
@@ -137,6 +141,7 @@ export function BuiltInEntityList({
   const shown = entities.filter(
     (e) =>
       (showHidden || !hiddenByDefault?.matches(e)) &&
+      (!undescribedOnly || !e.description) &&
       (kindFilter === ""
         ? true
         : kindFilter === NO_KIND
@@ -238,25 +243,35 @@ export function BuiltInEntityList({
                 </Label>
               </div>
             )}
-            <EntityList
-              icon={Icon}
-              iconColor={iconColor}
-              noun={noun}
-              rows={shown.map((entity) => ({
-                id: entity.id,
-                href: `/projects/${params.slug}/entities/${ROUTE[type]}/${entity.slug}`,
-                name: entity.name,
-                names: entity.names ?? [],
-                summary: entity.summary ?? null,
-                imageUrl: entity.imageUrl ?? null,
-                imageCrop: entity.imageCrop ?? null,
-                facts: [entity.kind, ...facts(entity)].filter(
-                  (fact): fact is string => Boolean(fact),
-                ),
-                secret: entity.secret,
-                yours: yours.has(entity.id),
-              }))}
-            />
+            {undescribedOnly && (
+              <MissingFilterNotice
+                noun={noun}
+                missing="description"
+                found={shown.length}
+                allHref={`/projects/${params.slug}/entities/${ROUTE[type]}`}
+              />
+            )}
+            {(shown.length > 0 || !undescribedOnly) && (
+              <EntityList
+                icon={Icon}
+                iconColor={iconColor}
+                noun={noun}
+                rows={shown.map((entity) => ({
+                  id: entity.id,
+                  href: `/projects/${params.slug}/entities/${ROUTE[type]}/${entity.slug}`,
+                  name: entity.name,
+                  names: entity.names ?? [],
+                  summary: entity.summary ?? null,
+                  imageUrl: entity.imageUrl ?? null,
+                  imageCrop: entity.imageCrop ?? null,
+                  facts: [entity.kind, ...facts(entity)].filter(
+                    (fact): fact is string => Boolean(fact),
+                  ),
+                  secret: entity.secret,
+                  yours: yours.has(entity.id),
+                }))}
+              />
+            )}
           </>
         )}
       </div>

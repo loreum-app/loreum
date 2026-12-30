@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { MessageSquare, Plus } from "lucide-react";
 import type {
   ConversationSummary,
@@ -18,6 +18,7 @@ import { ConversationRows, QuestGroups } from "@/components/quests/quest-rows";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
 import { EmptyList } from "@/components/storyboard/rows";
 import { ListHeader } from "@/components/workspace/entity-list";
+import { MissingFilterNotice } from "@/components/workspace/missing-filter-notice";
 import { audienceLabel, playedAtTable, useMembership } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -63,6 +64,9 @@ function Lists({ tab, playerView }: { tab: Tab; playerView: boolean }) {
   const projectSlug = project.slug;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [creating, setCreating] = useState(false);
+  // The Dashboard links here for the quests that nobody gives.
+  const withoutGiver =
+    useSearchParams().get("missing") === "giver" && !playerView;
 
   const reload = useCallback(() => {
     const request: Promise<Load> =
@@ -151,11 +155,25 @@ function Lists({ tab, playerView }: { tab: Tab; playerView: boolean }) {
         )}
         {load.status === "quests" ? (
           load.quests.length > 0 ? (
-            <QuestGroups
-              projectSlug={projectSlug}
-              quests={load.quests}
-              audience={audience}
-            />
+            <>
+              {withoutGiver && (
+                <MissingFilterNotice
+                  noun="quests"
+                  missing="giver"
+                  found={load.quests.filter(({ giver }) => !giver).length}
+                  allHref={`/projects/${projectSlug}/quests`}
+                />
+              )}
+              <QuestGroups
+                projectSlug={projectSlug}
+                quests={
+                  withoutGiver
+                    ? load.quests.filter(({ giver }) => !giver)
+                    : load.quests
+                }
+                audience={audience}
+              />
+            </>
           ) : (
             <EmptyList
               icon={QuestIcon}

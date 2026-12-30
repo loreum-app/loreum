@@ -673,6 +673,12 @@ const phases: RoadmapPhase[] = [
           "Ready-made types for magic, spells, and technologies, and a chart of what needs what and what is strong against what",
         status: "done",
       },
+      {
+        title: "World dashboard",
+        description:
+          "Counts, writing progress, the last changes, and what needs attention, on the first page of a world",
+        status: "done",
+      },
     ],
   },
   {
