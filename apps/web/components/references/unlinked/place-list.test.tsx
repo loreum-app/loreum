@@ -259,6 +259,37 @@ describe("Names without a link", () => {
     ]);
   });
 
+  it("says which records a no covered when more share the name than are listed", async () => {
+    const town = { ...kael, id: "town", kind: "LOCATION" as const };
+    answerWith([
+      place({
+        candidates: [candidate, { ...candidate, target: town }],
+        moreCandidates: 3,
+      }),
+    ]);
+    show();
+    await screen.findByText("Kael", { selector: "mark" });
+
+    click("Not this one");
+
+    expect(
+      await screen.findByText(
+        /^The 2 records listed won't be suggested here\./,
+      ),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: 'Never "Kael"' }),
+      ).toBeEnabled(),
+    );
+    click('Never "Kael"');
+    expect(
+      await screen.findByText(
+        /^"Kael" won't be suggested for the 2 records listed\./,
+      ),
+    ).toBeVisible();
+  });
+
   it("says what the text will have, how many places a no covers, and why there is no link", async () => {
     answerWith([
       place({ alike: 3 }),

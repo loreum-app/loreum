@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { MAX_NAME_CANDIDATES } from "@loreum/types";
 import type {
   DismissUnlinkedNameRequest,
   LinkUnlinkedNamesRequest,
@@ -127,10 +128,10 @@ export class LinkUnlinkedNamesDto implements LinkUnlinkedNamesRequest {
 }
 
 export class DismissUnlinkedNameDto implements DismissUnlinkedNameRequest {
-  @ApiProperty({ type: [TargetRefDto], maxItems: 20 })
+  @ApiProperty({ type: [TargetRefDto], maxItems: MAX_NAME_CANDIDATES })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(20)
+  @ArrayMaxSize(MAX_NAME_CANDIDATES)
   @ValidateNested({ each: true })
   @Type(() => TargetRefDto)
   targets!: TargetRefDto[];

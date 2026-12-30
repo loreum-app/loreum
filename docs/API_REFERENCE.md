@@ -668,7 +668,7 @@ Only authors reach these routes; a player gets `403`. A request that reads every
 
 `refused` in the answer for the whole world lists every name that authors said no to: `{ target, name, never, places }`. `never` is true when the name isn't suggested anywhere, and such a name is listed even when no text has it (`places` is 0). Otherwise `places` counts the refused places. A refusal of a name that its record no longer has, or of a sentence that has changed, applies to nothing and isn't listed.
 
-Saying no to a place covers every place of the text that reads the same; the place's `alike` counts them. A name that many records share has the first 50 as `candidates`, and `moreCandidates` counts the others.
+Saying no to a place covers every place of the text that reads the same; the place's `alike` counts them. A name that many records share has the first 50 as `candidates`, the record that was asked about always among them, and `moreCandidates` counts the others. A dismissal takes up to 50 `targets`, so it can cover all that a place offers.
 
 A place has a `warning` for a record when readers may be able to read the text and the record, or the name the link uses, is hidden from them. Linking such a place without `warningsSeen: true` gets `409`. A candidate without a `link` says why in `noLink`: `shared`, `brackets`, or `hidden` (a link would say whose secret name the words are).
 

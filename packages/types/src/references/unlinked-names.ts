@@ -4,6 +4,12 @@ import type {
   ReferenceTargetModel,
 } from "./types";
 
+/**
+ * The most records that a place offers for its name, and that one answer says
+ * no to, so an author can refuse all that a place offers.
+ */
+export const MAX_NAME_CANDIDATES = 50;
+
 /** A record whose name is written somewhere without a link. */
 export interface UnlinkedRecordRef {
   model: ReferenceTargetModel;
@@ -62,7 +68,10 @@ export interface UnlinkedNamePlace {
    * to one says no to all of them.
    */
   alike: number;
-  /** More than one when records share the name; the first 50. */
+  /**
+   * More than one when records share the name; the first MAX_NAME_CANDIDATES,
+   * the record that was asked about always among them.
+   */
   candidates: UnlinkedNameCandidate[];
   /** Records with the name that `candidates` leaves out. */
   moreCandidates: number;
@@ -162,6 +171,7 @@ export interface LinkUnlinkedNamesResult {
 
 /** Body of PUT .../references/unlinked/dismissals. Send `place` or `name`. */
 export interface DismissUnlinkedNameRequest {
+  /** At most MAX_NAME_CANDIDATES. */
   targets: UnlinkedRecordRef[];
   /** A place's id. */
   place?: string;

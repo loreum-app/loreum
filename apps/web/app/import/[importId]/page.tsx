@@ -21,6 +21,7 @@ import {
 import { ImportOutcome } from "@/components/imports/import-outcome";
 import { ImportReviewForm } from "@/components/imports/import-review-form";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 
 export default function ImportDetailPage() {
@@ -67,7 +68,7 @@ function ImportSteps({ id }: { id: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="break-words">{filesLabel(data)}</h1>
@@ -145,7 +146,7 @@ function ImportSteps({ id }: { id: string }) {
         onClose={() => setRemoving(null)}
         onRemoved={() => router.push("/import")}
       />
-    </div>
+    </PageContainer>
   );
 }
 
