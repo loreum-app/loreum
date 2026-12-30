@@ -7,7 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ImportRecord, ImportReview, WorldImport } from "@loreum/types";
+import type {
+  ImportRecord,
+  ImportReview,
+  ImportTable,
+  WorldImport,
+} from "@loreum/types";
 import { ApiError, api } from "@/lib/api";
 import ImportDetailPage from "./page";
 
@@ -265,8 +270,8 @@ describe("the review", () => {
     ).toHaveTextContent("2,000 changes on this plan");
   });
 
-  it("matches the columns of a spreadsheet only when they are applied", async () => {
-    stored = imported({
+  const spreadsheet = (given: Partial<ImportTable> = {}) =>
+    imported({
       source: "SPREADSHEET",
       tables: [
         {
@@ -279,12 +284,91 @@ describe("the review", () => {
             { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
             { index: 1, heading: "Plans", samples: ["Flee"], use: "field" },
           ],
+          ...given,
         },
       ],
     });
+
+  /** The menu for the Plans column, as its groups with their options. */
+  const placesForPlans = async () => {
+    fireEvent.click(
+      await screen.findByRole("combobox", { name: "Where Plans goes" }),
+    );
+    const menu = await screen.findByRole("listbox");
+    return within(menu).getAllByRole("group").map((group) => ({
+      group: document.getElementById(group.getAttribute("aria-labelledby")!)!
+        .textContent,
+      options: within(group)
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("aria-label")),
+    }));
+  };
+
+  it("groups the places a character's column can go, and names the field by the heading", async () => {
+    stored = spreadsheet();
+    render(<ImportDetailPage />);
+    expect(await placesForPlans()).toEqual([
+      {
+        group: "Part of the record",
+        options: [
+          "Name",
+          "Summary",
+          "Description",
+          "Backstory",
+          "Tags",
+          "Other names",
+        ],
+      },
+      { group: "Only authors see", options: ["Notes", "Secrets"] },
+      {
+        group: "Other",
+        options: [
+          'Field "Plans"',
+          "Marks hidden records (yes/no)",
+          "Don't import",
+        ],
+      },
+    ]);
+  });
+
+  it("offers a category and no other names for lore articles", async () => {
+    stored = spreadsheet({ kind: "ARTICLE" });
+    render(<ImportDetailPage />);
+    expect((await placesForPlans())[0]).toEqual({
+      group: "Part of the record",
+      options: [
+        "Name",
+        "Summary",
+        "Description",
+        "Backstory",
+        "Tags",
+        "Category",
+      ],
+    });
+  });
+
+  it("says that a category isn't imported for a character", async () => {
+    stored = spreadsheet({
+      columns: [
+        { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
+        { index: 1, heading: "Category", samples: ["Crew"], use: "category" },
+      ],
+    });
+    render(<ImportDetailPage />);
+    const menu = await screen.findByRole("combobox", {
+      name: "Where Category goes",
+    });
+    expect(menu).toHaveTextContent("Category");
+    expect(menu).toHaveAccessibleDescription(
+      "Only lore articles have a category, so this column isn't imported.",
+    );
+  });
+
+  it("matches the columns of a spreadsheet only when they are applied", async () => {
+    stored = spreadsheet();
     render(<ImportDetailPage />);
     fireEvent.click(
-      await screen.findByRole("combobox", { name: "Plans goes into" }),
+      await screen.findByRole("combobox", { name: "Where Plans goes" }),
     );
     const secrets = await screen.findByRole("option", { name: "Secrets" });
     fireEvent.pointerDown(secrets);

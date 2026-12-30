@@ -83,13 +83,35 @@ export default function ImportDocsPage() {
       <P>
         Use a <Code>.csv</Code> or <Code>.xlsx</Code> file whose first row holds
         the headings. Each row becomes a record, and each sheet one kind of
-        record. Loreum matches the columns by their headings, and you can change
-        each match under <Ui>Columns</Ui>. A column that matches nothing becomes
-        a field of its own. Separate several tags or other names with commas. A
-        column of notes or comments goes into Notes, which only you and your
-        co-authors can read. In a lore article, it becomes a secret section.
-        Formulas are imported as their last result.
+        record. Loreum matches the columns by their headings. Under{" "}
+        <Ui>Columns</Ui>, you see each column with its first values, and you can
+        change where it goes in Loreum. Formulas are imported as their last
+        result.
       </P>
+      <List
+        items={[
+          <>
+            A column that matches nothing goes into a field with its heading,
+            such as <Ui>Field &quot;Role&quot;</Ui>. Loreum fills the field that
+            matches, or adds a new one. In a lore article, it becomes one of the
+            facts.
+          </>,
+          <>Separate several tags or other names with commas.</>,
+          <>
+            Only authors can read <Ui>Notes</Ui>. <Ui>Secrets</Ui> are for
+            authors too, and for the player that a character belongs to. In a
+            lore article, both become secret sections.
+          </>,
+          <>
+            <Ui>Marks hidden records (yes/no)</Ui> is for a column that says
+            which records are secret. Yes hides the record. Under a heading such
+            as Public, no hides it.
+          </>,
+          <>
+            Choose <Ui>Don&apos;t import</Ui> to leave a column out.
+          </>,
+        ]}
+      />
 
       <H2 id="markdown">Markdown and Obsidian</H2>
       <P>
