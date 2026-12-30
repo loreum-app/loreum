@@ -61,7 +61,7 @@ async function readBySource(
   if (inputs.every(isSheet)) {
     return {
       source: "SPREADSHEET",
-      ...(await readSpreadsheets(inputs, tables, options.maxRecords)),
+      ...(await readSpreadsheets(inputs, tables, options)),
     };
   }
   if (inputs.some(isSheet)) {

@@ -39,8 +39,10 @@ import { filesOf, ImportFiles } from "./import-files";
 import { ImportPlanner, type PlanThread } from "./import-planner";
 import { ImportStopped, RunTakenOver, type ImportRun } from "./import-run";
 import { ImportSaver } from "./import-saver";
+import { importTemplate } from "./import-template";
 import { ImportUndoer } from "./import-undoer";
 import { readFiles } from "./read-files";
+import { EMPTY_WORLD } from "./plan/world-snapshot";
 import { SavedParts } from "./saved-parts";
 import { deleteOldUploads } from "./upload-folder";
 import { WorldSnapshots } from "./world-snapshots";
@@ -223,6 +225,18 @@ export class ImportsService {
       throw error;
     }
     return this.view(await this.rowOf(userId, id));
+  }
+
+  /** A blank spreadsheet for this world's types, or for the built-in ones. */
+  async template(userId: string, projectSlug?: string): Promise<Buffer> {
+    if (projectSlug === undefined) return importTemplate(EMPTY_WORLD);
+    const { project } = await this.worldAccess.resolve(
+      projectSlug,
+      { userId },
+      "author",
+    );
+    await this.assertWorldTakes(project.id, userId, this.prisma);
+    return importTemplate(await this.snapshots.typesOf(project.id));
   }
 
   /** The author's imports, newest first, without their reviews. */
@@ -435,11 +449,13 @@ export class ImportsService {
           bytes: new Uint8Array(await this.files.file(id, index)),
         })),
       );
+      const { types } = await this.snapshots.typesOf(row.projectId);
       const { source, tables, proposal } = await readFiles(
         {
           files,
           tables: (row.choices as ImportChoices).tables ?? {},
           maxRecords: IMPORT_LIMITS.records,
+          typeNames: types.map(({ name }) => name),
         },
         async (picture, contents) => {
           // Counted first, so that whatever is stored is deleted later.

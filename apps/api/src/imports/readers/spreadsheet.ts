@@ -1,12 +1,7 @@
-import type {
-  ImportColumnUse,
-  ImportKind,
-  ImportTable,
-  ImportTableChoice,
-} from "@loreum/types";
+import type { ImportKind, ImportTable, ImportTableChoice } from "@loreum/types";
 import { readCsv } from "../files/csv";
 import { FileRefusal } from "../files/refusal";
-import type { Sheet, SheetRow } from "../files/sheet";
+import { isGuide, type Sheet, type SheetRow } from "../files/sheet";
 import { readWorkbook } from "../files/xlsx";
 import { proposedRecord, withoutMarks, type ProposedRecord } from "../proposal";
 import {
@@ -29,27 +24,35 @@ import {
   Warnings,
   type FileProposal,
   type InputFile,
+  type ReadOptions,
 } from "./input";
 import { found } from "./record-limits";
+import { fieldLabel, guessedUse } from "./headings";
 import { kindNamed, knownKind } from "./kinds";
 import { otherNamesOf, safeName } from "./names";
 import { TOO_DEEP } from "./note-text";
+import { typeSheets } from "./type-sheets";
 
 export const SHEET_EXTENSIONS = ["csv", "tsv", "xlsx"];
 
 /** How many of a column's values the author sees when matching it. */
 const SAMPLES = 3;
 const SAMPLE_LENGTH = 80;
+/** Room for the longest label of a field, and for what `headingForField` adds. */
+const HEADING_MAX = 120;
 
 /** Reads each sheet as one kind of record, a row for each. */
 export async function readSpreadsheets(
   inputs: readonly InputFile[],
   choices: Record<string, ImportTableChoice>,
-  maxRecords: number,
+  { maxRecords, typeNames = [] }: Omit<ReadOptions, "keepPicture">,
 ): Promise<FileProposal & { tables: ImportTable[] }> {
   const warnings = new Warnings();
   const tables: ImportTable[] = [];
   const records: ProposedRecord[] = [];
+  const ownTypes = new Map(
+    typeSheets(typeNames).map(({ type, sheet }) => [sheet.toLowerCase(), type]),
+  );
   let rowsLeft = maxRecords;
   for (const input of inputs) {
     const sheets =
@@ -58,10 +61,10 @@ export async function readSpreadsheets(
         : [readCsv(input.bytes, rowsLeft)];
     for (const sheet of sheets) {
       const [titles, ...rows] = sheet.rows;
-      if (!titles || !rows.length) continue;
+      if (!titles || !rows.length || isGuide(sheet.rows)) continue;
       rowsLeft -= rows.length;
       const id = `t${tables.length + 1}`;
-      const table = tableOf(id, input.name, sheet, choices[id] ?? {});
+      const table = tableOf(id, input.name, sheet, ownTypes, choices[id] ?? {});
       tables.push(table);
       for (const record of recordsOf(table, sheet.hidden, rows, warnings)) {
         records.push(record);
@@ -83,6 +86,7 @@ function tableOf(
   id: string,
   file: string,
   sheet: Sheet,
+  ownTypes: ReadonlyMap<string, string>,
   choice: ImportTableChoice,
 ): ImportTable {
   const [titles, ...rows] = sheet.rows;
@@ -102,7 +106,9 @@ function tableOf(
     .map((index) => {
       const cell = titles!.cells.get(index);
       const written =
-        cell && "text" in cell ? withoutMarks(cell.text).slice(0, 100) : "";
+        cell && "text" in cell
+          ? withoutMarks(cell.text).slice(0, HEADING_MAX)
+          : "";
       const base =
         written.replace(/\s+/g, " ").trim() || `Column ${letters(index)}`;
       let heading = base;
@@ -137,7 +143,7 @@ function tableOf(
     file,
     sheet: sheet.name,
     rowCount: rows.length,
-    kind: choice.kind ?? kindOfTable(sheet.name, file),
+    kind: choice.kind ?? kindOfTable(sheet.name, file, ownTypes),
     columns,
   };
 }
@@ -150,8 +156,14 @@ function letters(index: number): string {
 }
 
 /** What the sheet's name, or else the file's, says that its rows are. */
-function kindOfTable(sheet: string | null, file: string): ImportKind {
+function kindOfTable(
+  sheet: string | null,
+  file: string,
+  ownTypes: ReadonlyMap<string, string>,
+): ImportKind {
   const names = [sheet ?? "", file.replace(/\.[^.]+$/, "")];
+  const ownType = ownTypes.get((sheet ?? names[1]!).trim().toLowerCase());
+  if (ownType) return `TYPE:${ownType}`;
   for (const name of names) {
     const known =
       knownKind(name) ??
@@ -170,51 +182,6 @@ function kindOfTable(sheet: string | null, file: string): ImportKind {
     (own && kindNamed(own.replace(/[_-]+/g, " ").replace(/([^s])s$/, "$1"))) ||
     "CHARACTER"
   );
-}
-
-const USES: [ImportColumnUse, RegExp][] = [
-  ["name", /^(?:(?:full |character |item |place |display )?name|title)$/],
-  [
-    "otherNames",
-    /^(?:alias(?:es)?|other names?|aka|also known as|nicknames?)$/,
-  ],
-  ["tags", /^(?:tags?|labels?|keywords?)$/],
-  ["summary", /^(?:summary|short description|tagline|blurb|excerpt)$/],
-  [
-    "description",
-    /^(?:description|text|content|body|about|details|bio|biography|article)$/,
-  ],
-  ["backstory", /^(?:backstory|background|history)$/],
-  ["notes", /^(?:notes?|comments?|remarks?)$/],
-  ["category", /^category$/],
-];
-
-/** What a column fills, by its heading and, where that isn't enough, its values. */
-function guessedUse(
-  heading: string,
-  values: () => readonly string[],
-): ImportColumnUse {
-  const word = heading
-    .toLowerCase()
-    .replace(/[\s_-]+/g, " ")
-    .trim();
-  const marks = () => values().map((value) => markOfProperty(heading, value));
-  if (isStateProperty(heading)) {
-    return marks().some((mark) => mark === "hidden" || mark === "unclear")
-      ? "secret"
-      : "field";
-  }
-  // "GM" can head a mark or the GM's words.
-  if (/^(?:gm|dm)s?$/.test(word)) {
-    return values().some(
-      (value) => value.trim() && markOfProperty(heading, value) !== "unclear",
-    )
-      ? "secret"
-      : "secrets";
-  }
-  if (markOfProperty(heading, "yes") !== null) return "secret";
-  if (markOfName(heading) !== null) return "secrets";
-  return USES.find(([, pattern]) => pattern.test(word))?.[0] ?? "field";
 }
 
 function recordsOf(
@@ -388,7 +355,7 @@ function draftOf(
         draft.category ??= value.replace(/\s+/g, " ").slice(0, 100).trim();
         break;
       case "field":
-        draft.fields.push({ label: heading, value });
+        draft.fields.push({ label: fieldLabel(heading), value });
         break;
       default:
         draft.texts[use] = joined(draft.texts[use], value);

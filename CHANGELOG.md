@@ -16,6 +16,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
 - The game data export includes what needs what and what is strong against what.
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+- Bring in notes in other formats with your own AI app or a blank spreadsheet that you can download.
 - The history shows an import as one entry, which you can open or undo.
 - Before an undo in the history, Loreum says how many records it takes back.
 - The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.

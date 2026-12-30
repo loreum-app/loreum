@@ -6,12 +6,13 @@ import { proposalFile, readProposal } from "./readers/read-proposal";
 
 /** Reads the files of one import and answers with what they hold; see read-files.ts. */
 async function main(port: NonNullable<typeof parentPort>): Promise<void> {
-  const { files, tables, maxRecords } = workerData as ReadJob;
+  const { files, tables, maxRecords, typeNames } = workerData as ReadJob;
   const answer = (message: ReadAnswer, transfer: ArrayBuffer[] = []) =>
     port.postMessage(message, transfer);
   try {
     const proposal = await readProposal(files, tables, {
       maxRecords,
+      typeNames,
       keepPicture: async (picture, contents) => {
         // Waits until it is kept, so that the pictures don't fill the memory.
         const kept = once(port, "message");

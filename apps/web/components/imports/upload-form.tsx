@@ -15,7 +15,8 @@ export interface ImportWorld {
   name: string;
 }
 
-const NEW_WORLD = "";
+/** The choice of a world that doesn't exist yet. */
+export const NEW_WORLD = "";
 
 const KINDS_OF_FILES = [
   {
@@ -37,20 +38,18 @@ const KINDS_OF_FILES = [
 
 export function UploadForm({
   worlds,
-  requestedWorld,
+  world,
+  onWorldChange,
   onUploaded,
 }: {
   worlds: readonly ImportWorld[];
-  requestedWorld: string | null;
+  /** The slug of the chosen world, or NEW_WORLD. */
+  world: string;
+  onWorldChange: (world: string) => void;
   onUploaded: (made: WorldImport) => void;
 }) {
   const id = useId();
   const [files, setFiles] = useState<File[]>([]);
-  const [world, setWorld] = useState(
-    worlds.some(({ slug }) => slug === requestedWorld)
-      ? requestedWorld!
-      : NEW_WORLD,
-  );
   const [name, setName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +120,7 @@ export function UploadForm({
             ...worlds.map(({ slug, name }) => ({ value: slug, label: name })),
           ]}
           value={world}
-          onValueChange={setWorld}
+          onValueChange={onWorldChange}
           clearable={false}
           searchPlaceholder="Search your worlds..."
           disabled={uploading}

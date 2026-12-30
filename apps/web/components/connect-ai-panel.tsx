@@ -61,7 +61,7 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
   };
 
   return (
-    <section>
+    <section id="connect-ai" className="scroll-mt-20">
       <div className="mb-4">
         <h2 className="flex items-center gap-2 text-lg font-medium">
           <Bot className="h-5 w-5" />

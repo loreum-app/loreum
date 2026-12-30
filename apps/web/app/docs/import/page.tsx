@@ -4,6 +4,7 @@ import {
   Code,
   DocLink,
   H2,
+  H3,
   List,
   P,
   Steps,
@@ -48,6 +49,59 @@ export default function ImportDocsPage() {
       <P>
         You need to be the world&apos;s owner or one of its authors. Loreum
         deletes the uploaded files once the import is done or removed.
+      </P>
+
+      <H2 id="other-formats">Notes in another format</H2>
+      <P>
+        Loreum can&apos;t read Word files, Google Docs, or plain text. An AI app
+        that you already use can bring them in for you. The{" "}
+        <DocLink href="/import">Import</DocLink> page has instructions that you
+        can copy for both ways below. Loreum doesn&apos;t send your notes to an
+        AI itself.
+      </P>
+      <H3 id="ai-app">Use your AI app</H3>
+      <P>
+        We recommend this way, because the app can add relationships, timeline
+        events, and quests too.
+      </P>
+      <Steps
+        items={[
+          <>
+            <DocLink href="/docs/mcp">Connect your AI app</DocLink> to the world
+            with read and write access. An app can only connect to a world that
+            exists, so create a new world first.
+          </>,
+          <>
+            Choose the world on the Import page and press{" "}
+            <Ui>Copy instructions</Ui>. Give the app the instructions and your
+            notes.
+          </>,
+          <>
+            Check the plan that the app shows you. The instructions tell it to
+            wait for your OK before it adds anything.
+          </>,
+        ]}
+      />
+      <P>
+        The app saves as it goes, so there is no review in Loreum. You can undo
+        its changes in the world&apos;s{" "}
+        <DocLink href="/docs/change-history">history</DocLink>, one batch at a
+        time. It can add a map only if it can send Loreum the picture or give a
+        public web address for it.
+      </P>
+      <H3 id="blank-spreadsheet">Use a spreadsheet</H3>
+      <P>
+        Press <Ui>Download blank spreadsheet</Ui> to get an <Code>.xlsx</Code>{" "}
+        file with a sheet for each type. When you choose a world first, the file
+        has that world&apos;s own types and fields too. Its first sheet explains
+        every heading. Give the file, your notes, and the copied instructions to
+        an AI chat that can make files, or fill it in yourself. Then upload it
+        on the Import page.
+      </P>
+      <P>
+        Keep the names of the sheets and the headings, and Loreum matches every
+        column for you. It leaves the instructions and empty sheets out. A
+        spreadsheet can&apos;t bring in relationships, timeline events, or maps.
       </P>
 
       <H2 id="same-name">Records with the same name</H2>

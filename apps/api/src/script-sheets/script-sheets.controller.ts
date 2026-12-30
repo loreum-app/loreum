@@ -54,9 +54,7 @@ import {
 } from "./sheet-version-header";
 import type { ReadFor } from "./read-xlsx";
 import { ScriptSheetsService } from "./script-sheets.service";
-
-const XLSX =
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+import { XLSX } from "./xlsx";
 
 // Multer's own limits stop reading at the cap, so an oversized upload is
 // refused (413) without being held in memory.

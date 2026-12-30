@@ -18,7 +18,19 @@ export interface Sheet {
 }
 
 /** Columns past this are ignored. */
-export const MAX_COLUMNS = 60;
+export const MAX_COLUMNS = 100;
+
+/**
+ * The first cell of the instructions in Loreum's blank spreadsheet. They are
+ * known by it and not by the sheet's name, which a person's own can have.
+ */
+export const GUIDE_MARK = "Loreum import instructions";
+
+/** Whether these are the rows of those instructions, which hold no records. */
+export function isGuide([titles]: readonly SheetRow[]): boolean {
+  const first = titles?.cells.get(0);
+  return first !== undefined && "text" in first && first.text === GUIDE_MARK;
+}
 
 export const tooManyRows = (maxRows: number) =>
   `One import can hold ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import one part at a time.`;
