@@ -388,7 +388,7 @@ describe("Names without a link", () => {
     await screen.findByText("Kael", { selector: "mark" });
     vi.mocked(api).mockReturnValue(new Promise(() => {}));
 
-    click("Show 2 places you said no to");
+    click("Show 2 places an author said no to");
 
     expect(await screen.findByText("Searching the texts...")).toBeVisible();
     expect(screen.getByText("Kael", { selector: "mark" })).toBeVisible();

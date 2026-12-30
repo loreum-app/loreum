@@ -218,6 +218,11 @@ export class WorldNames {
     return this.byRecord.get(recordKey(record))?.[0]?.target ?? null;
   }
 
+  /** The names of the record with this key, the main one first. */
+  namesOf(key: string): readonly RecordName[] {
+    return this.byRecord.get(key) ?? [];
+  }
+
   /** Finds one record's names: a quick test before every name is looked for. */
   finderOf(record: { model: string; id: string }): NameFinder {
     return new NameFinder(this.byRecord.get(recordKey(record)) ?? []);

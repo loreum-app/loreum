@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type {
@@ -10,25 +10,27 @@ import type {
   UnlinkedNamesSummary,
 } from "@loreum/types";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@loreum/ui/collapsible";
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { ChevronRight } from "lucide-react";
 import { LoadFailure } from "@/components/load-failure";
 import { counted } from "@/components/references/unlinked/counted";
+import { NameRow } from "@/components/references/unlinked/name-row";
 import {
+  errorMessage,
   recordLabel,
   UnlinkedPlaceList,
 } from "@/components/references/unlinked/place-list";
-import { api, ApiError } from "@/lib/api";
+import {
+  refusedAfter,
+  refusedKey,
+  type RefusalChange,
+} from "@/components/references/unlinked/places";
+import { RefusedNames } from "@/components/references/unlinked/refused-names";
+import { api } from "@/lib/api";
 import { useMembership } from "@/lib/membership-context";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -86,30 +88,71 @@ function WholeWorld({ slug }: { slug: string }) {
   const [summary, setSummary] = useState<UnlinkedNamesSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** The attempt that was answered last, whether well or not. */
+  const [answered, setAnswered] = useState(-1);
+  /** Goes up when a new summary is there, so open lists search anew. */
+  const [revision, setRevision] = useState(0);
+  /** The same for each refused name, when it changed outside its own list. */
+  const [refusedRevisions, setRefusedRevisions] = useState<
+    Record<string, number>
+  >({});
+  const [offeredAgain, setOfferedAgain] = useState<string | null>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  const searching = answered !== attempt;
 
   useEffect(() => {
-    let stale = false;
-    api<UnlinkedNamesSummary>(`/projects/${slug}/references/unlinked`)
+    const request = new AbortController();
+    const { signal } = request;
+    api<UnlinkedNamesSummary>(`/projects/${slug}/references/unlinked`, {
+      signal,
+    })
       .then((loaded) => {
-        if (stale) return;
+        if (signal.aborted) return;
         setSummary(loaded);
+        setRevision((n) => n + 1);
         setError(null);
       })
       .catch((err: unknown) => {
-        if (stale) return;
-        setError(
-          err instanceof ApiError ? err.message : "Couldn't search the texts.",
-        );
+        if (signal.aborted) return;
+        setError(errorMessage(err, "Couldn't search the texts."));
+      })
+      .finally(() => {
+        if (!signal.aborted) setAnswered(attempt);
       });
-    return () => {
-      stale = true;
-    };
+    return () => request.abort();
   }, [slug, attempt]);
 
-  if (error) {
-    return (
-      <LoadFailure message={error} onRetry={() => setAttempt((n) => n + 1)} />
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
+
+  const applyRefusal = (change: RefusalChange, isFromRefused: boolean) => {
+    setSummary(
+      (before) =>
+        before && { ...before, refused: refusedAfter(before.refused, change) },
     );
+    if (!isFromRefused) {
+      setRefusedRevisions((before) => {
+        const next = { ...before };
+        for (const name of change.names) {
+          next[refusedKey(name)] = (next[refusedKey(name)] ?? 0) + 1;
+        }
+        return next;
+      });
+    }
+    setOfferedAgain(
+      change.dismissed ? null : `"${change.names[0]!.name}" is offered again.`,
+    );
+    // The row can be gone, and with it the button that had the focus.
+    if (isFromRefused) status.current?.focus({ preventScroll: true });
+    // What is offered again belongs in the lists above. An answer that is on
+    // its way wouldn't have this change.
+    if (!change.dismissed || searching) setAttempt((n) => n + 1);
+  };
+
+  if (error && !summary) {
+    return <LoadFailure message={error} onRetry={retry} />;
   }
   if (!summary) {
     return (
@@ -118,16 +161,17 @@ function WholeWorld({ slug }: { slug: string }) {
       </p>
     );
   }
-  const { named, shared, total } = summary;
-  if (!total) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Every name in your texts that matches a record is linked.
-      </p>
-    );
-  }
+  const { named, shared, total, refused } = summary;
+  const onRefusal = (change: RefusalChange) => applyRefusal(change, false);
   return (
     <div className="space-y-10">
+      {!total && (
+        <p className="text-sm text-muted-foreground">
+          {refused.length
+            ? "No other names in your texts are waiting for a link."
+            : "Every name in your texts that matches a record is linked."}
+        </p>
+      )}
       {named.length > 0 && (
         <ul className="divide-y rounded-lg border">
           {named.map(({ target, ...counts }) => (
@@ -137,6 +181,8 @@ function WholeWorld({ slug }: { slug: string }) {
               name={target.name}
               counts={counts}
               candidates={[target]}
+              revision={revision}
+              onRefusal={onRefusal}
             />
           ))}
         </ul>
@@ -157,6 +203,8 @@ function WholeWorld({ slug }: { slug: string }) {
                 name={name}
                 counts={counts}
                 candidates={candidates}
+                revision={revision}
+                onRefusal={onRefusal}
               />
             ))}
           </ul>
@@ -168,6 +216,26 @@ function WholeWorld({ slug }: { slug: string }) {
           places, of {total} in all.
         </p>
       )}
+      <div className="space-y-4">
+        <p
+          ref={status}
+          role="status"
+          tabIndex={-1}
+          className="text-sm text-muted-foreground outline-none"
+        >
+          {offeredAgain}
+          {searching && " Searching the world's texts again..."}
+        </p>
+        {error && <LoadFailure message={error} onRetry={retry} />}
+        {refused.length > 0 && (
+          <RefusedNames
+            projectSlug={slug}
+            refused={refused}
+            revisions={refusedRevisions}
+            onRefusal={(change) => applyRefusal(change, true)}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -178,17 +246,25 @@ function Group({
   name,
   counts,
   candidates,
+  revision,
+  onRefusal,
 }: {
   slug: string;
   name: string;
   counts: UnlinkedNameCounts;
   candidates: ReferenceTarget[];
+  revision: number;
+  onRefusal: (change: RefusalChange) => void;
 }) {
   const shared = candidates.length > 1;
-  const [open, setOpen] = useState(false);
   const [meant, setMeant] = useState(candidates[0]!.id);
-  // What the opened list last found, which is newer than the summary.
-  const [found, setFound] = useState<UnlinkedNamePlaces | null>(null);
+  // What the opened list last found, which is newer than the summary it
+  // belongs to.
+  const [last, setLast] = useState<{
+    found: UnlinkedNamePlaces;
+    revision: number;
+  } | null>(null);
+  const found = last?.revision === revision ? last.found : null;
   const target = candidates.find(({ id }) => id === meant)!;
   const places = found?.total ?? counts.places;
   const records = found?.records ?? counts.records;
@@ -197,48 +273,40 @@ function Group({
     label: recordLabel(candidate),
   }));
   return (
-    <li>
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger className="group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50">
-          <ChevronRight
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90"
-          />
-          <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-          {places > 0 && (
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {counted(places, "place")} in {counted(records, "text")}
-            </span>
-          )}
-        </CollapsibleTrigger>
-        <CollapsibleContent className="space-y-4 border-t px-4 py-4">
-          {shared && (
-            <Select
-              items={items}
-              value={meant}
-              onValueChange={(id) => id && setMeant(id)}
-            >
-              <SelectTrigger aria-label={`Which record "${name}" means`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <UnlinkedPlaceList
-            // A choice made for one record isn't one for the next.
-            key={target.id}
-            projectSlug={slug}
-            query={{ target, sharedName: shared ? name : undefined }}
-            onLoaded={setFound}
-          />
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
+    <NameRow
+      name={name}
+      note={
+        places > 0 &&
+        `${counted(places, "place")} in ${counted(records, "text")}`
+      }
+    >
+      {shared && (
+        <Select
+          items={items}
+          value={meant}
+          onValueChange={(id) => id && setMeant(id)}
+        >
+          <SelectTrigger aria-label={`Which record "${name}" means`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      <UnlinkedPlaceList
+        // A choice made for one record isn't one for the next.
+        key={target.id}
+        projectSlug={slug}
+        query={{ target, sharedName: shared ? name : undefined }}
+        revision={revision}
+        onLoaded={(found) => setLast({ found, revision })}
+        onRefusal={onRefusal}
+      />
+    </NameRow>
   );
 }

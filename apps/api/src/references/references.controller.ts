@@ -182,10 +182,12 @@ export class UnlinkedNamesController {
     @Query("targetId") targetId?: string,
     @Query("source") source?: string | string[],
     @Query("sharedName") sharedName?: string,
+    @Query("name") name?: string,
     @Query("dismissed") dismissed?: string,
   ) {
     const of: PlacesOf = {
       sharedName: sharedName || undefined,
+      name: name || undefined,
       sources: sourcesOf(source),
     };
     if (targetModel || targetId) {

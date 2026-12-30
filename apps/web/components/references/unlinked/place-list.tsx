@@ -29,6 +29,7 @@ import {
   inGroups,
   MOST_LEFT,
   RECORDS_AT_ONCE,
+  type RefusalChange,
   withRecordsReadAgain,
 } from "./places";
 
@@ -38,6 +39,8 @@ export type PlacesQuery =
       target: { model: ReferenceTargetModel; id: string; name: string };
       /** A name several records have, taken to mean the target. */
       sharedName?: string;
+      /** Only the places of this name of the target that authors refused. */
+      refusedName?: string;
     }
   | { source: TextRecordRef };
 
@@ -49,7 +52,10 @@ const refOf = ({ target: { model, id } }: UnlinkedNameCandidate) => ({
   id,
 });
 
-const message = (error: unknown, fallback: string) =>
+/** Where the Unlinked names page lists what authors said no to. */
+export const LEFT_UNLINKED_ID = "left-unlinked";
+
+export const errorMessage = (error: unknown, fallback: string) =>
   error instanceof ApiError ? error.message : fallback;
 
 function searchOf(
@@ -68,6 +74,9 @@ function searchOf(
   if ("target" in query && query.sharedName) {
     search.set("sharedName", query.sharedName);
   }
+  if ("target" in query && query.refusedName) {
+    search.set("name", query.refusedName);
+  }
   if (dismissed) search.set("dismissed", "true");
   return search.toString();
 }
@@ -82,22 +91,29 @@ interface Linked {
 
 /**
  * Places where a name is written without a link, to link or to say no to.
- * `onChanged` runs after texts changed, so a page can read its record again.
+ * `onChanged` runs after texts changed, so a page can read its record again,
+ * and `onRefusal` after an author said no or took that back. Another
+ * `revision` searches anew.
  */
 export function UnlinkedPlaceList({
   projectSlug,
   query,
+  revision = 0,
   onLoaded,
   onChanged,
+  onRefusal,
 }: {
   projectSlug: string;
   query: PlacesQuery;
+  revision?: number;
   onLoaded?: (found: UnlinkedNamePlaces) => void;
   onChanged?: () => void;
+  onRefusal?: (change: RefusalChange) => void;
 }) {
+  const refusedName = "target" in query ? query.refusedName : undefined;
   const readOnly = useWorldReadOnly();
   const base = `/projects/${projectSlug}/references/unlinked`;
-  const [wantsDismissed, setWantsDismissed] = useState(false);
+  const [wantsDismissed, setWantsDismissed] = useState(!!refusedName);
   const [reload, setReload] = useState(0);
   const search = searchOf(query, wantsDismissed);
   const [found, setFound] = useState<{
@@ -115,14 +131,16 @@ export function UnlinkedPlaceList({
   /** What was linked here, the last first. */
   const [linked, setLinked] = useState<Linked[]>([]);
   const nextKey = useRef(0);
+  /** What an author just said no to, until something else is done. */
+  const [saidNo, setSaidNo] = useState<string | null>(null);
   // The list stays in view while a new one is on its way, but can't be used.
-  const searchKey = `${reload} ${base} ${search}`;
+  const searchKey = `${reload} ${revision} ${base} ${search}`;
   const busy = answered !== searchKey || working !== null;
 
   const show = (data: UnlinkedNamePlaces, dismissed: boolean) => {
     setFound({ data, dismissed });
     setSelected(new Set());
-    if (!dismissed) onLoaded?.(data);
+    if (!dismissed || refusedName) onLoaded?.(data);
   };
 
   useEffect(() => {
@@ -134,7 +152,7 @@ export function UnlinkedPlaceList({
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!stale) setError(message(err, "Couldn't search the texts."));
+        if (!stale) setError(errorMessage(err, "Couldn't search the texts."));
       })
       .finally(() => {
         if (!stale) setAnswered(searchKey);
@@ -144,7 +162,7 @@ export function UnlinkedPlaceList({
     };
     // onLoaded is told of each answer once, whichever function it is by then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, search, reload]);
+  }, [base, search, reload, revision]);
 
   /**
    * Brings the list up to date after these records changed. It reads only
@@ -177,10 +195,11 @@ export function UnlinkedPlaceList({
   ) => {
     setWorking(what);
     setError(null);
+    setSaidNo(null);
     try {
       await work();
     } catch (err) {
-      setError(message(err, fallback));
+      setError(errorMessage(err, fallback));
     } finally {
       setWorking(null);
     }
@@ -320,13 +339,14 @@ export function UnlinkedPlaceList({
     act(
       "Saving your answer...",
       async () => {
-        const candidates = name
-          ? place.candidates.filter((candidate) => candidate.name === name)
-          : place.candidates;
-        // A name that was refused everywhere is offered again everywhere.
-        const byName = dismissed
-          ? name
-          : candidates.find((c) => c.dismissed === "name")?.name;
+        const { candidates, byName } = dismissed
+          ? {
+              candidates: name
+                ? place.candidates.filter((c) => c.name === name)
+                : place.candidates,
+              byName: name,
+            }
+          : refusalOf(place);
         await api(`${base}/dismissals`, {
           method: "PUT",
           body: JSON.stringify({
@@ -336,6 +356,27 @@ export function UnlinkedPlaceList({
           }),
         });
         const { data } = found!;
+        if (dismissed) {
+          setSaidNo(
+            byName
+              ? `"${byName}" won't be suggested anywhere.`
+              : place.alike > 1
+                ? `These ${place.alike} places won't be suggested.`
+                : "This place won't be suggested.",
+          );
+        }
+        onRefusal?.({
+          dismissed,
+          by: byName ? "name" : "place",
+          names: candidates.map(({ target, name }) => ({ target, name })),
+          places: byName
+            ? data.places.filter((other) =>
+                other.candidates.some((c) => c.name === byName),
+              ).length
+            : place.alike,
+        });
+        // Nothing is left of a refused name that was taken back.
+        if (refusedName && byName) return;
         if (!byName) await update([place.source]);
         else if (data.total > data.places.length) setReload((n) => n + 1);
         else await update(data.byRecord);
@@ -348,6 +389,25 @@ export function UnlinkedPlaceList({
   const data = found?.data ?? null;
   const showDismissed = found?.dismissed ?? false;
 
+  /** The refusal that hides a place, which "Offer again" takes back. */
+  const refusalOf = (place: UnlinkedNamePlace) => {
+    const asked = target && `${target.model}:${target.id}`;
+    const first =
+      place.candidates.find((candidate) => targetKey(candidate) === asked) ??
+      place.candidates.find(({ dismissed }) => dismissed === "name") ??
+      place.candidates[0]!;
+    const byName = first.dismissed === "name" ? first.name : undefined;
+    return {
+      byName,
+      // A list of one record's refusals takes back that record's alone.
+      candidates: refusedName
+        ? [first]
+        : place.candidates.filter(
+            ({ dismissed, name }) =>
+              dismissed === first.dismissed && (!byName || name === byName),
+          ),
+    };
+  };
   /** The candidate a place would be linked to, once that is clear. */
   const meantBy = (place: UnlinkedNamePlace) => {
     const asked = target && `${target.model}:${target.id}`;
@@ -388,6 +448,18 @@ export function UnlinkedPlaceList({
             )}
           </p>
         ))}
+        {saidNo && (
+          <p className="text-muted-foreground">
+            {saidNo} You can change that under{" "}
+            <Link
+              href={`/projects/${projectSlug}/unlinked#${LEFT_UNLINKED_ID}`}
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Names left unlinked
+            </Link>
+            .
+          </p>
+        )}
         {busy && !error && (
           <p className="text-muted-foreground">
             {working ?? "Searching the texts..."}
@@ -459,7 +531,7 @@ export function UnlinkedPlaceList({
           {data.total === 0 && (
             <p className="text-sm text-muted-foreground">
               {showDismissed
-                ? "You haven't said no to any place here."
+                ? "No author said no to a place here."
                 : "No names without a link here."}
             </p>
           )}
@@ -478,7 +550,7 @@ export function UnlinkedPlaceList({
               others follow once these are linked or dismissed.
             </p>
           )}
-          {(showDismissed || data.dismissed > 0) && (
+          {!refusedName && (showDismissed || data.dismissed > 0) && (
             <Button
               size="sm"
               variant="ghost"
@@ -487,7 +559,7 @@ export function UnlinkedPlaceList({
             >
               {showDismissed
                 ? "Back to the places on offer"
-                : `Show ${counted(data.dismissed, "place")} you said no to`}
+                : `Show ${counted(data.dismissed, "place")} an author said no to`}
             </Button>
           )}
         </>
@@ -547,7 +619,7 @@ export function UnlinkedPlaceList({
             </mark>
             {place.after}
           </p>
-          {place.candidates.length > 1 ? (
+          {place.candidates.length > 1 && !refusedName ? (
             <CandidateChoice
               place={place}
               value={candidate ? targetKey(candidate) : null}
@@ -596,8 +668,8 @@ export function UnlinkedPlaceList({
                   disabled={busy}
                   onClick={() => void dismiss(place, false)}
                 >
-                  {place.candidates.some((c) => c.dismissed === "name")
-                    ? `Offer "${place.candidates[0]!.name}" again everywhere`
+                  {refusalOf(place).byName
+                    ? `Offer "${refusalOf(place).byName}" again everywhere`
                     : place.alike > 1
                       ? `Offer these ${place.alike} again`
                       : "Offer again"}
