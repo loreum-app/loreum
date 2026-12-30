@@ -27,7 +27,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { appHrefForSource } from "@/lib/references";
 import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
 import { counted } from "./counted";
-import { atOnce, inTurn } from "./in-turn";
+import { atOnce, inTurn, patiently } from "./in-turn";
 import {
   inGroups,
   MOST_LEFT,
@@ -257,10 +257,13 @@ export function UnlinkedPlaceList({
                 `Linked ${sum.linked} of ${counted(step.of, "place")}...`,
               );
             }
-            last = await api<LinkUnlinkedNamesResult>(`${base}/link`, {
-              method: "POST",
-              body: JSON.stringify(step.request),
-            });
+            const body = JSON.stringify(step.request);
+            last = await patiently(() =>
+              api<LinkUnlinkedNamesResult>(`${base}/link`, {
+                method: "POST",
+                body,
+              }),
+            );
             steps++;
             sum.linked += last.linked;
             sum.gone += last.gone;
@@ -401,9 +404,8 @@ export function UnlinkedPlaceList({
           changed && changed.length <= RECORDS_AT_ONCE
             ? changed.map(({ model, id }) => ({ model, id }))
             : null;
-        const answer = await api<DismissUnlinkedNameResult>(
-          `${base}/dismissals`,
-          {
+        const answer = await patiently(() =>
+          api<DismissUnlinkedNameResult>(`${base}/dismissals`, {
             method: "PUT",
             body: JSON.stringify({
               targets: candidates.map(refOf),
@@ -411,7 +413,7 @@ export function UnlinkedPlaceList({
               dismissed,
               ...(sources && { shown: { ...shownList(), sources } }),
             }),
-          },
+          }),
         );
         if (dismissed) {
           setSaidNo(saidNoText(place, candidates.length, byName));

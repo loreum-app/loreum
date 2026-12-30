@@ -6,6 +6,7 @@ import { Button } from "@loreum/ui/button";
 import { api } from "@/lib/api";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { counted } from "./counted";
+import { patiently } from "./in-turn";
 import { NameRow } from "./name-row";
 import {
   errorMessage,
@@ -152,14 +153,16 @@ function AllowAgain({
     setSaving(true);
     setError(null);
     try {
-      await api(`/projects/${projectSlug}/references/unlinked/dismissals`, {
-        method: "PUT",
-        body: JSON.stringify({
-          targets: [{ model: target.model, id: target.id }],
-          name,
-          dismissed: false,
+      await patiently(() =>
+        api(`/projects/${projectSlug}/references/unlinked/dismissals`, {
+          method: "PUT",
+          body: JSON.stringify({
+            targets: [{ model: target.model, id: target.id }],
+            name,
+            dismissed: false,
+          }),
         }),
-      });
+      );
       onAllowed();
     } catch (err) {
       setError(errorMessage(err, "Couldn't save your answer."));

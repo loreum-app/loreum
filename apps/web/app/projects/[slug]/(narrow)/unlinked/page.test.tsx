@@ -16,7 +16,10 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 // Its own test covers the time that searches keep between them.
-vi.mock("@/components/references/unlinked/in-turn", () => ({
+vi.mock("@/components/references/unlinked/in-turn", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/references/unlinked/in-turn")
+  >()),
   atOnce: (search: () => Promise<unknown>) => search(),
   inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
 }));

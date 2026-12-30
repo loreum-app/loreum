@@ -5,11 +5,12 @@ import type {
   UnlinkedNamePlace,
   UnlinkedNamePlaces,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { UnlinkedPlaceList } from "./place-list";
 
 // Its own test covers the time that searches keep between them.
-vi.mock("./in-turn", () => ({
+vi.mock("./in-turn", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./in-turn")>()),
   atOnce: (search: () => Promise<unknown>) => search(),
   inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
 }));
@@ -534,6 +535,37 @@ describe("Names without a link", () => {
     ).toBeVisible();
     expect(searches()).toEqual([WHOLE_WORLD]);
   }, 20_000);
+
+  it.each([
+    ["Not this one", "PUT"],
+    ["Link", "POST"],
+  ])(
+    'sends "%s" again by itself when it came too quickly',
+    async (button, method) => {
+      answerWith([place({})]);
+      show();
+      await screen.findByText("Kael", { selector: "mark" });
+      const working = vi.mocked(api).getMockImplementation()!;
+      let refusals = 0;
+      vi.mocked(api).mockImplementation(async (path, options) => {
+        if (options?.method === method && !refusals++) {
+          answerWith([]);
+          throw new ApiError(429, {}, "Too quickly", 0.05);
+        }
+        return working(path, options);
+      });
+
+      click(button);
+
+      await waitFor(() =>
+        expect(screen.queryByText("Kael", { selector: "mark" })).toBeNull(),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+      const [first, second, ...more] = sent(method);
+      expect(second).toEqual(first);
+      expect(more).toEqual([]);
+    },
+  );
 
   it("shows places without any way to change them in a read-only world", async () => {
     readOnly.value = true;
