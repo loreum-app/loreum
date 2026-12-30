@@ -15,6 +15,10 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useParams: () => ({ slug: "reach" }),
   useSearchParams: () => new URLSearchParams(),
 }));
+// Its own test covers the time that searches keep between them.
+vi.mock("@/components/references/unlinked/in-turn", () => ({
+  inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
+}));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
@@ -120,6 +124,140 @@ function serveOnePlace(refusal: "place" | "name" | null, isInText = true) {
     };
   });
 }
+
+/**
+ * A world where "The Forge" has each of these names once. `holdNext` keeps the
+ * next save, or the answer to the next search of the world, until it is
+ * released. That answer is what the server knew when the search began.
+ */
+function serveNames(names: Record<string, "open" | "refused">) {
+  const world = { ...names };
+  const held: { save?: Promise<void>; search?: Promise<void> } = {};
+  const record = (name: string) => ({
+    ...kael,
+    id: name.toLowerCase(),
+    slug: name.toLowerCase(),
+    name,
+  });
+  const having = (state: "open" | "refused") =>
+    Object.keys(world).filter((name) => world[name] === state);
+  const answer = (path: string, options?: RequestInit): unknown => {
+    if (options?.method === "PUT") {
+      const { place, dismissed } = JSON.parse(options.body as string);
+      world[place] = dismissed ? "refused" : "open";
+      return undefined;
+    }
+    if (!path.includes("/places?")) {
+      return {
+        named: having("open").map((name) => ({
+          target: record(name),
+          places: 1,
+          records: 1,
+          linkable: 1,
+        })),
+        shared: [],
+        total: having("open").length,
+        refused: having("refused").map((name) => ({
+          target: record(name),
+          name,
+          never: false,
+          places: 1,
+        })),
+      };
+    }
+    const query = new URLSearchParams(path.split("?")[1]);
+    const name = Object.keys(world).find(
+      (each) => record(each).id === query.get("targetId"),
+    )!;
+    const refused = world[name] === "refused";
+    const isListed = refused === (query.get("dismissed") === "true");
+    const counts = {
+      total: isListed ? 1 : 0,
+      linkable: refused ? 0 : 1,
+      linkableFirsts: refused ? 0 : 1,
+      dismissed: refused ? 1 : 0,
+    };
+    return {
+      ...counts,
+      records: counts.total,
+      byRecord: [{ ...forge, ...counts }],
+      places: isListed
+        ? [
+            {
+              id: name,
+              source: {
+                ...forge,
+                title: "The Forge",
+                slug: "the-forge",
+                entityType: null,
+                itemTypeSlug: null,
+                parent: null,
+              },
+              field: "content",
+              inSection: false,
+              before: "Then ",
+              words: name,
+              after: " slept.",
+              sure: true,
+              alike: 1,
+              candidates: [
+                {
+                  target: record(name),
+                  name,
+                  link: `[[${name}]]`,
+                  noLink: null,
+                  warning: null,
+                  dismissed: refused ? "place" : null,
+                },
+              ],
+              moreCandidates: 0,
+            },
+          ]
+        : [],
+    };
+  };
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (options?.method === "PUT") {
+      const { save } = held;
+      held.save = undefined;
+      await save;
+    }
+    const answered = answer(path, options);
+    if (path.endsWith("/references/unlinked")) {
+      const { search } = held;
+      held.search = undefined;
+      await search;
+    }
+    return answered;
+  });
+  return {
+    holdNext(what: "save" | "search") {
+      let release = () => {};
+      held[what] = new Promise<void>((resolve) => (release = resolve));
+      return () => release();
+    },
+  };
+}
+
+/** Opens a name and waits until its place can be answered. */
+async function open(name: string, answer: string) {
+  const row = await screen.findByRole("button", {
+    name: new RegExp(`^${name}`),
+  });
+  fireEvent.click(row);
+  const item = row.closest("li")!;
+  const button = await within(item).findByRole("button", { name: answer });
+  await waitFor(() => expect(button).toBeEnabled());
+  return { item, button };
+}
+
+/** How often the whole world was searched for each name's places. */
+const searchesFor = (name: string) =>
+  vi
+    .mocked(api)
+    .mock.calls.filter(([path]) =>
+      path.endsWith(`/places?targetModel=Entity&targetId=${name}`),
+    ).length;
 
 const answers = () =>
   vi
@@ -245,6 +383,96 @@ describe("the Unlinked names page", () => {
       expect(searchesOfWorld()).toHaveLength(1);
     },
   );
+
+  it("searches again only for the open names that a choice taken back is about", async () => {
+    serveNames({
+      Aldo: "open",
+      Bren: "open",
+      Cato: "open",
+      Dara: "refused",
+      Kael: "open",
+    });
+    show();
+    for (const name of ["Aldo", "Bren", "Cato"]) {
+      await open(name, "Not this one");
+    }
+    const kaels = await open("Kael", "Not this one");
+    fireEvent.click(kaels.button);
+    await within(kaels.item).findByText("This place won't be suggested.", {
+      exact: false,
+    });
+    const refused = within(leftUnlinked());
+    fireEvent.click(refused.getByRole("button", { name: /^Kael/ }));
+    const again = await refused.findByRole("button", { name: "Offer again" });
+    await waitFor(() => expect(again).toBeEnabled());
+
+    fireEvent.click(again);
+
+    await waitFor(() => expect(searchesFor("kael")).toBe(2));
+    expect(await screen.findByText('"Kael" is offered again.')).toBeVisible();
+    expect(["aldo", "bren", "cato"].map(searchesFor)).toEqual([1, 1, 1]);
+    expect(searchesOfWorld()).toHaveLength(2);
+  });
+
+  it("searches the world once more for choices taken back while it is searched", async () => {
+    const world = serveNames({
+      Aldo: "refused",
+      Bren: "refused",
+      Cato: "refused",
+    });
+    show();
+    const buttons = [];
+    for (const name of ["Aldo", "Bren", "Cato"]) {
+      buttons.push((await open(name, "Offer again")).button);
+    }
+    const release = world.holdNext("search");
+
+    for (const [i, name] of ["Aldo", "Bren", "Cato"].entries()) {
+      fireEvent.click(buttons[i]!);
+      await screen.findByText(new RegExp(`^"${name}" is offered again`));
+    }
+    await waitFor(() =>
+      expect(screen.queryByText("Names left unlinked")).toBeNull(),
+    );
+    release();
+
+    await waitFor(() =>
+      expect(screen.getByRole("status")).not.toHaveTextContent("Searching"),
+    );
+    for (const name of ["Aldo", "Bren", "Cato"]) {
+      expect(
+        screen.getByRole("button", { name: new RegExp(`^${name}`) }),
+      ).toHaveTextContent("1 place in 1 text");
+    }
+    expect(searchesOfWorld()).toHaveLength(3);
+  });
+
+  it("keeps a name refused during another search of the world among those left unlinked", async () => {
+    const world = serveNames({ Aldo: "open", Bren: "refused" });
+    show();
+    const aldo = await open("Aldo", "Not this one");
+    const bren = await open("Bren", "Offer again");
+    const saveAldo = world.holdNext("save");
+    fireEvent.click(aldo.button);
+    const answerSearch = world.holdNext("search");
+    fireEvent.click(bren.button);
+    await waitFor(() => expect(searchesOfWorld()).toHaveLength(2));
+
+    saveAldo();
+    await within(aldo.item).findByText("This place won't be suggested.", {
+      exact: false,
+    });
+    answerSearch();
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Bren/ })).toHaveTextContent(
+        "1 place in 1 text",
+      ),
+    );
+    expect(
+      within(leftUnlinked()).getByRole("button", { name: /^Aldo/ }),
+    ).toHaveTextContent("1 place refused");
+  });
 
   it("shows what was refused in a read-only world, without a way to change it", async () => {
     serveOnePlace("name", false);

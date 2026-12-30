@@ -8,6 +8,10 @@ import type {
 import { api } from "@/lib/api";
 import { UnlinkedPlaceList } from "./place-list";
 
+// Its own test covers the time that searches keep between them.
+vi.mock("./in-turn", () => ({
+  inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
+}));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
@@ -426,6 +430,37 @@ describe("Names without a link", () => {
     for (const button of screen.getAllByRole("button")) {
       expect(button).toBeDisabled();
     }
+  });
+
+  it("searches again after an answer was saved during another search, which may have missed it", async () => {
+    answerWith([place({})]);
+    const list = (revision: number) => (
+      <UnlinkedPlaceList
+        projectSlug="reach"
+        query={{ target: { model: "Entity", id: "kael", name: "Kael" } }}
+        revision={revision}
+      />
+    );
+    const { rerender } = render(list(0));
+    await screen.findByText("Kael", { selector: "mark" });
+    const working = vi.mocked(api).getMockImplementation()!;
+    let save = () => {};
+    const saved = new Promise<void>((resolve) => (save = resolve));
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (options?.method === "PUT") await saved;
+      return working(path, options);
+    });
+
+    click("Not this one");
+    rerender(list(1));
+    await waitFor(() => expect(searches()).toHaveLength(2));
+    answerWith([]);
+    save();
+
+    await waitFor(() =>
+      expect(screen.queryByText("Kael", { selector: "mark" })).toBeNull(),
+    );
+    expect(searches()).toEqual([WHOLE_WORLD, WHOLE_WORLD, WHOLE_WORLD]);
   });
 
   it("shows places without any way to change them in a read-only world", async () => {

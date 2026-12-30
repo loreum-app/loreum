@@ -28,6 +28,9 @@ export function PageContainer({
       data-page-container={width}
       className={cn(
         "mx-auto w-full px-4 py-8 has-data-fill-height:h-full sm:px-6 sm:py-10",
+        // On the way to another page Next scrolls to its first element, which
+        // would leave the padding above it out of view.
+        "*:scroll-mt-8 sm:*:scroll-mt-10",
         WIDTHS[width],
       )}
     >
