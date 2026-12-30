@@ -25,6 +25,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { appHrefForSource } from "@/lib/references";
 import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
 import { counted } from "./counted";
+import { inTurn } from "./in-turn";
 import {
   inGroups,
   MOST_LEFT,
@@ -136,6 +137,9 @@ export function UnlinkedPlaceList({
   // The list stays in view while a new one is on its way, but can't be used.
   const searchKey = `${reload} ${revision} ${base} ${search}`;
   const busy = answered !== searchKey || working !== null;
+  const isWholeWorld = !("source" in query);
+  /** The search that the list shows, or that is on its way. */
+  const currentSearch = useRef(searchKey);
 
   const show = (data: UnlinkedNamePlaces, dismissed: boolean) => {
     setFound({ data, dismissed });
@@ -144,22 +148,25 @@ export function UnlinkedPlaceList({
   };
 
   useEffect(() => {
-    let stale = false;
-    api<UnlinkedNamePlaces>(`${base}/places?${search}`)
+    const request = new AbortController();
+    const { signal } = request;
+    currentSearch.current = searchKey;
+    const load = () =>
+      api<UnlinkedNamePlaces>(`${base}/places?${search}`, { signal });
+    (isWholeWorld ? inTurn(signal, load) : load())
       .then((data) => {
-        if (stale) return;
+        if (signal.aborted) return;
         show(data, wantsDismissed);
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!stale) setError(errorMessage(err, "Couldn't search the texts."));
+        if (signal.aborted) return;
+        setError(errorMessage(err, "Couldn't search the texts."));
       })
       .finally(() => {
-        if (!stale) setAnswered(searchKey);
+        if (!signal.aborted) setAnswered(searchKey);
       });
-    return () => {
-      stale = true;
-    };
+    return () => request.abort();
     // onLoaded is told of each answer once, whichever function it is by then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, search, reload, revision]);
@@ -170,6 +177,8 @@ export function UnlinkedPlaceList({
    */
   const update = async (records: TextRecordRef[]) => {
     if (!found || !records.length) return;
+    // Another search began since, and may have missed this change.
+    const isReplaced = () => currentSearch.current !== searchKey;
     const { data, dismissed } = found;
     const readAgain = async () =>
       withRecordsReadAgain(
@@ -181,10 +190,10 @@ export function UnlinkedPlaceList({
       );
     // A whole search that fails says so itself.
     const updated =
-      records.length <= RECORDS_AT_ONCE
+      records.length <= RECORDS_AT_ONCE && !isReplaced()
         ? await readAgain().catch(() => null)
         : null;
-    if (updated) show(updated, dismissed);
+    if (updated && !isReplaced()) show(updated, dismissed);
     else setReload((n) => n + 1);
   };
 

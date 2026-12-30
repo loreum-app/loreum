@@ -1,13 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type {
   ReferenceTarget,
   UnlinkedNameCounts,
   UnlinkedNamePlaces,
-  UnlinkedNamesSummary,
 } from "@loreum/types";
 import {
   Select,
@@ -20,17 +19,19 @@ import { LoadFailure } from "@/components/load-failure";
 import { counted } from "@/components/references/unlinked/counted";
 import { NameRow } from "@/components/references/unlinked/name-row";
 import {
-  errorMessage,
   recordLabel,
   UnlinkedPlaceList,
 } from "@/components/references/unlinked/place-list";
 import {
-  refusedAfter,
   refusedKey,
   type RefusalChange,
 } from "@/components/references/unlinked/places";
 import { RefusedNames } from "@/components/references/unlinked/refused-names";
-import { api } from "@/lib/api";
+import {
+  namedKey,
+  sharedKey,
+  useUnlinkedSummary,
+} from "@/components/references/unlinked/use-unlinked-summary";
 import { useMembership } from "@/lib/membership-context";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -85,53 +86,17 @@ function UnlinkedNames() {
 }
 
 function WholeWorld({ slug }: { slug: string }) {
-  const [summary, setSummary] = useState<UnlinkedNamesSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  /** The attempt that was answered last, whether well or not. */
-  const [answered, setAnswered] = useState(-1);
-  /** Goes up when a new summary is there, so open lists search anew. */
-  const [revision, setRevision] = useState(0);
-  /** The same for each refused name, when it changed outside its own list. */
+  const { summary, error, searching, revisions, retry, applyRefusal } =
+    useUnlinkedSummary(slug);
+  /** Goes up for a refused name that changed outside its own list. */
   const [refusedRevisions, setRefusedRevisions] = useState<
     Record<string, number>
   >({});
   const [offeredAgain, setOfferedAgain] = useState<string | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
-  const searching = answered !== attempt;
 
-  useEffect(() => {
-    const request = new AbortController();
-    const { signal } = request;
-    api<UnlinkedNamesSummary>(`/projects/${slug}/references/unlinked`, {
-      signal,
-    })
-      .then((loaded) => {
-        if (signal.aborted) return;
-        setSummary(loaded);
-        setRevision((n) => n + 1);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (signal.aborted) return;
-        setError(errorMessage(err, "Couldn't search the texts."));
-      })
-      .finally(() => {
-        if (!signal.aborted) setAnswered(attempt);
-      });
-    return () => request.abort();
-  }, [slug, attempt]);
-
-  const retry = () => {
-    setError(null);
-    setAttempt((n) => n + 1);
-  };
-
-  const applyRefusal = (change: RefusalChange, isFromRefused: boolean) => {
-    setSummary(
-      (before) =>
-        before && { ...before, refused: refusedAfter(before.refused, change) },
-    );
+  const onChange = (change: RefusalChange, isFromRefused: boolean) => {
+    applyRefusal(change);
     if (!isFromRefused) {
       setRefusedRevisions((before) => {
         const next = { ...before };
@@ -146,9 +111,6 @@ function WholeWorld({ slug }: { slug: string }) {
     );
     // The row can be gone, and with it the button that had the focus.
     if (isFromRefused) status.current?.focus({ preventScroll: true });
-    // What is offered again belongs in the lists above. An answer that is on
-    // its way wouldn't have this change.
-    if (!change.dismissed || searching) setAttempt((n) => n + 1);
   };
 
   if (error && !summary) {
@@ -162,7 +124,7 @@ function WholeWorld({ slug }: { slug: string }) {
     );
   }
   const { named, shared, total, refused } = summary;
-  const onRefusal = (change: RefusalChange) => applyRefusal(change, false);
+  const onRefusal = (change: RefusalChange) => onChange(change, false);
   return (
     <div className="space-y-10">
       {!total && (
@@ -176,12 +138,12 @@ function WholeWorld({ slug }: { slug: string }) {
         <ul className="divide-y rounded-lg border">
           {named.map(({ target, ...counts }) => (
             <Group
-              key={`${target.model}:${target.id}`}
+              key={namedKey(target)}
               slug={slug}
               name={target.name}
               counts={counts}
               candidates={[target]}
-              revision={revision}
+              revision={revisions[namedKey(target)] ?? 0}
               onRefusal={onRefusal}
             />
           ))}
@@ -203,7 +165,7 @@ function WholeWorld({ slug }: { slug: string }) {
                 name={name}
                 counts={counts}
                 candidates={candidates}
-                revision={revision}
+                revision={revisions[sharedKey(name)] ?? 0}
                 onRefusal={onRefusal}
               />
             ))}
@@ -232,7 +194,7 @@ function WholeWorld({ slug }: { slug: string }) {
             projectSlug={slug}
             refused={refused}
             revisions={refusedRevisions}
-            onRefusal={(change) => applyRefusal(change, true)}
+            onRefusal={(change) => onChange(change, true)}
           />
         )}
       </div>
