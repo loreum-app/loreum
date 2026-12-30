@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import { strToU8, zipSync } from "fflate";
 import { linkTo, pictureMark, type ProposedRecord } from "../proposal";
 import { openTree } from "./file-tree";
@@ -486,18 +487,18 @@ describe("a vault with one folder at its top", () => {
   ])(
     "reads a note with a long run of %s in little time",
     async (_what, note) => {
-      const started = performance.now();
+      const before = workTime();
       await read({ "Mara.md": note });
-      expect(performance.now() - started).toBeLessThan(10_000);
+      expect(workTime() - before).toBeLessThan(10_000);
     },
   );
 
   it("keeps front matter with an endless indent as text, and hides the record", async () => {
-    const started = performance.now();
+    const before = workTime();
     const { records, warnings } = await read({
       "Mara.md": `---\nage: 34\n${" ".repeat(50_000)}more\n---\nA pilot.`,
     });
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
     expect(records[0]).toMatchObject({ secret: true, fields: [] });
     expect(records[0]!.text).toMatch(
       /^```\nage: 34\n +more\n```\n\nA pilot\.$/,
@@ -515,7 +516,7 @@ describe("a vault with one folder at its top", () => {
 
   it("finds the notes and pictures of many links when very many files share a name", async () => {
     const folders = Array.from({ length: 1_500 }, (_, n) => `f${n}`);
-    const started = performance.now();
+    const before = workTime();
     const { records } = await read(
       {
         "index.md": "",
@@ -531,7 +532,7 @@ describe("a vault with one folder at its top", () => {
       },
       2_000,
     );
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(workTime() - before).toBeLessThan(10_000);
     const [own, seventh] = [1, 8].map((at) => records[at]!);
     expect(own!.text.startsWith(`${linkTo(own!.key)} `)).toBe(true);
     expect(own!.text).toContain(linkTo(seventh!.key));

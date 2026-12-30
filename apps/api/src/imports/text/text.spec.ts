@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import { HiddenParts, withoutHiddenWords } from "./hidden-parts";
 import { htmlToMarkdown, keepCode } from "./html-to-markdown";
 
@@ -222,16 +223,16 @@ describe("htmlToMarkdown", () => {
   });
 });
 
-describe("htmlToMarkdown, by the clock", () => {
+describe("htmlToMarkdown, by the work it takes", () => {
   // The count above doesn't see how often a pattern goes over a text.
   it.each([
     ["line breaks", "<br>".repeat(100_000)],
     ["line breaks before words", `${"<br>".repeat(100_000)}a`],
     ["typed line breaks", `${"\\\n".repeat(100_000)}<b>a`],
   ])("reads a long run of %s in little time", (_what, html) => {
-    const started = performance.now();
+    const before = workTime();
     clean(html);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
   });
 });
 
@@ -261,11 +262,11 @@ describe("withoutHiddenWords", () => {
   });
 
   it("reads megabytes of signs in little time", () => {
-    const started = performance.now();
+    const before = workTime();
     for (const sign of [">!", "||", "||a", "|||", "| ||", "||\n", "%%"]) {
       shown(sign.repeat(500_000));
     }
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
   });
 });
 
