@@ -129,7 +129,7 @@ function Lists({ tab, playerView }: { tab: Tab; playerView: boolean }) {
   );
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <ListHeader
         eyebrow="World"
         title="Quests"
@@ -199,6 +199,6 @@ function Lists({ tab, playerView }: { tab: Tab; playerView: boolean }) {
             }
           />
         ))}
-    </div>
+    </>
   );
 }

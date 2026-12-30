@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@loreum/types";
-import HistoryPage from "@/app/projects/[slug]/history/page";
+import HistoryPage from "@/app/projects/[slug]/(standard)/history/page";
 import { HistorySection } from "@/components/history-section";
 import { api, ApiError } from "@/lib/api";
 

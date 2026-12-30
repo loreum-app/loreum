@@ -214,7 +214,7 @@ export function StoryCheckerSection() {
   );
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
@@ -252,6 +252,6 @@ export function StoryCheckerSection() {
           />
         )}
       </div>
-    </div>
+    </>
   );
 }

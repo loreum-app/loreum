@@ -134,15 +134,17 @@ export function StoryGridView({
     );
   }
   return (
-    <LiveRecordPage live={editor.live} model="Work" id={grid.work.id}>
-      <LoadedGrid
-        grid={grid}
-        editor={editor}
-        projectSlug={projectSlug}
-        // Someone can rename the work, and so move it, while this is open.
-        workHref={`${works}/${grid.work.slug}`}
-      />
-    </LiveRecordPage>
+    <div className="mx-auto max-w-[110rem] space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+      <LiveRecordPage live={editor.live} model="Work" id={grid.work.id}>
+        <LoadedGrid
+          grid={grid}
+          editor={editor}
+          projectSlug={projectSlug}
+          // Someone can rename the work, and so move it, while this is open.
+          workHref={`${works}/${grid.work.slug}`}
+        />
+      </LiveRecordPage>
+    </div>
   );
 }
 
@@ -327,7 +329,7 @@ function LoadedGrid({
   ].filter(Boolean).length;
 
   return (
-    <div className="mx-auto max-w-[110rem] space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+    <>
       <header>
         <Link
           href={workHref}
@@ -503,7 +505,7 @@ function LoadedGrid({
           />
         </>
       )}
-    </div>
+    </>
   );
 }
 
