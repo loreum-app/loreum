@@ -46,12 +46,10 @@ export function ImportOutcome({
           ]
             .filter(Boolean)
             .join(", ") || "Every record from this import was undone"}
-          .{" "}
+          .
           {!done &&
             data.state === "READY" &&
-            "Press Import below to add the rest. "}
-          {parts.length > 1 &&
-            `The records were added in ${parts.length} parts. You can see every change in the world's history.`}
+            " Press Import below to add the rest."}
         </p>
       )}
       {world && (

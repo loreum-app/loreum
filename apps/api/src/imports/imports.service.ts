@@ -66,10 +66,8 @@ const UNEXPECTED =
   "Something went wrong, and the error was reported to us. Try again in a moment.";
 
 const STALLED = {
-  SAVING:
-    "The import stopped before it was done. The records imported so far are in your world. Press Import again to add the rest.",
-  UNDOING:
-    "The undo stopped before it was done. Undo the import again to finish.",
+  SAVING: "The import stopped partway. Press Import again to add the rest.",
+  UNDOING: "The undo stopped partway. Undo the import again to finish.",
 };
 
 /** What a save or an undo that ends early goes back to. */
@@ -333,7 +331,7 @@ export class ImportsService {
     }
     if (!review.pictures.fit) {
       throw new BadRequestException(
-        "The world's owner doesn't have enough image storage for these pictures. Import without pictures, or free up space first.",
+        "These pictures don't fit in the world owner's image storage. Import without them, or free up space first.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -408,7 +406,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state === "SAVING") {
       throw new ConflictException(
-        "This import is still running, so it can't be removed yet. When it is done, you can undo it or remove it.",
+        "This import is still running. You can remove it when it's done.",
       );
     }
     if (row.state === "UNDOING") {
@@ -606,7 +604,7 @@ export class ImportsService {
         state: "READY",
         choices: row.readyChoices,
         readyChoices: Prisma.DbNull,
-        error: `Loreum couldn't read the files with your last changes, so your earlier choices are back. ${error}`,
+        error: `Your last changes didn't work with these files, so your earlier choices are back. ${error}`,
       });
       return;
     }

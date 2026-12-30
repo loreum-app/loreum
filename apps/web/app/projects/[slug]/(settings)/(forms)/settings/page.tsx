@@ -17,8 +17,8 @@ export default function SettingsPage() {
     return (
       <div className="space-y-4 text-sm text-muted-foreground">
         <p>
-          The world&apos;s name, visibility, look, and credit are changed by its
-          owner and members with admin rights.
+          Only the owner and members with admin rights can change these
+          settings.
         </p>
         {/* A player has no side menu to find this page in. */}
         {isPlayer && !readOnly && (

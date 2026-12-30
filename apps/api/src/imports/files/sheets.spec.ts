@@ -47,7 +47,7 @@ describe("readCsv", () => {
   it("refuses more rows than it is allowed to read, not counting the headings", () => {
     expect(readCsv(strToU8("Name\nA\nB"), 2).rows).toHaveLength(3);
     expect(() => readCsv(strToU8("Name\nA\nB\nC"), 2)).toThrow(
-      "can hold 2 rows",
+      "can have up to 2 rows",
     );
   });
 });
@@ -156,7 +156,7 @@ describe("readWorkbook", () => {
       ).join("");
     const bytes = workbook({ One: rows(3), Two: rows(3) });
     expect(await read(bytes, 4)).toHaveLength(2);
-    await expect(read(bytes, 3)).rejects.toThrow("can hold 3 rows");
+    await expect(read(bytes, 3)).rejects.toThrow("can have up to 3 rows");
   });
 
   it("gives one sheet of Loreum's instructions a limit of its own, and counts any other", async () => {
@@ -172,14 +172,14 @@ describe("readWorkbook", () => {
       await read(workbook({ Records: records, Guide: guide(10_001) }), 2),
     ).toHaveLength(2);
     await expect(read(workbook({ Guide: guide(10_002) }), 2)).rejects.toThrow(
-      "can hold 2 rows",
+      "can have up to 2 rows",
     );
     await expect(
       read(workbook({ Guide: guide(5), Copy: guide(4) }), 2),
-    ).rejects.toThrow("can hold 2 rows");
+    ).rejects.toThrow("can have up to 2 rows");
     await expect(
       read(workbook({ Guide: guide(5), Copy: guide(3), Records: records }), 2),
-    ).rejects.toThrow("can hold 2 rows");
+    ).rejects.toThrow("can have up to 2 rows");
   });
 
   it("refuses a small workbook whose cells share one long text", async () => {

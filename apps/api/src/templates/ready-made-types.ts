@@ -136,7 +136,7 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
     key: "magic_system",
     name: "Magic systems",
     description:
-      "How magic works: where it comes from, what it costs, and what it can't do. A school of magic can be part of a larger system.",
+      "How magic works: where it comes from, what it costs,  and what it can't do.",
     icon: "wand-sparkles",
     color: "#8b5cf6",
     sameAs: [

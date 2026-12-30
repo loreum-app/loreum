@@ -103,7 +103,7 @@ it("says which types the world has and which of the author's own it uses", async
   ).toEqual([
     ["false", false, "Fields: Homeland, Traits."],
     ["true", true, 'Already in your world as "Peoples".'],
-    ["false", false, 'Uses your own type "Spells" and adds its links.'],
+    ["false", false, 'Uses your "Spells" type and links it to the others.'],
   ]);
 });
 

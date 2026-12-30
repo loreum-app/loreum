@@ -135,7 +135,7 @@ it("keeps the dialog open with the reason when the version can't be restored", a
 
 it("says what happens to the secret sections before it can be confirmed", async () => {
   const notice =
-    "This section gets its earlier words back and will be shared with nobody until you share it again.";
+    "This section gets its earlier words back and will be hidden until you share it again.";
   let answer!: (value: unknown) => void;
   preview = () => new Promise((resolve) => (answer = resolve));
   const dialog = await openDialog();
@@ -150,7 +150,7 @@ it("says what happens to the secret sections before it can be confirmed", async 
     within(list)
       .getAllByRole("listitem")
       .map((item) => item.textContent),
-  ).toEqual(["1 secret section added since then is removed from the text."]);
+  ).toEqual(["1 secret section added since then will be removed."]);
 });
 
 it("says nothing about secret sections when the restore changes none", async () => {
@@ -159,7 +159,7 @@ it("says nothing about secret sections when the restore changes none", async () 
   await waitFor(() => expect(restoreButton(dialog)).toBeEnabled());
 
   expect(within(dialog).queryByRole("list")).toBeNull();
-  expect(dialog).not.toHaveTextContent("shared with nobody");
+  expect(dialog).not.toHaveTextContent("until you share it again");
 });
 
 it("doesn't offer to restore a version the server says it can't", async () => {
@@ -189,7 +189,7 @@ it("names another text that changes too, and a section that stays", async () => 
       .getAllByRole("listitem")
       .map((item) => item.textContent),
   ).toEqual([
-    "1 secret section stays in this text, because that version had it in another one.",
+    "1 secret section moved here since then will stay.",
     "Backstory changes too, because a secret section moves back from it.",
   ]);
 });
@@ -205,7 +205,7 @@ it("warns about each passage that is secret now and would be open again", async 
     name: "Secret now",
   });
   expect(warning).toHaveTextContent(
-    "This passage is in a secret section now. After the restore, everyone who can read this record will see it.",
+    "This passage is secret now. After the restore, everyone who can read this record will see it.",
   );
   expect(warning).toHaveTextContent("Vela betrayed Kael.");
   expect(restoreButton(dialog)).toBeEnabled();
@@ -213,7 +213,7 @@ it("warns about each passage that is secret now and would be open again", async 
 
 it("says after a restore what is shared with nobody, until dismissed", async () => {
   const notice =
-    'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.';
+    'A secret section of the lore article "Tides" got its earlier words back and is hidden until you share it again.';
   restore = async () => ({ ...entry, id: "restored", notices: [notice] });
 
   await confirm(await openDialog());

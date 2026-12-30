@@ -96,8 +96,8 @@ function UndoPreviewContent({
 
       {entry.undoes !== null && entry.undoes > 1 && (
         <p className="text-sm font-medium">
-          This entry opens an action that changed several records. One undo
-          takes back all {entry.undoes.toLocaleString("en")} of them.
+          These {entry.undoes.toLocaleString("en")} records were changed
+          together, so this undoes all of them.
         </p>
       )}
 

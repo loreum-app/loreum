@@ -105,8 +105,8 @@ export function PlayersPresent({ canChange }: { canChange: boolean }) {
     <SignalPanel label="Players' present">
       <div className="space-y-3 p-4">
         <p className="text-sm text-muted-foreground">
-          Reveals set for later start when the players&apos; present passes
-          them.
+          How far your players are in the story. Secrets set for later come out
+          when they get there.
         </p>
         <fieldset disabled={!canChange || saving} className="space-y-2">
           <legend className="sr-only">Players&apos; present</legend>
@@ -141,9 +141,9 @@ export function PlayersPresent({ canChange }: { canChange: boolean }) {
         {lostItsEvent(project) && (
           <div role="status" className="space-y-1.5 text-sm">
             <p>
-              The event the players had reached was deleted. Reveals set for
-              later stay hidden until you choose another event or clear this. If
-              you clear it, they start right away.
+              The event the players had reached was deleted. Choose another one.
+              If you clear this instead, secrets set for later come out right
+              away.
             </p>
             <Button
               type="button"

@@ -880,7 +880,7 @@ function planChosen(
         if (!candidate?.link) return [];
         if (candidate.warning && !warningsSeen) {
           throw new ConflictException(
-            "Some of these links would tell readers something that is hidden from them. Look at the warnings, then link them one by one.",
+            "Some of these links could give away a secret. Read the warnings, then link them one by one.",
           );
         }
         return [{ place, candidate }];

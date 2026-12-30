@@ -114,8 +114,8 @@ function RestoreTextContent({
         <DialogDescription>
           This replaces the current text with the version from{" "}
           {formatHistoryDate(entry.lastChangedAt ?? entry.createdAt)} by{" "}
-          {actorDisplay(entry)}. The current text stays in the history, and
-          everyone who can read this record will see the restored text.
+          {actorDisplay(entry)}. Everyone who can read this record will see it,
+          and the current text stays in the history.
         </DialogDescription>
       </DialogHeader>
 
@@ -152,8 +152,8 @@ function RestoreTextContent({
         >
           <p className="font-medium">
             {preview.exposed.length === 1
-              ? "This passage is in a secret section now. After the restore, everyone who can read this record will see it."
-              : "These passages are in a secret section now. After the restore, everyone who can read this record will see them."}
+              ? "This passage is secret now. After the restore, everyone who can read this record will see it."
+              : "These passages are secret now. After the restore, everyone who can read this record will see them."}
           </p>
           <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-y-auto break-words pl-5">
             {preview.exposed.map((passage) => (
@@ -187,18 +187,8 @@ function sectionEffects({ sections, otherTexts }: RestorePreview): string[] {
   const { removed, staying } = sections;
   const count = (n: number) => `${n} secret section${n === 1 ? "" : "s"}`;
   return [
-    ...(removed
-      ? [
-          `${count(removed)} added since then ${removed === 1 ? "is" : "are"} removed from the text.`,
-        ]
-      : []),
-    ...(staying
-      ? [
-          staying === 1
-            ? `${count(1)} stays in this text, because that version had it in another one.`
-            : `${count(staying)} stay in this text, because that version had them in another one.`,
-        ]
-      : []),
+    ...(removed ? [`${count(removed)} added since then will be removed.`] : []),
+    ...(staying ? [`${count(staying)} moved here since then will stay.`] : []),
     ...otherTexts.map(
       ({ label }) =>
         `${label} changes too, because a secret section moves back from it.`,

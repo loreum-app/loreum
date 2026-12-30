@@ -32,7 +32,7 @@ const characters = (count: number) =>
   count === 1 ? "1 character" : `${count} characters`;
 
 const skippedText = (count: number) =>
-  `${characters(count)} ${count === 1 ? "keeps its" : "keep their"} species as text, because it can't become a record. Usually the text is longer than 100 characters or contains [[ ]] or |, or the character's kind has no species field.`;
+  `${characters(count)} ${count === 1 ? "keeps its" : "keep their"} species as text, because it can't become a record.`;
 
 /** What the requests of this dialog have done, added up. */
 interface Outcome {
@@ -189,7 +189,7 @@ function AddTypes({
           </DialogTitle>
           <DialogDescription>
             {types.length > 0 &&
-              "You can rename them and change their fields like any other type. "}
+              "You can rename them and change their fields. "}
             {linked > 0 &&
               `${characters(linked)} now ${
                 linked === 1 ? "links" : "link"
@@ -235,8 +235,7 @@ function AddTypes({
       <DialogHeader>
         <DialogTitle>Add ready-made types</DialogTitle>
         <DialogDescription>
-          Each one comes with its own fields. You can change everything about it
-          afterwards.
+          They come with fields, and you can change them later.
         </DialogDescription>
       </DialogHeader>
       <div className="mt-4 space-y-4">
@@ -317,7 +316,7 @@ function TypeRow({
             {type.added
               ? `Already in your world as "${type.added.name}".`
               : type.uses
-                ? `Uses your own type "${type.uses.name}" and adds its links.`
+                ? `Uses your "${type.uses.name}" type and links it to the others.`
                 : `Fields: ${type.fields.join(", ")}.`}
           </p>
         </div>
@@ -350,8 +349,8 @@ function SpeciesChoice({
           Make species from what is written on {characters(offer.characters)}
         </Label>
         <p id={`${id}-about`} className="text-xs text-muted-foreground">
-          Loreum creates a record for each species and links the characters to
-          it: {names.format(offer.names)}.
+          This adds {names.format(offer.names)} and links the characters to
+          them.
           {offer.skipped > 0 && ` ${skippedText(offer.skipped)}`}
         </p>
       </div>

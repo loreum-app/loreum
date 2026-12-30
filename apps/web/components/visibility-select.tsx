@@ -27,7 +27,7 @@ export const VISIBILITY_OPTIONS: {
   {
     value: "UNLISTED",
     label: "Unlisted",
-    description: "Accessible via direct link only",
+    description: "Anyone with the link can view the wiki",
   },
 ];
 

@@ -138,9 +138,6 @@ export default function HistoryPage() {
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Change History</h1>
-          <p className="text-sm text-muted-foreground">
-            Every change to this world
-          </p>
         </div>
       </div>
 
@@ -187,10 +184,7 @@ export default function HistoryPage() {
       ) : data && data.entries.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
           <History className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No history yet</p>
-          <p className="text-sm text-muted-foreground">
-            Changes to this project will appear here
-          </p>
+          <p className="text-lg font-medium">No history yet</p>
         </div>
       ) : (
         <>

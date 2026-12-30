@@ -105,7 +105,7 @@ it("says that files are too large before they are sent", async () => {
   Object.defineProperty(big, "size", { value: IMPORT_LIMITS.bytes + 1 });
   choose(big);
   expect(screen.getByRole("alert")).toHaveTextContent(
-    "split the files into smaller imports",
+    "split them into smaller imports",
   );
   expect(
     screen.getByRole("button", { name: "Upload and check" }),

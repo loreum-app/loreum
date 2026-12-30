@@ -59,8 +59,7 @@ interface CreateRequest {
 // The server can't see the address; the page reads it after hydrating.
 const serverView = (): GalaxyViewName => "map";
 
-const DELETE_DESCRIPTION =
-  "Both entities stay; only the connection between them is removed. You can undo the delete from History.";
+const DELETE_DESCRIPTION = "Both entities stay. You can undo this in History.";
 
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

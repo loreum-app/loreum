@@ -233,7 +233,7 @@ describe("the review", () => {
     });
     render(<ImportDetailPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "doesn't have enough image storage",
+      "don't fit in the world owner's image storage",
     );
     expect(
       screen.getByRole("button", { name: "Import 1 record" }),
@@ -276,7 +276,7 @@ describe("the review", () => {
   it("says what the plan's history limit means only when it matters", async () => {
     const { unmount } = render(<ImportDetailPage />);
     await screen.findByText("What will be imported");
-    expect(screen.queryByText(/to the world's history/)).toBeNull();
+    expect(screen.queryByText(/changes to the history/)).toBeNull();
     unmount();
 
     stored = imported({
@@ -291,18 +291,14 @@ describe("the review", () => {
     });
     render(<ImportDetailPage />);
     expect(
-      await screen.findByText(
-        /adds about 1,500 changes to the world's history/,
-      ),
+      await screen.findByText(/adds about 1,500 changes to the history/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Importing removes the oldest changes from the history/),
+      screen.getByText(/won't be able to undo your oldest changes/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/won't be able to undo all of this import/),
-    ).toHaveTextContent(
-      "the last 2,000 changes on this world's plan, and each undo counts as a change too.",
-    );
+    ).toHaveTextContent("This world's plan keeps the last 2,000 changes.");
   });
 
   const spreadsheet = (given: Partial<ImportTable> = {}) =>
@@ -382,7 +378,7 @@ describe("the review", () => {
     });
     expect(menu).toHaveTextContent("Category");
     expect(menu).toHaveAccessibleDescription(
-      "Only lore articles have a category, so Loreum imports this column only for rows that are lore articles.",
+      "Only lore articles have a category. Other rows skip this column.",
     );
   });
 
@@ -530,7 +526,7 @@ describe("the result", () => {
       await screen.findByRole("button", { name: "Undo this import" }),
     );
     expect(
-      await screen.findByText(/100 records can't be undone, because/),
+      await screen.findByText(/100 records will stay as they are, because/),
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sent).toHaveLength(1));

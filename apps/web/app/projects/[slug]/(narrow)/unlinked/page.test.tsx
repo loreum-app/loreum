@@ -274,8 +274,8 @@ const searchesOfWorld = () =>
     .mock.calls.filter(([path]) => path.endsWith("/references/unlinked"));
 const leftUnlinked = () =>
   screen.getByRole("heading", { name: "Names left unlinked" }).parentElement!;
-const ALL_LINKED = "Every name in your texts that matches a record is linked.";
-const NONE_WAITING = "No other names in your texts are waiting for a link.";
+const ALL_LINKED = "Every name is linked.";
+const NONE_WAITING = "Nothing else to link.";
 
 const show = (props: Partial<Parameters<typeof WorldProvider>[0]> = {}) =>
   render(
@@ -287,11 +287,7 @@ const show = (props: Partial<Parameters<typeof WorldProvider>[0]> = {}) =>
 describe("the Unlinked names page", () => {
   it("searches the world's texts for an author", async () => {
     show();
-    expect(
-      await screen.findByText(
-        "Every name in your texts that matches a record is linked.",
-      ),
-    ).toBeVisible();
+    expect(await screen.findByText("Every name is linked.")).toBeVisible();
     expect(screen.queryByText("Names left unlinked")).toBeNull();
   });
 
@@ -323,7 +319,7 @@ describe("the Unlinked names page", () => {
       await screen.findByRole("button", { name: /1 place in 1 text/ }),
     ).toBeVisible();
     expect(screen.queryByText("Names left unlinked")).toBeNull();
-    expect(screen.getByText('"Kael" is offered again.')).toHaveFocus();
+    expect(screen.getByText('"Kael" will be suggested again.')).toHaveFocus();
     expect(answers()).toEqual([
       {
         targets: [{ model: "Entity", id: "kael" }],
@@ -385,7 +381,7 @@ describe("the Unlinked names page", () => {
         "/projects/reach/unlinked#left-unlinked",
       );
       expect(link.parentElement).toHaveTextContent(
-        `${said} You can change that under Names left unlinked.`,
+        `${said} You can change this under Names left unlinked.`,
       );
       expect(
         within(leftUnlinked()).getByRole("button", { name: /^Kael/ }),
@@ -419,7 +415,9 @@ describe("the Unlinked names page", () => {
     fireEvent.click(again);
 
     await waitFor(() => expect(searchesFor("kael")).toBe(2));
-    expect(await screen.findByText('"Kael" is offered again.')).toBeVisible();
+    expect(
+      await screen.findByText('"Kael" will be suggested again.'),
+    ).toBeVisible();
     expect(["aldo", "bren", "cato"].map(searchesFor)).toEqual([1, 1, 1]);
     expect(searchesOfWorld()).toHaveLength(2);
   });
@@ -439,7 +437,7 @@ describe("the Unlinked names page", () => {
 
     for (const [i, name] of ["Aldo", "Bren", "Cato"].entries()) {
       fireEvent.click(buttons[i]!);
-      await screen.findByText(new RegExp(`^"${name}" is offered again`));
+      await screen.findByText(new RegExp(`^"${name}" will be suggested again`));
     }
     await waitFor(() =>
       expect(screen.queryByText("Names left unlinked")).toBeNull(),
@@ -538,7 +536,7 @@ describe("the Unlinked names page", () => {
 
     expect(
       await screen.findByText(
-        "No text has this name without a link at present.",
+        "There's nothing to link for this name right now.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Offer/ })).toBeNull();

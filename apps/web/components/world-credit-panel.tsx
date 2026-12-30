@@ -153,8 +153,7 @@ export function WorldCreditPanel() {
       <div>
         <h2 className="text-lg font-semibold">Credit</h2>
         <p className="text-sm text-muted-foreground">
-          The byline on this world&apos;s public wiki and in the worlds
-          directory.
+          Shown on the public wiki and in the worlds directory.
         </p>
       </div>
 
@@ -189,8 +188,7 @@ export function WorldCreditPanel() {
 
         {kind === "PROFILE" && profile && !profile.published && (
           <p className="text-sm text-muted-foreground">
-            Your public profile isn&apos;t published, so this world shows no
-            credit until you publish it.{" "}
+            This world shows no credit until you publish your profile.{" "}
             <Link
               href="/account"
               className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"

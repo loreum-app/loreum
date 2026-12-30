@@ -444,7 +444,7 @@ describe("RelationshipsPage", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(
-      "Both entities stay; only the connection between them is removed. You can undo the delete from History.",
+      "Both entities stay. You can undo this in History.",
     );
     expect(dialog).not.toHaveTextContent("cannot be undone");
   });

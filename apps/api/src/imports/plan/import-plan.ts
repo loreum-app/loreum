@@ -232,7 +232,7 @@ export class ImportPlan {
         if (rest.length) {
           this.warn({
             place: proposed.place,
-            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} can't be saved in ${rest.length === 1 ? "a field" : "fields"} of ${proposed.name}, so Loreum adds ${rest.length === 1 ? "it" : "them"} to the text.`,
+            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} won't fit in ${rest.length === 1 ? "a field" : "the fields"} of ${proposed.name}, so ${rest.length === 1 ? "it goes" : "they go"} in the text.`,
           });
         }
       }

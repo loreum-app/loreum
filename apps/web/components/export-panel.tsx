@@ -83,8 +83,8 @@ export function ExportPanel() {
       <div>
         <h2 className="text-lg font-semibold">Export</h2>
         <p className="text-sm text-muted-foreground">
-          Exports contain this world&apos;s secrets, so check who you share them
-          with. You can leave secrets out of game data.
+          Exports include this world&apos;s secrets, so be careful who you share
+          them with.
         </p>
       </div>
       <div className="divide-y rounded-lg border">
@@ -93,8 +93,8 @@ export function ExportPanel() {
             <div className="min-w-0 flex-1 basis-64">
               <h3 className="text-base font-medium">Whole world</h3>
               <p className="text-sm text-muted-foreground">
-                Everything in one JSON file, for a backup. Images are listed
-                with links to download them. Once a day.
+                A backup in one JSON file, with links to your images. You can
+                download it once a day.
               </p>
             </div>
             {button("json", "Download JSON", () =>

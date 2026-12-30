@@ -500,7 +500,6 @@ function LoadedGrid({
             axis={axis}
             hasQuests={hasQuests}
             rowNoun={rowNoun.many}
-            partNoun={partNouns(grid.work.format).one}
             readOnly={readOnly}
           />
         </>
@@ -585,13 +584,11 @@ function Legend({
   axis,
   hasQuests,
   rowNoun,
-  partNoun,
   readOnly,
 }: {
   axis: GridAxis;
   hasQuests: boolean;
   rowNoun: string;
-  partNoun: string;
   readOnly: boolean;
 }) {
   const kinds: GridMark["kind"][] =
@@ -627,10 +624,9 @@ function Legend({
         </li>
       </ul>
       <p className="max-sm:hidden">
-        Arrow keys move the selection.{" "}
         {!readOnly &&
-          "Space, or a click on the selected cell, adds or removes. "}
-        Enter opens the scene, or opens and closes a {partNoun}.
+          "Click a selected cell, or press Space, to add or remove. "}
+        Press Enter to open the scene.
       </p>
     </div>
   );

@@ -205,16 +205,15 @@ export function InviteDialog({
                 ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Arrives with the Team plan.`
                 : canInviteAuthors
                   ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Uses a seat.${allowance.includesAuthors ? ` ${seats} of ${planSeats(allowance).total} seats free.` : " Needs the Team plan."}`
-                  : `Only the owner can invite ${author}s, because each one uses a seat.`,
+                  : `Only the owner can invite ${author}s.`,
               !canInviteAuthors,
             )}
           </fieldset>
 
           {role === "PLAYER" && places === 0 && (
             <p className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
-              All {allowance.players.limit} places are in use, counting places
-              held by unused invites. Revoke an invite or remove someone to free
-              a place.
+              All {allowance.players.limit} places are in use, including unused
+              invites. Revoke an invite or remove someone first.
             </p>
           )}
           {role === "AUTHOR" && !allowance.includesAuthors && (
@@ -232,8 +231,8 @@ export function InviteDialog({
               className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
             >
               <p>
-                Every seat is taken. Until one is free, you can only invite
-                someone who already uses a seat in another of your worlds.
+                Every seat is taken. You can only invite someone who already has
+                one in another of your worlds.
               </p>
               {addSeat}
             </div>
@@ -244,8 +243,8 @@ export function InviteDialog({
               <div className="space-y-2">
                 <Label htmlFor="invite-email">Email</Label>
                 <p className="text-xs text-muted-foreground">
-                  Loreum emails them the invite. Only the Loreum account that
-                  uses this address can accept it.
+                  Only someone who gets mail at this address can accept the
+                  invite.
                 </p>
                 <Input
                   id="invite-email"
@@ -397,8 +396,8 @@ export function InviteLinkDialog({
           </DialogTitle>
           <DialogDescription>
             {created.emailSent
-              ? "Loreum emailed them the link. If it doesn't arrive, you can copy it and send it yourself."
-              : `Loreum can't send email from this server, so copy this link and send it to ${address}.`}{" "}
+              ? "If the email doesn't arrive, send them this link yourself."
+              : `Copy this link and send it to ${address}.`}{" "}
             It expires on {formatDate(invite.expiresAt)}.
           </DialogDescription>
         </DialogHeader>
@@ -420,10 +419,8 @@ export function InviteLinkDialog({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            This invite is for {address}. To join with an account that uses
-            another address, they need a code that Loreum emails to this one.
-            They join as {joinsAs}, and they can make a free account when they
-            open the link.
+            They&apos;ll join as {joinsAs}, and can make a free account when
+            they open the link.
           </p>
         </div>
         <DialogFooter>
@@ -493,8 +490,7 @@ export function AssignCharactersDialog({
         <DialogHeader>
           <DialogTitle>Characters for {first}</DialogTitle>
           <DialogDescription>
-            {first} will be able to edit the characters you tick once players
-            can open the world. {authors} can still edit them too.
+            {first} can edit the characters you tick. {authors} still can too.
           </DialogDescription>
         </DialogHeader>
         {characters.length === 0 ? (

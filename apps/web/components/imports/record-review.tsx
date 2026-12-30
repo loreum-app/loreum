@@ -108,8 +108,8 @@ export function RecordReview({
               ? "1 record has the same name as a record in your world."
               : `${inWorld.length.toLocaleString("en")} records have the same names as records in your world.`}{" "}
             <span className="text-muted-foreground">
-              An update replaces the texts and fields that your file has, adds
-              its tags and other names, and keeps everything else.
+              Updating replaces the texts and fields that are in your file.
+              Everything else stays.
             </span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">

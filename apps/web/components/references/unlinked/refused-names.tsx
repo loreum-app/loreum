@@ -40,8 +40,7 @@ export function RefusedNames({
     <section ref={section} id={LEFT_UNLINKED_ID} className="scroll-mt-20">
       <h2 className="mb-1 text-base font-semibold">Names left unlinked</h2>
       <p className="mb-4 text-sm text-muted-foreground">
-        The world&apos;s authors chose not to link these. Each choice counts for
-        every author, and any author can take it back.
+        This list is global and any author can change it.
       </p>
       <ul className="divide-y rounded-lg border">
         {refused.map((name) => (
@@ -128,7 +127,7 @@ function RefusedPlaces({
   if (shown === revision) return <Fragment key={shown}>{children}</Fragment>;
   return (
     <p className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-      The refused places of this name have changed.
+      These places have changed.
       <Button size="sm" variant="outline" onClick={() => setShown(revision)}>
         Show them
       </Button>
@@ -173,7 +172,7 @@ function AllowAgain({
   return (
     <>
       <p className="text-sm text-muted-foreground">
-        No text has this name without a link at present.
+        There&apos;s nothing to link for this name right now.
       </p>
       {error && (
         <p role="alert" className="text-sm text-destructive">

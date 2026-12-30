@@ -146,9 +146,10 @@ export function ImportReviewForm({
             id={`${id}-all-secret`}
             className="mt-1 text-sm text-muted-foreground"
           >
-            Only you and your co-authors will see the imported records until you
-            share them. This includes records in your world that the import
-            updates.
+            Only you and your co-authors will see the records until you share
+            them.
+            {review.counts.some(({ update }) => update > 0) &&
+              " This also hides the records it updates."}
           </p>
         </div>
         {(review.pictures.count > 0 || !picturesOn) && (
@@ -167,8 +168,8 @@ export function ImportReviewForm({
             </Label>
             {!review.pictures.fit && (
               <p role="alert" className="mt-1 text-sm text-destructive">
-                The world&apos;s owner doesn&apos;t have enough image storage
-                for these pictures. Import without them, or free up space first.
+                These pictures don&apos;t fit in the world owner&apos;s image
+                storage. Import without them, or free up space first.
               </p>
             )}
           </div>
@@ -303,21 +304,16 @@ function HistoryNotice({ history }: Pick<ImportReview, "history">) {
     <div className="mt-4 rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">
       <p className="font-medium">
         This import adds about {history.entries.toLocaleString("en")} changes to
-        the world&apos;s history
+        the history
       </p>
       <ul className="mt-1 list-disc space-y-1 pl-5">
         {history.losesEarlier && (
-          <li>
-            Importing removes the oldest changes from the history. You
-            won&apos;t be able to undo those changes, but your records stay as
-            they are.
-          </li>
+          <li>You won&apos;t be able to undo your oldest changes any more.</li>
         )}
         {!history.canUndoAll && (
           <li>
-            You won&apos;t be able to undo all of this import. The history keeps
-            the last {limit} changes on this world&apos;s plan, and each undo
-            counts as a change too.
+            You won&apos;t be able to undo all of this import. This world&apos;s
+            plan keeps the last {limit} changes.
           </li>
         )}
       </ul>

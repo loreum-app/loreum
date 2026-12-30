@@ -502,7 +502,7 @@ export function UnlinkedPlaceList({
         ))}
         {saidNo && (
           <p className="text-muted-foreground">
-            {saidNo} You can change that under{" "}
+            {saidNo} You can change this under{" "}
             <Link
               href={`/projects/${projectSlug}/unlinked#${LEFT_UNLINKED_ID}`}
               className="underline underline-offset-4 hover:text-foreground"
@@ -572,8 +572,7 @@ export function UnlinkedPlaceList({
               )}
               {data.linkable > 0 && data.linkable < data.total && (
                 <span className="text-xs text-muted-foreground">
-                  Link all leaves out shared and secret names, less sure places,
-                  and those with a warning.
+                  Link all skips names that need a closer look.
                 </span>
               )}
             </div>
@@ -581,8 +580,8 @@ export function UnlinkedPlaceList({
           {data.total === 0 && (
             <p className="text-sm text-muted-foreground">
               {showDismissed
-                ? "No author said no to a place here."
-                : "No names without a link here."}
+                ? "No refused places here."
+                : "Nothing to link here."}
             </p>
           )}
           <PlaceGroup
@@ -596,8 +595,8 @@ export function UnlinkedPlaceList({
           />
           {data.total > data.places.length && (
             <p className="text-sm text-muted-foreground">
-              These are the first {data.places.length} of {data.total}. The
-              others follow once these are linked or dismissed.
+              Showing {data.places.length} of {data.total}. More will show as
+              you go through these.
             </p>
           )}
           {!refusedName && (showDismissed || data.dismissed > 0) && (
@@ -608,8 +607,8 @@ export function UnlinkedPlaceList({
               onClick={() => setWantsDismissed(!showDismissed)}
             >
               {showDismissed
-                ? "Back to the places on offer"
-                : `Show ${counted(data.dismissed, "place")} an author said no to`}
+                ? "Back to suggestions"
+                : `Show ${counted(data.dismissed, "refused place")}`}
             </Button>
           )}
         </>
@@ -688,9 +687,9 @@ export function UnlinkedPlaceList({
           )}
           {place.moreCandidates > 0 && (
             <p className="text-xs text-muted-foreground">
-              {counted(place.moreCandidates, "more record")} with this name{" "}
-              {place.moreCandidates === 1 ? "isn't" : "aren't"} listed. To link
-              one of them, search from its own page.
+              {counted(place.moreCandidates, "more record")}{" "}
+              {place.moreCandidates === 1 ? "has" : "have"} this name. To link
+              one, search from its page.
             </p>
           )}
           {candidate?.link && !showDismissed && (
@@ -845,7 +844,7 @@ function linkedText({ linked, gone }: { linked: number; gone: number }) {
   return [
     linked ? `Linked ${counted(linked, "place")}.` : "Nothing was linked.",
     gone
-      ? `${counted(gone, "place")} had changed since, so ${gone === 1 ? "it was" : "they were"} left alone.`
+      ? `${counted(gone, "place")} had changed and ${gone === 1 ? "was" : "were"} skipped.`
       : "",
   ]
     .filter(Boolean)
@@ -873,25 +872,18 @@ function saidNoText(
 function noLinkText({ noLink, target }: UnlinkedNameCandidate) {
   switch (noLink) {
     case "shared":
-      return `Another record of the same type has this name. Give ${target.name} another name to link it.`;
+      return `Another record of this type has the same name. Give ${target.name} another name to link it.`;
     case "brackets":
       return "This name has brackets that would break a link. Give the record another name to link it.";
     case "hidden":
-      return `People who can read this text can't see every name of ${target.name}, and a link would tell them who is meant.`;
+      return `A link here would give away a secret name of ${target.name}.`;
   }
 }
 
 function warningText({ warning, target, name }: UnlinkedNameCandidate) {
-  const who = {
-    public: "Readers of the public wiki",
-    players: "Players",
-  };
-  const readers = warning!.readers.map((reader, i) =>
-    i ? who[reader].toLowerCase() : who[reader],
-  );
+  const who = { public: "wiki readers", players: "players" };
+  const readers = warning!.readers.map((reader) => who[reader]);
   const hidden =
-    warning!.hidden === "record"
-      ? `${target.name} is hidden from them`
-      : `the name "${name}" is hidden from them`;
-  return `${readers.join(" and ")} may be able to read this text, and ${hidden}. A link could give that away.`;
+    warning!.hidden === "record" ? target.name : `The name "${name}"`;
+  return `${hidden} is hidden from ${readers.join(" and ")}. A link here could give that away.`;
 }

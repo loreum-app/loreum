@@ -185,7 +185,7 @@ describe("the relationship chart", () => {
     ];
     open();
     expect(
-      await screen.findByText(/Blaze and Ember need each other in a circle/),
+      await screen.findByText(/Blaze and Ember need each other, so/),
     ).toBeInTheDocument();
   });
 

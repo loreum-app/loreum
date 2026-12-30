@@ -114,7 +114,7 @@ export default function EntitiesOverviewPage() {
         <div>
           <h1 className="text-3xl tracking-[-0.035em]">Entities</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Every kind of thing in your world, and how many of each.
+            Everything in your world, by type.
           </p>
         </div>
         {!readOnly && (

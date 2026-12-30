@@ -83,7 +83,7 @@ export default function CustomFieldsPage() {
       <div>
         <h2 className="text-lg font-semibold">Custom fields</h2>
         <p className="text-sm text-muted-foreground">
-          Choose a type to design the fields and the sheet of its records.
+          Choose a type to set up its fields and sheet.
         </p>
       </div>
       <ul className="divide-y overflow-hidden rounded-lg border bg-card">

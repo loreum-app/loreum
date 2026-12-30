@@ -119,8 +119,7 @@ function ImportStart() {
     <PageContainer width="narrow">
       <h1>Import</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Bring in a spreadsheet, Markdown notes, or a World Anvil export. You can
-        check and change the result before anything is added to your world.{" "}
+        You can check everything before it&apos;s added to your world.{" "}
         <DocLink href="/docs/import">How importing works</DocLink>
       </p>
       <ImportList

@@ -19,9 +19,9 @@ const ORIGINAL_HEADING = /^Original$/;
 const TRANSLATION_HEADING = /^Translation \(([^()]+)\)$/;
 
 const PROBLEM: Record<Extract<Cell, { problem: string }>["problem"], string> = {
-  formula: "holds a formula",
-  number: "holds a number or a date",
-  error: "holds an error",
+  formula: "has a formula",
+  number: "has a number or a date",
+  error: "has an error",
 };
 
 /**
@@ -130,12 +130,12 @@ function textIn(row: SheetRow, column: number, title: string): string {
   if (!cell) return "";
   if ("problem" in cell) {
     throw new BadRequestException(
-      `Row ${row.number}: the column ${title} ${PROBLEM[cell.problem]}, so its words can't be read. Format the cell as text and type them again.`,
+      `Row ${row.number}: the column ${title} ${PROBLEM[cell.problem]}. Format the cell as text and type the words again.`,
     );
   }
   if (cell.text.length > MAX_CELL_LENGTH) {
     throw new BadRequestException(
-      `Row ${row.number}: the column ${title} holds more than ${MAX_CELL_LENGTH.toLocaleString("en-US")} characters.`,
+      `Row ${row.number}: the column ${title} has more than ${MAX_CELL_LENGTH.toLocaleString("en-US")} characters.`,
     );
   }
   return cell.text;

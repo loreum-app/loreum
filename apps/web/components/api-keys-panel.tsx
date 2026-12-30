@@ -76,8 +76,8 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
             API keys
           </h2>
           <p className="text-sm text-muted-foreground">
-            For scripts, the REST API, and MCP clients that can&apos;t sign in
-            with OAuth. Most people should use <b>Connect AI</b> above instead.
+            For scripts and apps that can&apos;t sign in. Most people only need{" "}
+            <b>Connect AI</b> above.
           </p>
         </div>
         <Button variant="outline" onClick={() => setDialogOpen(true)}>
@@ -90,20 +90,20 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
         <div className="mb-4 space-y-4 rounded-lg border border-warning/30 bg-warning/5 p-4">
           <div>
             <p className="mb-2 text-sm font-medium">
-              Copy your API key now — it won&apos;t be shown again.
+              Copy your API key now. It won&apos;t be shown again.
             </p>
             <CopyField value={revealedKey} />
           </div>
           <div className="space-y-3 border-t border-warning/20 pt-4">
             <p className="text-sm font-medium">Use it with an MCP client</p>
             <p className="text-xs text-muted-foreground">
-              Claude Code — run this in your terminal:
+              For Claude Code, run this in your terminal:
             </p>
             <CopyBlock
               value={`claude mcp add --transport http loreum-${projectSlug} ${mcpUrl} --header "Authorization: Bearer ${revealedKey}"`}
             />
             <p className="text-xs text-muted-foreground">
-              JSON-configured clients (Cursor, Windsurf, etc.):
+              For Cursor, Windsurf, and other apps with a JSON config:
             </p>
             <CopyBlock
               value={JSON.stringify(
@@ -143,10 +143,7 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
         <p className="text-sm text-muted-foreground">Loading...</p>
       ) : keys.length === 0 ? (
         <div className="rounded-lg border border-dashed p-6 text-center">
-          <p className="text-sm text-muted-foreground">
-            No API keys. You only need one for scripts or clients without OAuth
-            support.
-          </p>
+          <p className="text-sm text-muted-foreground">No API keys yet.</p>
         </div>
       ) : (
         <div className="space-y-2">

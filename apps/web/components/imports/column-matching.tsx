@@ -58,9 +58,8 @@ export function ColumnMatching({
         Columns
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Loreum guessed where each column of your spreadsheet goes, and you can
-        change that here. If first and last names are in separate columns, set
-        both columns to Name.
+        Loreum guessed where each column goes, and you can change it here. If
+        first and last names are in separate columns, set both to Name.
       </p>
       {tables.map((table, index) => {
         const kind = changed[table.id]?.kind ?? table.kind;
@@ -123,8 +122,8 @@ export function ColumnMatching({
             </table>
             {names.length === 0 && (
               <p role="alert" className="border-t p-4 text-sm text-destructive">
-                Choose the column that holds the names. Loreum can&apos;t import
-                rows without a name.
+                Choose the column with the names. Rows without a name can&apos;t
+                be imported.
               </p>
             )}
           </div>
@@ -173,7 +172,7 @@ function ColumnRow({
   const firstValues = samples.join(", ");
   const note =
     use === "secret"
-      ? "If Loreum can't tell what a value means, it hides the record and saves the value under Secrets."
+      ? "If a value isn't clear, the record is hidden."
       : columnRowsNote(kind, use);
 
   return (

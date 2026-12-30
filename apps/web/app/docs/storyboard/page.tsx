@@ -155,6 +155,10 @@ export default function StoryboardDocsPage() {
             button to add or remove.
           </>,
           <>
+            From the keyboard, move the selection with the arrow keys. Enter
+            opens the scene, or opens and closes a chapter.
+          </>,
+          <>
             Close the chapters to compare them by how many of their scenes each
             column is in.
           </>,

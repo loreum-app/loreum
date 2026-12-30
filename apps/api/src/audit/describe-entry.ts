@@ -555,7 +555,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   StoryFact: {
     name: short("Name"),
     type: short("Type", FACT_TYPE),
-    startValue: short("Starting value"),
+    startValue: short("Starts as"),
     description: long("Description"),
     mergedExportKeys: other("Merged facts", "Merged another fact into it"),
     nameKey: hidden,

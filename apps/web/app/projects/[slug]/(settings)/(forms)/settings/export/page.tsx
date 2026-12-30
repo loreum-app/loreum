@@ -9,7 +9,7 @@ export default function ExportSettingsPage() {
     <ExportPanel />
   ) : (
     <p className="text-sm text-muted-foreground">
-      The world&apos;s owner and members with admin rights can export it.
+      Only the owner and members with admin rights can export this world.
     </p>
   );
 }

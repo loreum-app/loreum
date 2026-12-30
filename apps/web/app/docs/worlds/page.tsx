@@ -27,7 +27,8 @@ export default function WorldsDocsPage() {
         MCP URL. World-wide settings, including visibility, timeline
         configuration, connected AI apps, API keys, and{" "}
         <DocLink href="/docs/export">exports</DocLink>, are under{" "}
-        <Ui>Settings</Ui> in the world sidebar.
+        <Ui>Settings</Ui> in the world sidebar. Renaming a world changes its web
+        address, so old links to it stop working.
       </P>
 
       <H3 id="templates">Templates</H3>
@@ -167,9 +168,12 @@ export default function WorldsDocsPage() {
       <P>
         With species added, a character&apos;s species links to a record of its
         own instead of being plain text. Loreum can make those records from the
-        species you have already written on your characters. A species&apos;
-        page lists its characters. A species that is marked secret stays hidden
-        from players and the public wiki, also on the characters that have it.
+        species you have already written on your characters. A species stays as
+        text if it is longer than 100 characters, contains <Code>[[ ]]</Code> or{" "}
+        <Code>|</Code>, or the character&apos;s kind has no species field. A
+        species&apos; page lists its characters. A species that is marked secret
+        stays hidden from players and the public wiki, also on the characters
+        that have it.
       </P>
 
       <H2 id="custom-fields">Custom fields</H2>

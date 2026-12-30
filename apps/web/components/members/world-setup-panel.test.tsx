@@ -213,7 +213,7 @@ describe("WorldSetupPanel", () => {
     expect(
       screen.getByRole("switch", { name, checked: false }),
     ).toHaveAccessibleDescription(
-      "When this is on, readers can read your plotlines, works, chapters, and scene summaries, the same as the public wiki shows them. Secrets and anything past the story cutoff stay hidden. They can read a scene's text only if you publish the manuscript, and they never see your notes or drafts.",
+      "They can read your plotlines, chapters, and scene summaries, but not your notes, drafts, or secrets. They can read a scene's text only if you publish the manuscript.",
     );
 
     fireEvent.click(screen.getByRole("switch", { name }));

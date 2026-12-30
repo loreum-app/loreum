@@ -211,7 +211,7 @@ describe("Names without a link", () => {
 
     expect(
       await screen.findByText(
-        "Readers of the public wiki and players may be able to read this text, and Kael is hidden from them. A link could give that away.",
+        "Kael is hidden from wiki readers and players. A link here could give that away.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("checkbox")).toHaveAttribute(
@@ -326,9 +326,7 @@ describe("Names without a link", () => {
       }),
     ).toBeEnabled();
     expect(
-      screen.getByText(
-        "People who can read this text can't see every name of Kael, and a link would tell them who is meant.",
-      ),
+      screen.getByText("A link here would give away a secret name of Kael."),
     ).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Link" })[1]).toBeDisabled();
   });
@@ -431,7 +429,7 @@ describe("Names without a link", () => {
     await screen.findByText("Kael", { selector: "mark" });
     vi.mocked(api).mockReturnValue(new Promise(() => {}));
 
-    click("Show 2 places an author said no to");
+    click("Show 2 refused places");
 
     expect(await screen.findByText("Searching the texts...")).toBeVisible();
     expect(screen.getByText("Kael", { selector: "mark" })).toBeVisible();
@@ -530,7 +528,7 @@ describe("Names without a link", () => {
     expect(screen.getByRole("button", { name: "Link all 5" })).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: "Show 30 places an author said no to",
+        name: "Show 30 refused places",
       }),
     ).toBeVisible();
     expect(searches()).toEqual([WHOLE_WORLD]);

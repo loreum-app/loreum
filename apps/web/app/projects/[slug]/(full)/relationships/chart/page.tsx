@@ -308,8 +308,7 @@ export default function RelationshipChartPage() {
         >
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
           {listOfNames.format(circle.map((entity) => entity.name))} need each
-          other in a circle, so nobody can ever get any of them. Remove one of
-          the lines between them.
+          other, so nobody can ever get them. Remove one of the lines.
         </p>
       ))}
       {loadError !== null && (
@@ -329,8 +328,8 @@ export default function RelationshipChartPage() {
             {!readOnly && (
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
                 {type
-                  ? "Create a few, then draw lines between them to make a skill tree or a tech tree."
-                  : "Skill trees and tech trees are drawn here. A line says that one record needs another, or is strong against it. Choose a type above to draw between its records, or add a line."}
+                  ? "Create a few, then draw lines between them to make a skill tree or tech tree."
+                  : "Draw a skill tree or tech tree here. Choose a type above, or add a line."}
               </p>
             )}
           </div>

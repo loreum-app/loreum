@@ -97,8 +97,8 @@ export function RemoveImportDialog({
       title="Remove this import?"
       description={
         saved
-          ? "The imported records stay in your world. Loreum deletes the uploaded files and removes the import from your list."
-          : "Loreum deletes the uploaded files and your choices. No records from this import are in your world."
+          ? "Your records stay in your world. Only the uploaded files are deleted."
+          : "This deletes the uploaded files and your choices. Nothing from this import is in your world."
       }
       confirmLabel="Remove"
       onConfirm={async () => {

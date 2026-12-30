@@ -38,6 +38,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Long type names show in full in the sidebar.
 - Screen readers say what is chosen in lists that you can search.
 - When you do something too quickly, Loreum says so in plain words.
+- Descriptions and messages in the app are shorter and easier to read.
 
 ## [0.18.0] - 2026-12-28
 

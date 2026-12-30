@@ -473,7 +473,7 @@ export function RelationshipFields({
               className="text-xs text-muted-foreground"
             >
               {membershipUnavailable ??
-                "The character belongs to the organization. Memberships of the same pair can't overlap."}
+                "The character belongs to the organization."}
             </p>
           </div>
         </div>
@@ -510,7 +510,7 @@ export function RelationshipFields({
             id={`${id}-meaning-hint`}
             className="text-xs text-muted-foreground"
           >
-            The chart and the game data use this, and not the labels.
+            This decides which line the chart draws.
           </p>
           {onSwapEnds && draft.meaning !== null && (
             <Button
