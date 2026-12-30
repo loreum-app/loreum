@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { SessionLoading } from "@/components/session-loading";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { api, ApiError } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
@@ -99,7 +100,7 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Worlds</h1>
@@ -222,6 +223,6 @@ export default function ProjectsPage() {
           </div>
         </section>
       )}
-    </div>
+    </PageContainer>
   );
 }

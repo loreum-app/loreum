@@ -19,6 +19,7 @@ import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 import {
   clearDraft,
@@ -296,7 +297,7 @@ function NewWorldForm({
   const nextSection = () => String(++section).padStart(2, "0");
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <Link
         href="/projects"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -486,7 +487,7 @@ function NewWorldForm({
           )}
         </div>
       </form>
-    </div>
+    </PageContainer>
   );
 }
 

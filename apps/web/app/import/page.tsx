@@ -10,6 +10,7 @@ import { DocLink } from "@/components/docs/prose";
 import { ImportList } from "@/components/imports/import-list";
 import { UploadForm, type ImportWorld } from "@/components/imports/upload-form";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 
 /**
@@ -103,7 +104,7 @@ function ImportStart() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10">
+    <PageContainer width="narrow">
       <h1>Import</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Bring in a spreadsheet, Markdown notes, or a World Anvil export. You see
@@ -124,6 +125,6 @@ function ImportStart() {
         requestedWorld={requestedWorld}
         onUploaded={({ id }) => router.push(`/import/${id}`)}
       />
-    </div>
+    </PageContainer>
   );
 }

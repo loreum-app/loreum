@@ -8,10 +8,10 @@ const WIDTHS = {
 };
 
 /**
- * The centered column of a workspace page, with its width and padding. The
- * layouts of the route groups (standard), (narrow), and (settings) put every
- * page of their folder in one, its loading and error states included. A page
- * in (full) uses it itself for the part that isn't a canvas.
+ * The centered column of a signed-in page, with its width and padding. In a
+ * world, the layouts of the route groups (standard), (narrow), and (settings)
+ * put every page of their folder in one, its loading and error states
+ * included. A page in (full), or outside a world, uses it itself.
  *
  * A child marked `data-fill-height` gets the height of the window to divide
  * up, so its parts can scroll on their own.
