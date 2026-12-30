@@ -32,8 +32,9 @@ export default function ImportDocsPage() {
           <>
             Check the review. It counts what will be created and updated, and
             lists everything that Loreum couldn&apos;t use, with the file and
-            the row. Press a record&apos;s name to read it, rename it, or change
-            its type.
+            the row. Under <Ui>Records</Ui>, you can change each record&apos;s
+            type, hide it, or choose not to import it. Press a record&apos;s
+            name to read or rename it.
           </>,
           <>
             Press <Ui>Import</Ui>. Until then, nothing is in your world. An
@@ -126,7 +127,9 @@ export default function ImportDocsPage() {
           <>
             A <Code>type</Code> property or a folder such as <Ui>Characters</Ui>{" "}
             decides the type. Other notes become lore articles. You can change a
-            whole folder at once.
+            whole folder at once, and then single records under <Ui>Records</Ui>
+            . A record keeps the type that you choose for it, also when you
+            change its folder afterwards.
           </>,
           <>
             Properties become fields, <Code>aliases</Code> other names, and{" "}

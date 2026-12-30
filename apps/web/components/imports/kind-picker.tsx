@@ -17,14 +17,17 @@ export function KindPicker({
   onChange,
   disabled,
   className,
+  "aria-label": ariaLabel,
 }: {
-  id: string;
+  id?: string;
   value: ImportKind;
   /** Names of the custom types to offer. */
   types: readonly string[];
   onChange: (kind: ImportKind) => void;
   disabled?: boolean;
   className?: string;
+  /** Names the picker where no visible label does. */
+  "aria-label"?: string;
 }) {
   const options = useMemo(() => {
     const kinds = new Set<ImportKind>([
@@ -41,6 +44,7 @@ export function KindPicker({
   return (
     <Combobox
       id={id}
+      aria-label={ariaLabel}
       options={options}
       value={value}
       onValueChange={(next) => onChange(next as ImportKind)}

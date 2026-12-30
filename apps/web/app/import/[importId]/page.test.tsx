@@ -178,6 +178,34 @@ describe("the review", () => {
     );
   });
 
+  it("changes one record of a folder to an organization, and keeps that when the folder changes", async () => {
+    render(<ImportDetailPage />);
+    const typeOfTam = await screen.findByRole("button", {
+      name: "Type of Tam",
+    });
+    expect(typeOfTam).toHaveTextContent("Character");
+    fireEvent.click(typeOfTam);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Organization" }),
+    );
+    await waitFor(() =>
+      expect(sent.map(({ body }) => body)).toEqual([
+        { records: { n2: { kind: "ORGANIZATION" } } },
+      ]),
+    );
+
+    fireEvent.click(screen.getByLabelText(/^People/));
+    fireEvent.click(await screen.findByRole("button", { name: "Location" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({
+      records: { n2: { kind: "ORGANIZATION" } },
+      groups: { People: { kind: "LOCATION" } },
+    });
+    expect(
+      screen.getByRole("button", { name: "Type of Tam" }),
+    ).toHaveTextContent("Organization");
+  });
+
   it("keeps the choices made while an earlier one is sent", async () => {
     render(<ImportDetailPage />);
     const mara = await screen.findByRole("checkbox", { name: "Hidden: Mara" });

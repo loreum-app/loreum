@@ -21,10 +21,10 @@ import {
 import {
   ACTION_LABELS,
   actionsFor,
-  importKindLabel,
   placeLabel,
   withRecordChoices,
 } from "@/lib/imports";
+import { KindPicker } from "./kind-picker";
 import { RecordDialog } from "./record-dialog";
 
 const PAGE_SIZE = 50;
@@ -173,19 +173,18 @@ export function RecordReview({
           {shown.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE).map((record) => (
             <li
               key={record.key}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2"
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:grid md:grid-cols-[minmax(0,1fr)_11rem_auto_13rem]"
             >
-              <div className="relative min-w-48 flex-1">
+              <div className="relative w-full min-w-0">
                 <button
                   type="button"
                   onClick={() => setOpenKey(record.key)}
-                  className="text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
+                  className="max-w-full text-left text-sm font-medium break-words underline decoration-border underline-offset-4 after:absolute after:inset-0 hover:decoration-foreground"
                 >
                   {record.name}
                 </button>
                 <p className="text-xs break-words text-muted-foreground">
                   {[
-                    importKindLabel(record.kind),
                     placeLabel(record.place),
                     record.secretTexts > 0 &&
                       `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
@@ -196,6 +195,17 @@ export function RecordReview({
                     .join(" · ")}
                 </p>
               </div>
+              <KindPicker
+                aria-label={`Type of ${record.name}`}
+                value={
+                  (!record.saved && choices.records?.[record.key]?.kind) ||
+                  record.kind
+                }
+                types={types}
+                disabled={disabled || record.saved}
+                onChange={(kind) => change([record.key], { kind })}
+                className="w-44"
+              />
               <Label className="text-xs font-normal">
                 <Checkbox
                   checked={record.secret}
