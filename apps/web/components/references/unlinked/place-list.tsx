@@ -25,7 +25,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { appHrefForSource } from "@/lib/references";
 import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
 import { counted } from "./counted";
-import { inTurn } from "./in-turn";
+import { atOnce, inTurn } from "./in-turn";
 import {
   inGroups,
   MOST_LEFT,
@@ -153,7 +153,7 @@ export function UnlinkedPlaceList({
     currentSearch.current = searchKey;
     const load = () =>
       api<UnlinkedNamePlaces>(`${base}/places?${search}`, { signal });
-    (isWholeWorld ? inTurn(signal, load) : load())
+    (isWholeWorld ? inTurn(signal, load) : atOnce(load))
       .then((data) => {
         if (signal.aborted) return;
         show(data, wantsDismissed);
@@ -184,8 +184,10 @@ export function UnlinkedPlaceList({
       withRecordsReadAgain(
         data,
         records,
-        await api<UnlinkedNamePlaces>(
-          `${base}/places?${searchOf(query, dismissed, records)}`,
+        await atOnce(() =>
+          api<UnlinkedNamePlaces>(
+            `${base}/places?${searchOf(query, dismissed, records)}`,
+          ),
         ),
       );
     // A whole search that fails says so itself.

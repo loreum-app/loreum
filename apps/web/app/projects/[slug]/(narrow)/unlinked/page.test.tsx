@@ -17,6 +17,7 @@ vi.mock("next/navigation", async (importOriginal) => ({
 }));
 // Its own test covers the time that searches keep between them.
 vi.mock("@/components/references/unlinked/in-turn", () => ({
+  atOnce: (search: () => Promise<unknown>) => search(),
   inTurn: (_signal: AbortSignal, search: () => Promise<unknown>) => search(),
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
