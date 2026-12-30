@@ -25,7 +25,7 @@ import {
 } from "@/components/quests/fact-dialogs";
 import { QuestChip } from "@/components/quests/quest-rows";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
-import { EmptyList } from "@/components/storyboard/rows";
+import { EmptyList } from "@/components/empty-list";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {

@@ -7,12 +7,9 @@ import { Milestone, Plus } from "lucide-react";
 import { buttonVariants } from "@loreum/ui/button";
 import { newPlotlineHref, structuresHref } from "@/lib/plotlines/structures";
 import { LoadFailure } from "@/components/load-failure";
+import { EmptyList } from "@/components/empty-list";
 import { ListHeader } from "@/components/workspace/entity-list";
-import {
-  EmptyList,
-  PlotlineRows,
-  useStoryboardLists,
-} from "@/components/storyboard/rows";
+import { PlotlineRows, useStoryboardLists } from "@/components/storyboard/rows";
 
 export default function PlotlinesPage() {
   const params = useRouteParams<{ slug: string }>();

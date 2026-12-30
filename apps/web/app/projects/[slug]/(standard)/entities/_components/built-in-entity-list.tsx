@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Label } from "@loreum/ui/label";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-dialog";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { useWorldReadOnly } from "@/lib/project-context";
@@ -184,22 +185,13 @@ export function BuiltInEntityList({
 
       <div className="mt-8">
         {entities.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            <Icon
-              aria-hidden
-              className="mb-4 size-10 text-muted-foreground"
-              style={iconStyle}
-            />
-            <p className="mb-1 text-lg font-medium">No {noun} yet</p>
-            {!readOnly && (
-              <>
-                <p className="mb-6 text-sm text-muted-foreground">
-                  {emptyHint}
-                </p>
-                {newButton}
-              </>
-            )}
-          </div>
+          <EmptyList
+            icon={Icon}
+            iconColor={iconColor}
+            title={`No ${noun} yet`}
+            hint={emptyHint}
+            action={newButton}
+          />
         ) : (
           <>
             {kinds.length > 0 && (

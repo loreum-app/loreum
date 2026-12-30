@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import type { Tag as TagItem } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { CreateTagDialog } from "@/components/dialogs/create-tag-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { Plus, Tag, X } from "lucide-react";
 
 export default function TagsPage() {
@@ -67,21 +68,17 @@ export default function TagsPage() {
       </div>
 
       {tags.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <Tag className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No tags yet</p>
-          {!readOnly && (
-            <>
-              <p className="mb-6 text-sm text-muted-foreground">
-                Create tags to organize your world&apos;s content
-              </p>
-              <Button onClick={() => setDialogOpen(true)}>
-                <Plus className="mr-1 h-4 w-4" />
-                New tag
-              </Button>
-            </>
-          )}
-        </div>
+        <EmptyList
+          icon={Tag}
+          title="No tags yet"
+          hint="Create tags to organize your world's content."
+          action={
+            <Button onClick={() => setDialogOpen(true)}>
+              <Plus className="mr-1 h-4 w-4" />
+              New tag
+            </Button>
+          }
+        />
       ) : (
         <div className="flex flex-wrap gap-2">
           {tags.map((tag) => (

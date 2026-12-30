@@ -9,11 +9,11 @@ import { Button, buttonVariants } from "@loreum/ui/button";
 import { newPlotlineHref } from "@/lib/plotlines/structures";
 import { formatWords } from "@/lib/storyboard";
 import { CreateWorkDialog } from "@/components/dialogs/create-work-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { WorkspaceSection } from "@/components/workspace/section";
 import {
-  EmptyList,
   PlotlineRows,
   useStoryboardLists,
   WorkRows,

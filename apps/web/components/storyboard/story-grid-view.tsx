@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  partNouns,
   WORK_FORMAT_RULES,
   type SceneDraftStatus,
   type StoryGrid,
@@ -23,6 +22,7 @@ import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import { LiveRecordPage } from "@/components/live/live-record";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
 import { UndoButtons } from "@/components/quests/edit-buttons";
 import { SignalDot } from "@/components/signal-panel";
@@ -449,13 +449,18 @@ function LoadedGrid({
       )}
 
       {built.total === 0 ? (
-        <Nothing>This work has no scenes yet.</Nothing>
+        <EmptyList title="This work has no scenes yet" />
       ) : built.columns.length === 0 ? (
-        <Nothing>
-          {axis === "plotlines"
-            ? "This world has no plotlines yet."
-            : `No scene has ${axisNoun} yet.${readOnly ? "" : " Add one as a column to start."}`}
-        </Nothing>
+        <EmptyList
+          title={
+            axis === "plotlines"
+              ? "This world has no plotlines yet"
+              : `No scene has ${axisNoun} yet`
+          }
+          hint={
+            axis === "plotlines" ? undefined : "Add one as a column to start."
+          }
+        />
       ) : (
         <>
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
@@ -505,14 +510,6 @@ function LoadedGrid({
         </>
       )}
     </>
-  );
-}
-
-function Nothing({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-xl border border-dashed px-4 py-16 text-center text-muted-foreground">
-      {children}
-    </p>
   );
 }
 

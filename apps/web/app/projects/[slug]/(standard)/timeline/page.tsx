@@ -9,6 +9,7 @@ import { useLivePage } from "@/lib/live/live-page";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-event-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { CreateEraDialog } from "@/components/dialogs/create-era-dialog";
 import { EditTimelineEventSheet } from "@/components/edit-timeline-event-sheet";
 import { EditEraSheet } from "@/components/edit-era-sheet";
@@ -289,28 +290,23 @@ export default function TimelinePage() {
 
       <div className="mt-8">
         {isEmpty ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            <Clock className="mb-4 size-10 text-muted-foreground" />
-            <p className="mb-1 text-lg font-medium">No timeline events yet</p>
-            {!readOnly && (
-              <>
-                <p className="mb-6 text-sm text-muted-foreground">
-                  Add events to build your world&apos;s history, and group them
-                  into eras.
-                </p>
-                <div className="flex gap-2">
-                  <Button variant="outline" onClick={openNewEra}>
-                    <Layers />
-                    New era
-                  </Button>
-                  <Button onClick={() => openNewEvent()}>
-                    <Plus />
-                    New event
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
+          <EmptyList
+            icon={Clock}
+            title="No timeline events yet"
+            hint="Add events to build your world's history, and group them into eras."
+            action={
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={openNewEra}>
+                  <Layers />
+                  New era
+                </Button>
+                <Button onClick={() => openNewEvent()}>
+                  <Plus />
+                  New event
+                </Button>
+              </div>
+            }
+          />
         ) : view === "gantt" ? (
           <>
             <TimelineConfigPanel

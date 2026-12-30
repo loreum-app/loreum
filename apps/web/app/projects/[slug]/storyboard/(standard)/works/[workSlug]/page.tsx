@@ -66,6 +66,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { EmptyList } from "@/components/empty-list";
 import {
   chapterOf,
   formatWords,
@@ -1071,19 +1072,16 @@ export default function WorkDetailPage() {
           )}
 
           {shown.length === 0 && !addingChapter ? (
-            <div className="rounded-xl border border-dashed py-12 text-center">
-              <p className="mb-1 font-medium">No {nouns.many} yet</p>
-              <WhenWritable>
-                <p className="mb-5 text-sm text-muted-foreground">
-                  Add the first {nouns.one}, then add scenes to it and write
-                  them here.
-                </p>
+            <EmptyList
+              title={`No ${nouns.many} yet`}
+              hint={`Add the first ${nouns.one}, then add scenes to it and write them here.`}
+              action={
                 <Button onClick={() => setAddingChapter(true)}>
                   <Plus />
                   Add {nouns.one}
                 </Button>
-              </WhenWritable>
-            </div>
+              }
+            />
           ) : (
             <DndContext
               sensors={sensors}

@@ -6,6 +6,7 @@ import { Map as MapIcon, Plus } from "lucide-react";
 import type { Entity, MapSummary } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { LoadFailure } from "@/components/load-failure";
+import { EmptyList } from "@/components/empty-list";
 import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapTileGrid } from "@/components/maps/map-tile-grid";
 import { api } from "@/lib/api";
@@ -82,15 +83,12 @@ export default function MapsPage() {
       </div>
 
       {load.maps.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <MapIcon className="mb-4 size-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No maps yet</p>
-          <p className="mb-6 max-w-md text-center text-sm text-muted-foreground">
-            Upload a map of your world, a city, or a dungeon, and pin your
-            locations on it to see where events and scenes happen.
-          </p>
-          {newMap}
-        </div>
+        <EmptyList
+          icon={MapIcon}
+          title="No maps yet"
+          hint="Upload a map of your world, a city, or a dungeon, and pin your locations on it to see where events and scenes happen."
+          action={newMap}
+        />
       ) : (
         <MapTileGrid
           maps={load.maps}

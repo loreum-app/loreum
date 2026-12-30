@@ -16,6 +16,7 @@ import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { undoFailureText } from "@/lib/undo-failure";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 import { ImportEntryItem } from "@/components/history/import-entry";
 import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
@@ -182,10 +183,7 @@ export default function HistoryPage() {
           </Button>
         </div>
       ) : data && data.entries.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <History className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="text-lg font-medium">No history yet</p>
-        </div>
+        <EmptyList icon={History} title="No history yet" />
       ) : (
         <>
           <div className="space-y-3">

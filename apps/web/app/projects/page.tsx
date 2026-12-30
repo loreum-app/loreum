@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { SessionLoading } from "@/components/session-loading";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
 import { PageContainer } from "@/components/page-container";
 import { api, ApiError } from "@/lib/api";
@@ -159,17 +160,17 @@ export default function ProjectsPage() {
       {billing?.overLimit && <OverLimitBanner notice={billing.overLimit} />}
 
       {projects.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No worlds yet</p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Create your first world to get started
-          </p>
-          <Link href="/projects/new" className={buttonVariants()}>
-            <Plus className="mr-1 h-4 w-4" />
-            New world
-          </Link>
-        </div>
+        <EmptyList
+          icon={FolderOpen}
+          title="No worlds yet"
+          hint="Create your first world to get started."
+          action={
+            <Link href="/projects/new" className={buttonVariants()}>
+              <Plus className="mr-1 h-4 w-4" />
+              New world
+            </Link>
+          }
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => (
