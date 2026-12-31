@@ -433,7 +433,7 @@ async function* storyRows(
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
-        { endings: true },
+        { paths: true },
       );
       yield batch.flatMap((quest) =>
         rowsOf(questRows(withinWorld(quest), outlines, facts, context)),

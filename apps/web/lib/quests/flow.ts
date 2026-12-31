@@ -5,6 +5,7 @@ import type {
   QuestNode,
   QuestNodeInput,
   QuestNodeKind,
+  QuestOutcomeInput,
   QuestPath,
   QuestPathInput,
   StoryCondition,
@@ -285,6 +286,53 @@ export function addOption(
   };
 }
 
+/**
+ * A new outcome of a card's conversation, for a conversation that takes one
+ * from the card. The first outcome takes over the path the card had, so what
+ * was connected stays connected. Other cards of the quest show the same
+ * conversation, so theirs change alike.
+ */
+export function addOutcome(
+  quest: Quest,
+  nodeId: string,
+  name: string,
+): { change: QuestFlowChange; endingLineId: string } {
+  const endingLineId = newClientId();
+  const card = quest.nodes.find((node) => node.id === nodeId);
+  const taken = quest.nodes
+    .filter((node) => sameConversation(node, card))
+    .flatMap((node) => {
+      const path = onlyPath(pathRows(quest, node.id));
+      return path && path.pathId !== null ? [path] : [];
+    });
+  const paths = taken.flatMap(
+    (path) =>
+      connect({ ...path, pathId: null, endingLineId }, path.toNodeId).paths,
+  );
+  return {
+    endingLineId,
+    change: {
+      newOutcomes: [
+        {
+          id: endingLineId,
+          nodeId,
+          name,
+          replyId: newClientId(),
+          firstLineId: newClientId(),
+        },
+      ],
+      ...(paths.length > 0 && {
+        paths,
+        deletePathIds: taken.flatMap((path) => path.pathId ?? []),
+      }),
+    },
+  };
+}
+
+const sameConversation = (node: QuestNode, other: QuestNode | undefined) =>
+  node.conversation !== null &&
+  node.conversation.id === other?.conversation?.id;
+
 /** Moves an option to another option's place, or null when nothing moves. */
 export function reorderOptions(
   quest: Quest,
@@ -340,7 +388,8 @@ export function cardHeight(quest: Quest, node: QuestNode): number {
           0,
         )
       : 0;
-  return 68 + text + links + speakers + rows;
+  const addOutcomeRow = node.kind === "CONVERSATION" ? 37 : 0;
+  return 68 + text + links + speakers + rows + addOutcomeRow;
 }
 
 /** The first place at or below a point where a new card covers no other. */
@@ -472,6 +521,39 @@ function applyPath(
   };
 }
 
+/** Lists a new outcome on every card of its conversation, not connected yet. */
+function applyOutcome(
+  nodes: readonly QuestNode[],
+  paths: QuestPath[],
+  { id, nodeId, name }: QuestOutcomeInput,
+): QuestPath[] {
+  const card = nodes.find((node) => node.id === nodeId);
+  const cardIds = new Set(
+    nodes.filter((node) => sameConversation(node, card)).map((node) => node.id),
+  );
+  return [
+    // The path of a card without outcomes, listed before it is first saved.
+    ...paths.filter(
+      (path) =>
+        !cardIds.has(path.fromNodeId) ||
+        path.id !== null ||
+        path.endingLineId !== null,
+    ),
+    ...[...cardIds].map((fromNodeId): QuestPath => ({
+      id: null,
+      fromNodeId,
+      toNodeId: null,
+      label: name,
+      conditions: [],
+      outcomes: [],
+      sortOrder: paths.filter(
+        (path) => path.fromNodeId === fromNodeId && path.endingLineId !== null,
+      ).length,
+      endingLineId: id,
+    })),
+  ];
+}
+
 /** Replaces the item at an index, or adds the item when there is none. */
 function put<T>(items: T[], index: number, item: T | null): T[] {
   if (item === null) return items;
@@ -489,6 +571,9 @@ export function applyFlowChange(
   for (const input of change.nodes ?? []) {
     const at = nodes.findIndex((node) => node.id === input.id);
     nodes = put(nodes, at, applyNode(nodes[at], input, lookups));
+  }
+  for (const input of change.newOutcomes ?? []) {
+    paths = applyOutcome(nodes, paths, input);
   }
   for (const input of change.paths ?? []) {
     // A conversation's ending is listed before its path is first saved.

@@ -14,7 +14,7 @@ import { useConversation, useTypedText } from "./editor-context";
 export const LINE_KINDS = {
   LINE: { name: "Line", placeholder: "What do they say?" },
   REPLY: { name: "Reply", placeholder: "What can be answered?" },
-  ENDING: { name: "Ending", placeholder: "Name this ending" },
+  ENDING: { name: "Outcome", placeholder: "Name this outcome" },
   JUMP: { name: "Jump", placeholder: "" },
   CHECK: { name: "Check", placeholder: "" },
   SECTION: { name: "Section", placeholder: "Name this section" },

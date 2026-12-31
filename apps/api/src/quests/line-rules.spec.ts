@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { applyLineChange, type LineChange, type TreeLine } from "./line-rules";
+import {
+  applyLineChange,
+  openLineIn,
+  takesOutcomes,
+  type LineChange,
+  type TreeLine,
+} from "./line-rules";
 
 const NEW_ID = "newnewnewnewnewnewnewnew";
 const OTHER_NEW_ID = "othernewothernewothernew";
@@ -346,5 +352,55 @@ describe("changing a conversation's lines", () => {
     expect(() =>
       applyLineChange(full, { lines: [{ id: NEW_ID, kind: "LINE" }] }),
     ).toThrow("A conversation holds at most 1,000 lines.");
+  });
+});
+
+describe("adding outcomes from a quest's card", () => {
+  const first: TreeLine = { ...line, id: "first", kind: "LINE" };
+  const outcome = (name: string): TreeLine[] => [
+    { ...line, id: `${name}-reply`, kind: "REPLY", parentId: "first" },
+    { ...line, id: name, kind: "ENDING", parentId: `${name}-reply` },
+  ];
+
+  it.each<[string, TreeLine[], boolean]>([
+    ["an empty conversation", [], true],
+    [
+      "one line whose replies each lead to an ending",
+      [first, ...outcome("agrees"), ...outcome("refuses")],
+      true,
+    ],
+    ["one line that nothing follows", [first], false],
+    ["a reply that leads nowhere", [first, outcome("agrees")[0]!], false],
+    ["a reply that is answered first", LINES, false],
+    [
+      "several first lines",
+      [first, ...outcome("agrees"), { ...first, id: "second", sortOrder: 1 }],
+      false,
+    ],
+    [
+      "a line that ends by itself",
+      [first, { ...line, id: "end", kind: "ENDING", parentId: "first" }],
+      false,
+    ],
+  ])("decides whether %s takes one", (_, lines, takes) => {
+    expect(takesOutcomes(lines)).toBe(takes);
+  });
+
+  it("finds the first reply that nothing follows, before a line that ends a branch", () => {
+    const quiet: TreeLine[] = [
+      { ...line, id: "first", kind: "LINE" },
+      { ...line, id: "ask", kind: "REPLY", parentId: "first" },
+      { ...line, id: "answer", kind: "LINE", parentId: "ask" },
+    ];
+    const leave: TreeLine = {
+      ...line,
+      id: "leave",
+      kind: "REPLY",
+      parentId: "first",
+      sortOrder: 1,
+    };
+    expect(openLineIn(quiet)).toBe("answer");
+    expect(openLineIn([...quiet, leave])).toBe("leave");
+    expect(openLineIn(LINES)).toBeNull();
   });
 });

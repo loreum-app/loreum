@@ -180,6 +180,8 @@ export function questFixture(fields: Partial<Quest> = {}): Quest {
           name: "Fenn asks for help",
           slug: "fenn-asks-for-help",
           speakers: [FENN],
+          takesOutcomes: false,
+          openLineId: null,
         },
       }),
       card("STEP", "fly", "Fly to Relay Nine", 300, {

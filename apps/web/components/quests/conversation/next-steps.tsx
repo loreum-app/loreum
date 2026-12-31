@@ -120,9 +120,7 @@ export function NextSteps({ place }: { place: LinePlace }) {
       {!afterLine &&
         above &&
         step("Back to the replies", CornerUpLeft, () => goBackAt(place))}
-      {step(afterLine ? "End here" : "End the conversation", Flag, () =>
-        add("ENDING", place),
-      )}
+      {step("End with an outcome", Flag, () => add("ENDING", place))}
     </>
   );
   if (afterLine) {

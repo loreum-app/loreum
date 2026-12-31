@@ -658,7 +658,7 @@ export async function writeMarkdown(
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
-        { endings: true },
+        { paths: true },
       );
       for (const quest of batch.map(withinWorld)) {
         const titleOf = new Map(

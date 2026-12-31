@@ -91,6 +91,14 @@ export interface QuestNode {
     slug: string;
     /** Who speaks in it, in order of first line. */
     speakers: QuestEntityRef[];
+    /**
+     * Whether an outcome can be added from the card (see QuestOutcomeInput).
+     * It can while the conversation is empty or has only outcomes added so;
+     * otherwise where an ending belongs is for the author to choose.
+     */
+    takesOutcomes: boolean;
+    /** The first line that nothing follows yet, where an ending can go. */
+    openLineId: string | null;
   } | null;
   /** What changes once the party gets here. */
   outcomes: StoryOutcome[];
@@ -184,12 +192,31 @@ export interface QuestPathInput {
 }
 
 /**
- * Changes to a flowchart, saved together as one history entry. A card or path
+ * A new way for the conversation of a CONVERSATION card to end: a reply with
+ * the name under the conversation's first line, and an ENDING with the name
+ * after it. An empty conversation first gets a line without text.
+ */
+export interface QuestOutcomeInput {
+  /** The id of the new ENDING line, which a path can continue. */
+  id: string;
+  /** The card, which the quest already has. */
+  nodeId: string;
+  name: string;
+  /** The id of the new REPLY. */
+  replyId: string;
+  /** The id of the first line, used only when the conversation is empty. */
+  firstLineId: string;
+}
+
+/**
+ * Changes to a flowchart, saved together and undone together. A card or path
  * whose id is new is created; otherwise only the fields sent are changed.
  * Deleting a card deletes the paths that leave it, and paths that led to it
  * lead nowhere.
  */
 export interface QuestFlowChange {
+  /** Added to their conversations before the paths change. */
+  newOutcomes?: QuestOutcomeInput[];
   nodes?: QuestNodeInput[];
   paths?: QuestPathInput[];
   deleteNodeIds?: string[];

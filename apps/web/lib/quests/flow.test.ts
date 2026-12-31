@@ -3,6 +3,7 @@ import { CLIENT_ID_PATTERN } from "@loreum/types";
 import {
   addCard,
   addOption,
+  addOutcome,
   applyFlowChange,
   connect,
   conversationRows,
@@ -39,6 +40,8 @@ const lookups: FlowLookups = {
         name: "The guard at the door",
         slug: "the-guard-at-the-door",
         speakers: [SABLE],
+        takesOutcomes: true,
+        openLineId: null,
       },
     ],
   ]),
@@ -283,6 +286,69 @@ describe("deleting a card", () => {
     expect(quest.paths.filter((p) => p.fromNodeId === "airlock")).toEqual([]);
     expect(rowOf(quest, "fly", "next").toNodeId).toBeNull();
     expect(quest.stepCount).toBe(4);
+  });
+});
+
+describe("adding an outcome to a conversation", () => {
+  const talk = {
+    conversation: {
+      id: "talk",
+      name: "Talk to Johnny",
+      slug: "talk-to-johnny",
+      speakers: [],
+      takesOutcomes: true,
+      openLineId: null,
+    },
+  };
+  const talkCard = (id: string) =>
+    card(id, "CONVERSATION", "Talk to Johnny", undefined, talk);
+  const shown = (quest: ReturnType<typeof quietRelay>, nodeId: string) =>
+    pathRows(quest, nodeId).map((row) => [row.label, row.toNodeId]);
+
+  it("gives the first outcome the path the card already had", () => {
+    const quest = questOf(
+      [talkCard("a"), card("b", "CHOICE", "Decide")],
+      [path("plain", "a", "b")],
+    );
+    const { change, endingLineId } = addOutcome(quest, "a", "Agrees");
+    expect(change).toEqual({
+      newOutcomes: [
+        {
+          id: endingLineId,
+          nodeId: "a",
+          name: "Agrees",
+          replyId: expect.stringMatching(CLIENT_ID_PATTERN),
+          firstLineId: expect.stringMatching(CLIENT_ID_PATTERN),
+        },
+      ],
+      paths: [
+        {
+          id: expect.stringMatching(CLIENT_ID_PATTERN),
+          fromNodeId: "a",
+          toNodeId: "b",
+          endingLineId,
+        },
+      ],
+      deletePathIds: ["plain"],
+    });
+
+    const first = apply(quest, change);
+    expect(shown(first, "a")).toEqual([["Agrees", "b"]]);
+    const second = apply(first, addOutcome(first, "a", "Refuses").change);
+    expect(shown(second, "a")).toEqual([
+      ["Agrees", "b"],
+      ["Refuses", null],
+    ]);
+  });
+
+  it("adds it to every card of the conversation, and each keeps its own path", () => {
+    const quest = questOf(
+      [talkCard("a"), talkCard("again"), card("b", "STEP", "Leave")],
+      [path(null, "a", null), path("plain", "again", "b")],
+    );
+    const added = apply(quest, addOutcome(quest, "a", "Agrees").change);
+    expect(shown(added, "a")).toEqual([["Agrees", null]]);
+    expect(shown(added, "again")).toEqual([["Agrees", "b"]]);
   });
 });
 

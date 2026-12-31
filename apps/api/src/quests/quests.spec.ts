@@ -682,6 +682,157 @@ describe("Quests (integration)", () => {
       expect(restored.body.paths).toEqual(connected.body.paths);
     });
 
+    describe("adding an outcome from the card", () => {
+      const FIRST = clientId("linefirst");
+      const TAKEN = clientId("pathtaken");
+      const outcome = (name: string, firstLineId = FIRST) => ({
+        id: clientId(`end${name}`),
+        nodeId: TALK,
+        name,
+        replyId: clientId(`reply${name}`),
+        firstLineId,
+      });
+
+      /** A card for a conversation, whose only path leads to "Peace". */
+      async function questWithPath(conversationId: string) {
+        const quest = await createQuest("Relay");
+        const res = await changeFlow(quest.slug, {
+          nodes: [
+            { id: TALK, kind: "CONVERSATION", conversationId },
+            { id: PEACE, kind: "ENDING", title: "Peace", y: 200 },
+          ],
+          paths: [{ id: ON, fromNodeId: TALK, toNodeId: PEACE }],
+        }).expect(200);
+        return res.body as { slug: string; nodes: object[]; paths: object[] };
+      }
+      const emptyConversation = async () =>
+        (
+          await world
+            .call("post", "/conversations", { name: "Small talk" })
+            .expect(201)
+        ).body as { id: string; slug: string };
+      const linesOf = async (slug: string) => {
+        const res = await world
+          .call("get", `/conversations/${slug}`)
+          .expect(200);
+        return res.body.lines.map(
+          (line: {
+            id: string;
+            parentId: string;
+            kind: string;
+            text: string;
+          }) => [line.id, line.parentId, line.kind, line.text],
+        );
+      };
+      const pathsOf = (body: {
+        paths: { id: string; label: string; toNodeId: string }[];
+      }) => body.paths.map(({ id, label, toNodeId }) => [id, label, toNodeId]);
+
+      it("writes the reply and the ending with the card's path, and one undo takes all of it back", async () => {
+        const conversation = await emptyConversation();
+        const quest = await questWithPath(conversation.id);
+        expect(quest.nodes[0]).toMatchObject({
+          conversation: { takesOutcomes: true, openLineId: null },
+        });
+
+        const added = await changeFlow(quest.slug, {
+          newOutcomes: [outcome("agrees")],
+          paths: [
+            {
+              id: TAKEN,
+              fromNodeId: TALK,
+              toNodeId: PEACE,
+              endingLineId: clientId("endagrees"),
+            },
+          ],
+          deletePathIds: [ON],
+        }).expect(200);
+
+        expect(pathsOf(added.body)).toEqual([[TAKEN, "agrees", PEACE]]);
+        expect(await linesOf(conversation.slug)).toEqual([
+          [FIRST, null, "LINE", ""],
+          [clientId("replyagrees"), FIRST, "REPLY", "agrees"],
+          [clientId("endagrees"), clientId("replyagrees"), "ENDING", "agrees"],
+        ]);
+
+        await world.undo(added).expect(200);
+        const after = await world
+          .call("get", `/quests/${quest.slug}`)
+          .expect(200);
+        expect(after.body.paths).toEqual(quest.paths);
+        expect(await linesOf(conversation.slug)).toEqual([]);
+      });
+
+      it("puts each further outcome under the same first line", async () => {
+        const conversation = await emptyConversation();
+        const quest = await questWithPath(conversation.id);
+        await changeFlow(quest.slug, {
+          newOutcomes: [outcome("agrees")],
+        }).expect(200);
+
+        const second = await changeFlow(quest.slug, {
+          newOutcomes: [outcome("refuses", clientId("lineunused"))],
+        }).expect(200);
+
+        expect(pathsOf(second.body)).toEqual([
+          [null, "agrees", null],
+          [null, "refuses", null],
+          [ON, "", PEACE],
+        ]);
+        expect(
+          (await linesOf(conversation.slug)).map((line: string[]) => [
+            line[1],
+            line[2],
+          ]),
+        ).toEqual([
+          [null, "LINE"],
+          [FIRST, "REPLY"],
+          [clientId("replyagrees"), "ENDING"],
+          [FIRST, "REPLY"],
+          [clientId("replyrefuses"), "ENDING"],
+        ]);
+
+        await world.undo(second).expect(200);
+        expect(await linesOf(conversation.slug)).toHaveLength(3);
+      });
+
+      it("refuses one, and changes nothing, once the author wrote other lines", async () => {
+        const conversation = await emptyConversation();
+        const quest = await questWithPath(conversation.id);
+        await world
+          .call("patch", `/conversations/${conversation.slug}/lines`, {
+            lines: [{ id: HELLO, kind: "LINE", text: "Hello." }],
+          })
+          .expect(200);
+        const history = await historyCount();
+
+        const res = await changeFlow(quest.slug, {
+          newOutcomes: [outcome("agrees")],
+          deletePathIds: [ON],
+        }).expect(409);
+
+        expect(res.body.message).toBe(
+          "This conversation has other lines now. Open it to choose where the outcome goes.",
+        );
+        expect(await historyCount()).toBe(history);
+        const now = await world
+          .call("get", `/quests/${quest.slug}`)
+          .expect(200);
+        expect(now.body.paths).toEqual(quest.paths);
+        expect(now.body.nodes[0].conversation).toMatchObject({
+          takesOutcomes: false,
+          openLineId: HELLO,
+        });
+      });
+
+      it("refuses one for a card without a conversation", async () => {
+        const quest = await questWithPath((await emptyConversation()).id);
+        await changeFlow(quest.slug, {
+          newOutcomes: [{ ...outcome("agrees"), nodeId: PEACE }],
+        }).expect(400);
+      });
+    });
+
     it("orders speakers by their first line and endings as they are read", async () => {
       const [ada, bo] = [
         await world.entity("CHARACTER", "Ada"),

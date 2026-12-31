@@ -3,6 +3,7 @@ import {
   type Quest,
   type QuestFlowChange,
   type QuestNodeInput,
+  type QuestOutcomeInput,
   type QuestPathInput,
   type QuestSummary,
   type UpdateQuestRequest,
@@ -58,7 +59,9 @@ export function applyChange(
   };
 }
 
-type FlowInput = Partial<QuestNodeInput> & Partial<QuestPathInput>;
+type FlowInput = Partial<QuestNodeInput> &
+  Partial<QuestPathInput> &
+  Partial<QuestOutcomeInput>;
 
 /** How a quest's changes are made of cards, paths, and its own fields. */
 export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
@@ -67,11 +70,13 @@ export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
       const details = rewriteDetails(change.details, onInput);
       return details && { kind: "details", details };
     }
+    const newOutcomes = rewriteInputs(change.flow.newOutcomes, onInput);
     const nodes = rewriteInputs(change.flow.nodes, onInput);
     const paths = rewriteInputs(change.flow.paths, onInput);
     const deleteNodeIds = change.flow.deleteNodeIds?.filter(keepsDeletion);
     const deletePathIds = change.flow.deletePathIds?.filter(keepsDeletion);
     const flow: QuestFlowChange = {
+      ...(newOutcomes.length > 0 && { newOutcomes }),
       ...(nodes.length > 0 && { nodes }),
       ...(paths.length > 0 && { paths }),
       ...(deleteNodeIds?.length && { deleteNodeIds }),
@@ -79,8 +84,10 @@ export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
     };
     return Object.keys(flow).length > 0 ? { kind: "flow", flow } : null;
   },
-  // Only a new card has a kind, and only a new path says where it starts.
-  creates: (input) => "kind" in input || "fromNodeId" in input,
+  // Only a new card has a kind, only a new path says where it starts, and an
+  // outcome is always new.
+  creates: (input) =>
+    "kind" in input || "fromNodeId" in input || "replyId" in input,
   savedRow: (quest, id) => {
     if (id === DETAILS_ROW) {
       return {
@@ -101,7 +108,10 @@ export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
         outcomes: factInputs(node.outcomes),
       };
     }
-    const path = quest.paths.find((other) => other.id === id);
+    // An outcome goes by the id of its ending, connected or not.
+    const path = quest.paths.find(
+      (other) => other.id === id || other.endingLineId === id,
+    );
     return (
       path && {
         ...path,
@@ -111,8 +121,8 @@ export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
     );
   },
   refersTo: (input) => {
-    const { fromNodeId, toNodeId } = input as FlowInput;
-    return [fromNodeId, toNodeId];
+    const { fromNodeId, toNodeId, endingLineId, nodeId } = input as FlowInput;
+    return [fromNodeId, toNodeId, endingLineId, nodeId];
   },
 };
 
@@ -128,6 +138,7 @@ export function typedIn(change: QuestChange): string[] {
           change.details.recommendedLevel,
         ]
       : [
+          ...(change.flow.newOutcomes ?? []).map((outcome) => outcome.name),
           ...(change.flow.nodes ?? []).flatMap((n) => [n.title, n.description]),
           ...(change.flow.paths ?? []).map((path) => path.label),
         ];
@@ -158,12 +169,14 @@ export function isQuestChange(value: unknown): value is QuestChange {
   const { flow } = value;
   if (value.kind !== "flow" || !isObject(flow)) return false;
   const {
+    newOutcomes = [],
     nodes = [],
     paths = [],
     deleteNodeIds = [],
     deletePathIds = [],
   } = flow;
   return (
+    isInputList(newOutcomes) &&
     isInputList(nodes) &&
     isInputList(paths) &&
     isIdList(deleteNodeIds) &&

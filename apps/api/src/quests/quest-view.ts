@@ -148,6 +148,7 @@ function questNode(
 ): QuestNode {
   const { conversation, location, characters, factUses, ...node } = row;
   const { outcomes, makesTrue } = usesView(factUses);
+  const outline = conversation && outlines.get(conversation.id);
   return {
     ...node,
     outcomes,
@@ -157,7 +158,9 @@ function questNode(
     characters: characters.map(({ entity }) => entityRef(entity)),
     conversation: conversation && {
       ...conversation,
-      speakers: outlines.get(conversation.id)?.speakers ?? [],
+      speakers: outline?.speakers ?? [],
+      takesOutcomes: outline?.paths?.takesOutcomes ?? false,
+      openLineId: outline?.paths?.openLineId ?? null,
     },
   };
 }
@@ -179,23 +182,23 @@ export function pathsFrom(
     .filter((path) => path.fromNodeId === node.id)
     .map(({ factUses, ...path }) => ({ ...path, ...usesView(factUses) }));
   if (!node.conversation) return stored;
-  const endings = (outlines.get(node.conversation.id)?.endings ?? []).map(
-    (ending, index) => {
-      const row = stored.find((path) => path.endingLineId === ending.id);
-      return {
-        id: row?.id ?? null,
-        fromNodeId: node.id,
-        toNodeId: row?.toNodeId ?? null,
-        label: ending.text,
-        conditions: ending.conditions,
-        outcomes: ending.outcomes,
-        onlyIf: ending.onlyIf,
-        makesTrue: ending.makesTrue,
-        sortOrder: index,
-        endingLineId: ending.id,
-      };
-    },
-  );
+  const endings = (
+    outlines.get(node.conversation.id)?.paths?.endings ?? []
+  ).map((ending, index) => {
+    const row = stored.find((path) => path.endingLineId === ending.id);
+    return {
+      id: row?.id ?? null,
+      fromNodeId: node.id,
+      toNodeId: row?.toNodeId ?? null,
+      label: ending.text,
+      conditions: ending.conditions,
+      outcomes: ending.outcomes,
+      onlyIf: ending.onlyIf,
+      makesTrue: ending.makesTrue,
+      sortOrder: index,
+      endingLineId: ending.id,
+    };
+  });
   const otherwise = stored.find((path) => path.endingLineId === null);
   if (!otherwise && endings.length > 0) return endings;
   return [
@@ -226,7 +229,7 @@ export async function questView(
     db,
     projectId,
     nodes.flatMap((node) => node.conversation?.id ?? []),
-    { endings: true },
+    { paths: true },
   );
   return {
     ...summary!,

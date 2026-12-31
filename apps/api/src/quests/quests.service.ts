@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -8,6 +9,7 @@ import type {
   PlayerQuest,
   Quest,
   QuestFlowChange,
+  QuestOutcomeInput,
   QuestSummary,
   UpdateQuestRequest,
 } from "@loreum/types";
@@ -35,6 +37,7 @@ import {
   withoutUses,
   writeUses,
 } from "../story-facts/fact-uses";
+import { ConversationsService } from "./conversations.service";
 import {
   applyFlowChange,
   type Flow,
@@ -85,6 +88,7 @@ export class QuestsService {
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
     private imageUrls: EntityImageUrls,
+    private conversations: ConversationsService,
   ) {}
 
   /** Every quest for an author; for anyone else, the quests shown to them. */
@@ -240,7 +244,8 @@ export class QuestsService {
 
   /**
    * Applies changes to a quest's flowchart as one update of the quest. A
-   * change that leaves the flowchart as it was writes nothing.
+   * change that leaves the flowchart as it was writes nothing. New outcomes
+   * also update their conversations; undoing the returned entry undoes both.
    */
   async changeFlow(
     projectId: string,
@@ -251,7 +256,7 @@ export class QuestsService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
       const quest = await this.idOf(tx, projectId, slug);
-      await lockConversations(tx, projectId, change);
+      const locked = await lockConversations(tx, projectId, quest.id, change);
       // Locks the quest, so the flowchart read next can't change under it.
       const before = await ledger.capture(
         projectId,
@@ -260,6 +265,12 @@ export class QuestsService {
         "update",
       );
       const current = await flowOf(tx, quest.id);
+      const operationId = await this.addOutcomes(
+        tx,
+        ledger,
+        projectId,
+        outcomesByConversation(current, change.newOutcomes ?? [], locked),
+      );
       const read = await resolveUses(
         tx,
         ledger,
@@ -297,10 +308,32 @@ export class QuestsService {
           model: "Quest",
           targetId: quest.id,
           before,
+          operationId,
         });
       }
-      return this.written(tx, ledger, projectId, quest.id);
+      return this.written(tx, ledger, projectId, quest.id, operationId);
     });
+  }
+
+  /** Returns the operation of the entries, when there are any. */
+  private async addOutcomes(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    outcomes: ReadonlyMap<string, readonly QuestOutcomeInput[]>,
+  ): Promise<string | undefined> {
+    let operationId: string | undefined;
+    for (const [conversationId, added] of outcomes) {
+      operationId = await this.conversations.addOutcomes(
+        tx,
+        ledger,
+        projectId,
+        conversationId,
+        added,
+        operationId,
+      );
+    }
+    return operationId;
   }
 
   private async idOf(db: Tx, projectId: string, slug: string) {
@@ -333,10 +366,12 @@ export class QuestsService {
     ledger: LedgerWriter,
     projectId: string,
     id: string,
+    /** The operation the change opened, named by its first entry. */
+    operationId?: string,
   ) {
     return {
       quest: await this.read(tx, projectId, { id }),
-      historyEntryId: ledger.entryIdFor("Quest", id) ?? null,
+      historyEntryId: operationId ?? ledger.entryIdFor("Quest", id) ?? null,
     };
   }
 }
@@ -454,20 +489,58 @@ async function flowOf(tx: Tx, questId: string): Promise<Flow> {
 }
 
 /**
- * Locks the conversations a change gives cards, so one that is being deleted
- * is gone before the change looks for it, and one that a card is about to use
- * is not deleted. Taken before the quest's lock and by id, the order in which
+ * Locks the conversations a change gives cards or adds outcomes to, and
+ * returns their ids. One that is being deleted is then gone before the change
+ * looks for it, and one that a card is about to use is not deleted. Taken before the quest's lock and by id, the order in which
  * every write that locks several records takes them (see compareLockOrder).
  */
 async function lockConversations(
   tx: Tx,
   projectId: string,
-  { nodes = [] }: QuestFlowChange,
-): Promise<void> {
-  const ids = new Set(nodes.flatMap((node) => node.conversationId ?? []));
+  questId: string,
+  { nodes = [], newOutcomes = [] }: QuestFlowChange,
+): Promise<ReadonlySet<string>> {
+  const cards = newOutcomes.length
+    ? await tx.questNode.findMany({
+        where: { questId, id: { in: newOutcomes.map((o) => o.nodeId) } },
+        select: { conversationId: true },
+      })
+    : [];
+  const ids = new Set(
+    [...nodes, ...cards].flatMap((node) => node.conversationId ?? []),
+  );
   for (const targetId of [...ids].sort()) {
     await lockRecord(tx, { projectId, model: "Conversation", targetId });
   }
+  return ids;
+}
+
+/** New outcomes by the conversation of their card, in the order of locking. */
+function outcomesByConversation(
+  flow: Flow,
+  outcomes: readonly QuestOutcomeInput[],
+  locked: ReadonlySet<string>,
+): Map<string, QuestOutcomeInput[]> {
+  const byConversation = new Map<string, QuestOutcomeInput[]>();
+  for (const outcome of outcomes) {
+    const card = flow.nodes.find((node) => node.id === outcome.nodeId);
+    if (!card?.conversationId) {
+      throw new BadRequestException(
+        `The outcome "${outcome.name}" needs the nodeId of a conversation card of this quest.`,
+      );
+    }
+    // The card was given another conversation before the quest was locked.
+    if (!locked.has(card.conversationId)) {
+      throw new ConflictException(
+        "The card's conversation was changed. Try again.",
+      );
+    }
+    const others = byConversation.get(card.conversationId) ?? [];
+    byConversation.set(card.conversationId, [...others, outcome]);
+  }
+  return new Map(
+    [...byConversation].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
 }
 
 /**

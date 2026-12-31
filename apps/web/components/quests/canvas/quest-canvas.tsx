@@ -96,6 +96,7 @@ export interface QuestCanvasProps {
   onPickCard: (nodeId: string) => void;
   onOpenConversation: (slug: string) => void;
   onAddOption: (nodeId: string) => void;
+  onAddOutcome: (nodeId: string) => void;
   onSelectPath: (path: PathKey) => void;
   onOpenPath: (path: PathKey) => void;
   onClear: () => void;
@@ -139,6 +140,7 @@ function Canvas({
   onPickCard,
   onOpenConversation,
   onAddOption,
+  onAddOutcome,
   onSelectPath,
   onOpenPath,
   onClear,
@@ -425,8 +427,13 @@ function Canvas({
     [onPickCard],
   );
   const actions = useMemo(
-    () => ({ openPath: onOpenPath, addNext: onAddNext, openMenu }),
-    [onOpenPath, onAddNext, openMenu],
+    () => ({
+      openPath: onOpenPath,
+      addNext: onAddNext,
+      addOutcome: onAddOutcome,
+      openMenu,
+    }),
+    [onOpenPath, onAddNext, onAddOutcome, openMenu],
   );
   const menuCard = cards.get(menu.nodeId);
 
@@ -518,6 +525,7 @@ function Canvas({
         onOpenConversation={onOpenConversation}
         onAddNext={onAddNext}
         onAddOption={onAddOption}
+        onAddOutcome={onAddOutcome}
         onDelete={onDelete}
       />
       {!readOnly && (
