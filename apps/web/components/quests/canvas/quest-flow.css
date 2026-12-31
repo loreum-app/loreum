@@ -15,6 +15,11 @@
   --xy-attribution-background-color: transparent;
 }
 
+/* The library puts its credit in the very corner, where it looks cut off. */
+.quest-flow .react-flow__attribution {
+  margin: 8px 16px;
+}
+
 .quest-flow .react-flow__attribution a {
   color: var(--muted-foreground);
 }
@@ -44,6 +49,29 @@
   inset: -9px;
   border-radius: 50%;
   content: "";
+}
+
+/* A tree card's dots and picture button show while the pointer or the keyboard is on the card. */
+.quest-flow .tree-dot,
+.quest-flow .tree-picture {
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.quest-flow .react-flow__node:hover .tree-dot.connectable,
+.quest-flow .react-flow__node:focus-within .tree-dot.connectable,
+.quest-flow .react-flow__node:hover .tree-picture,
+.quest-flow .react-flow__node:focus-within .tree-picture,
+.quest-flow .tree-picture[aria-expanded="true"],
+.quest-flow .tree-dot.connectingfrom {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .quest-flow .tree-dot.connectable,
+  .quest-flow .tree-picture {
+    opacity: 1;
+  }
 }
 
 .quest-flow .quest-path-start[data-tone="open"] {

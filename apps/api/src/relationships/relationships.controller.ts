@@ -28,6 +28,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { RelationshipsService } from "./relationships.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
@@ -67,6 +68,28 @@ export class RelationshipsController {
       );
     setHistoryEntryHeader(res, historyEntryId);
     return relationship;
+  }
+
+  @WorldAccess("author")
+  @Post("new-entity")
+  @ApiOperation({
+    summary:
+      "Create an entity and its first relationship, as one history entry",
+  })
+  async createLinkedEntity(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Body() dto: CreateLinkedEntityDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { entity, historyEntryId } =
+      await this.relationshipsService.createLinkedEntity(
+        project.id,
+        dto,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return entity;
   }
 
   @WorldAccess("read")

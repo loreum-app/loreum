@@ -119,6 +119,8 @@ export interface Entity {
   imageUrl: string | null;
   /** How frames crop the profile image; null when `imageUrl` is not a gallery image. */
   imageCrop: import("../images").ImageCrop | null;
+  /** The record's own icon, shown when it has no image; null shows its type's. */
+  icon: string | null;
   createdAt: string;
   updatedAt: string;
   character?: Character | null;

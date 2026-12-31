@@ -32,7 +32,71 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const noIconChange = async () => {};
+
 describe("GallerySection", () => {
+  it("lets an author choose the record's icon while it has no images", async () => {
+    const onIconChange = vi.fn(async () => {});
+    render(
+      <GallerySection
+        projectSlug="north"
+        entitySlug="cap"
+        entityName="Cap"
+        icon={Users}
+        ownIcon="anchor"
+        onIconChange={onIconChange}
+        gallery={[]}
+        onChange={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Icon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "flame" }));
+    expect(onIconChange).toHaveBeenLastCalledWith("flame");
+
+    fireEvent.click(screen.getByRole("button", { name: "Icon" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use the type's icon" }),
+    );
+    expect(onIconChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("shows the icon's button only while the images are edited, when there are some", () => {
+    render(
+      <GallerySection
+        projectSlug="north"
+        entitySlug="cap"
+        entityName="Cap"
+        icon={Users}
+        ownIcon={null}
+        onIconChange={noIconChange}
+        gallery={[cap]}
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Icon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit images" }));
+    expect(screen.getByRole("button", { name: "Icon" })).toBeVisible();
+  });
+
+  it("says so when the icon can't be saved", async () => {
+    render(
+      <GallerySection
+        projectSlug="north"
+        entitySlug="cap"
+        entityName="Cap"
+        icon={Users}
+        ownIcon={null}
+        onIconChange={() => Promise.reject(new Error("offline"))}
+        gallery={[]}
+        onChange={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Icon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "flame" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/save the icon/);
+  });
+
   it("closes with a Done button placed after the gallery's controls", () => {
     render(
       <GallerySection
@@ -40,6 +104,8 @@ describe("GallerySection", () => {
         entitySlug="cap"
         entityName="Cap"
         icon={Users}
+        ownIcon={null}
+        onIconChange={noIconChange}
         gallery={[cap]}
         onChange={() => {}}
       />,
@@ -67,6 +133,8 @@ describe("GallerySection", () => {
           entitySlug={entityName.toLowerCase()}
           entityName={entityName}
           icon={Users}
+          ownIcon={null}
+          onIconChange={noIconChange}
           gallery={gallery}
           onChange={setGallery}
         />
@@ -151,6 +219,8 @@ describe("GallerySection", () => {
         entitySlug="cap"
         entityName="Cap"
         icon={Users}
+        ownIcon={null}
+        onIconChange={noIconChange}
         gallery={[cap]}
         onChange={onChange}
       />,

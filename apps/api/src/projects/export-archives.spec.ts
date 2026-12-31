@@ -1349,7 +1349,7 @@ Hoarse voice.
         "- **Mira** to **The Drowned King**: serves (secret)",
       );
       expect(archive["relationships.md"]).toContain(
-        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in the chart: Mira needs The Drowned King)",
+        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in a skill or tech tree: Mira needs The Drowned King)",
       );
       expect(archive["works/low-water/01-the-pier.md"]).toBe(
         "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",

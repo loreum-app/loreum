@@ -129,7 +129,7 @@ describe("RelationshipFields", () => {
     expect(labelValue("Other side's label")).toBe("Son of");
   });
 
-  it("picking Needs or Strong against sets what the chart shows, and another suggestion takes it away", () => {
+  it("picking Needs or Strong against sets what a tree shows, and another suggestion takes it away", () => {
     const onDraft = vi.fn();
     const meaning = () =>
       (onDraft.mock.lastCall?.[0] as RelationshipDraft).meaning;
@@ -445,7 +445,7 @@ describe("relationshipBody", () => {
   });
 });
 
-describe("placing a relationship in the chart", () => {
+describe("placing a relationship in a skill or tech tree", () => {
   const BLAZE: RelationshipParty = {
     name: "Blaze",
     type: "ITEM",
@@ -458,7 +458,9 @@ describe("placing a relationship in the chart", () => {
   };
 
   const choose = async (option: string) => {
-    fireEvent.click(screen.getByRole("combobox", { name: "In the chart" }));
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "In a skill or tech tree" }),
+    );
     const item = await screen.findByRole("option", { name: option });
     // The list takes a mouse click only when it began on the option.
     fireEvent.pointerDown(item);
@@ -503,6 +505,8 @@ describe("placing a relationship in the chart", () => {
 
   it("isn't offered between two characters", () => {
     render(<Fields source={VADER} target={LEIA} />);
-    expect(screen.queryByRole("combobox", { name: "In the chart" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "In a skill or tech tree" }),
+    ).toBeNull();
   });
 });

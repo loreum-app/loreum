@@ -183,12 +183,13 @@ describe("EditRelationshipDialog", () => {
       label: "Needs",
       targetLabel: "Needed by",
     });
-    const chart = () =>
-      screen.getByRole("combobox", { name: "In the chart" }).textContent;
-    expect(chart()).toContain("Mara needs Ilse");
+    const inTree = () =>
+      screen.getByRole("combobox", { name: "In a skill or tech tree" })
+        .textContent;
+    expect(inTree()).toContain("Mara needs Ilse");
 
     fireEvent.click(screen.getByRole("button", { name: "Swap direction" }));
-    expect(chart()).toContain("Ilse needs Mara");
+    expect(inTree()).toContain("Ilse needs Mara");
     await save();
 
     expect(patchBodies()).toEqual([{ swapEnds: true }]);

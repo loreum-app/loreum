@@ -72,6 +72,10 @@ interface CreateEntityDialogProps {
    * the dialog a new `key` when it changes.
    */
   initialName?: string;
+  /** Said under the title, in place of the usual line. */
+  description?: string;
+  /** Saves the entity, for a caller that saves something else with it. */
+  create?: (body: CreateEntityRequest) => Promise<Entity>;
   onCreated: (entity: Entity) => void;
 }
 
@@ -86,6 +90,8 @@ export function CreateEntityDialog({
   defaultType,
   itemTypeId,
   initialName,
+  description: dialogDescription = "Add to your world",
+  create,
   onCreated,
 }: CreateEntityDialogProps) {
   const [name, setName] = useState(initialName ?? "");
@@ -260,10 +266,12 @@ export function CreateEntityDialog({
     }
 
     try {
-      const entity = await api<Entity>(`/projects/${projectSlug}/entities`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const entity = create
+        ? await create(body)
+        : await api<Entity>(`/projects/${projectSlug}/entities`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
       resetFields();
       onCreated(entity);
     } catch (err) {
@@ -286,7 +294,7 @@ export function CreateEntityDialog({
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New {noun}</DialogTitle>
-            <DialogDescription>Add to your world</DialogDescription>
+            <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
 
           <div className="mt-4 space-y-4">

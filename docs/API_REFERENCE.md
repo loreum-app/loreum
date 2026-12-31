@@ -540,6 +540,7 @@ Create an entity.
 | `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
 | `notes`        | string   | no       | For the owner and Authors/GMs only; left out for players and on the public wiki                                                       |
 | `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
+| `icon`         | string   | no       | The record's own icon, by its Lucide name, shown when it has no image; null shows its type's icon                                     |
 | `tags`         | string[] | no       | Tag names; a tag that doesn't exist is created, with its own history entry                                                            |
 | `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
 | `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
@@ -587,6 +588,8 @@ The same list, 50 characters from `?offset=` (0 by default). `characters` is emp
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
 Update an entity. Same body shape as create, all fields optional. A player may update only their assigned characters, and only the fields listed in [What players see](#what-players-see), and can send [`shownTexts`](#secret-sections) with them. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
+
+An author's update without relabels names its history entry in the `Loreum-History-Entry` header.
 
 #### Relabels with a gender change
 

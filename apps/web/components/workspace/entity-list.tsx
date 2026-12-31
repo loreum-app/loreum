@@ -8,6 +8,7 @@ import type { ImageCrop } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityNameLine, SecretNameMark } from "@/components/other-names";
+import { entityTypeIcon } from "@/lib/entity-type-icons";
 import { nameEntries, type ListedName } from "@/lib/entity-names";
 import { EntityPortrait } from "./entity-portrait";
 import { SecretBadge } from "@/components/secret-controls";
@@ -21,6 +22,8 @@ export interface EntityRowData {
   summary: string | null;
   imageUrl: string | null;
   imageCrop: ImageCrop | null;
+  /** The record's own icon, shown when it has no image. */
+  icon: string | null;
   /** Short facts shown as chips, e.g. role and species. */
   facts: string[];
   /** Hidden from players and the public wiki. */
@@ -146,7 +149,7 @@ export function EntityList({
                     imageUrl={row.imageUrl}
                     imageCrop={row.imageCrop}
                     name={row.name}
-                    icon={icon}
+                    icon={row.icon ? entityTypeIcon(row.icon) : icon}
                     iconColor={iconColor}
                   />
                   {entry.kind === "other" ? (

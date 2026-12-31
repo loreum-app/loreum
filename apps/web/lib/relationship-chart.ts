@@ -4,16 +4,43 @@ import {
   type ItemType,
   type Relationship,
 } from "@loreum/types";
+import { CARD_GAP } from "@/lib/quests/flow";
 import { flowLayout } from "@/lib/quests/layout";
 
 /*
- * The chart of what needs what and what is strong against what: a skill
+ * The tree of what needs what and what is strong against what: a skill
  * tree, a tech tree, or a ring of elements. It is drawn from the world's
  * relationships that have a meaning, and nothing about it is stored.
  */
 
-export const CHART_CARD = { width: 216, height: 64 } as const;
-const COLUMN_STEP = 300;
+export const CHART_CARD = { width: 144, height: 144 } as const;
+/** Between a card and the next one that needs it, where the lines are. */
+export const STEP_GAP = 84;
+/** Between the tree and the records without a line, and how many share a row. */
+const LOOSE_GAP = 80;
+const LOOSE_PER_ROW = 5;
+
+/** Which way a tree reads: what is needed first is at the top or on the left. */
+export const TREE_DIRECTIONS = ["down", "across"] as const;
+export type TreeDirection = (typeof TREE_DIRECTIONS)[number];
+
+export const TREE_DIRECTION_LABELS: Record<TreeDirection, string> = {
+  down: "Top to bottom",
+  across: "Side to side",
+};
+
+type TreeType = Pick<ItemType, "readyMade">;
+
+/** What the page calls itself for a custom type, or for everything. */
+export function treeName(type: TreeType | null): string {
+  if (!type) return "Skill and tech trees";
+  return type.readyMade === "technology" ? "Tech tree" : "Skill tree";
+}
+
+/** The direction a tree has until the reader chooses one. */
+export function usualDirection(type: TreeType | null): TreeDirection {
+  return type?.readyMade === "technology" ? "across" : "down";
+}
 
 /** The chart's address, opened on one custom type or on everything. */
 export function chartHref(projectSlug: string, typeSlug?: string): string {
@@ -123,7 +150,7 @@ export function relationshipChart(
   };
 }
 
-/** A line's ends as the chart draws it, from left to right. */
+/** A line's ends as the tree draws it, from its start to its arrowhead. */
 export function drawnEnds(rel: Relationship): { from: string; to: string } {
   // What is needed stands before what needs it.
   return rel.meaning === "needs"
@@ -154,10 +181,16 @@ function addLine(
   next.set(from, (next.get(from) ?? new Set()).add(to));
 }
 
-/** Where each card goes: what is needed stands left of what needs it. */
+export type Places = Map<string, { x: number; y: number }>;
+
+/**
+ * Where each card goes: what is needed stands above what needs it, or left of
+ * it. Records without a line stand in rows below the tree.
+ */
 export function chartLayout(
   chart: RelationshipChart,
-): Map<string, { x: number; y: number }> {
+  direction: TreeDirection,
+): Places {
   const next = new Map<string, Set<string>>();
   const needs = chart.lines.filter((rel) => rel.meaning === "needs");
   const links = needs.map(drawnEnds);
@@ -171,12 +204,51 @@ export function chartLayout(
     addLine(next, line);
     links.push(line);
   }
-  return flowLayout({
-    ids: chart.cards.map((card) => card.entity.id),
+  const lined = new Set(
+    chart.lines.flatMap((rel) => [rel.sourceEntityId, rel.targetEntityId]),
+  );
+  const ids = chart.cards.map((card) => card.entity.id);
+  // flowLayout places columns from left to right. A tree that reads down is
+  // the same layout with its two axes exchanged.
+  const { width, height } = CHART_CARD;
+  const down = direction === "down";
+  const flow = flowLayout({
+    ids: ids.filter((id) => lined.has(id)),
     links: links.map((line) => ({ ...line, height: 0.5 })),
-    heightOf: () => CHART_CARD.height,
-    columnStep: COLUMN_STEP,
+    heightOf: () => (down ? width : height),
+    columnStep: (down ? height : width) + STEP_GAP,
   });
+  const places: Places = new Map(
+    Array.from(flow, ([id, { x, y }]) => [
+      id,
+      down ? { x: y, y: x } : { x, y },
+    ]),
+  );
+  const bottom = Math.max(
+    -LOOSE_GAP,
+    ...Array.from(places.values(), ({ y }) => y + height),
+  );
+  ids
+    .filter((id) => !lined.has(id))
+    .forEach((id, index) =>
+      places.set(id, {
+        x: (index % LOOSE_PER_ROW) * (width + CARD_GAP),
+        y:
+          bottom +
+          LOOSE_GAP +
+          Math.floor(index / LOOSE_PER_ROW) * (height + CARD_GAP),
+      }),
+    );
+  return places;
+}
+
+/** The records in reading order: what is needed before what needs it. */
+export function readingOrder(chart: RelationshipChart): ChartCard[] {
+  const places = chartLayout(chart, "down");
+  const placeOf = (card: ChartCard) => places.get(card.entity.id)!;
+  return [...chart.cards].sort(
+    (a, b) => placeOf(a).y - placeOf(b).y || placeOf(a).x - placeOf(b).x,
+  );
 }
 
 /**

@@ -17,6 +17,7 @@ function row(
     summary: null,
     imageUrl: `https://example.com/${slug}.png`,
     imageCrop: null,
+    icon: null,
     facts: [],
     secret: false,
   };
@@ -42,6 +43,30 @@ function listed() {
 }
 
 describe("EntityList", () => {
+  it("shows a record's own icon in place of its type's, and an image in place of both", () => {
+    const spells = [
+      { ...row("s1", "Fireball", "fireball", []), icon: "flame" },
+      { ...row("s2", "Frost", "frost", []), imageUrl: null, icon: "snowflake" },
+      { ...row("s3", "Spark", "spark", []), imageUrl: null },
+    ];
+    render(<EntityList rows={spells} icon={Users} noun="spells" />);
+
+    expect(
+      screen.getAllByRole("link").map((link) => ({
+        image: link.querySelector("img")?.getAttribute("src") ?? null,
+        icon:
+          link
+            .querySelector("svg")
+            ?.getAttribute("class")
+            ?.match(/lucide-(\S+)/)?.[1] ?? null,
+      })),
+    ).toEqual([
+      { image: "https://example.com/fireball.png", icon: null },
+      { image: null, icon: "snowflake" },
+      { image: null, icon: "users" },
+    ]);
+  });
+
   it("shows other names after the main name and as rows of their own, with secret ones marked", () => {
     render(<EntityList rows={rows} icon={Users} noun="characters" />);
 

@@ -2,23 +2,30 @@
 
 import "@xyflow/react/dist/base.css";
 import "@/components/quests/canvas/quest-flow.css";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { ImagePlus, Lock, Shapes } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
+  BaseEdge,
+  ConnectionMode,
   Handle,
   Position,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
   type OnConnectEnd,
+  type OnConnectStart,
   type OnEdgesChange,
 } from "@xyflow/react";
 import {
   RELATIONSHIP_MEANINGS,
+  type Entity,
   type Relationship,
   type RelationshipMeaning,
 } from "@loreum/types";
@@ -27,76 +34,96 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
-import { EntityTypeIcon } from "@/components/entity-type-icon";
+import { Button } from "@loreum/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { anchorAt, type ScreenPoint } from "@/components/quests/add-card-menu";
-import {
-  PathEdge,
-  type PathEdgeType,
-} from "@/components/quests/canvas/path-edge";
 import {
   duration,
   FIT,
   ZoomButtons,
 } from "@/components/quests/canvas/view-buttons";
 import { toolbarClass } from "@/components/quests/edit-buttons";
-import { SecretBadge } from "@/components/secret-controls";
 import {
-  ENTITY_TYPE_ICONS,
-  type CustomTypeLook,
-} from "@/components/wiki/entity-image";
-import { CARD_GAP } from "@/lib/quests/flow";
-import { useCustomTypes } from "@/lib/custom-types-context";
+  RecordPicture,
+  useTypeLook,
+} from "@/components/relationships/record-picture";
 import { entityTypeLabel } from "@/lib/entity-label";
 import { entityPath } from "@/lib/references";
 import {
   CHART_CARD,
   chartLayout,
   drawnEnds,
+  TREE_DIRECTION_LABELS,
+  TREE_DIRECTIONS,
   type ChartCard,
   type RelationshipChart,
+  type TreeDirection,
 } from "@/lib/relationship-chart";
+import { treeLines, type Side, type TreeLine } from "@/lib/tree-lines";
 import { cn } from "@/lib/utils";
 
 /**
- * The most cards the canvas draws all at once. In a larger chart it draws
+ * The most cards the canvas draws all at once. In a larger tree it draws
  * those in view, so that moving around stays smooth, and the keyboard and
  * screen readers reach only them. The list has every card and line.
  */
 const ALL_DRAWN_UP_TO = 500;
 
-/** From a card's middle to the middle of the gap between two rows. */
-const BACK_LANE = (CHART_CARD.height + CARD_GAP) / 2;
+/** A drag shorter than this, in pixels, was a click. */
+const SHORTEST_DRAG = 32;
+
+const DOTS: { side: Side; position: Position }[] = [
+  { side: "top", position: Position.Top },
+  { side: "right", position: Position.Right },
+  { side: "bottom", position: Position.Bottom },
+  { side: "left", position: Position.Left },
+];
+
+/** The side where a tree starts. Its dot adds what a card needs. */
+const START_SIDE: Record<TreeDirection, Side> = { down: "top", across: "left" };
+
+/** A record whose icon or image someone is about to choose. */
+export interface PictureChoice {
+  entity: Entity;
+  choosing: "icon" | "image";
+}
 
 type RecordNodeType = Node<
   {
     card: ChartCard;
-    look: CustomTypeLook | null;
+    /** Says the record's type, in a tree that has several. */
+    showType: boolean;
     projectSlug: string;
-    readOnly: boolean;
+    /** Null when nobody may change the record here. */
+    onChoosePicture: ((choice: PictureChoice) => void) | null;
   },
   "record"
 >;
 
 const RecordNode = memo(function RecordNode({
-  data: { card, look, projectSlug, readOnly },
+  data: { card, showType, projectSlug, onChoosePicture },
 }: NodeProps<RecordNodeType>) {
   const { entity, outside } = card;
-  const BuiltInIcon = ENTITY_TYPE_ICONS[entity.type];
+  const { color } = useTypeLook(entity);
   return (
     <div
       style={CHART_CARD}
       className={cn(
-        "flex items-center gap-2.5 rounded-xl border bg-card px-3.5",
+        "relative flex flex-col items-center rounded-xl border bg-card px-2 pt-3.5 text-center",
         outside && "border-dashed",
       )}
     >
-      {look ? (
-        <EntityTypeIcon icon={look.icon} color={look.color} />
-      ) : (
-        <BuiltInIcon aria-hidden className="size-4 shrink-0" />
+      {color && (
+        <span
+          aria-hidden
+          className="absolute inset-x-5 top-0 h-[3px] rounded-b-full"
+          style={{ background: color }}
+        />
       )}
-      <div className="min-w-0 flex-1">
+      <RecordPicture entity={entity} size="lg" />
+      <div className="mt-1.5 flex w-full min-w-0 flex-1 flex-col items-center justify-center pb-1.5">
         <Link
           href={entityPath(
             projectSlug,
@@ -105,33 +132,98 @@ const RecordNode = memo(function RecordNode({
             entity.slug,
           )}
           title={entity.name}
-          className="nodrag nopan block w-fit max-w-full truncate text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn(
+            "nodrag nopan w-full text-[13px] font-medium leading-4 wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            showType ? "line-clamp-2" : "line-clamp-3",
+          )}
         >
           {entity.name}
         </Link>
-        <p className="truncate text-xs text-muted-foreground">
-          {entityTypeLabel(entity)}
-        </p>
+        {showType && (
+          <p className="w-full truncate text-[11px] leading-4 text-muted-foreground">
+            {entityTypeLabel(entity)}
+          </p>
+        )}
       </div>
-      {entity.secret && <SecretBadge />}
-      <Handle
-        type="target"
-        position={Position.Left}
-        isConnectable={!readOnly}
-        className="quest-path-start"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        isConnectable={!readOnly}
-        className="quest-path-start"
-      />
+      {entity.secret && (
+        <span
+          title="Secret"
+          className="absolute left-2.5 top-2.5 text-muted-foreground"
+        >
+          <Lock aria-hidden className="size-3.5" />
+          <span className="sr-only">Secret</span>
+        </span>
+      )}
+      {onChoosePicture && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Picture of ${entity.name}`}
+                className="tree-picture nodrag nopan absolute right-1.5 top-1.5 text-muted-foreground"
+              />
+            }
+          >
+            <ImagePlus />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-40">
+            <DropdownMenuItem
+              onClick={() => onChoosePicture({ entity, choosing: "icon" })}
+            >
+              <Shapes />
+              Choose icon
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => onChoosePicture({ entity, choosing: "image" })}
+            >
+              <ImagePlus />
+              Choose image
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {DOTS.map(({ side, position }) => (
+        <Handle
+          key={side}
+          id={side}
+          type="source"
+          position={position}
+          isConnectable={onChoosePicture !== null}
+          className="quest-path-start tree-dot"
+        />
+      ))}
     </div>
   );
 });
 
+type TreeLineEdge = Edge<{ line: TreeLine; dashed: boolean }, "line">;
+
+const LineEdge = memo(function LineEdge({
+  data,
+  selected,
+}: EdgeProps<TreeLineEdge>) {
+  if (!data) return null;
+  const color = selected ? "var(--signal)" : "var(--muted-foreground)";
+  return (
+    <>
+      <BaseEdge
+        path={data.line.path}
+        interactionWidth={20}
+        style={{
+          stroke: color,
+          strokeWidth: selected ? 2 : 1.5,
+          strokeDasharray: data.dashed ? "6 5" : undefined,
+        }}
+      />
+      <path d={data.line.arrow} fill={color} />
+    </>
+  );
+});
+
 const nodeTypes = { record: RecordNode };
-const edgeTypes = { path: PathEdge };
+const edgeTypes = { line: LineEdge };
 
 /** A relationship to make, read from its source to its target. */
 export interface NewLine {
@@ -140,24 +232,44 @@ export interface NewLine {
   target: ChartCard;
 }
 
+/** A new record to make, which `card` needs or which needs `card`. */
+export interface NewCard {
+  card: ChartCard;
+  newIs: "needed" | "needing";
+}
+
 export interface ChartCanvasProps {
   projectSlug: string;
+  /** What the page calls the tree. */
+  label: string;
   chart: RelationshipChart;
+  direction: TreeDirection;
+  /** The ids of cards to bring into view, once the tree has them. */
+  reveal: readonly string[] | null;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
+  onDirectionChange: (direction: TreeDirection) => void;
   onAddLine: (line: NewLine) => void;
+  onAddCard: (card: NewCard) => void;
+  /** Must keep its identity between renders, or every card draws again. */
+  onChoosePicture: (choice: PictureChoice) => void;
 }
 
 function Canvas({
   projectSlug,
+  label,
   chart,
+  direction,
+  reveal,
   readOnly,
   onOpenLine,
+  onDirectionChange,
   onAddLine,
+  onAddCard,
+  onChoosePicture,
 }: ChartCanvasProps) {
   const flow = useReactFlow();
-  const { types } = useCustomTypes();
-  /** The card a line was drawn from, the one it ended on, and where. */
+  /** The two cards a line was drawn between, in tree order, and where it ended. */
   const [drawn, setDrawn] = useState<{
     left: ChartCard;
     right: ChartCard;
@@ -169,48 +281,53 @@ function Canvas({
     () => new Map(chart.cards.map((card) => [card.entity.id, card])),
     [chart],
   );
-  const nodes = useMemo(() => {
-    const places = chartLayout(chart);
-    return chart.cards.map((card): RecordNodeType => ({
-      id: card.entity.id,
-      type: "record",
-      position: places.get(card.entity.id)!,
-      data: {
-        card,
-        look:
-          types?.find((type) => type.id === card.entity.item?.itemType?.id) ??
-          null,
-        projectSlug,
-        readOnly,
-      },
-      ...CHART_CARD,
-    }));
-  }, [chart, types, projectSlug, readOnly]);
-  const edges = useMemo(
-    () =>
-      chart.lines.map((rel): PathEdgeType => {
-        const { from, to } = drawnEnds(rel);
-        return {
-          id: rel.id,
-          type: "path",
-          source: from,
-          target: to,
-          data: {
-            open: false,
-            dashed: rel.meaning === "strong_against",
-            lane: BACK_LANE,
-          },
-          ariaLabel: meaningText(
-            rel.meaning!,
-            rel.sourceEntity.name,
-            rel.targetEntity.name,
-          ),
-        };
-      }),
+  const places = useMemo(
+    () => chartLayout(chart, direction),
+    [chart, direction],
+  );
+  const showType = useMemo(
+    () => new Set(chart.cards.map((c) => entityTypeLabel(c.entity))).size > 1,
     [chart],
   );
+  const nodes = useMemo(
+    () =>
+      chart.cards.map((card): RecordNodeType => ({
+        id: card.entity.id,
+        type: "record",
+        position: places.get(card.entity.id)!,
+        data: {
+          card,
+          showType,
+          projectSlug,
+          onChoosePicture: readOnly ? null : onChoosePicture,
+        },
+        ...CHART_CARD,
+      })),
+    [chart, places, showType, projectSlug, readOnly, onChoosePicture],
+  );
+  const edges = useMemo(() => {
+    const lines = treeLines(chart, places, direction);
+    return chart.lines.map((rel): TreeLineEdge => {
+      const { from, to } = drawnEnds(rel);
+      const line = lines.get(rel.id)!;
+      return {
+        id: rel.id,
+        type: "line",
+        source: from,
+        sourceHandle: line.from,
+        target: to,
+        targetHandle: line.to,
+        data: { line, dashed: rel.meaning === "strong_against" },
+        ariaLabel: meaningText(
+          rel.meaning!,
+          rel.sourceEntity.name,
+          rel.targetEntity.name,
+        ),
+      };
+    });
+  }, [chart, places, direction]);
 
-  const handleEdgesChange: OnEdgesChange<PathEdgeType> = (changes) => {
+  const handleEdgesChange: OnEdgesChange<TreeLineEdge> = (changes) => {
     const picked = changes
       .getByType("select")
       .filter((change) => change.selected)
@@ -219,22 +336,43 @@ function Canvas({
     if (line) onOpenLine(line);
   };
 
-  // A line can end anywhere on a card, not only on its connection point.
+  const pointOf = (event: MouseEvent | TouchEvent) =>
+    "changedTouches" in event ? event.changedTouches[0] : event;
+  const dragStart = useRef<ScreenPoint | null>(null);
+  const handleConnectStart: OnConnectStart = (event) => {
+    const point = pointOf(event);
+    dragStart.current = point ? { x: point.clientX, y: point.clientY } : null;
+  };
+
+  // A line can end anywhere on a card, not only on a dot. One that ends on
+  // empty space adds the record it leads to.
   const handleConnectEnd: OnConnectEnd = (event, connection) => {
-    const point = "changedTouches" in event ? event.changedTouches[0] : event;
-    if (!point || !connection.fromHandle) return;
-    const { nodeId, type } = connection.fromHandle;
-    const under = document
-      .elementFromPoint(point.clientX, point.clientY)
-      ?.closest(".react-flow__node")
-      ?.getAttribute("data-id");
+    const point = pointOf(event);
+    const start = dragStart.current;
+    if (!point || !start || !connection.fromHandle) return;
+    const { nodeId, id: side } = connection.fromHandle;
+    const under = document.elementFromPoint(point.clientX, point.clientY);
+    const target =
+      connection.toNode?.id ??
+      under?.closest(".react-flow__node")?.getAttribute("data-id");
     const from = cards.get(nodeId);
-    const to = cards.get(connection.toNode?.id ?? under ?? "");
-    if (!from || !to || from === to) return;
+    if (!from) return;
+    // From the side where the tree starts, a line leads to what a card needs.
+    const towardsStart = side === START_SIDE[direction];
+    if (!target) {
+      const length = Math.hypot(
+        point.clientX - start.x,
+        point.clientY - start.y,
+      );
+      if (length >= SHORTEST_DRAG && under?.closest(".quest-flow")) {
+        onAddCard({ card: from, newIs: towardsStart ? "needed" : "needing" });
+      }
+      return;
+    }
+    const to = cards.get(target);
+    if (!to || from === to) return;
     setDrawn({
-      ...(type === "source"
-        ? { left: from, right: to }
-        : { left: to, right: from }),
+      ...(towardsStart ? { left: to, right: from } : { left: from, right: to }),
       point: { x: point.clientX, y: point.clientY },
     });
   };
@@ -244,7 +382,46 @@ function Canvas({
     [flow],
   );
 
-  /** The relationship a drawn line stands for, as the chart draws each kind. */
+  // Fitting waits for the render that shows the cards in their new places.
+  const fitted = useRef(direction);
+  useEffect(() => {
+    if (fitted.current === direction) return;
+    fitted.current = direction;
+    fit();
+  }, [direction, fit]);
+
+  // Moves the view only when one of the cards isn't already all visible.
+  const container = useRef<HTMLDivElement>(null);
+  const latestPlaces = useRef(places);
+  useEffect(() => {
+    latestPlaces.current = places;
+  });
+  const revealable = reveal?.every((id) => places.has(id)) ? reveal : null;
+  useEffect(() => {
+    const box = container.current?.getBoundingClientRect();
+    if (!revealable || !box) return;
+    const { x, y, zoom } = flow.getViewport();
+    const visible = revealable.every((id) => {
+      const place = latestPlaces.current.get(id)!;
+      const left = place.x * zoom + x;
+      const top = place.y * zoom + y;
+      return (
+        left >= 0 &&
+        top >= 0 &&
+        left + CHART_CARD.width * zoom <= box.width &&
+        top + CHART_CARD.height * zoom <= box.height - 84
+      );
+    });
+    if (visible) return;
+    void flow.fitView({
+      ...FIT,
+      nodes: revealable.map((id) => ({ id })),
+      maxZoom: zoom,
+      duration: duration(),
+    });
+  }, [revealable, flow]);
+
+  /** The relationship a drawn line stands for, as the tree draws each kind. */
   const lineFor = (meaning: RelationshipMeaning): NewLine | null =>
     drawn &&
     (meaning === "needs"
@@ -252,15 +429,17 @@ function Canvas({
       : { meaning, source: drawn.left, target: drawn.right });
 
   return (
-    <div className="relative size-full overflow-hidden">
+    <div ref={container} className="relative size-full overflow-hidden">
       <ReactFlow
         className="quest-flow"
-        aria-label="Chart"
+        aria-label={label}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onEdgesChange={handleEdgesChange}
+        connectionMode={ConnectionMode.Loose}
+        onConnectStart={handleConnectStart}
         onConnectEnd={handleConnectEnd}
         isValidConnection={({ source, target }) => source !== target}
         nodesDraggable={false}
@@ -319,7 +498,22 @@ function Canvas({
       </DropdownMenu>
       <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2 xl:inset-x-9 xl:bottom-5">
         <div role="toolbar" aria-label="View" className={toolbarClass}>
-          <ZoomButtons fitLabel="Fit the whole chart" onFit={fit} />
+          <ZoomButtons fitLabel="Fit the whole tree" onFit={fit} />
+          <span aria-hidden className="mx-1.5 h-5 w-px bg-border" />
+          <ToggleGroup
+            aria-label="Direction"
+            spacing={0}
+            value={[direction]}
+            onValueChange={([next]) => {
+              if (next) onDirectionChange(next as TreeDirection);
+            }}
+          >
+            {TREE_DIRECTIONS.map((value) => (
+              <ToggleGroupItem key={value} value={value}>
+                {TREE_DIRECTION_LABELS[value]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </div>
         <div className="space-y-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
           <ul className="flex gap-4">
@@ -327,7 +521,7 @@ function Canvas({
             <LegendLine text="is strong against" dashed />
           </ul>
           {!readOnly && (
-            <p>To draw a line, drag from a card&apos;s dot to another card.</p>
+            <p>Drag from a dot to a card, or to empty space to add one.</p>
           )}
           {large && (
             <p>
@@ -358,7 +552,7 @@ function LegendLine({ text, dashed }: { text: string; dashed?: boolean }) {
   );
 }
 
-/** The chart as a flowchart. Loaded on demand, since only this needs the library. */
+/** The tree as a flowchart. Loaded on demand, since only this needs the library. */
 export default function ChartCanvas(props: ChartCanvasProps) {
   return (
     <ReactFlowProvider>

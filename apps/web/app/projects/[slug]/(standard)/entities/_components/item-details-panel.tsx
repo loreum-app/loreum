@@ -146,6 +146,7 @@ export function ItemDetailsPanel({
       draftKey={`${draftKey}/sheet`}
       onSave={(fields) => onSave({ fields })}
       idPrefix="item-field"
+      showBlank
     />
   );
 

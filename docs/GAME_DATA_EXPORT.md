@@ -96,7 +96,7 @@ Read `Type` and `Operator` as names and not as an enum, so an added value still 
 
 ### Skill trees, tech trees, and strengths
 
-`RecordLinks` holds the relationships you put in the chart.
+`RecordLinks` holds the relationships you put in a skill or tech tree.
 
 | `Kind`          | Meaning                                   | Example                              |
 | --------------- | ----------------------------------------- | ------------------------------------ |

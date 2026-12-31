@@ -528,6 +528,14 @@ const contentFields = {
     .describe(
       "External image URL to show for the entity. Normally this is the URL of the profile image chosen in the entity's gallery; setting it directly makes no gallery image the profile image.",
     ),
+  icon: z
+    .string()
+    .max(64)
+    .nullable()
+    .optional()
+    .describe(
+      "The record's own icon, shown when it has no image: a Lucide icon name in kebab case, e.g. flame, swords, crown. null shows its type's icon.",
+    ),
   tags: z
     .array(z.string().min(1).max(50))
     .max(50)

@@ -79,6 +79,8 @@ interface EntityHub {
   secret: boolean;
   notes: string | null;
   imageUrl: string | null;
+  /** The record's own icon, by name. */
+  icon: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
@@ -301,6 +303,8 @@ export default function CharacterDetailPage() {
                   entityName={entity.name}
                   icon={Users}
                   iconColor={iconColor}
+                  ownIcon={entity.icon}
+                  onIconChange={(icon) => patch({ icon })}
                   gallery={entity.gallery}
                   onChange={(gallery) => {
                     setEntity((current) => current && { ...current, gallery });

@@ -165,7 +165,7 @@ const CONFLICT_LABELS = {
   label: "Label",
   targetLabel: "Label on the other side",
   kind: "Kind",
-  meaning: "In the chart",
+  meaning: "In a skill or tech tree",
   description: "Description",
   start: "Start",
   end: "End",

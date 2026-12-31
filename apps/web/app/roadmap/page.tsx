@@ -670,7 +670,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Magic systems and tech trees",
         description:
-          "Ready-made types for magic, spells, and technologies, and a chart of what needs what and what is strong against what",
+          "Ready-made types for magic, spells, and technologies, and skill trees and tech trees that show what needs what and what is strong against what",
         status: "done",
       },
       {

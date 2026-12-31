@@ -161,10 +161,10 @@ export default function WorldsDocsPage() {
         Use <Ui>Add new type</Ui> in the world sidebar, or <Ui>Add a type</Ui>{" "}
         on the Entities page, and choose <Ui>Ready-made</Ui> to add species,
         cultures, languages, magic systems, spells and abilities, or
-        technologies with their fields already set up. They work like types you
-        made yourself, so you can rename them and change or delete their fields.
-        If your world already has a type with the same name, Loreum uses that
-        type and adds only the links between the types.
+        technologies with their fields and a stat sheet already set up. They
+        work like types you made yourself, so you can rename them and change or
+        delete their fields. If your world already has a type with the same
+        name, Loreum uses that type and adds only the links between the types.
       </P>
       <P>
         With species added, a character&apos;s species links to a record of its
@@ -188,9 +188,9 @@ export default function WorldsDocsPage() {
         wiki&apos;s infobox, or on the sheet in the main column, grouped by
         section. Fields can hold text, numbers, choices, dates, links, dice,
         pools, tables, and values calculated from a formula. In the workspace, a
-        record whose sheet is blank shows one line with{" "}
-        <Ui>Fill in the sheet</Ui>, and the wiki shows only the sheet fields
-        that have a value.
+        character, location, or organization whose sheet is blank shows one line
+        with <Ui>Fill in the sheet</Ui>, and the wiki shows only the sheet
+        fields that have a value.
       </P>
       <P>
         <DocLink href="/docs/sheets">Sheets and formulas</DocLink> explains each
