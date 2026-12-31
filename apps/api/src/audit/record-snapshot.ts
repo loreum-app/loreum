@@ -314,7 +314,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   scriptTrack: ["id"],
   scriptText: ["trackId", "textId"],
   treeLayout: ["id"],
-  treePlace: ["layoutId", "direction", "entityId"],
+  treePlace: ["layoutId", "entityId"],
   knowledgeGrant: ["id"],
 };
 
@@ -2302,7 +2302,7 @@ function partOf(table: Table, row: Row): string {
     case "scriptText":
       return String(row.textId);
     case "treePlace":
-      return `${String(row.direction)} ${String(row.entityId)}`;
+      return String(row.entityId);
     default:
       return String(row.id);
   }
@@ -2554,19 +2554,19 @@ function flowchartView(
 }
 
 /**
- * A tree's cards for the history view: a digest that shows a move, and the
- * directions whose cards an author has placed.
+ * A tree's cards for the history view: a digest that shows a move, and whether
+ * an author has placed any.
  */
 function treeView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
   const places = snapshot.rows.treePlace ?? [];
   return {
-    arranged: [...new Set(places.map((row) => String(row.direction)))].sort(),
+    arranged: places.length > 0,
     cardLayout: digestOf(
       places
         .map((row) => ({ part: partOf("treePlace", row), row }))
         .filter(({ part }) => !parts || parts.has(part))
         .sort((a, b) => (a.part < b.part ? -1 : 1))
-        .map(({ part, row }) => [part, row.x, row.y]),
+        .map(({ part, row }) => [part, row.forward, row.side]),
     ),
   };
 }
@@ -3148,7 +3148,7 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
     (row) => hasType(row.itemTypeId) && hasEntity(row.linkEntityId),
   );
   const returning = new Set(layouts.map((row) => row.id));
-  const arranged = new Set(
+  const arranged = new Set<unknown>(
     (
       await tx.treePlace.findMany({
         where: {
@@ -3156,10 +3156,10 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
             in: [...new Set(treePlace.map((row) => String(row.layoutId)))],
           },
         },
-        distinct: ["layoutId", "direction"],
-        select: { layoutId: true, direction: true },
+        distinct: ["layoutId"],
+        select: { layoutId: true },
       })
-    ).map(({ layoutId, direction }) => `${layoutId} ${direction}`),
+    ).map(({ layoutId }) => layoutId),
   );
   return {
     ...rows,
@@ -3167,8 +3167,7 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
     treePlace: treePlace.filter(
       (row) =>
         hasEntity(row.entityId) &&
-        (returning.has(row.layoutId) ||
-          arranged.has(`${String(row.layoutId)} ${String(row.direction)}`)),
+        (returning.has(row.layoutId) || arranged.has(row.layoutId)),
     ),
   };
 }

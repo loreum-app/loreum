@@ -5,10 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import {
-  TREE_DIRECTIONS,
-  usualTreeDirection,
   type ArrangeTreeRequest,
-  type TreeDirection,
   type TreeDirectionRequest,
   type TreeLayout,
   type TreePlace,
@@ -38,7 +35,9 @@ export interface SavedLayout {
 const LAYOUT_ATTEMPTS = 5;
 
 const samePlace = (a: TreePlace, b: TreePlace | undefined) =>
-  b !== undefined && a.x === b.x && a.y === b.y;
+  b !== undefined && a.forward === b.forward && a.side === b.side;
+
+const PLACE_COLUMNS = { entityId: true, forward: true, side: true } as const;
 
 /**
  * Which way each skill tree and tech tree reads, and where authors put its
@@ -62,10 +61,7 @@ export class TreeLayoutsService {
     visibility: Visibility,
     db: Tx = this.prisma,
   ): Promise<TreeLayout> {
-    const places = Object.fromEntries(
-      TREE_DIRECTIONS.map((direction) => [direction, [] as TreePlace[]]),
-    ) as TreeLayout["places"];
-    const layout: TreeLayout = { direction: null, places };
+    const layout: TreeLayout = { direction: null, places: [] };
     const key = await findKey(db, projectId, view, visibility);
     if (!key) return layout;
 
@@ -76,13 +72,11 @@ export class TreeLayoutsService {
         places: {
           where: { entity: visibility.where.entity() },
           orderBy: { entityId: "asc" },
-          select: { direction: true, entityId: true, x: true, y: true },
+          select: PLACE_COLUMNS,
         },
       },
     });
-    for (const { direction, ...place } of row?.places ?? []) {
-      places[direction].push(place);
-    }
+    layout.places = row?.places ?? [];
     layout.direction = row?.direction ?? null;
     if (!layout.direction && key.linkField) {
       const ofType = await db.treeLayout.findFirst({
@@ -99,27 +93,6 @@ export class TreeLayoutsService {
     return layout;
   }
 
-  /** A tree's layout with all its cards, and which way everyone sees it. */
-  async shown(
-    projectId: string,
-    view: TreeView,
-    audit: AuditContext | undefined,
-  ): Promise<{ layout: TreeLayout; direction: TreeDirection }> {
-    return this.auditLedger.transact(audit, async (tx) => {
-      const all = Visibility.all();
-      const layout = await this.find(projectId, view, all, tx);
-      if (layout.direction) return { layout, direction: layout.direction };
-      const itemType =
-        view.type === null
-          ? null
-          : await tx.itemType.findFirst({
-              where: { projectId, slug: view.type },
-              select: { readyMade: true },
-            });
-      return { layout, direction: usualTreeDirection(itemType) };
-    });
-  }
-
   /** Every layout of the world as the reader sees it, for live updates. */
   async findAll(projectId: string, visibility: Visibility) {
     const entity = visibility.where.entity();
@@ -134,8 +107,8 @@ export class TreeLayoutsService {
         direction: true,
         places: {
           where: { entity },
-          orderBy: [{ direction: "asc" }, { entityId: "asc" }],
-          select: { direction: true, entityId: true, x: true, y: true },
+          orderBy: { entityId: "asc" },
+          select: PLACE_COLUMNS,
         },
       },
     });
@@ -144,11 +117,12 @@ export class TreeLayoutsService {
   /**
    * Puts cards somewhere else. The other cards that have no place yet get the
    * one they are shown at, so they stay there; one that another author has
-   * placed meanwhile keeps that place.
+   * placed meanwhile keeps that place. A change worked out from the places in
+   * `seen` is refused when others have moved cards since.
    */
   async arrange(
     projectId: string,
-    { direction, moved, others, ...view }: ArrangeTreeRequest,
+    { moved, others, seen, ...view }: ArrangeTreeRequest,
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
     const wanted = new Map(moved.map((place) => [place.entityId, place]));
@@ -159,11 +133,20 @@ export class TreeLayoutsService {
       const stored = new Map(
         (
           await tx.treePlace.findMany({
-            where: { layoutId, direction },
-            select: { entityId: true, x: true, y: true },
+            where: { layoutId },
+            select: PLACE_COLUMNS,
           })
         ).map((place) => [place.entityId, place]),
       );
+      if (
+        seen &&
+        (seen.length !== stored.size ||
+          !seen.every((place) => samePlace(place, stored.get(place.entityId))))
+      ) {
+        throw new ConflictException(
+          "Someone else moved cards just now. Try again.",
+        );
+      }
       const changed = [...wanted.values()].filter(
         (place) => !samePlace(place, stored.get(place.entityId)),
       );
@@ -189,29 +172,28 @@ export class TreeLayoutsService {
       );
       await tx.$executeRaw`
         INSERT INTO "tree_places"
-          ("projectId", "layoutId", "direction", "entityId", "x", "y")
-        SELECT ${projectId}, ${layoutId}, ${direction}::"TreeDirection", place.*
+          ("projectId", "layoutId", "entityId", "forward", "side")
+        SELECT ${projectId}, ${layoutId}, place.*
         FROM unnest(
           ${written.map(({ entityId }) => entityId)}::text[],
-          ${written.map(({ x }) => x)}::int[],
-          ${written.map(({ y }) => y)}::int[]
+          ${written.map(({ forward }) => forward)}::int[],
+          ${written.map(({ side }) => side)}::int[]
         ) AS place
-        ON CONFLICT ("layoutId", "direction", "entityId")
-          DO UPDATE SET "x" = EXCLUDED."x", "y" = EXCLUDED."y"`;
+        ON CONFLICT ("layoutId", "entityId")
+          DO UPDATE SET "forward" = EXCLUDED."forward", "side" = EXCLUDED."side"`;
       return true;
     });
   }
 
-  /** Lets the app arrange a direction of the tree again. */
-  tidyUp(
+  /** Forgets where the cards are, so that the app arranges the tree again. */
+  clearPlaces(
     projectId: string,
     view: TreeView,
-    direction: TreeDirection,
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
     return this.change(projectId, view, audit, async (tx, layoutId) => {
       const { count } = await tx.treePlace.deleteMany({
-        where: { layoutId, direction },
+        where: { layoutId },
       });
       return count > 0;
     });

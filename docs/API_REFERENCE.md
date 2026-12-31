@@ -1061,7 +1061,7 @@ Takes the create fields except the entity slugs, all optional. A field left out 
 
 #### `POST /projects/:projectSlug/relationships/new-entity` - Built
 
-Create an entity together with its relationship to an existing one, as one history entry. The body has `entity` (as for a new entity), `otherEntitySlug`, `newEntityIs` (`source` or `target`), and the relationship's `label`, `targetLabel`, and `meaning`. The optional `place` also puts the new card in a [tree](#skill-tree-layouts): `type`, `link`, `direction`, `x`, `y`, and `others`, as in `PUT tree/places`.
+Create an entity together with its relationship to an existing one, as one history entry. The body has `entity` (as for a new entity), `otherEntitySlug`, `newEntityIs` (`source` or `target`), and the relationship's `label`, `targetLabel`, and `meaning`. The optional `place` also puts the new card in a [tree](#skill-tree-layouts): `type`, `link`, `forward`, `side`, and `others`, as in `PUT tree/places`.
 
 **Response:** 201, the entity.
 
@@ -1072,22 +1072,18 @@ A tree is named by `type`, a custom type's slug or null for everything that has 
 ```json
 {
   "direction": "down",
-  "places": {
-    "down": [{ "entityId": "cm...", "x": 120, "y": -40 }],
-    "up": [],
-    "across": []
-  }
+  "places": [{ "entityId": "cm...", "forward": 228, "side": -40 }]
 }
 ```
 
-`direction` is `down`, `up`, or `across`. A narrowed tree without one has its type's; null means that no author chose one. `x` and `y` are a card's top left corner in whole pixels, up to 1,000,000 either way. A direction without places is arranged by the web app. A reader gets only the places of records they can see.
+`direction` is `down`, `up`, or `across`. A narrowed tree without one has its type's; null means that no author chose one. A tree has the same places whichever way it reads, in whole pixels up to 1,000,000 either way. `forward` grows from what is needed first to what comes later: down, up, or to the right. `side` grows to the right, or downwards in a tree that reads across. A card is 144 by 144. The web app arranges a tree without places. A reader gets only the places of records they can see.
 
-| Route                 | Permission | Body or query                                                                                                                                                                                       |
-| --------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /tree`           | `read`     | The tree                                                                                                                                                                                            |
-| `PUT /tree/places`    | `author`   | The tree, `direction`, `moved` (1 to 5000 places), and `others`: where the remaining cards are shown. One of `others` is stored only if it has no place yet, so nothing shifts when a card is moved |
-| `DELETE /tree/places` | `author`   | The tree and `direction`. Removes that direction's places                                                                                                                                           |
-| `PUT /tree/direction` | `author`   | The tree and `direction`                                                                                                                                                                            |
+| Route                 | Permission | Body or query                                                                                                                                                                                                                                                                                                 |
+| --------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tree`           | `read`     | The tree                                                                                                                                                                                                                                                                                                      |
+| `PUT /tree/places`    | `author`   | The tree, `moved` (1 to 5000 places), and `others`: where the remaining cards are shown. One of `others` is stored only if it has no place yet, so nothing shifts when a card is moved. The optional `seen` lists every stored place the change was worked out from; the answer is 409 when they have changed |
+| `DELETE /tree/places` | `author`   | The tree. Removes its places, so the web app arranges it again                                                                                                                                                                                                                                                |
+| `PUT /tree/direction` | `author`   | The tree and `direction`                                                                                                                                                                                                                                                                                      |
 
 Each change is one history entry, whose id is in the `Loreum-History-Entry` header.
 

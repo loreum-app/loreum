@@ -38,6 +38,11 @@ export function treeName(type: TreeType | null): string {
   return type.readyMade === "technology" ? "Tech tree" : "Skill tree";
 }
 
+/** The direction a tree has until an author chooses one. */
+export function usualDirection(type: TreeType | null): TreeDirection {
+  return type?.readyMade === "technology" ? "across" : "down";
+}
+
 /**
  * The chart's address, opened on one custom type or on everything. `link` is
  * the field and the record it holds, as in "school:abc".
@@ -185,16 +190,50 @@ function addLine(
   next.set(from, (next.get(from) ?? new Set()).add(to));
 }
 
-export type Places = Map<string, { x: number; y: number }>;
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** The top left corners of cards, in pixels. */
+export type Places = Map<string, Point>;
+
+/*
+ * A tree has one arrangement, however it reads. It is worked out as it reads
+ * from top to bottom, with y as how far forward a card is and x as its side,
+ * and then turned. From bottom to top it is upside down, with left and right
+ * as they were. From left to right the axes change places, so what was on the
+ * left is at the top. Cards are square, so nothing moves between the cards.
+ */
+
+/** Where a card of the tree that reads down is shown. */
+export function turnedPoint({ x, y }: Point, direction: TreeDirection): Point {
+  if (direction === "across") return { x: y, y: x };
+  return { x, y: direction === "up" ? 0 - y : y };
+}
+
+export function turned(places: Places, direction: TreeDirection): Places {
+  if (direction === "down") return places;
+  return new Map(
+    Array.from(places, ([id, at]) => [id, turnedPoint(at, direction)]),
+  );
+}
+
+/** The place to save for a card that is shown at a point. */
+export function savedPlace(
+  { entityId, x, y }: Point & { entityId: string },
+  direction: TreeDirection,
+): TreePlace {
+  // Each turn undoes itself.
+  const { x: side, y: forward } = turnedPoint({ x, y }, direction);
+  return { entityId, forward, side };
+}
 
 /**
  * Where the app puts each card: what is needed stands on the side where the
- * tree starts. Records without a line stand in rows below the tree.
+ * tree starts. Records without a line stand in rows after the tree.
  */
-export function chartLayout(
-  chart: RelationshipChart,
-  direction: TreeDirection,
-): Places {
+export function chartLayout(chart: RelationshipChart): Places {
   const next = new Map<string, Set<string>>();
   const needs = chart.lines.filter((rel) => rel.meaning === "needs");
   const links = needs.map(drawnEnds);
@@ -213,22 +252,16 @@ export function chartLayout(
   );
   const ids = chart.cards.map((card) => card.entity.id);
   // flowLayout places columns from left to right. A tree that reads down is
-  // the same layout with its two axes exchanged, and one that reads up is that
-  // tree upside down.
+  // the same layout with its two axes exchanged.
   const { width, height } = CHART_CARD;
-  const down = direction !== "across";
-  const turn = direction === "up" ? -1 : 1;
   const flow = flowLayout({
     ids: ids.filter((id) => lined.has(id)),
     links: links.map((line) => ({ ...line, height: 0.5 })),
-    heightOf: () => (down ? width : height),
-    columnStep: (down ? height : width) + STEP_GAP,
+    heightOf: () => width,
+    columnStep: height + STEP_GAP,
   });
   const places: Places = new Map(
-    Array.from(flow, ([id, { x, y }]) => [
-      id,
-      down ? { x: y, y: x * turn } : { x, y },
-    ]),
+    Array.from(flow, ([id, { x, y }]) => [id, { x: y, y: x }]),
   );
   const bottom = Math.max(
     -LOOSE_GAP,
@@ -278,26 +311,19 @@ function nextFree(
   throw new Error("Ran out of spots for a card");
 }
 
-/** From a spot to both sides in turn, and then one row or column further. */
+/** From a spot to both sides in turn, and then one row further. */
 function* spotsBeside(
-  from: { x: number; y: number },
-  direction: TreeDirection,
+  from: Point,
   /** 1 to go on in the direction the tree reads, -1 to go back. */
   onward: 1 | -1,
 ) {
-  const turn = direction === "up" ? -onward : onward;
   for (let step = 0; ; step++) {
     for (let i = 0; i <= 8; i++) {
       const aside = Math.ceil(i / 2) * (i % 2 === 0 ? -1 : 1);
-      yield direction === "across"
-        ? {
-            x: from.x + step * turn * SPACED.width,
-            y: from.y + aside * SPACED.height,
-          }
-        : {
-            x: from.x + aside * SPACED.width,
-            y: from.y + step * turn * SPACED.height,
-          };
+      yield {
+        x: from.x + aside * SPACED.width,
+        y: from.y + step * onward * SPACED.height,
+      };
     }
   }
 }
@@ -312,24 +338,26 @@ function* spotsBelow(left: number, top: number) {
 }
 
 /**
- * Where each card is shown, in whole pixels: where an author put it, or where
- * the app puts it. In a tree that an author has arranged, a card without a
+ * Where each card is in the tree that reads down, in whole pixels: where an
+ * author put it, or where the app puts it. In a tree that an author has arranged, a card without a
  * place goes beside a card it is joined to, and moves none of the others.
  */
 export function placeCards(
   chart: RelationshipChart,
-  direction: TreeDirection,
   stored: readonly TreePlace[],
 ): Places {
   const shown = new Set(chart.cards.map((card) => card.entity.id));
   const places: Places = new Map(
     stored
       .filter(({ entityId }) => shown.has(entityId))
-      .map(({ entityId, x, y }) => [entityId, { x, y }]),
+      .map(({ entityId, forward, side }) => [
+        entityId,
+        { x: side, y: forward },
+      ]),
   );
   if (places.size === 0) {
     return new Map(
-      Array.from(chartLayout(chart, direction), ([id, { x, y }]) => [
+      Array.from(chartLayout(chart), ([id, { x, y }]) => [
         id,
         { x: Math.round(x), y: Math.round(y) },
       ]),
@@ -361,8 +389,7 @@ export function placeCards(
     join(to, from, -1);
   }
 
-  const { width, height } = CHART_CARD;
-  const step = (direction === "across" ? width : height) + STEP_GAP;
+  const step = CHART_CARD.height + STEP_GAP;
   /** Places the cards joined to placed ones, one after another. */
   const follow = (start: Iterable<string>) => {
     const waiting = [...start];
@@ -372,12 +399,8 @@ export function placeCards(
       for (const { id, onward } of joined.get(waiting[i]!) ?? []) {
         if (places.has(id)) continue;
         if (!spots.has(onward)) {
-          const by = (direction === "up" ? -onward : onward) * step;
-          const next =
-            direction === "across"
-              ? { x: at.x + by, y: at.y }
-              : { x: at.x, y: at.y + by };
-          spots.set(onward, spotsBeside(next, direction, onward));
+          const next = { x: at.x, y: at.y + onward * step };
+          spots.set(onward, spotsBeside(next, onward));
         }
         put(id, nextFree(spots.get(onward)!, grid));
         waiting.push(id);
@@ -400,7 +423,7 @@ export function placeCards(
 
 /** The records in reading order: what is needed before what needs it. */
 export function readingOrder(chart: RelationshipChart): ChartCard[] {
-  const places = chartLayout(chart, "down");
+  const places = chartLayout(chart);
   const placeOf = (card: ChartCard) => places.get(card.entity.id)!;
   return [...chart.cards].sort(
     (a, b) => placeOf(a).y - placeOf(b).y || placeOf(a).x - placeOf(b).x,

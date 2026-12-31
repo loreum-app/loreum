@@ -835,20 +835,21 @@ model TreeLayout {
   @@map("tree_layouts")
 }
 
-/// Where a card is in a tree, in pixels of the canvas. Each direction of the
-/// tree has places of its own. A direction without any is arranged by the app.
+/// Where a card is in a tree, in pixels, whichever way the tree reads. forward
+/// grows from what is needed first to what comes later, and side to the right,
+/// or downwards in a tree that reads across. The app arranges a tree without
+/// any places.
 model TreePlace {
   projectId String
   layoutId  String
-  direction TreeDirection
   entityId  String
-  x         Int
-  y         Int
+  forward   Int
+  side      Int
 
   layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
   entity Entity     @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
-  @@id([layoutId, direction, entityId])
+  @@id([layoutId, entityId])
   @@index([entityId])
   @@map("tree_places")
 }

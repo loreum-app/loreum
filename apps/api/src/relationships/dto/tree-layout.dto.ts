@@ -56,15 +56,14 @@ export class TreeViewDto implements TreeView {
   link: TreeLinkDto | null = null;
 }
 
-class DirectedTreeDto extends TreeViewDto {
+export class TreeDirectionDto
+  extends TreeViewDto
+  implements TreeDirectionRequest
+{
   @ApiProperty({ enum: TREE_DIRECTIONS })
   @IsIn(TREE_DIRECTIONS)
   direction!: TreeDirection;
 }
-
-export class TreeDirectionDto
-  extends DirectedTreeDto
-  implements TreeDirectionRequest {}
 
 export class TreePlaceDto implements TreePlace {
   @ApiProperty()
@@ -72,23 +71,26 @@ export class TreePlaceDto implements TreePlace {
   @MaxLength(64)
   entityId!: string;
 
-  @ApiProperty({ description: "The card's left edge, in pixels" })
+  @ApiProperty({
+    description:
+      "How far the card is in the direction the tree reads, in pixels",
+  })
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  x!: number;
+  forward!: number;
 
-  @ApiProperty({ description: "The card's top edge, in pixels" })
+  @ApiProperty({
+    description:
+      "How far the card is to the right, or down in a tree that reads across, in pixels",
+  })
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  y!: number;
+  side!: number;
 }
 
-export class ArrangeTreeDto
-  extends DirectedTreeDto
-  implements ArrangeTreeRequest
-{
+export class ArrangeTreeDto extends TreeViewDto implements ArrangeTreeRequest {
   @ApiProperty({ type: [TreePlaceDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -107,20 +109,31 @@ export class ArrangeTreeDto
   @ValidateNested({ each: true })
   @Type(() => TreePlaceDto)
   others!: TreePlaceDto[];
+
+  @ApiPropertyOptional({
+    type: [TreePlaceDto],
+    description:
+      "Every stored place the change was worked out from. The answer is 409 when they have changed",
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TreePlaceDto)
+  seen?: TreePlaceDto[];
 }
 
-export class NewCardPlaceDto extends DirectedTreeDto implements NewCardPlace {
+export class NewCardPlaceDto extends TreeViewDto implements NewCardPlace {
   @ApiProperty()
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  x!: number;
+  forward!: number;
 
   @ApiProperty()
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  y!: number;
+  side!: number;
 
   @ApiProperty({ type: [TreePlaceDto] })
   @IsArray()
@@ -149,12 +162,6 @@ export class TreeQueryDto {
   @IsString()
   @MaxLength(64)
   linkEntityId?: string;
-}
-
-export class TidyTreeQueryDto extends TreeQueryDto {
-  @ApiProperty({ enum: TREE_DIRECTIONS })
-  @IsIn(TREE_DIRECTIONS)
-  direction!: TreeDirection;
 }
 
 export function viewOfQuery(query: TreeQueryDto): TreeView {

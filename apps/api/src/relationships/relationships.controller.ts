@@ -34,7 +34,6 @@ import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   ArrangeTreeDto,
-  TidyTreeQueryDto,
   TreeDirectionDto,
   TreeQueryDto,
   viewOfQuery,
@@ -169,18 +168,17 @@ export class RelationshipsController {
   @WorldAccess("author")
   @Delete("tree/places")
   @ApiOperation({ summary: "Let the app arrange a skill or tech tree again" })
-  async tidyTree(
+  async clearTreePlaces(
     @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
-    @Query() query: TidyTreeQueryDto,
+    @Query() query: TreeQueryDto,
     @Res({ passthrough: true }) res: Response,
   ) {
     return answer(
       res,
-      await this.treeLayouts.tidyUp(
+      await this.treeLayouts.clearPlaces(
         project.id,
         viewOfQuery(query),
-        query.direction,
         auditContextFromUser(user),
       ),
     );

@@ -6,7 +6,10 @@ import {
   TREE_LIMITS,
   type TreeView,
 } from "@loreum/types";
-import { TreeLayoutsService } from "../../relationships/tree-layouts.service";
+import {
+  TreeLayoutsService,
+  type SavedLayout,
+} from "../../relationships/tree-layouts.service";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -71,13 +74,16 @@ const treeOf = ({
   link?: { field: string; entityId: string };
 }): TreeView => ({ type: typeSlug ?? null, link: link ?? null });
 
-const treePosition = (edge: string) =>
+const treePosition = (axis: string) =>
   z
     .number()
     .int()
     .min(-TREE_LIMITS.position)
     .max(TREE_LIMITS.position)
-    .describe(`The card's ${edge} edge, in pixels; a card is 144 by 144`);
+    .describe(axis);
+
+const TREE_AXES =
+  "A place is the same whichever way the tree reads: forward counts pixels from what is needed first towards what comes later, and side counts pixels to the right, or downwards in a tree that reads across. A card is 144 by 144";
 
 export function registerRelationshipTools(
   reg: ToolRegistrar,
@@ -89,8 +95,7 @@ export function registerRelationshipTools(
     "get_tree",
     {
       title: "Get a tree's layout",
-      description:
-        "Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) and where authors put its cards, by direction. A direction without places is arranged by the app. list_relationships with a meaning gives what needs what.",
+      description: `Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) and where authors put its cards. The app arranges a tree without places. ${TREE_AXES}. list_relationships with a meaning gives what needs what.`,
       access: "read",
       input: z.object(treeArgs),
     },
@@ -101,26 +106,29 @@ export function registerRelationshipTools(
   reg.operation(
     "arrange_tree",
     {
-      description:
-        "Lay out one skill tree or tech tree: choose its direction, move cards, or let the app arrange them again (tidyUp). Leave it out unless the user asks for a layout; the app arranges new cards by itself.",
+      description: `Lay out one skill tree or tech tree: choose its direction, move cards, or let the app arrange them from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
       input: z.object({
         ...treeArgs,
         direction: z
           .enum(TREE_DIRECTIONS)
           .optional()
           .describe(
-            "Turns the tree for everyone: what is needed first is at the top (down), at the bottom (up), or on the left (across). Each direction has places of its own. Leave it out to keep the direction shown now",
+            "Turns the tree for everyone: what is needed first is at the top (down), at the bottom (up), or on the left (across). The cards keep their places to each other. Leave it out to keep the direction",
           ),
-        tidyUp: z
+        startOver: z
           .boolean()
           .optional()
-          .describe("Removes every card's place in the tree's direction first"),
+          .describe(
+            "Removes every card's place first, and with it the shape that authors gave the tree",
+          ),
         cards: z
           .array(
             z.object({
               entityId: idArg("entity"),
-              x: treePosition("left"),
-              y: treePosition("top"),
+              forward: treePosition("Pixels in the direction the tree reads"),
+              side: treePosition(
+                "Pixels to the right, or downwards in a tree that reads across",
+              ),
             }),
           )
           .max(TREE_LIMITS.cards)
@@ -128,41 +136,34 @@ export function registerRelationshipTools(
           .describe("Cards to place; the others stay as they are"),
       }),
     },
-    async ({ direction, tidyUp, cards = [], ...tree }) => {
+    async ({ direction, startOver, cards = [], ...tree }) => {
+      const { projectId } = ctx;
       const view = treeOf(tree);
       const audit = auditContextFromMcp(ctx);
-      if (!direction && !tidyUp && !cards.length) {
-        throw new BadRequestException(
-          "Send direction, cards, or tidyUp: true.",
-        );
-      }
-      const { projectId } = ctx;
-      const shown = await treeLayouts.shown(projectId, view, audit);
-      const arranged = direction ?? shown.direction;
-      let { layout } = shown;
-      if (tidyUp) {
-        ({ layout } = await treeLayouts.tidyUp(
-          projectId,
-          view,
-          arranged,
-          audit,
-        ));
+      let saved: SavedLayout | undefined;
+      if (startOver) {
+        saved = await treeLayouts.clearPlaces(projectId, view, audit);
       }
       if (cards.length) {
-        ({ layout } = await treeLayouts.arrange(
+        saved = await treeLayouts.arrange(
           projectId,
-          { ...view, direction: arranged, moved: cards, others: [] },
+          { ...view, moved: cards, others: [] },
           audit,
-        ));
+        );
       }
       if (direction) {
-        ({ layout } = await treeLayouts.chooseDirection(
+        saved = await treeLayouts.chooseDirection(
           projectId,
           { ...view, direction },
           audit,
-        ));
+        );
       }
-      return layout;
+      if (!saved) {
+        throw new BadRequestException(
+          "Send direction, cards, or startOver: true.",
+        );
+      }
+      return saved.layout;
     },
   );
 

@@ -11,6 +11,7 @@ import {
   chartLayout,
   drawnEnds,
   relationshipChart,
+  turned,
   type Places,
 } from "./relationship-chart";
 import { treeLines } from "./tree-lines";
@@ -41,7 +42,7 @@ function draw(
     lines,
     { type: null, link: null },
   );
-  const places = arranged ?? chartLayout(chart, direction);
+  const places = arranged ?? turned(chartLayout(chart), direction);
   return { places, lines: treeLines(chart, places, direction) };
 }
 

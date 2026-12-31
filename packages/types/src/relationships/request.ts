@@ -53,21 +53,24 @@ export interface CreateLinkedEntityRequest {
 
 /** The place of a new card, and where the tree's other cards are shown. */
 export interface NewCardPlace extends TreeView {
-  direction: TreeDirection;
-  x: number;
-  y: number;
+  forward: number;
+  side: number;
   others: TreePlace[];
 }
 
 /** Puts cards of a tree somewhere else. */
 export interface ArrangeTreeRequest extends TreeView {
-  direction: TreeDirection;
   moved: TreePlace[];
   /**
    * Where the other cards are shown. Those without a stored place keep this
    * one, so that a move never makes them shift.
    */
   others: TreePlace[];
+  /**
+   * Every stored place that the change was worked out from. The change is
+   * refused when the stored places are no longer these.
+   */
+  seen?: TreePlace[];
 }
 
 /** Chooses which way a tree reads, for everyone. */

@@ -31,7 +31,6 @@ import {
   type Relationship,
   type RelationshipMeaning,
   type TreeDirection,
-  type TreePlace,
 } from "@loreum/types";
 import { meaningText } from "@loreum/references";
 import {
@@ -92,11 +91,11 @@ const START_SIDE: Record<TreeDirection, Side> = {
 
 const ARROW_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
-/** Where a card can be saved: whole pixels, and not endlessly far away. */
-const savedPlace = (
+/** Where a card can be put: whole pixels, and not endlessly far away. */
+const placeAt = (
   entityId: string,
   { x, y }: { x: number; y: number },
-): TreePlace => {
+): MovedCard => {
   const within = (value: number) =>
     Math.max(
       -TREE_LIMITS.position,
@@ -104,6 +103,13 @@ const savedPlace = (
     );
   return { entityId, x: within(x), y: within(y) };
 };
+
+/** Where the top left corner of a card is shown now. */
+export interface MovedCard {
+  entityId: string;
+  x: number;
+  y: number;
+}
 
 /** A record whose icon or image someone is about to choose. */
 export interface PictureChoice {
@@ -277,11 +283,11 @@ export interface ChartCanvasProps {
   direction: TreeDirection;
   /** Where each card is, in whole pixels. */
   places: Places;
-  /** Whether an author placed any of the cards in this direction. */
-  arranged: boolean;
+  /** Whether Tidy up would move a card. */
+  canTidy: boolean;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
-  onMoveCards: (moved: TreePlace[]) => void;
+  onMoveCards: (moved: MovedCard[]) => void;
   onTidyUp: () => void;
   onDirectionChange: (direction: TreeDirection) => void;
   onAddLine: (line: NewLine) => void;
@@ -296,7 +302,7 @@ function Canvas({
   chart,
   direction,
   places: savedPlaces,
-  arranged,
+  canTidy,
   readOnly,
   onOpenLine,
   onMoveCards,
@@ -409,7 +415,7 @@ function Canvas({
   const saveMoves = useCallback(
     (cards: { id: string; position: { x: number; y: number } }[]) => {
       const moved = cards
-        .map(({ id, position }) => savedPlace(id, position))
+        .map(({ id, position }) => placeAt(id, position))
         .filter(({ entityId, x, y }) => {
           const saved = savedPlaces.get(entityId);
           return saved && (saved.x !== x || saved.y !== y);
@@ -475,7 +481,7 @@ function Canvas({
           x: point.clientX,
           y: point.clientY,
         });
-        const at = savedPlace(nodeId, {
+        const at = placeAt(nodeId, {
           x: x - CHART_CARD.width / 2,
           y: y - CHART_CARD.height / 2,
         });
@@ -596,7 +602,7 @@ function Canvas({
               <Separator />
               <Button
                 variant="ghost"
-                disabled={!arranged}
+                disabled={!canTidy}
                 onClick={() => {
                   onTidyUp();
                   setTidied((count) => count + 1);

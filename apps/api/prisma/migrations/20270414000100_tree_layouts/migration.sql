@@ -41,12 +41,11 @@ CREATE INDEX "tree_layouts_linkEntityId_idx" ON "tree_layouts"("linkEntityId");
 CREATE TABLE "tree_places" (
     "projectId" TEXT NOT NULL,
     "layoutId" TEXT NOT NULL,
-    "direction" "TreeDirection" NOT NULL,
     "entityId" TEXT NOT NULL,
-    "x" INTEGER NOT NULL,
-    "y" INTEGER NOT NULL,
+    "forward" INTEGER NOT NULL,
+    "side" INTEGER NOT NULL,
 
-    CONSTRAINT "tree_places_pkey" PRIMARY KEY ("layoutId", "direction", "entityId"),
+    CONSTRAINT "tree_places_pkey" PRIMARY KEY ("layoutId", "entityId"),
     CONSTRAINT "tree_places_projectId_layoutId_fkey" FOREIGN KEY ("projectId", "layoutId") REFERENCES "tree_layouts"("projectId", "id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tree_places_projectId_entityId_fkey" FOREIGN KEY ("projectId", "entityId") REFERENCES "entities"("projectId", "id") ON DELETE CASCADE ON UPDATE CASCADE
 );

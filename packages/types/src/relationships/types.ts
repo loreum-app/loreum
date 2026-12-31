@@ -16,13 +16,6 @@ export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];
 export const TREE_DIRECTIONS = ["down", "up", "across"] as const;
 export type TreeDirection = (typeof TREE_DIRECTIONS)[number];
 
-/** The direction a tree of a type, or of everything, has until one is chosen. */
-export function usualTreeDirection(
-  type: { readyMade?: string | null } | null,
-): TreeDirection {
-  return type?.readyMade === "technology" ? "across" : "down";
-}
-
 export const TREE_LIMITS = {
   /** Cards that one request places. */
   cards: 5000,
@@ -38,11 +31,16 @@ export interface TreeView {
   link: { field: string; entityId: string } | null;
 }
 
-/** Where a card's top left corner is on the canvas, in whole pixels. */
+/**
+ * Where a card is in a tree, in whole pixels, whichever way the tree reads.
+ * `forward` grows from what is needed first to what comes later: down, up, or
+ * to the right. `side` grows to the right in a tree that reads down or up, and
+ * downwards in one that reads across. A card is 144 by 144.
+ */
 export interface TreePlace {
   entityId: string;
-  x: number;
-  y: number;
+  forward: number;
+  side: number;
 }
 
 /** How a tree is laid out, as far as the reader can see its records. */
@@ -52,8 +50,8 @@ export interface TreeLayout {
    * Null when neither has one.
    */
   direction: TreeDirection | null;
-  /** By direction; empty for one that the app arranges. */
-  places: Record<TreeDirection, TreePlace[]>;
+  /** The same for every direction; empty when the app arranges the tree. */
+  places: TreePlace[];
 }
 
 /** One end of a relationship's period, shaped like an other name's. */

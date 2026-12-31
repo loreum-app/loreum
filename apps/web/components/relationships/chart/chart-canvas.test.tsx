@@ -78,7 +78,7 @@ function show(props: Partial<ChartCanvasProps> = {}) {
       chart={chart}
       direction="down"
       places={places}
-      arranged
+      canTidy
       readOnly={false}
       {...callbacks}
       {...props}
@@ -280,7 +280,7 @@ describe("moving the cards of a skill tree", () => {
     expect(callbacks.onTidyUp).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(2);
 
-    update({ direction: "up", arranged: false });
+    update({ direction: "up", canTidy: false });
     expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
   });
 });

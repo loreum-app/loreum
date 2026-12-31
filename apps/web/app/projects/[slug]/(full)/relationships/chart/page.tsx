@@ -7,7 +7,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plus, TriangleAlert, X } from "lucide-react";
 import {
   TREE_LIMITS,
-  usualTreeDirection,
   type ArrangeTreeRequest,
   type CreateEntityRequest,
   type CreateLinkedEntityRequest,
@@ -35,6 +34,7 @@ import { CreateRelationshipDialog } from "@/components/dialogs/create-relationsh
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { LoadFailure } from "@/components/load-failure";
 import type {
+  MovedCard,
   NewCard,
   NewLine,
   PictureChoice,
@@ -58,10 +58,15 @@ import {
   needCircles,
   placeCards,
   relationshipChart,
+  savedPlace,
   TREE_DIRECTION_LABELS,
   treeName,
+  turned,
+  usualDirection,
+  type Places,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
+import { tidyPlaces } from "@/lib/tree-tidy";
 import { singularTypeName } from "@/lib/type-noun";
 import { undoFailureText } from "@/lib/undo-failure";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -112,6 +117,18 @@ function treePath(
 }
 
 const NO_PLACES: TreePlace[] = [];
+
+const placesToSave = (arrangement: Places): TreePlace[] =>
+  Array.from(arrangement, ([entityId, at]) =>
+    savedPlace({ entityId, ...at }, "down"),
+  );
+
+/** The new places of the cards that differ. */
+const movedCards = (before: Places, after: Places): TreePlace[] =>
+  placesToSave(after).filter(({ entityId, forward, side }) => {
+    const { x, y } = before.get(entityId)!;
+    return x !== side || y !== forward;
+  });
 
 /** How long the notice about a moved card stays. */
 const MOVE_NOTICE_MS = 6000;
@@ -270,11 +287,24 @@ export default function RelationshipChartPage() {
     },
   });
   const layout = shownTree?.layout;
-  const direction = layout?.direction ?? usualTreeDirection(type);
-  const stored = layout?.places[direction] ?? NO_PLACES;
+  const direction = layout?.direction ?? usualDirection(type);
+  const stored = layout?.places ?? NO_PLACES;
+  /** Where the cards are, as the tree reads from top to bottom. */
+  const arrangement = useMemo(
+    () => chart && placeCards(chart, stored),
+    [chart, stored],
+  );
   const places = useMemo(
-    () => chart && placeCards(chart, direction, stored),
-    [chart, direction, stored],
+    () => arrangement && turned(arrangement, direction),
+    [arrangement, direction],
+  );
+  // A tree that nobody arranged is tidy.
+  const tidy = useMemo(
+    () =>
+      chart && arrangement && stored.length > 0 && !readOnly
+        ? movedCards(arrangement, tidyPlaces(chart, arrangement))
+        : NO_PLACES,
+    [chart, arrangement, stored, readOnly],
   );
 
   const circles = useMemo(
@@ -297,7 +327,7 @@ export default function RelationshipChartPage() {
   if (types === null && typesError !== null) {
     return <LoadFailure message={typesError} onRetry={reloadTypes} />;
   }
-  if (!chart || !places || types === null) {
+  if (!chart || !arrangement || !places || types === null) {
     return (
       <p className="py-24 text-center text-muted-foreground">Loading...</p>
     );
@@ -335,7 +365,7 @@ export default function RelationshipChartPage() {
   /** Where every card is shown, for the ones that have no stored place yet. */
   const allPlaces = (except: readonly TreePlace[] = []): TreePlace[] => {
     const left = new Set(except.map(({ entityId }) => entityId));
-    return Array.from(places, ([entityId, at]) => ({ entityId, ...at }))
+    return placesToSave(arrangement)
       .filter(({ entityId }) => !left.has(entityId))
       .slice(0, TREE_LIMITS.cards);
   };
@@ -374,20 +404,30 @@ export default function RelationshipChartPage() {
     saving.current = save;
   };
 
-  const moveCards = (moved: TreePlace[]) => {
+  /** Saves new places, and keeps the other cards where they are shown. */
+  const savePlaces = (
+    moved: TreePlace[],
+    more: Pick<ArrangeTreeRequest, "seen">,
+    says: Parameters<typeof changeLayout>[3],
+  ) => {
     const others = allPlaces(moved);
-    const body: ArrangeTreeRequest = { ...treeView, direction, moved, others };
-    const names = moved.map(
+    const body: ArrangeTreeRequest = { ...treeView, moved, others, ...more };
+    changeLayout(
+      { direction: layout!.direction, places: [...others, ...moved] },
+      `/projects/${slug}/relationships/tree/places`,
+      { method: "PUT", body: JSON.stringify(body) },
+      says,
+    );
+  };
+
+  const moveCards = (cards: MovedCard[]) => {
+    const names = cards.map(
       ({ entityId }) =>
         chart.cards.find((card) => card.entity.id === entityId)!.entity.name,
     );
-    changeLayout(
-      {
-        direction: layout!.direction,
-        places: { ...layout!.places, [direction]: [...others, ...moved] },
-      },
-      `/projects/${slug}/relationships/tree/places`,
-      { method: "PUT", body: JSON.stringify(body) },
+    savePlaces(
+      cards.map((card) => savedPlace(card, direction)),
+      {},
       {
         done:
           names.length === 1
@@ -399,17 +439,14 @@ export default function RelationshipChartPage() {
     );
   };
 
-  const tidyUp = () => {
-    changeLayout(
-      {
-        direction: layout!.direction,
-        places: { ...layout!.places, [direction]: [] },
-      },
-      treePath(slug, treeView, "/places", { direction }),
-      { method: "DELETE" },
+  // The result depends on every card, so it isn't saved over someone else's
+  // move that this page hasn't shown yet.
+  const tidyUp = () =>
+    savePlaces(
+      tidy,
+      { seen: stored },
       { done: "Tidied up.", action: "tidy up" },
     );
-  };
 
   const chooseDirection = (next: TreeDirection) => {
     const body: TreeDirectionRequest = { ...treeView, direction: next };
@@ -430,6 +467,10 @@ export default function RelationshipChartPage() {
     entity: CreateEntityRequest,
   ): Promise<Entity> => {
     const { label, targetLabel } = MEANING_LABELS.needs;
+    const { forward, side } = savedPlace(
+      { entityId: card.entity.id, x, y },
+      direction,
+    );
     const body: CreateLinkedEntityRequest = {
       entity,
       otherEntitySlug: card.entity.slug,
@@ -437,7 +478,12 @@ export default function RelationshipChartPage() {
       label,
       targetLabel,
       meaning: "needs",
-      place: { ...treeView, direction, x, y, others: allPlaces() },
+      place: {
+        ...treeView,
+        forward,
+        side,
+        others: allPlaces(),
+      },
     };
     const { data: created, historyEntryId } = await apiWithHistoryEntry<Entity>(
       `/projects/${slug}/relationships/new-entity`,
@@ -645,7 +691,7 @@ export default function RelationshipChartPage() {
             readOnly={readOnly}
             onOpenLine={setEditing}
             onMoveCards={moveCards}
-            arranged={stored.length > 0}
+            canTidy={tidy.length > 0}
             onTidyUp={tidyUp}
             onDirectionChange={chooseDirection}
             onAddLine={(line) => void addLine(line)}

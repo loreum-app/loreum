@@ -897,7 +897,7 @@ export async function createCanaryWorld() {
       projectId,
       direction: "up",
       places: {
-        create: { direction: "up", entityId: hideout.id, x: 7, y: 7 },
+        create: { entityId: hideout.id, forward: 7, side: 7 },
       },
     },
   });

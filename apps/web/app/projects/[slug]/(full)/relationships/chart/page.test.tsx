@@ -54,7 +54,7 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
     readOnly,
     onDirectionChange,
     onMoveCards,
-    arranged,
+    canTidy,
     onTidyUp,
     onAddLine,
     onAddCard,
@@ -116,7 +116,7 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
       >
         Move the first card
       </button>
-      <button type="button" disabled={!arranged} onClick={onTidyUp}>
+      <button type="button" disabled={!canTidy} onClick={onTidyUp}>
         Tidy up
       </button>
       <button
@@ -231,9 +231,14 @@ let layouts: Record<string, TreeLayout>;
 
 const NO_LAYOUT: TreeLayout = {
   direction: null,
-  places: { down: [], up: [], across: [] },
+  places: [],
 };
-const at = (entityId: string, x: number, y: number) => ({ entityId, x, y });
+/** A place in a tree that reads from top to bottom. */
+const at = (entityId: string, side: number, forward: number) => ({
+  entityId,
+  forward,
+  side,
+});
 
 /** Answers a page's requests; `records` and `lines` are read each time. */
 const answers =
@@ -355,12 +360,12 @@ describe("the skill tree page", () => {
     relationships = [line("Blaze", "needs", "Ember")];
     const saved: TreeLayout = {
       ...NO_LAYOUT,
-      places: { ...NO_LAYOUT.places, down: [at("blaze", 900, 70)] },
+      places: [at("blaze", 900, 70)],
     };
     vi.mocked(apiWithHistoryEntry).mockImplementation(
       async (_path, options) => {
         const { moved, others } = JSON.parse(options!.body as string);
-        saved.places.down = [...moved, ...others];
+        saved.places = [...moved, ...others];
         layouts["?type=spells"] = saved;
         return { data: saved, historyEntryId: "entry-4" };
       },
@@ -376,11 +381,10 @@ describe("the skill tree page", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
     const [path, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
     const body = JSON.parse(options!.body as string);
-    expect([path, options!.method, body.moved, body.direction]).toEqual([
+    expect([path, options!.method, body.moved]).toEqual([
       "/projects/reach/relationships/tree/places",
       "PUT",
       [at("blaze", 900, 70)],
-      "down",
     ]);
     expect(
       body.others.map((place: { entityId: string }) => place.entityId),
@@ -399,32 +403,129 @@ describe("the skill tree page", () => {
     await vi.waitFor(async () => expect(await shownPlaces()).toEqual(before));
   });
 
-  it("tidies up an arranged tree, and offers nothing for one that is tidy", async () => {
+  it("tidies up an arranged tree as one change, and offers nothing for a tidy one", async () => {
     address.query = "type=spells";
-    relationships = [line("Blaze", "needs", "Ember")];
+    relationships = [
+      line("Blaze", "needs", "Ember"),
+      line("Spark", "needs", "Blaze"),
+    ];
     const { unmount } = open();
-    const tidy = await shownPlaces();
+    // Nobody arranged it yet.
+    await shownPlaces();
     expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
     unmount();
 
-    layouts["?type=spells"] = {
-      ...NO_LAYOUT,
-      places: { ...NO_LAYOUT.places, down: [at("blaze", -70, 12)] },
-    };
+    // Spark is beside Blaze, and stays there.
+    const arranged = [
+      at("ember", 0, 0),
+      at("blaze", 20, 250),
+      at("spark", 270, 230),
+    ];
+    const tidy = [
+      at("ember", 0, 0),
+      at("blaze", 0, 228),
+      at("spark", 228, 228),
+    ];
+    layouts["?type=spells"] = { direction: "up", places: arranged };
     vi.mocked(apiWithHistoryEntry).mockResolvedValue({
-      data: NO_LAYOUT,
+      data: { direction: "up", places: tidy },
       historyEntryId: "entry-5",
     });
     open();
-    expect(await shownPlaces()).not.toEqual(tidy);
+    expect(await shownPlaces()).toEqual([
+      "Blaze 20,-250",
+      "Ember 0,0",
+      "Spark 270,-230",
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
-    expect(await shownPlaces()).toEqual(tidy);
+    expect(await shownPlaces()).toEqual([
+      "Blaze 0,-228",
+      "Ember 0,0",
+      "Spark 228,-228",
+    ]);
     expect(await screen.findByRole("status")).toHaveTextContent("Tidied up.");
-    expect(vi.mocked(apiWithHistoryEntry).mock.calls).toEqual([
+    expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
+    expect(
+      vi
+        .mocked(apiWithHistoryEntry)
+        .mock.calls.map(([path, options]) => [
+          path,
+          options!.method,
+          JSON.parse(options!.body as string),
+        ]),
+    ).toEqual([
       [
-        "/projects/reach/relationships/tree/places?type=spells&direction=down",
-        { method: "DELETE" },
+        "/projects/reach/relationships/tree/places",
+        "PUT",
+        {
+          type: "spells",
+          link: null,
+          moved: [at("blaze", 0, 228), at("spark", 228, 228)],
+          others: [at("ember", 0, 0)],
+          seen: arranged,
+        },
       ],
+    ]);
+  });
+
+  it("turns the same tree when the direction changes, and back", async () => {
+    address.query = "type=spells";
+    const places = [
+      at("ember", 0, 0),
+      at("blaze", -200, 250),
+      at("spark", 30, 480),
+    ];
+    layouts["?type=spells"] = { direction: "down", places };
+    vi.mocked(apiWithHistoryEntry).mockImplementation(
+      async (_path, options) => ({
+        data: {
+          direction: JSON.parse(options!.body as string).direction,
+          places,
+        },
+        historyEntryId: null,
+      }),
+    );
+    open();
+    const down = ["Blaze -200,250", "Ember 0,0", "Spark 30,480"];
+    expect(await shownPlaces()).toEqual(down);
+    fireEvent.click(screen.getByRole("button", { name: "Reads down" }));
+    expect(await shownPlaces()).toEqual([
+      "Blaze 250,-200",
+      "Ember 0,0",
+      "Spark 480,30",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Reads across" }));
+    expect(await shownPlaces()).toEqual(down);
+    // Only the direction is sent.
+    await vi.waitFor(() =>
+      expect(
+        vi
+          .mocked(apiWithHistoryEntry)
+          .mock.calls.map(([, options]) => JSON.parse(options!.body as string)),
+      ).toEqual([
+        { type: "spells", link: null, direction: "across" },
+        { type: "spells", link: null, direction: "down" },
+      ]),
+    );
+  });
+
+  it("saves a card moved in a tree that reads up by how far forward it is", async () => {
+    address.query = "type=spells";
+    layouts["?type=spells"] = { direction: "up", places: [at("ember", 0, 0)] };
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: NO_LAYOUT,
+      historyEntryId: null,
+    });
+    open();
+    await shownPlaces();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the first card" }),
+    );
+    await vi.waitFor(() => expect(apiWithHistoryEntry).toHaveBeenCalled());
+    const [, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+    // It was dropped at 900,70 of the canvas, below where the tree starts.
+    expect(JSON.parse(options!.body as string).moved).toEqual([
+      at("blaze", 900, -70),
     ]);
   });
 
@@ -433,16 +534,13 @@ describe("the skill tree page", () => {
     address.query = "type=spells";
     layouts["?type=spells"] = {
       direction: "up",
-      places: {
-        ...NO_LAYOUT.places,
-        up: [at("blaze", 5, 6), at("ember", 700, 8), at("spark", 9, 900)],
-      },
+      places: [at("blaze", 5, 6), at("ember", 700, 8), at("spark", 9, 900)],
     };
     open();
     expect(await shownPlaces()).toEqual([
-      "Blaze 5,6",
-      "Ember 700,8",
-      "Spark 9,900",
+      "Blaze 5,-6",
+      "Ember 700,-8",
+      "Spark 9,-900",
     ]);
     expect(screen.getByRole("button", { name: "Reads up" })).toBeVisible();
     expect(screen.getByText("Read only")).toBeVisible();
@@ -468,10 +566,7 @@ describe("the skill tree page", () => {
       relationships = [line("Spark", "needs", "Blaze")];
       layouts["?type=spells"] = {
         ...NO_LAYOUT,
-        places: {
-          ...NO_LAYOUT.places,
-          down: [at("blaze", 0, 0), at("ember", 700, 20)],
-        },
+        places: [at("blaze", 0, 0), at("ember", 700, 20)],
       };
       vi.mocked(apiWithHistoryEntry).mockResolvedValue({
         data: spell("Inferno"),
@@ -497,9 +592,8 @@ describe("the skill tree page", () => {
           place: {
             type: "spells",
             link: null,
-            direction: "down",
-            x: 310,
-            y: -45,
+            forward: -45,
+            side: 310,
             others: [
               at("blaze", 0, 0),
               at("ember", 700, 20),
@@ -731,17 +825,14 @@ describe("the skill tree page", () => {
     await shownPlaces();
     layouts["?type=spells"] = {
       direction: "up",
-      places: {
-        ...NO_LAYOUT.places,
-        up: [at("blaze", 1, 2), at("ember", 300, 4), at("spark", 600, 6)],
-      },
+      places: [at("blaze", 1, 2), at("ember", 300, 4), at("spark", 600, 6)],
     };
     await act(async () => tellChanged());
     await vi.waitFor(async () =>
       expect(await shownPlaces()).toEqual([
-        "Blaze 1,2",
-        "Ember 300,4",
-        "Spark 600,6",
+        "Blaze 1,-2",
+        "Ember 300,-4",
+        "Spark 600,-6",
       ]),
     );
   });

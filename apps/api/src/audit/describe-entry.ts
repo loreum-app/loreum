@@ -920,8 +920,7 @@ function describeTree(
   const undone = operation === "UNDO";
   const directionOf = (of: View | null) =>
     TREE_DIRECTION[String(of?.direction)] ?? null;
-  const arranged = (of: View | null) =>
-    Array.isArray(of?.arranged) ? of.arranged.length : 0;
+  const arranged = (of: View | null) => of?.arranged === true;
 
   const changes: HistoryChange[] = [];
   const [from, to] = [directionOf(before), directionOf(after)];
@@ -936,15 +935,14 @@ function describeTree(
     });
   }
   if ((before?.cardLayout ?? null) !== (after?.cardLayout ?? null)) {
-    if (arranged(before) + arranged(after) > 0) {
+    if (arranged(before) || arranged(after)) {
       changes.push({
         kind: "other",
         field: "cardLayout",
         label: "Layout",
-        summary:
-          arranged(after) < arranged(before)
-            ? `Tidied up ${subject}`
-            : `Moved cards in ${subject}`,
+        summary: arranged(after)
+          ? `Moved cards in ${subject}`
+          : `Cleared the places of the cards in ${subject}`,
       });
     }
   }
