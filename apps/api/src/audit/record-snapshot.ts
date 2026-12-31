@@ -1,3 +1,4 @@
+import { levelLineText } from "@loreum/references";
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
 import { omit } from "../common/utils/omit";
@@ -140,6 +141,7 @@ export type Table =
   | "scriptText"
   | "treeLayout"
   | "treePlace"
+  | "treeLevel"
   | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
@@ -212,6 +214,7 @@ const INSERT_ORDER: Table[] = [
   // After itemType and entity: a layout can be of a type and a link.
   "treeLayout",
   "treePlace",
+  "treeLevel",
   "map",
   // Before what can be on a layer.
   "mapLayer",
@@ -315,6 +318,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   scriptText: ["trackId", "textId"],
   treeLayout: ["id"],
   treePlace: ["layoutId", "entityId"],
+  treeLevel: ["id"],
   knowledgeGrant: ["id"],
 };
 
@@ -499,6 +503,7 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["layoutId", "treeLayout", "id"],
     ["entityId", "entity", "id"],
   ],
+  treeLevel: [["layoutId", "treeLayout", "id"]],
   // Grants whose member or section is gone are left out of a restore first;
   // see restorableGrants.
   knowledgeGrant: [
@@ -571,6 +576,7 @@ const DATABASE_NAME: Record<Table, string> = {
   questPath: "quest_paths",
   treeLayout: "tree_layouts",
   treePlace: "tree_places",
+  treeLevel: "tree_levels",
   knowledgeGrant: "knowledge_grants",
 };
 
@@ -652,6 +658,7 @@ const NOUN: Record<Table, [string, string]> = {
   scriptText: ["marked text", "marked texts"],
   treeLayout: ["tree", "trees"],
   treePlace: ["card in a tree", "cards in a tree"],
+  treeLevel: ["level line", "level lines"],
   knowledgeGrant: ["reveal", "reveals"],
 };
 
@@ -825,7 +832,10 @@ function linkSets(
     case "ScriptTrack":
       return { scriptText: { trackId: targetId } };
     case "TreeLayout":
-      return { treePlace: { layoutId: targetId } };
+      return {
+        treePlace: { layoutId: targetId },
+        treeLevel: { layoutId: targetId },
+      };
     default:
       return {};
   }
@@ -1154,7 +1164,10 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
   ],
   Conversation: [["conversationLine", "conversationId"]],
   ScriptTrack: [["scriptText", "trackId"]],
-  TreeLayout: [["treePlace", "layoutId"]],
+  TreeLayout: [
+    ["treePlace", "layoutId"],
+    ["treeLevel", "layoutId"],
+  ],
 };
 
 /**
@@ -1513,6 +1526,9 @@ async function entityDependents(
     treePlace: await rowsWhere(tx, "treePlace", {
       OR: [{ entityId }, { layout: { linkEntityId: entityId } }],
     }),
+    treeLevel: await rowsWhere(tx, "treeLevel", {
+      layout: { linkEntityId: entityId },
+    }),
     // What the character knows, and who knows the relationships that go
     // with the entity. Grants about the entity are its own rows.
     knowledgeGrant: (
@@ -1660,6 +1676,9 @@ async function captureDependents(
         cascade: {
           treeLayout: await rowsWhere(tx, "treeLayout", { itemTypeId: id }),
           treePlace: await rowsWhere(tx, "treePlace", {
+            layout: { itemTypeId: id },
+          }),
+          treeLevel: await rowsWhere(tx, "treeLevel", {
             layout: { itemTypeId: id },
           }),
         },
@@ -2555,7 +2574,7 @@ function flowchartView(
 
 /**
  * A tree's cards for the history view: a digest that shows a move, and whether
- * an author has placed any.
+ * an author has placed any. Its level lines are listed by id.
  */
 function treeView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
   const places = snapshot.rows.treePlace ?? [];
@@ -2567,6 +2586,18 @@ function treeView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
         .filter(({ part }) => !parts || parts.has(part))
         .sort((a, b) => (a.part < b.part ? -1 : 1))
         .map(({ part, row }) => [part, row.forward, row.side]),
+    ),
+    levels: Object.fromEntries(
+      [...(snapshot.rows.treeLevel ?? [])].sort(byRowId).map((row) => [
+        String(row.id),
+        {
+          text: levelLineText({
+            level: row.level as number | null,
+            name: row.name as string | null,
+          }),
+          forward: row.forward,
+        },
+      ]),
     ),
   };
 }
@@ -3164,6 +3195,9 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
   return {
     ...rows,
     treeLayout: layouts,
+    treeLevel: (rows.treeLevel ?? []).filter((row) =>
+      returning.has(row.layoutId),
+    ),
     treePlace: treePlace.filter(
       (row) =>
         hasEntity(row.entityId) &&
@@ -4734,6 +4768,7 @@ const GOES_WITH_RECORD: ReadonlySet<Table> = new Set<Table>([
   "entityFormerSlug",
   "treeLayout",
   "treePlace",
+  "treeLevel",
 ]);
 
 /**

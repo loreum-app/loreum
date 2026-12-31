@@ -159,6 +159,8 @@ export interface EntityHub extends Entity {
   formerSlugs: FormerSlug[];
   /** The values of the entity's calculated fields, computed on this read. */
   calculated: import("../entity-types").CalculatedValues;
+  /** What it needs because of the level lines in skill and tech trees. */
+  requirement: import("../relationships").LevelRequirement | null;
   /** Null for a record that no character's species links to. */
   speciesCharacters: SpeciesCharacters | null;
 }

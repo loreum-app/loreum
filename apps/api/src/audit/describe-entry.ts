@@ -934,7 +934,13 @@ function describeTree(
       after: to,
     });
   }
-  if ((before?.cardLayout ?? null) !== (after?.cardLayout ?? null)) {
+  changes.push(...levelChanges(before, after, subject));
+  // The first level line keeps the cards where the app had put them.
+  const placedForLine = !arranged(before) && changes.length > 0;
+  if (
+    !placedForLine &&
+    (before?.cardLayout ?? null) !== (after?.cardLayout ?? null)
+  ) {
     if (arranged(before) || arranged(after)) {
       changes.push({
         kind: "other",
@@ -953,6 +959,73 @@ function describeTree(
       : (changes[0]?.summary ?? `Updated ${subject}`),
     changes,
   };
+}
+
+interface LevelLineView {
+  text: string;
+  forward: number;
+}
+
+/** What happened to a tree's level lines. */
+function levelChanges(
+  before: View | null,
+  after: View | null,
+  subject: string,
+): HistoryChange[] {
+  const linesOf = (view: View | null) =>
+    new Map(
+      Object.entries((view?.levels ?? {}) as Record<string, LevelLineView>),
+    );
+  const [then, now] = [linesOf(before), linesOf(after)];
+  const inText = (text: string) => text.replace(/^Level /, "level ");
+  const change = (
+    id: string,
+    summary: string,
+    from: string | null,
+    to: string | null,
+  ): HistoryChange => ({
+    kind: "value",
+    field: `levels.${id}`,
+    label: "Level line",
+    summary: `${summary} ${subject}`,
+    before: from,
+    after: to,
+  });
+  const changes: HistoryChange[] = [];
+  let moved = 0;
+  for (const [id, line] of now) {
+    const old = then.get(id);
+    const text = inText(line.text);
+    if (!old) {
+      changes.push(change(id, `Added ${text} to`, null, line.text));
+    } else if (old.text !== line.text) {
+      changes.push(
+        change(
+          id,
+          `Changed ${inText(old.text)} to ${text} in`,
+          old.text,
+          line.text,
+        ),
+      );
+    } else if (old.forward !== line.forward) {
+      moved++;
+    }
+  }
+  for (const [id, line] of then) {
+    if (now.has(id)) continue;
+    changes.push(
+      change(id, `Removed ${inText(line.text)} from`, line.text, null),
+    );
+  }
+  if (moved > 0) {
+    changes.push({
+      kind: "other",
+      field: "levels",
+      label: "Level lines",
+      summary: `Moved ${moved === 1 ? "a level line" : "level lines"} in ${subject}`,
+    });
+  }
+  return changes;
 }
 
 // ── Built-in type colors ──────────────────────────────────────────────────

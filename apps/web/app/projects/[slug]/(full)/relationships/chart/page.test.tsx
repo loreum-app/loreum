@@ -51,6 +51,11 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
     chart,
     direction,
     places,
+    levels,
+    needs,
+    onAddLevel,
+    onOpenLevel,
+    onMoveLevel,
     readOnly,
     onDirectionChange,
     onMoveCards,
@@ -107,6 +112,23 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
           );
         })}
       </ul>
+      <ul aria-label="Level lines">
+        {levels.map(({ id, level, name, forward }) => (
+          <li key={id}>
+            {level ?? name} at {forward}
+          </li>
+        ))}
+      </ul>
+      <p>Needs more: {[...needs].map((each) => each.join(" ")).join(", ")}</p>
+      <button type="button" onClick={() => onAddLevel(200)}>
+        Add level line
+      </button>
+      <button type="button" onClick={() => onMoveLevel(levels[0]!, 400)}>
+        Move the first line
+      </button>
+      <button type="button" onClick={() => onOpenLevel(levels[0]!)}>
+        Open the first line
+      </button>
       {readOnly && <p>Read only</p>}
       <button
         type="button"
@@ -232,6 +254,8 @@ let layouts: Record<string, TreeLayout>;
 const NO_LAYOUT: TreeLayout = {
   direction: null,
   places: [],
+  levels: [],
+  requirements: [],
 };
 /** A place in a tree that reads from top to bottom. */
 const at = (entityId: string, side: number, forward: number) => ({
@@ -426,9 +450,13 @@ describe("the skill tree page", () => {
       at("blaze", 0, 228),
       at("spark", 228, 228),
     ];
-    layouts["?type=spells"] = { direction: "up", places: arranged };
+    layouts["?type=spells"] = {
+      ...NO_LAYOUT,
+      direction: "up",
+      places: arranged,
+    };
     vi.mocked(apiWithHistoryEntry).mockResolvedValue({
-      data: { direction: "up", places: tidy },
+      data: { ...NO_LAYOUT, direction: "up", places: tidy },
       historyEntryId: "entry-5",
     });
     open();
@@ -464,6 +492,8 @@ describe("the skill tree page", () => {
           moved: [at("blaze", 0, 228), at("spark", 228, 228)],
           others: [at("ember", 0, 0)],
           seen: arranged,
+          levels: [],
+          seenLevels: [],
         },
       ],
     ]);
@@ -473,6 +503,7 @@ describe("the skill tree page", () => {
     address.query = "type=spells";
     const gone = at("gone", 700, 700);
     layouts["?type=spells"] = {
+      ...NO_LAYOUT,
       direction: null,
       places: [
         at("ember", 0, 0),
@@ -487,7 +518,7 @@ describe("the skill tree page", () => {
     vi.mocked(apiWithHistoryEntry)
       .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
       .mockResolvedValue({
-        data: { direction: null, places: [] },
+        data: { ...NO_LAYOUT, places: [] },
         historyEntryId: null,
       });
     open();
@@ -500,7 +531,7 @@ describe("the skill tree page", () => {
     const moved = [at("ember", 0, 0), at("spark", 270, 230), gone];
     await act(async () =>
       answer({
-        data: { direction: null, places: [...moved, at("blaze", 900, 70)] },
+        data: { ...NO_LAYOUT, places: [...moved, at("blaze", 900, 70)] },
         historyEntryId: null,
       }),
     );
@@ -518,6 +549,7 @@ describe("the skill tree page", () => {
   it("offers no tidying up of more cards than one change can place", async () => {
     address.query = "type=spells";
     layouts["?type=spells"] = {
+      ...NO_LAYOUT,
       direction: null,
       places: Array.from({ length: 5001 }, (_, i) =>
         at(i === 0 ? "ember" : `gone${i}`, 0, i),
@@ -535,7 +567,7 @@ describe("the skill tree page", () => {
       at("blaze", -200, 250),
       at("spark", 30, 480),
     ];
-    layouts["?type=spells"] = { direction: "down", places };
+    layouts["?type=spells"] = { ...NO_LAYOUT, direction: "down", places };
     vi.mocked(apiWithHistoryEntry).mockImplementation(
       async (_path, options) => ({
         data: {
@@ -571,7 +603,11 @@ describe("the skill tree page", () => {
 
   it("saves a card moved in a tree that reads up by how far forward it is", async () => {
     address.query = "type=spells";
-    layouts["?type=spells"] = { direction: "up", places: [at("ember", 0, 0)] };
+    layouts["?type=spells"] = {
+      ...NO_LAYOUT,
+      direction: "up",
+      places: [at("ember", 0, 0)],
+    };
     vi.mocked(apiWithHistoryEntry).mockResolvedValue({
       data: NO_LAYOUT,
       historyEntryId: null,
@@ -593,6 +629,7 @@ describe("the skill tree page", () => {
     world.readOnly = true;
     address.query = "type=spells";
     layouts["?type=spells"] = {
+      ...NO_LAYOUT,
       direction: "up",
       places: [at("blaze", 5, 6), at("ember", 700, 8), at("spark", 9, 900)],
     };
@@ -879,11 +916,293 @@ describe("the skill tree page", () => {
     expect(screen.getByText("Editing Blaze-Ember")).toBeInTheDocument();
   });
 
+  describe("with level lines", () => {
+    const level = (id: string, at: number | string, forward: number) => ({
+      id,
+      forward,
+      level: typeof at === "number" ? at : null,
+      name: typeof at === "number" ? null : at,
+    });
+    const needs = (entityId: string, needed: number | string) => ({
+      entityId,
+      level: typeof needed === "number" ? needed : null,
+      name: typeof needed === "number" ? null : needed,
+    });
+    const places = [
+      at("ember", 0, 0),
+      at("blaze", 0, 228),
+      at("spark", 0, 456),
+    ];
+    const lines = () =>
+      within(screen.getByRole("list", { name: "Level lines" }))
+        .queryAllByRole("listitem")
+        .map((item) => item.textContent);
+    const requests = () =>
+      vi
+        .mocked(apiWithHistoryEntry)
+        .mock.calls.map(([path, options]) => [
+          options!.method,
+          path,
+          ...(options!.body ? [JSON.parse(options!.body as string)] : []),
+        ]);
+    const typeLine = async (text: string, button: string) => {
+      fireEvent.change(await screen.findByLabelText("Level or name"), {
+        target: { value: text },
+      });
+      fireEvent.click(screen.getByRole("button", { name: button }));
+    };
+
+    beforeEach(() => {
+      address.query = "type=spells";
+      relationships = [
+        line("Blaze", "needs", "Ember"),
+        line("Spark", "needs", "Blaze"),
+      ];
+    });
+
+    it("draws one between two rows of a tree nobody arranged, and says what needs it", async () => {
+      vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+        data: {
+          ...NO_LAYOUT,
+          places,
+          levels: [level("ten", 10, 186)],
+          requirements: [needs("blaze", 10), needs("spark", 10)],
+        },
+        historyEntryId: "entry-7",
+      });
+      open();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add level line" }),
+      );
+      await typeLine(" ", "Add");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Enter a level or a name.",
+      );
+      await typeLine("0", "Add");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Enter a level from 1 to 1,000,000.",
+      );
+      await typeLine("10", "Add");
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(lines()).toEqual(["10 at 186"]);
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Blaze and Spark now need level 10.",
+      );
+      const [[method, path, body]] = requests() as [
+        [string, string, { others: { entityId: string }[] }],
+      ];
+      expect([method, path]).toEqual([
+        "POST",
+        "/projects/reach/relationships/tree/levels",
+      ]);
+      expect({
+        ...body,
+        others: body.others.map(({ entityId }) => entityId).sort(),
+      }).toEqual({
+        type: "spells",
+        link: null,
+        level: 10,
+        name: null,
+        forward: 186,
+        others: ["blaze", "ember", "spark"],
+      });
+    });
+
+    it("says what a moved card needs now", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places,
+        levels: [level("ten", 10, 414)],
+        requirements: [needs("spark", 10)],
+      };
+      vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+        data: {
+          ...layouts["?type=spells"],
+          requirements: [needs("spark", 10), needs("blaze", 10)],
+        },
+        historyEntryId: "entry-8",
+      });
+      open();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Move the first card" }),
+      );
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Blaze now needs level 10.Undo",
+      );
+    });
+
+    it("moves, renames, and removes a line", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places,
+        levels: [level("ten", 10, 186)],
+        requirements: [needs("blaze", 10), needs("spark", 10)],
+      };
+      const answer = (more: Partial<TreeLayout>) =>
+        vi.mocked(apiWithHistoryEntry).mockResolvedValueOnce({
+          data: { ...layouts["?type=spells"]!, ...more },
+          historyEntryId: "entry-9",
+        });
+      open();
+      await shownPlaces();
+
+      answer({
+        levels: [level("ten", 10, 414)],
+        requirements: [needs("spark", 10)],
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Move the first line" }),
+      );
+      expect(lines()).toEqual(["10 at 414"]);
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Blaze no longer needs level 10.",
+      );
+
+      answer({
+        levels: [level("ten", "Bronze Age", 414)],
+        requirements: [needs("spark", "Bronze Age")],
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open the first line" }),
+      );
+      expect(screen.getByLabelText("Level or name")).toHaveValue("10");
+      await typeLine("Bronze Age", "Save");
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Spark now needs Bronze Age.",
+      );
+
+      answer({ levels: [], requirements: [] });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open the first line" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      expect(lines()).toEqual([]);
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Spark no longer needs Bronze Age.",
+      );
+      expect(
+        requests().map(([method, path, body]) => [
+          method,
+          path,
+          body && { ...body, others: undefined },
+        ]),
+      ).toEqual([
+        [
+          "PATCH",
+          "/projects/reach/relationships/tree/levels/ten",
+          { type: "spells", link: null, forward: 414 },
+        ],
+        [
+          "PATCH",
+          "/projects/reach/relationships/tree/levels/ten",
+          { type: "spells", link: null, level: null, name: "Bronze Age" },
+        ],
+        [
+          "DELETE",
+          "/projects/reach/relationships/tree/levels/ten?type=spells",
+          undefined,
+        ],
+      ]);
+    });
+
+    it("saves nothing for a level that wouldn't rise, and says why", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places,
+        levels: [level("ten", 10, 186), level("twenty", 20, 414)],
+      };
+      open();
+      await shownPlaces();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open the first line" }),
+      );
+      await typeLine("30", "Save");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Level 20 has to come before level 30.",
+      );
+      expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+    });
+
+    it("moves the lines with the rows when it tidies up", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places: [
+          at("ember", 0, 0),
+          at("blaze", 0, 300),
+          at("spark", 0, 456 + 72),
+        ],
+        levels: [level("ten", 10, 200)],
+      };
+      vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+        data: { ...NO_LAYOUT, places, levels: [level("ten", 10, 186)] },
+        historyEntryId: "entry-9",
+      });
+      open();
+      await shownPlaces();
+      fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+      expect(lines()).toEqual(["10 at 186"]);
+      expect(await screen.findByRole("status")).toHaveTextContent("Tidied up.");
+      const [[, , body]] = requests() as [[string, string, object]];
+      expect(body).toMatchObject({
+        moved: [at("blaze", 0, 228), at("spark", 0, 456)],
+        levels: [{ id: "ten", forward: 186 }],
+        seenLevels: [{ id: "ten", forward: 200 }],
+      });
+    });
+
+    it("marks a card that needs more than the lines it is past, and lists what each needs", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places,
+        levels: [level("ten", 10, 414)],
+        requirements: [needs("ember", 10), needs("spark", 10)],
+      };
+      const { unmount } = open();
+      expect(await screen.findByText(/^Needs more:/)).toHaveTextContent(
+        /^Needs more: ember level 10$/,
+      );
+      unmount();
+
+      address.mobile = true;
+      open();
+      const list = await screen.findByRole("list", { name: "Skill tree" });
+      await within(list).findAllByText("Needs level 10");
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "EmberNeeds level 10Needed by Blaze",
+        "BlazeNeeds EmberNeeded by Spark",
+        "SparkNeeds level 10Needs Blaze",
+      ]);
+    });
+
+    it("says that a new record past a line needs its level", async () => {
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        direction: "up",
+        places,
+        // The new card is dropped 45 above the start of the tree.
+        levels: [level("ten", 10, 100)],
+      };
+      open();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Drag to empty space" }),
+      );
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        "It will need Blaze and level 10.",
+      );
+    });
+  });
+
   it("shows the card that someone else moves", async () => {
     address.query = "type=spells";
     open();
     await shownPlaces();
     layouts["?type=spells"] = {
+      ...NO_LAYOUT,
       direction: "up",
       places: [at("blaze", 1, 2), at("ember", 300, 4), at("spark", 600, 6)],
     };

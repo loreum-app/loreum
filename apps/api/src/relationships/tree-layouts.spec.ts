@@ -15,6 +15,13 @@ import { TestMcpClient } from "../test/mcp-client";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import type { Session } from "../test/world-members";
 
+const UNARRANGED: TreeLayout = {
+  direction: null,
+  places: [],
+  levels: [],
+  requirements: [],
+};
+
 describe("How a skill tree is laid out (integration)", () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -100,7 +107,7 @@ describe("How a skill tree is laid out (integration)", () => {
       .sort();
 
   it("keeps moved cards, and the others where they were shown", async () => {
-    expect(await layout()).toEqual({ direction: null, places: [] });
+    expect(await layout()).toEqual(UNARRANGED);
     await move([at("Ember", 300, -40)], [at("Spark", 0, 0)]).expect(200);
     // The second move finds Spark placed already.
     await move([at("Frost", 9, 9)], [at("Spark", 777, 777)]).expect(200);
@@ -196,7 +203,7 @@ describe("How a skill tree is laid out (integration)", () => {
     const cleared = await world
       .call("delete", "/relationships/tree/places?type=spells")
       .expect(200);
-    expect(cleared.body).toEqual({ direction: null, places: [] });
+    expect(cleared.body).toEqual(UNARRANGED);
     await world.undo(cleared).expect(200);
     expect(placed(await layout())).toEqual(["Ember 1,1", "Spark 0,0"]);
   });
@@ -206,7 +213,7 @@ describe("How a skill tree is laid out (integration)", () => {
     const before = await layout();
     for (const direction of ["up", "across", "down"]) {
       const turned = await setDirection(direction).expect(200);
-      expect(turned.body).toEqual({ direction, places: before.places });
+      expect(turned.body).toEqual({ ...before, direction });
     }
   });
 
@@ -305,7 +312,7 @@ describe("How a skill tree is laid out (integration)", () => {
   it("goes back to the app's arrangement when the first move is undone", async () => {
     const first = await move([at("Ember", 1, 1)], [at("Spark", 0, 0)]);
     await world.undo(first).expect(200);
-    expect(await layout()).toEqual({ direction: null, places: [] });
+    expect(await layout()).toEqual(UNARRANGED);
   });
 
   it("undoes starting over without the card of a record deleted since", async () => {
@@ -353,7 +360,7 @@ describe("How a skill tree is laid out (integration)", () => {
       await world
         .as(player, "delete", "/relationships/tree/places?type=spells")
         .expect(403);
-      expect(await layout()).toEqual({ direction: null, places: [] });
+      expect(await layout()).toEqual(UNARRANGED);
     });
   });
 
@@ -373,10 +380,7 @@ describe("How a skill tree is laid out (integration)", () => {
     const ofCult = `type=spells&linkField=school&linkEntityId=${cult.id}`;
 
     expect(placed(await layout("type=spells", player))).toEqual(["Ember 1,1"]);
-    expect(await layout(ofCult, player)).toEqual({
-      direction: null,
-      places: [],
-    });
+    expect(await layout(ofCult, player)).toEqual(UNARRANGED);
     expect(placed(await layout(ofCult))).toEqual(["Ember 3,3"]);
   });
 
@@ -468,7 +472,7 @@ describe("How a skill tree is laid out (integration)", () => {
       expect(entry).toMatchObject({ targetModel: "Entity", batch: true });
 
       await world.undo(dropped).expect(200);
-      expect(await layout()).toEqual({ direction: null, places: [] });
+      expect(await layout()).toEqual(UNARRANGED);
       await world.call("get", "/entities/blaze").expect(404);
     });
 
@@ -496,7 +500,7 @@ describe("How a skill tree is laid out (integration)", () => {
       await world.undo(lastMove).expect(200);
       expect(placed(await layout())).toEqual(["Ember 5,5", "Spark 0,0"]);
       await world.undo(firstMove).expect(200);
-      expect(await layout()).toEqual({ direction: null, places: [] });
+      expect(await layout()).toEqual(UNARRANGED);
 
       // The history says that the drop was undone, and not its part that
       // stayed in the tree.
@@ -557,7 +561,7 @@ describe("How a skill tree is laid out (integration)", () => {
     await world
       .call("delete", "/entity-types/spells?entities=delete")
       .expect(204);
-    expect(await layout()).toEqual({ direction: null, places: [] });
+    expect(await layout()).toEqual(UNARRANGED);
     await undoDelete(spells);
     const restored = await layout();
     expect([restored.direction, placed(restored)]).toEqual([

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import type { RecordKnowledgeChange } from "@loreum/types";
+import type { LevelRequirement, RecordKnowledgeChange } from "@loreum/types";
+import { requirementText } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -39,6 +40,7 @@ export function EntityHeader({
   summary,
   secret,
   yours = false,
+  requirement,
   draftKey,
   onSave,
   onDelete,
@@ -52,6 +54,8 @@ export function EntityHeader({
   summary: string | null;
   /** Hidden from players and the public wiki. */
   secret: boolean;
+  /** What it needs because of level lines in skill and tech trees. */
+  requirement: LevelRequirement | null;
   /** From sectionDraftKey. */
   draftKey: string;
   /**
@@ -179,6 +183,10 @@ export function EntityHeader({
         </SmoothHeight>
 
         {names && <div className="mt-2">{names}</div>}
+
+        {requirement && (
+          <p className="mt-2 text-sm">Needs {requirementText(requirement)}</p>
+        )}
 
         <SmoothHeight view={section.editing}>
           {!section.editing && summary && (

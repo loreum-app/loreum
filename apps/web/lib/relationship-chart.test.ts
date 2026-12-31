@@ -276,6 +276,45 @@ describe("placing the cards", () => {
     },
   );
 
+  describe("in a tree with level lines", () => {
+    const tree = spells(
+      [
+        line("blaze", "needs", "ember"),
+        line("inferno", "needs", "blaze"),
+        line("ember", "needs", "flint"),
+      ],
+      ["Ember", "Blaze", "Inferno", "Flint", "Loose"],
+    );
+    const at = (entityId: string, forward: number) => ({
+      entityId,
+      forward,
+      side: 0,
+    });
+
+    it("puts a new card past a line only when it needs a card there", () => {
+      const places = placeCards(
+        tree,
+        [at("ember", 0), at("blaze", 228)],
+        [186, 414],
+      );
+      expect(Object.fromEntries(places)).toEqual({
+        ember: { x: 0, y: 0 },
+        blaze: { x: 0, y: 228 },
+        // Needs Blaze, so it is past the first line and not the second.
+        inferno: { x: 184, y: 228 },
+        flint: { x: 0, y: -228 },
+        loose: { x: 184, y: 0 },
+      });
+    });
+
+    it("puts all cards before the first line when none has a place", () => {
+      const places = placeCards(tree, [], [100]);
+      expect(Math.max(...[...places.values()].map(({ y }) => y + 144))).toBe(
+        58,
+      );
+    });
+  });
+
   describe("in a tree that an author has arranged", () => {
     const at = (entityId: string, side: number, forward: number) => ({
       entityId,

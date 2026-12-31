@@ -696,6 +696,71 @@ describe("Markdown and game data exports (integration)", () => {
       expect(await rows("game-data?secrets=omit")).toEqual([eelNeeded]);
     });
 
+    it("writes the level or era that each record needs, without naming a secret one it comes from", async () => {
+      // The secret king is past level 10, and Mira needs him.
+      await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ids.mira!,
+          targetEntityId: ids["drowned-king"]!,
+          label: "Needs",
+          meaning: "needs",
+        },
+      });
+      await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ids.eel!,
+          targetEntityId: ids.mira!,
+          label: "Beats",
+          meaning: "strong_against",
+        },
+      });
+      await prisma.treeLayout.create({
+        data: {
+          projectId,
+          places: {
+            create: [
+              { entityId: ids.mira!, forward: 0, side: 0 },
+              { entityId: ids["drowned-king"]!, forward: 228, side: 0 },
+              { entityId: ids.eel!, forward: 684, side: 0 },
+            ],
+          },
+          levels: {
+            create: [
+              { forward: 186, level: 10 },
+              { forward: 414, name: "Stone Age" },
+              { forward: 642, name: "Bronze Age" },
+            ],
+          },
+        },
+      });
+      const requirements = async (path: string) =>
+        table(await files(path), "RecordRequirements").sort((a, b) =>
+          String(a.LevelName).localeCompare(String(b.LevelName)),
+        );
+      const needs = (id: string, LevelName = "", LevelNameOrder = 0) => ({
+        Name: id,
+        RecordId: id,
+        Level: 10,
+        LevelName,
+        LevelNameOrder,
+      });
+
+      expect(await requirements("game-data")).toHaveLength(3);
+      expect(await requirements("game-data")).toEqual(
+        expect.arrayContaining([
+          needs(ids.mira!),
+          needs(ids["drowned-king"]!),
+          needs(ids.eel!, "Bronze Age", 2),
+        ]),
+      );
+      expect(await requirements("game-data?secrets=omit")).toEqual([
+        needs(ids.mira!),
+        needs(ids.eel!, "Bronze Age", 2),
+      ]);
+    });
+
     it("keeps every id when records are renamed", async () => {
       const before = await files("game-data");
       await prisma.entity.update({

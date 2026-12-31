@@ -137,6 +137,12 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "relationships.arrange_tree",
   "DELETE projects/:projectSlug/relationships/tree/places":
     "relationships.arrange_tree",
+  "POST projects/:projectSlug/relationships/tree/levels":
+    "relationships.arrange_tree",
+  "PATCH projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
   "PUT projects/:projectSlug/relationships/tree/direction":
     "relationships.arrange_tree",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",

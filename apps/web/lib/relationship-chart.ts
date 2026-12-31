@@ -6,6 +6,7 @@ import {
   type TreeDirection,
   type TreePlace,
 } from "@loreum/types";
+import { isPastLine, strictestOfNeeds } from "@loreum/references";
 import { CardGrid } from "@/lib/card-grid";
 import { CARD_GAP } from "@/lib/quests/flow";
 import { flowLayout } from "@/lib/quests/layout";
@@ -290,7 +291,7 @@ const SPACED = {
  * and placing many of them stays quick.
  */
 function nextFree(
-  spots: Iterator<{ x: number; y: number }>,
+  spots: Iterator<Point>,
   grid: CardGrid,
 ): { x: number; y: number } {
   // A for...of loop would close the iterator when it returns.
@@ -314,7 +315,7 @@ function* spotsBeside(
   from: Point,
   /** 1 to go on in the direction the tree reads, -1 to go back. */
   onward: 1 | -1,
-) {
+): Generator<Point> {
   for (let step = 0; ; step++) {
     for (let i = 0; i <= 8; i++) {
       const aside = Math.ceil(i / 2) * (i % 2 === 0 ? -1 : 1);
@@ -326,7 +327,15 @@ function* spotsBeside(
   }
 }
 
-function* spotsBelow(left: number, top: number) {
+/** Along a row, to both sides in turn. */
+function* spotsAlong(from: Point): Generator<Point> {
+  for (let i = 0; ; i++) {
+    const aside = Math.ceil(i / 2) * (i % 2 === 0 ? -1 : 1);
+    yield { x: from.x + aside * SPACED.width, y: from.y };
+  }
+}
+
+function* spotsBelow(left: number, top: number): Generator<Point> {
   for (let i = 0; ; i++) {
     yield {
       x: left + (i % LOOSE_PER_ROW) * SPACED.width,
@@ -335,16 +344,25 @@ function* spotsBelow(left: number, top: number) {
   }
 }
 
+/** The place furthest forward where a card is clear of a level line. */
+const lastPlaceBefore = (line: number) =>
+  line - STEP_GAP / 2 - CHART_CARD.height;
+
 /**
  * Where each card is in the tree that reads down, in whole pixels: where an
  * author put it, or where the app puts it. In a tree that an author has
  * arranged, a card without a place goes beside a card it is joined to, and
  * moves none of the others. See shownPlaces, which also tidies up a tree that
  * nobody has arranged.
+ *
+ * `lines` says how far forward the tree's level lines are. A card without a
+ * place needs a level only because of what it needs, so it is never put past a
+ * line that asks for more.
  */
 export function placeCards(
   chart: RelationshipChart,
   stored: readonly TreePlace[],
+  lines: readonly number[] = [],
 ): Places {
   const shown = new Set(chart.cards.map((card) => card.entity.id));
   const places: Places = new Map(
@@ -356,14 +374,38 @@ export function placeCards(
       ]),
   );
   if (places.size === 0) {
+    const layout = chartLayout(chart);
+    let end = -Infinity;
+    for (const { y } of layout.values()) end = Math.max(end, y);
+    const back = Math.min(0, lastPlaceBefore(Math.min(...lines)) - end);
     return new Map(
-      Array.from(chartLayout(chart), ([id, { x, y }]) => [
+      Array.from(layout, ([id, { x, y }]) => [
         id,
-        { x: Math.round(x), y: Math.round(y) },
+        { x: Math.round(x), y: Math.round(y + back) },
       ]),
     );
   }
   if (places.size === shown.size) return places;
+
+  const sorted = [...lines].sort((a, b) => a - b);
+  const passed = strictestOfNeeds(
+    new Map(
+      Array.from(places, ([id, { y }]) => [
+        id,
+        sorted.filter((line) => isPastLine(y, line)).length,
+      ]),
+    ),
+    chart.lines
+      .filter((rel) => rel.meaning === "needs")
+      .map((rel) => ({
+        needing: rel.sourceEntityId,
+        needed: rel.targetEntityId,
+      })),
+    (a, b) => a - b,
+  );
+  /** How far forward a card without a place can be. */
+  const furthest = (id: string) =>
+    lastPlaceBefore(sorted[passed.get(id) ?? 0] ?? Infinity);
 
   const grid = new CardGrid(CHART_CARD);
   let left = Infinity;
@@ -394,27 +436,47 @@ export function placeCards(
     const waiting = [...start];
     for (let i = 0; i < waiting.length; i++) {
       const at = places.get(waiting[i]!)!;
-      const spots = new Map<1 | -1, ReturnType<typeof spotsBeside>>();
+      const spots = new Map<string, Iterator<Point>>();
       for (const { id, onward } of joined.get(waiting[i]!) ?? []) {
         if (places.has(id)) continue;
-        if (!spots.has(onward)) {
-          const next = { x: at.x, y: at.y + onward * SPACED.height };
-          spots.set(onward, spotsBeside(next, onward));
+        const most = furthest(id);
+        const key = `${onward} ${most}`;
+        if (!spots.has(key)) {
+          const next = {
+            x: at.x,
+            y: Math.min(most, at.y + onward * SPACED.height),
+          };
+          spots.set(
+            key,
+            onward === 1 && most < Infinity
+              ? spotsAlong(next)
+              : spotsBeside(next, onward),
+          );
         }
-        put(id, nextFree(spots.get(onward)!, grid));
+        put(id, nextFree(spots.get(key)!, grid));
         waiting.push(id);
       }
     }
   };
   follow([...places.keys()]);
   // The rest is joined to no card that has a place.
-  const below = spotsBelow(left, bottom + STEP_GAP);
+  const [firstLeft, firstTop] = [left, bottom + STEP_GAP];
+  const below = new Map<number, Iterator<Point>>();
+  const spotsOfRest = (most: number) => {
+    const spots =
+      below.get(most) ??
+      (most === Infinity
+        ? spotsBelow(firstLeft, firstTop)
+        : spotsAlong({ x: firstLeft, y: Math.min(most, firstTop) }));
+    below.set(most, spots);
+    return spots;
+  };
   const rest = readingOrder(chart)
     .map((card) => card.entity.id)
     .sort((a, b) => Number(joined.has(b)) - Number(joined.has(a)));
   for (const id of rest) {
     if (places.has(id)) continue;
-    put(id, nextFree(below, grid));
+    put(id, nextFree(spotsOfRest(furthest(id)), grid));
     follow([id]);
   }
   return places;

@@ -95,7 +95,7 @@ export function registerRelationshipTools(
     "get_tree",
     {
       title: "Get a tree's layout",
-      description: `Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) and where authors put its cards. The app arranges a tree without places. ${TREE_AXES}. list_relationships with a meaning gives what needs what.`,
+      description: `Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) where authors put its cards, and its level lines (levels: a card whose middle, forward plus 72, is at or past a line needs its level or name). requirements lists what records need because of the lines of all trees; a record needs at least what the records it needs do. The app arranges a tree without places. ${TREE_AXES}. list_relationships with a meaning gives what needs what.`,
       access: "read",
       input: z.object(treeArgs),
     },
@@ -106,7 +106,7 @@ export function registerRelationshipTools(
   reg.operation(
     "arrange_tree",
     {
-      description: `Lay out one skill tree or tech tree: choose its direction, place cards, or let the app arrange them from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
+      description: `Lay out one skill tree or tech tree: choose its direction, place cards, draw level lines, or let the app arrange the cards from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
       input: z.object({
         ...treeArgs,
         direction: z
@@ -119,7 +119,7 @@ export function registerRelationshipTools(
           .boolean()
           .optional()
           .describe(
-            "Removes every card's place first, and with it the shape that authors gave the tree",
+            "Removes every card's place first, and with it the shape that authors gave the tree. Refused in a tree with level lines",
           ),
         cards: z
           .array(
@@ -136,9 +136,41 @@ export function registerRelationshipTools(
           .describe(
             "Cards to place. The others keep the places authors gave them, and the app puts those without one around them. In a tree without places, place every card that has to stay where it is",
           ),
+        levels: z
+          .array(
+            z.object({
+              id: idArg("level line")
+                .optional()
+                .describe("A line from get_tree to change; leave out to add"),
+              level: z
+                .number()
+                .int()
+                .min(1)
+                .max(TREE_LIMITS.level)
+                .optional()
+                .describe("The level that every card past the line needs"),
+              name: z
+                .string()
+                .min(1)
+                .max(TREE_LIMITS.levelName)
+                .optional()
+                .describe(
+                  "What every card past the line needs, such as Bronze Age, in place of a level",
+                ),
+              forward: treePosition(
+                "Where the line is; between two rows of cards, 42 before the next one",
+              ).optional(),
+              remove: z.boolean().optional().describe("Removes the line"),
+            }),
+          )
+          .max(TREE_LIMITS.levels)
+          .optional()
+          .describe(
+            "Level lines to add, change, or remove, in this order. Levels rise in the direction the tree reads. In a tree without places, place all its cards too",
+          ),
       }),
     },
-    async ({ direction, startOver, cards = [], ...tree }) => {
+    async ({ direction, startOver, cards = [], levels = [], ...tree }) => {
       const { projectId } = ctx;
       const view = treeOf(tree);
       const audit = auditContextFromMcp(ctx);
@@ -153,6 +185,29 @@ export function registerRelationshipTools(
           audit,
         );
       }
+      for (const { id, remove, forward, level, name } of levels) {
+        if (!id) {
+          if (remove || forward === undefined) {
+            throw new BadRequestException(
+              "A new level line needs forward, and a level or a name.",
+            );
+          }
+          saved = await treeLayouts.addLevel(
+            projectId,
+            { ...view, level, name, forward, others: [] },
+            audit,
+          );
+        } else if (remove) {
+          saved = await treeLayouts.removeLevel(projectId, id, view, audit);
+        } else {
+          saved = await treeLayouts.updateLevel(
+            projectId,
+            id,
+            { ...view, level, name, forward },
+            audit,
+          );
+        }
+      }
       if (direction) {
         saved = await treeLayouts.chooseDirection(
           projectId,
@@ -162,7 +217,7 @@ export function registerRelationshipTools(
       }
       if (!saved) {
         throw new BadRequestException(
-          "Send direction, cards, or startOver: true.",
+          "Send direction, cards, levels, or startOver: true.",
         );
       }
       return saved.layout;

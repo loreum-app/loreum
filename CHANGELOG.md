@@ -16,6 +16,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree that reads down, up, or from left to right.
 - Drag from a card in a skill tree or tech tree to an empty space to add what comes next.
 - Move the cards of a skill tree or tech tree, and tidy them up without losing the shape you gave it.
+- Draw a line across a skill tree or tech tree to give everything past it a level or an era.
 - Cards in a skill tree or tech tree show the record's profile image or icon.
 - Any record can have its own icon, for when it has no image.
 - The game data export includes what needs what and what is strong against what.

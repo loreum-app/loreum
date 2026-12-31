@@ -826,6 +826,7 @@ model TreeLayout {
   itemType   ItemType?   @relation(fields: [itemTypeId], references: [id], onDelete: Cascade)
   linkEntity Entity?     @relation("TreeLink", fields: [projectId, linkEntityId], references: [projectId, id], onDelete: Cascade)
   places     TreePlace[]
+  levels     TreeLevel[]
 
   @@unique([projectId, itemTypeId, linkField, linkEntityId])
   /// Target of the composite foreign key that keeps places inside one world.
@@ -852,6 +853,23 @@ model TreePlace {
   @@id([layoutId, entityId])
   @@index([entityId])
   @@map("tree_places")
+}
+
+/// A line across a tree. Every card past it needs its level or its name, of
+/// which exactly one is set. See packages/references/src/tree-levels.ts.
+model TreeLevel {
+  id        String  @id @default(cuid())
+  projectId String
+  layoutId  String
+  /// Where the line is, like a place's forward.
+  forward   Int
+  level     Int?
+  name      String?
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+
+  @@index([layoutId])
+  @@map("tree_levels")
 }
 
 // ── Entity Field Schemas (custom fields per built-in type) ──

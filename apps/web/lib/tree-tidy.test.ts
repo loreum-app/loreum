@@ -6,9 +6,10 @@ import {
   relationshipChart,
   turned,
   type Places,
+  type RelationshipChart,
 } from "./relationship-chart";
 import { treeLines } from "./tree-lines";
-import { shownPlaces, tidyPlaces } from "./tree-tidy";
+import { shownPlaces, tidyTree } from "./tree-tidy";
 
 /*
  * Places are those of a tree that reads from top to bottom: a larger y is
@@ -47,6 +48,9 @@ const chartOf = (spots: Spots, lines: string[]) =>
 
 const placesOf = (spots: Spots): Places =>
   new Map(Object.entries(spots).map(([id, [x, y]]) => [id, { x, y }]));
+
+const tidyPlaces = (chart: RelationshipChart, places: Places) =>
+  tidyTree(chart, { places, lines: [] }).places;
 
 const spotsOf = (places: Places): Spots =>
   Object.fromEntries([...places].map(([id, { x, y }]) => [id, [x, y]]));
@@ -238,6 +242,144 @@ describe("tidying up a skill tree", () => {
       );
       expect(covered, shown).toEqual([]);
     }
+  });
+
+  describe("in a tree with level lines", () => {
+    const tidyWithLines = (spots: Spots, lines: string[], levels: number[]) => {
+      const { places, lines: after } = tidyTree(chartOf(spots, lines), {
+        places: placesOf(spots),
+        lines: levels,
+      });
+      return { cards: spotsOf(places), levels: after };
+    };
+
+    it("puts a line between Fireball and Super Fireball in the middle of the gap", () => {
+      expect(
+        tidyWithLines(
+          {
+            fireball: [0, 0],
+            super: [14, 251],
+            fast: [-201, 236],
+            fun: [260, 290],
+            duper: [-30, 502],
+          },
+          FIREBALLS,
+          [200, 480],
+        ),
+      ).toEqual({ cards: TIDY_FIREBALLS, levels: [186, 414] });
+    });
+
+    it("keeps a card on its side of a line that is close to a card beside it", () => {
+      expect(
+        tidyWithLines(
+          { fireball: [0, 0], super: [0, 228], fast: [-228, 300] },
+          ["super needs fireball", "fast needs super"],
+          [340],
+        ),
+      ).toEqual({
+        // Fast would share the row of Super without the line.
+        cards: { fireball: [0, 0], super: [0, 228], fast: [0, 456] },
+        levels: [414],
+      });
+    });
+
+    it("keeps a card before a line that what it needs is past", () => {
+      expect(
+        tidyWithLines(
+          { a: [0, 0], b: [0, 240], early: [300, 10] },
+          ["b needs a", "early needs b"],
+          [190],
+        ),
+      ).toEqual({
+        cards: { a: [0, 0], b: [92, 228], early: [184, 0] },
+        levels: [186],
+      });
+    });
+
+    it("leaves a row between two lines that no card is between", () => {
+      expect(
+        tidyWithLines({ a: [0, 0], b: [0, 300] }, ["b needs a"], [160, 260]),
+      ).toEqual({
+        cards: { a: [0, 0], b: [0, 456] },
+        levels: [186, 414],
+      });
+    });
+
+    it("moves lines before and after the tree next to it", () => {
+      expect(
+        tidyWithLines({ a: [0, 0], b: [0, 300] }, ["b needs a"], [-900, 900]),
+      ).toEqual({
+        cards: { a: [0, 0], b: [0, 228] },
+        levels: [-42, 414],
+      });
+    });
+
+    it("keeps every card on its side of every line, whatever the tree", () => {
+      let seed = 23;
+      const random = (below: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % below;
+      };
+      const passed = (y: number, levels: readonly number[]) =>
+        levels.filter((level) => y + 72 >= level).length;
+      for (let tree = 0; tree < 400; tree++) {
+        const count = 2 + random(14);
+        const spots: Spots = Object.fromEntries(
+          Array.from({ length: count }, (_, i) => [
+            `c${i}`,
+            [random(1200), random(1000)],
+          ]),
+        );
+        const chart = chartOf(spots, [
+          ...new Set(
+            Array.from({ length: random(count * 2) }, () => {
+              const [a, b] = [random(count), random(count)];
+              return `c${a} ${random(4) ? "needs" : "beats"} c${b === a ? (a + 1) % count : b}`;
+            }),
+          ),
+        ]);
+        const levels = [
+          ...new Set(Array.from({ length: 1 + random(4) }, () => random(1300))),
+        ].sort((a, b) => a - b);
+        const shown = `tree ${tree}`;
+        const once = tidyTree(chart, {
+          places: placesOf(spots),
+          lines: levels,
+        });
+        expect(
+          [...once.places].map(([id, { y }]) => [id, passed(y, once.lines)]),
+          shown,
+        ).toEqual(
+          [...once.places.keys()].map((id) => [
+            id,
+            passed(spots[id]![1], levels),
+          ]),
+        );
+        const twice = tidyTree(chart, once);
+        expect([spotsOf(twice.places), twice.lines], shown).toEqual([
+          spotsOf(once.places),
+          once.lines,
+        ]);
+        const all = [...once.places.values()];
+        for (const line of once.lines) {
+          expect(
+            all.filter(({ y }) => y < line && y + CHART_CARD.height > line),
+            shown,
+          ).toEqual([]);
+        }
+        expect(
+          all.filter((a, i) =>
+            all.some(
+              (b, j) =>
+                i !== j &&
+                Math.abs(a.x - b.x) < CHART_CARD.width &&
+                Math.abs(a.y - b.y) < CHART_CARD.height,
+            ),
+          ),
+          shown,
+        ).toEqual([]);
+      }
+    });
   });
 
   it("puts every card after what it needs or beside it, unless they are in a ring", () => {

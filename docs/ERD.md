@@ -486,6 +486,21 @@ Where an author put a card, whichever way the tree reads.
 
 **Primary key:** `[layoutId, entityId]`. Places are rows, so two authors who move different cards at once both keep their moves.
 
+### TreeLevel `tree_levels` - Built
+
+A line across a tree. Every card whose middle is past it needs its level or name.
+
+| Field       | Type          | Notes                                              |
+| ----------- | ------------- | -------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                 |
+| `layoutId`  | String        | FK -> TreeLayout, deleted with it                  |
+| `projectId` | String        | Part of the foreign key                            |
+| `forward`   | Int           | Where the line is, like a place's `forward`        |
+| `level`     | Int?          | The level that cards past the line need            |
+| `name`      | String?       | What they need in place of a level, such as an era |
+
+**Constraints:** exactly one of `level` and `name` is set. The API keeps the levels of a tree rising in the direction it reads.
+
 ---
 
 ### Tag `tags` - Built

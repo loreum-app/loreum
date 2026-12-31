@@ -15,7 +15,7 @@ const releases = [
       "Find names in your texts that aren't linked to their records yet, and link them all at once",
       "See which scenes each character, plotline, or place appears in on the story grid",
       "Add ready-made types for species, cultures, languages, magic systems, spells, and technologies",
-      "Say what needs what and what is strong against what, and draw it as a skill tree or tech tree you can arrange yourself",
+      "Say what needs what and what is strong against what, and draw it as a skill tree or tech tree with levels or eras, arranged the way you like",
       "Give a conversation several outcomes that lead to different parts of a quest, and bend the lines between cards",
       "Download voice scripts and translation sheets, and upload the finished translations",
       "Open a world on its new Dashboard, with counts, the progress of your scenes, the last changes, and what needs attention",

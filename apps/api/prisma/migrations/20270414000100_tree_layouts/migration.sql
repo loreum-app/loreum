@@ -1,6 +1,6 @@
--- Expand only: two new tables that the running release never reads.
+-- Expand only: three new tables that the running release never reads.
 -- How a skill tree or tech tree is laid out: which way it reads, and where
--- its author put the cards.
+-- its author put the cards and the level lines.
 BEGIN;
 
 -- The foreign keys lock "projects", "item_types", and "entities" for a moment.
@@ -51,5 +51,21 @@ CREATE TABLE "tree_places" (
 );
 
 CREATE INDEX "tree_places_entityId_idx" ON "tree_places"("entityId");
+
+CREATE TABLE "tree_levels" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "layoutId" TEXT NOT NULL,
+    "forward" INTEGER NOT NULL,
+    "level" INTEGER,
+    "name" TEXT,
+
+    CONSTRAINT "tree_levels_pkey" PRIMARY KEY ("id"),
+    -- A line has a level or a name.
+    CONSTRAINT "tree_levels_level_or_name_check" CHECK (("level" IS NULL) <> ("name" IS NULL)),
+    CONSTRAINT "tree_levels_projectId_layoutId_fkey" FOREIGN KEY ("projectId", "layoutId") REFERENCES "tree_layouts"("projectId", "id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX "tree_levels_layoutId_idx" ON "tree_levels"("layoutId");
 
 COMMIT;

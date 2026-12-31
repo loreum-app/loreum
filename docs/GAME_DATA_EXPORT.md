@@ -39,6 +39,7 @@ schemas/Sheet_Creatures.schema.json
 | `Facts`                   | Story fact, also one that nothing uses yet                                          |
 | `Records`                 | Character, place, organization, or entry of your own types                          |
 | `RecordLinks`             | Record that needs another one, or is strong against it                              |
+| `RecordRequirements`      | Record that needs a level or era                                                    |
 | `Sheet_<Type>`            | Record of that type, with a column for each field                                   |
 | `Sheet_<Type>_<Field>`    | Row of a table field on that type's sheet, such as a creature's attacks             |
 | `Fields`                  | Column of a sheet in this export that comes from one of your fields, with its label |
@@ -105,6 +106,16 @@ Read `Type` and `Operator` as names and not as an enum, so an added value still 
 
 A record with several `Needs` rows needs all of them. Records can need each other in a circle, which nobody can meet. The chart in Loreum names such circles. Later exports may add kinds, so skip a row whose `Kind` your game doesn't know.
 
+`RecordRequirements` says what a player needs because of the level lines in your trees. A record without a row needs none.
+
+| Column           | Meaning                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `Level`          | The level a player needs, or 0                                                                            |
+| `LevelName`      | The name of a line without a level, such as `Bronze Age`                                                  |
+| `LevelNameOrder` | The place of that name among the world's names, from 1. A player in a later era also has the earlier ones |
+
+The rows already count the levels of everything a record needs, so your game has to check only the record's own row.
+
 The school of a spell, the culture of a character, and other link fields are columns of the sheet, such as `SchoolId`.
 
 ### Sheets
@@ -167,6 +178,7 @@ An export with secrets has everything the world's owner can read. Without them, 
 
 - records marked secret, with their sheets
 - `RecordLinks` rows of secret records, and those marked secret
+- `RecordRequirements` rows of secret records, and level lines in the tree of a secret link. A level that a record needs because of a secret one stays
 - secret sections of text
 - the descriptions of story facts
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
@@ -417,6 +429,21 @@ struct FLoreumRecordLinksRow : public FTableRowBase
 	FText Note;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool Secret = false;
+};
+
+USTRUCT(BlueprintType)
+struct FLoreumRecordRequirementsRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName RecordId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	int32 Level = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText LevelName;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	int32 LevelNameOrder = 0;
 };
 
 USTRUCT(BlueprintType)

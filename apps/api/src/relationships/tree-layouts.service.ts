@@ -4,19 +4,27 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { levelLinesProblem } from "@loreum/references";
 import {
+  type AddTreeLevelRequest,
   type ArrangeTreeRequest,
   type TreeDirectionRequest,
+  TREE_LIMITS,
   type TreeLayout,
+  type TreeLevel,
+  type TreeLevelPlace,
   type TreePlace,
   type TreeView,
+  type UpdateTreeLevelRequest,
 } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
 import type { Tx } from "../audit/record-snapshot";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
+import { loadRequirements } from "./tree-requirements";
 
 /** The columns of tree_layouts that say which tree a row is of. */
 interface TreeKey {
@@ -39,9 +47,16 @@ const samePlace = (a: TreePlace, b: TreePlace | undefined) =>
 
 const PLACE_COLUMNS = { entityId: true, forward: true, side: true } as const;
 
+const LEVELS = {
+  orderBy: [{ forward: "asc" }, { id: "asc" }],
+  select: { id: true, forward: true, level: true, name: true },
+} as const satisfies Prisma.TreeLevelFindManyArgs;
+
+const MOVED_MEANWHILE = "Someone else moved cards just now. Try again.";
+
 /**
  * Which way each skill tree and tech tree reads, and where authors put its
- * cards. A tree nobody changed has no row, and the web app arranges it.
+ * cards and level lines. A tree nobody changed has no row, and the web app arranges it.
  */
 @Injectable()
 export class TreeLayoutsService {
@@ -61,7 +76,12 @@ export class TreeLayoutsService {
     visibility: Visibility,
     db: Tx = this.prisma,
   ): Promise<TreeLayout> {
-    const layout: TreeLayout = { direction: null, places: [] };
+    const layout: TreeLayout = {
+      direction: null,
+      places: [],
+      levels: [],
+      requirements: await this.requirements(projectId, visibility, db),
+    };
     const key = await findKey(db, projectId, view, visibility);
     if (!key) return layout;
 
@@ -74,8 +94,10 @@ export class TreeLayoutsService {
           orderBy: { entityId: "asc" },
           select: PLACE_COLUMNS,
         },
+        levels: LEVELS,
       },
     });
+    layout.levels = row?.levels ?? [];
     layout.places = row?.places ?? [];
     layout.direction = row?.direction ?? null;
     if (!layout.direction && key.linkField) {
@@ -96,7 +118,7 @@ export class TreeLayoutsService {
   /** Every layout of the world as the reader sees it, for live updates. */
   async findAll(projectId: string, visibility: Visibility) {
     const entity = visibility.where.entity();
-    return this.prisma.treeLayout.findMany({
+    const layouts = await this.prisma.treeLayout.findMany({
       where: {
         projectId,
         OR: [{ linkEntityId: null }, { linkEntity: entity }],
@@ -110,7 +132,40 @@ export class TreeLayoutsService {
           orderBy: { entityId: "asc" },
           select: PLACE_COLUMNS,
         },
+        levels: LEVELS,
       },
+    });
+    const requirements = await this.requirements(
+      projectId,
+      visibility,
+      this.prisma,
+    );
+    return { layouts, requirements };
+  }
+
+  /** What the records that the reader can see need, by id. */
+  private async requirements(
+    projectId: string,
+    visibility: Visibility,
+    db: Tx,
+  ): Promise<TreeLayout["requirements"]> {
+    const found = await loadRequirements(db, projectId, (id) =>
+      visibility.hides(id),
+    );
+    if (!found.size) return [];
+    const readable = await db.entity.findMany({
+      where: {
+        AND: [
+          { projectId, id: { in: [...found.keys()] } },
+          visibility.where.entity(),
+        ],
+      },
+      orderBy: { id: "asc" },
+      select: { id: true },
+    });
+    return readable.map(({ id }) => {
+      const { level, name } = found.get(id)!;
+      return { entityId: id, level, name };
     });
   }
 
@@ -122,7 +177,14 @@ export class TreeLayoutsService {
    */
   async arrange(
     projectId: string,
-    { moved, others, seen, ...view }: ArrangeTreeRequest,
+    {
+      moved,
+      others,
+      seen,
+      levels = [],
+      seenLevels,
+      ...view
+    }: ArrangeTreeRequest,
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
     const wanted = new Map(moved.map((place) => [place.entityId, place]));
@@ -131,68 +193,152 @@ export class TreeLayoutsService {
       throw new BadRequestException("Send each card once.");
     }
     return this.change(projectId, view, audit, async (tx, layoutId) => {
-      const stored = new Map(
-        (
-          await tx.treePlace.findMany({
-            where: { layoutId },
-            select: PLACE_COLUMNS,
-          })
-        ).map((place) => [place.entityId, place]),
-      );
+      const stored = await storedPlaces(tx, layoutId);
       if (
         seen &&
         (seen.length !== stored.size ||
           !seen.every((place) => samePlace(place, stored.get(place.entityId))))
       ) {
-        throw new ConflictException(
-          "Someone else moved cards just now. Try again.",
-        );
+        throw new ConflictException(MOVED_MEANWHILE);
       }
+      const lines = await tx.treeLevel.findMany({
+        where: { layoutId },
+        ...LEVELS,
+      });
+      if (seenLevels && !sameLines(seenLevels, lines)) {
+        throw new ConflictException(MOVED_MEANWHILE);
+      }
+      const linesMoved = await moveLines(tx, lines, levels);
       const changed = [...wanted.values()].filter(
         (place) => !samePlace(place, stored.get(place.entityId)),
       );
-      if (!changed.length) return false;
-      const kept = new Map(
-        others
-          .filter(({ entityId }) => !stored.has(entityId))
-          .filter(({ entityId }) => !wanted.has(entityId))
-          .map((place) => [place.entityId, place]),
+      if (!changed.length) return linesMoved;
+      const kept = unplaced(others, stored).filter(
+        ({ entityId }) => !wanted.has(entityId),
       );
-      const present = await entitiesOfWorld(tx, projectId, [
-        ...wanted.keys(),
-        ...kept.keys(),
+      const present = await writePlaces(tx, projectId, layoutId, [
+        ...changed,
+        ...kept,
       ]);
-      if ([...wanted.keys()].some((id) => !present.has(id))) {
+      if (changed.some(({ entityId }) => !present.has(entityId))) {
         throw new NotFoundException(
           "A card you moved is gone. Reload the page.",
         );
       }
-      // A card that someone deleted since the page was read has no place.
-      const written = [...changed, ...kept.values()].filter(({ entityId }) =>
-        present.has(entityId),
-      );
-      await tx.$executeRaw`
-        INSERT INTO "tree_places"
-          ("projectId", "layoutId", "entityId", "forward", "side")
-        SELECT ${projectId}, ${layoutId}, place.*
-        FROM unnest(
-          ${written.map(({ entityId }) => entityId)}::text[],
-          ${written.map(({ forward }) => forward)}::int[],
-          ${written.map(({ side }) => side)}::int[]
-        ) AS place
-        ON CONFLICT ("layoutId", "entityId")
-          DO UPDATE SET "forward" = EXCLUDED."forward", "side" = EXCLUDED."side"`;
       return true;
     });
   }
 
-  /** Forgets where the cards are, so that the app arranges the tree again. */
+  /**
+   * Draws a line across a tree. The cards that have no place yet get the one
+   * they are shown at, so that it is certain which cards are past the line.
+   */
+  addLevel(
+    projectId: string,
+    { level, name, forward, others, ...view }: AddTreeLevelRequest,
+    audit: AuditContext | undefined,
+  ): Promise<SavedLayout> {
+    const asked = levelOrName(level, name);
+    if (!asked) throw new BadRequestException(LEVEL_OR_NAME);
+    return this.change(projectId, view, audit, async (tx, layoutId) => {
+      const lines = await tx.treeLevel.findMany({
+        where: { layoutId },
+        ...LEVELS,
+      });
+      if (lines.length >= TREE_LIMITS.levels) {
+        throw new BadRequestException(
+          `A tree can have ${TREE_LIMITS.levels} level lines.`,
+        );
+      }
+      assertLines([...lines, { ...asked, forward }]);
+      const stored = await storedPlaces(tx, layoutId);
+      const present = await writePlaces(
+        tx,
+        projectId,
+        layoutId,
+        unplaced(others, stored),
+      );
+      if (!stored.size && !present.size) {
+        throw new BadRequestException("Place the tree's cards first.");
+      }
+      await tx.treeLevel.create({
+        data: { projectId, layoutId, forward, ...asked },
+        select: { id: true },
+      });
+      return true;
+    });
+  }
+
+  /** Moves a level line, or gives it another level or name. */
+  updateLevel(
+    projectId: string,
+    id: string,
+    { level, name, forward, others = [], ...view }: UpdateTreeLevelRequest,
+    audit: AuditContext | undefined,
+  ): Promise<SavedLayout> {
+    const asked = levelOrName(level, name);
+    return this.change(projectId, view, audit, async (tx, layoutId) => {
+      const lines = await tx.treeLevel.findMany({
+        where: { layoutId },
+        ...LEVELS,
+      });
+      const line = lines.find((each) => each.id === id);
+      if (!line) throw new NotFoundException(LINE_GONE);
+      const next: TreeLevel = {
+        ...line,
+        ...asked,
+        ...(forward !== undefined && { forward }),
+      };
+      if (
+        next.forward === line.forward &&
+        next.level === line.level &&
+        next.name === line.name
+      ) {
+        return false;
+      }
+      assertLines(lines.map((each) => (each.id === id ? next : each)));
+      const stored = await storedPlaces(tx, layoutId);
+      await writePlaces(tx, projectId, layoutId, unplaced(others, stored));
+      await tx.treeLevel.update({
+        where: { id },
+        data: { forward: next.forward, level: next.level, name: next.name },
+        select: { id: true },
+      });
+      return true;
+    });
+  }
+
+  removeLevel(
+    projectId: string,
+    id: string,
+    view: TreeView,
+    audit: AuditContext | undefined,
+  ): Promise<SavedLayout> {
+    return this.change(projectId, view, audit, async (tx, layoutId) => {
+      const { count } = await tx.treeLevel.deleteMany({
+        where: { id, layoutId },
+      });
+      if (!count) throw new NotFoundException(LINE_GONE);
+      return true;
+    });
+  }
+
+  /**
+   * Forgets where the cards are, so that the app arranges the tree again. That
+   * could put a card on the other side of a level line, so it is refused in a
+   * tree that has one.
+   */
   clearPlaces(
     projectId: string,
     view: TreeView,
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
     return this.change(projectId, view, audit, async (tx, layoutId) => {
+      if (await tx.treeLevel.count({ where: { layoutId } })) {
+        throw new BadRequestException(
+          "Remove the level lines first. They need the places of the cards.",
+        );
+      }
       const { count } = await tx.treePlace.deleteMany({
         where: { layoutId },
       });
@@ -289,6 +435,119 @@ async function lockLayout(
   throw new ConflictException(
     "Someone else changed this tree just now. Try again.",
   );
+}
+
+const LINE_GONE = "That level line is gone. Reload the page.";
+const LEVEL_OR_NAME = "Send a level or a name.";
+
+/** The level or name that a line is given, or null when neither was sent. */
+function levelOrName(
+  level: number | null | undefined,
+  name: string | null | undefined,
+): Pick<TreeLevel, "level" | "name"> | null {
+  if (level == null && name == null) return null;
+  const text = name?.trim().replace(/\s+/g, " ") || null;
+  if ((level == null) === (text === null)) {
+    throw new BadRequestException(LEVEL_OR_NAME);
+  }
+  return { level: level ?? null, name: text };
+}
+
+function assertLines(lines: Parameters<typeof levelLinesProblem>[0]): void {
+  const problem = levelLinesProblem(lines);
+  if (problem) throw new BadRequestException(problem);
+}
+
+const sameLines = (
+  seen: readonly TreeLevelPlace[],
+  lines: readonly TreeLevelPlace[],
+) =>
+  seen.length === lines.length &&
+  lines.every(({ id, forward }) =>
+    seen.some((line) => line.id === id && line.forward === forward),
+  );
+
+/** Moves lines that go along with cards. Says whether any moved. */
+async function moveLines(
+  tx: Tx,
+  lines: readonly TreeLevel[],
+  wanted: readonly TreeLevelPlace[],
+): Promise<boolean> {
+  const forwards = new Map(wanted.map(({ id, forward }) => [id, forward]));
+  if (forwards.size !== wanted.length) {
+    throw new BadRequestException("Send each level line once.");
+  }
+  if (wanted.some(({ id }) => !lines.some((line) => line.id === id))) {
+    throw new NotFoundException(LINE_GONE);
+  }
+  const next = lines.map((line) => ({
+    ...line,
+    forward: forwards.get(line.id) ?? line.forward,
+  }));
+  assertLines(next);
+  const moved = next.filter((line, i) => line.forward !== lines[i]!.forward);
+  for (const { id, forward } of moved) {
+    await tx.treeLevel.update({
+      where: { id },
+      data: { forward },
+      select: { id: true },
+    });
+  }
+  return moved.length > 0;
+}
+
+async function storedPlaces(
+  tx: Tx,
+  layoutId: string,
+): Promise<ReadonlyMap<string, TreePlace>> {
+  const places = await tx.treePlace.findMany({
+    where: { layoutId },
+    select: PLACE_COLUMNS,
+  });
+  return new Map(places.map((place) => [place.entityId, place]));
+}
+
+/** The shown places of cards without a stored one, each card once. */
+const unplaced = (
+  shown: readonly TreePlace[],
+  stored: ReadonlyMap<string, TreePlace>,
+): TreePlace[] => [
+  ...new Map(
+    shown
+      .filter(({ entityId }) => !stored.has(entityId))
+      .map((place) => [place.entityId, place]),
+  ).values(),
+];
+
+/**
+ * Stores places, except of cards that someone deleted since the page was
+ * read. Returns the ids of the others.
+ */
+async function writePlaces(
+  tx: Tx,
+  projectId: string,
+  layoutId: string,
+  places: readonly TreePlace[],
+): Promise<ReadonlySet<string>> {
+  if (!places.length) return new Set();
+  const present = await entitiesOfWorld(
+    tx,
+    projectId,
+    places.map(({ entityId }) => entityId),
+  );
+  const written = places.filter(({ entityId }) => present.has(entityId));
+  await tx.$executeRaw`
+    INSERT INTO "tree_places"
+      ("projectId", "layoutId", "entityId", "forward", "side")
+    SELECT ${projectId}, ${layoutId}, place.*
+    FROM unnest(
+      ${written.map(({ entityId }) => entityId)}::text[],
+      ${written.map(({ forward }) => forward)}::int[],
+      ${written.map(({ side }) => side)}::int[]
+    ) AS place
+    ON CONFLICT ("layoutId", "entityId")
+      DO UPDATE SET "forward" = EXCLUDED."forward", "side" = EXCLUDED."side"`;
+  return present;
 }
 
 /** Which of these entities the world has. They can't be deleted meanwhile. */

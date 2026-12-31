@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plus, TriangleAlert, X } from "lucide-react";
 import {
   TREE_LIMITS,
+  type AddTreeLevelRequest,
   type ArrangeTreeRequest,
   type CreateEntityRequest,
   type CreateLinkedEntityRequest,
@@ -16,10 +17,18 @@ import {
   type TreeDirection,
   type TreeDirectionRequest,
   type TreeLayout,
+  type TreeLevel,
   type TreePlace,
   type TreeView,
+  type UpdateTreeLevelRequest,
 } from "@loreum/types";
-import { meaningText } from "@loreum/references";
+import {
+  levelLinesProblem,
+  levelLineText,
+  meaningText,
+  requirementAt,
+  requirementText,
+} from "@loreum/references";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -43,6 +52,7 @@ import {
   RecordIconDialog,
   RecordImageDialog,
 } from "@/components/relationships/picture-dialogs";
+import { LevelLineDialog } from "@/components/relationships/level-line-dialog";
 import { ChartList } from "@/components/relationships/chart-list";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, apiWithHistoryEntry } from "@/lib/api";
@@ -65,7 +75,8 @@ import {
   type Places,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
-import { shownPlaces, tidyPlaces } from "@/lib/tree-tidy";
+import { placeForLine, requirementNews } from "@/lib/tree-levels";
+import { shownPlaces, tidyTree } from "@/lib/tree-tidy";
 import { singularTypeName } from "@/lib/type-noun";
 import { undoFailureText } from "@/lib/undo-failure";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -99,7 +110,7 @@ const sameView = (a: TreeView, b: TreeView) =>
   a.link?.field === b.link?.field &&
   a.link?.entityId === b.link?.entityId;
 
-/** The address of a tree's layout: "", "/places", or "/direction" of it. */
+/** The address of a tree's layout, or of a part of it such as "/places". */
 function treePath(
   projectSlug: string,
   { type, link }: TreeView,
@@ -116,6 +127,8 @@ function treePath(
 }
 
 const NO_PLACES: TreePlace[] = [];
+const NO_LEVELS: TreeLevel[] = [];
+const NO_REQUIREMENTS: TreeLayout["requirements"] = [];
 
 const placesToSave = (arrangement: Places): TreePlace[] =>
   Array.from(arrangement, ([entityId, at]) =>
@@ -143,6 +156,13 @@ type Notice =
     }
   | { kind: "failed"; text: string };
 
+/** A level line inside a sentence: "level 10", or "Bronze Age". */
+const lineName = (line: Pick<TreeLevel, "level" | "name">) =>
+  line.name ?? levelLineText(line).toLowerCase();
+
+/** The id of a new line until it is saved. Until then, it can't be changed. */
+const NEW_LINE = "new";
+
 const listOfNames = new Intl.ListFormat("en", {
   style: "long",
   type: "conjunction",
@@ -168,6 +188,10 @@ export default function RelationshipChartPage() {
   const [adding, setAdding] = useState<"record" | "line" | null>(null);
   /** The card a new record was drawn from, while its dialog is open. */
   const [addingTo, setAddingTo] = useState<NewCard | null>(null);
+  /** A level line that is changed, or where a new one goes. */
+  const [lining, setLining] = useState<TreeLevel | { wanted: number } | null>(
+    null,
+  );
   const [picturing, setPicturing] = useState<PictureChoice | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [tree, setTree] = useState<Tree | null>(null);
@@ -288,10 +312,18 @@ export default function RelationshipChartPage() {
   const layout = shownTree?.layout;
   const direction = layout?.direction ?? usualDirection(type);
   const stored = layout?.places ?? NO_PLACES;
+  const levels = layout?.levels ?? NO_LEVELS;
+  const requirements = layout?.requirements ?? NO_REQUIREMENTS;
   /** Where the cards are, as the tree reads from top to bottom. */
   const arrangement = useMemo(
-    () => chart && shownPlaces(chart, stored),
-    [chart, stored],
+    () =>
+      chart &&
+      shownPlaces(
+        chart,
+        stored,
+        levels.map(({ forward }) => forward),
+      ),
+    [chart, stored, levels],
   );
   const places = useMemo(
     () => arrangement && turned(arrangement, direction),
@@ -303,6 +335,26 @@ export default function RelationshipChartPage() {
   const canTidy =
     stored.length > 0 &&
     Math.max(stored.length, chart?.cards.length ?? 0) <= TREE_LIMITS.cards;
+
+  /** What each record needs, such as "level 10". */
+  const requirementOf = useMemo(
+    () =>
+      new Map(
+        requirements.map((each) => [each.entityId, requirementText(each)!]),
+      ),
+    [requirements],
+  );
+  /** The same, of the cards that need more than the lines they are past ask. */
+  const needsMore = useMemo(
+    () =>
+      new Map(
+        [...requirementOf].filter(([id, text]) => {
+          const at = arrangement?.get(id);
+          return at && requirementText(requirementAt(at.y, levels)) !== text;
+        }),
+      ),
+    [requirementOf, arrangement, levels],
+  );
 
   const circles = useMemo(
     () =>
@@ -378,6 +430,7 @@ export default function RelationshipChartPage() {
     { done, action, brief }: { done: string; action: string; brief?: boolean },
   ) => {
     setNotice(null);
+    const before = requirements;
     setTree({ view: treeView, layout: next });
     const save = saving.current.then(async () => {
       try {
@@ -391,8 +444,19 @@ export default function RelationshipChartPage() {
             ? { view: treeView, layout: data }
             : now,
         );
-        if (historyEntryId !== null)
-          setNotice({ kind: "done", text: done, historyEntryId, brief });
+        if (historyEntryId !== null) {
+          const news = requirementNews(
+            before,
+            data.requirements,
+            (id) => world!.entities.find((entity) => entity.id === id)?.name,
+          );
+          setNotice({
+            kind: "done",
+            text: news ?? done,
+            historyEntryId,
+            brief: brief && news === null,
+          });
+        }
       } catch (error) {
         setNotice({ kind: "failed", text: failureMessage(error, action) });
         reload();
@@ -401,20 +465,39 @@ export default function RelationshipChartPage() {
     saving.current = save;
   };
 
+  /**
+   * All stored places after a change. The server also keeps those of records
+   * that left the tree.
+   */
+  const withPlaces = (
+    others: readonly TreePlace[],
+    moved: readonly TreePlace[] = [],
+  ): TreePlace[] => [
+    ...new Map(
+      [...others, ...stored, ...moved].map((place) => [place.entityId, place]),
+    ).values(),
+  ];
+
   /** Saves new places, and keeps the other cards where they are shown. */
   const savePlaces = (
     moved: TreePlace[],
-    more: Pick<ArrangeTreeRequest, "seen">,
+    more: Pick<ArrangeTreeRequest, "seen" | "seenLevels" | "levels">,
     says: Parameters<typeof changeLayout>[3],
   ) => {
     const others = allPlaces(moved);
     const body: ArrangeTreeRequest = { ...treeView, moved, others, ...more };
-    // The server also keeps the places of records that left the tree.
-    const places = new Map(
-      [...others, ...stored, ...moved].map((place) => [place.entityId, place]),
+    const movedLines = new Map(
+      more.levels?.map(({ id, forward }) => [id, forward]),
     );
     changeLayout(
-      { direction: layout!.direction, places: [...places.values()] },
+      {
+        ...layout!,
+        places: withPlaces(others, moved),
+        levels: levels.map((line) => ({
+          ...line,
+          forward: movedLines.get(line.id) ?? line.forward,
+        })),
+      },
       `/projects/${slug}/relationships/tree/places`,
       { method: "PUT", body: JSON.stringify(body) },
       says,
@@ -443,8 +526,15 @@ export default function RelationshipChartPage() {
   // The result depends on every card, so it isn't saved over someone else's
   // move that this page hasn't shown yet.
   const tidyUp = () => {
-    const moved = movedCards(arrangement, tidyPlaces(chart, arrangement));
-    if (moved.length === 0) {
+    const tidy = tidyTree(chart, {
+      places: arrangement,
+      lines: levels.map(({ forward }) => forward),
+    });
+    const moved = movedCards(arrangement, tidy.places);
+    const movedLines = levels
+      .map(({ id }, i) => ({ id, forward: tidy.lines[i]! }))
+      .filter(({ forward }, i) => forward !== levels[i]!.forward);
+    if (moved.length === 0 && movedLines.length === 0) {
       setNotice({
         kind: "done",
         text: "The tree is tidy.",
@@ -454,16 +544,124 @@ export default function RelationshipChartPage() {
       return;
     }
     savePlaces(
-      moved,
-      { seen: stored },
+      // The request names a card even when only lines move.
+      moved.length > 0 ? moved : placesToSave(arrangement).slice(0, 1),
+      {
+        seen: stored,
+        levels: movedLines,
+        seenLevels: levels.map(({ id, forward }) => ({ id, forward })),
+      },
       { done: "Tidied up.", action: "tidy up" },
+    );
+  };
+
+  /** Where a level line goes that someone puts at `wanted`. */
+  const placeOfLine = (
+    line: Pick<TreeLevel, "level" | "name"> & { id?: string },
+    wanted: number,
+  ) =>
+    placeForLine(
+      line,
+      wanted,
+      Array.from(arrangement.values(), ({ y }) => y),
+      levels.filter(({ id }) => id !== line.id),
+    );
+
+  const levelsPath = `/projects/${slug}/relationships/tree/levels`;
+  const inOrder = (lines: TreeLevel[]) =>
+    [...lines].sort((a, b) => a.forward - b.forward);
+
+  const moveLevel = (line: TreeLevel, wanted: number) => {
+    if (line.id === NEW_LINE) return;
+    const { forward, problem } = placeOfLine(line, wanted);
+    if (forward === null || forward === line.forward) {
+      if (problem) setNotice({ kind: "failed", text: problem });
+      return;
+    }
+    const others = allPlaces();
+    const body: UpdateTreeLevelRequest = { ...treeView, forward, others };
+    changeLayout(
+      {
+        ...layout!,
+        places: withPlaces(others),
+        levels: inOrder(
+          levels.map((each) =>
+            each.id === line.id ? { ...each, forward } : each,
+          ),
+        ),
+      },
+      `${levelsPath}/${line.id}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      {
+        done: `Moved ${lineName(line)}.`,
+        action: "move the line",
+        brief: true,
+      },
+    );
+  };
+
+  /** Saves the open level line. Returns why the tree can't have it, or null. */
+  const saveLevel = (
+    text: Pick<TreeLevel, "level" | "name">,
+  ): string | null => {
+    const line = lining && "id" in lining ? lining : null;
+    if (line && line.level === text.level && line.name === text.name) {
+      setLining(null);
+      return null;
+    }
+    const others = allPlaces();
+    if (line) {
+      const lines = levels.map((each) =>
+        each.id === line.id ? { ...each, ...text } : each,
+      );
+      const problem = levelLinesProblem(lines);
+      if (problem) return problem;
+      const body: UpdateTreeLevelRequest = { ...treeView, ...text, others };
+      changeLayout(
+        { ...layout!, places: withPlaces(others), levels: lines },
+        `${levelsPath}/${line.id}`,
+        { method: "PATCH", body: JSON.stringify(body) },
+        { done: `Changed to ${lineName(text)}.`, action: "change the line" },
+      );
+    } else {
+      const { wanted } = lining as { wanted: number };
+      const { forward, problem } = placeOfLine(text, wanted);
+      if (forward === null) return problem;
+      const body: AddTreeLevelRequest = {
+        ...treeView,
+        ...text,
+        forward,
+        others,
+      };
+      changeLayout(
+        {
+          ...layout!,
+          places: withPlaces(others),
+          levels: inOrder([...levels, { id: NEW_LINE, forward, ...text }]),
+        },
+        levelsPath,
+        { method: "POST", body: JSON.stringify(body) },
+        { done: `Added ${lineName(text)}.`, action: "add the line" },
+      );
+    }
+    setLining(null);
+    return null;
+  };
+
+  const removeLevel = (line: TreeLevel) => {
+    setLining(null);
+    changeLayout(
+      { ...layout!, levels: levels.filter(({ id }) => id !== line.id) },
+      treePath(slug, treeView, `/levels/${line.id}`),
+      { method: "DELETE" },
+      { done: `Removed ${lineName(line)}.`, action: "remove the line" },
     );
   };
 
   const chooseDirection = (next: TreeDirection) => {
     const body: TreeDirectionRequest = { ...treeView, direction: next };
     changeLayout(
-      { direction: next, places: layout!.places },
+      { ...layout!, direction: next },
       `/projects/${slug}/relationships/tree/direction`,
       { method: "PUT", body: JSON.stringify(body) },
       {
@@ -544,6 +742,20 @@ export default function RelationshipChartPage() {
         text: undoFailureText(error, "Couldn't undo it. "),
       });
     }
+  };
+
+  const newCardText = ({ card, newIs, x, y }: NewCard): string => {
+    const { name } = card.entity;
+    const { forward } = savedPlace({ entityId: "", x, y }, direction);
+    const level = requirementText(requirementAt(forward, levels));
+    if (newIs === "needing") {
+      return level
+        ? `It will need ${name} and ${level}.`
+        : `It will need ${name}.`;
+    }
+    return level
+      ? `It will need ${level}, and ${name} will need it.`
+      : `${name} will need it.`;
   };
 
   // A new record belongs to the choice it is added to.
@@ -683,6 +895,7 @@ export default function RelationshipChartPage() {
                 projectSlug={slug}
                 label={name}
                 chart={chart}
+                requirements={requirementOf}
                 onOpenLine={openLine}
               />
             </div>
@@ -700,6 +913,18 @@ export default function RelationshipChartPage() {
             chart={chart}
             direction={direction}
             places={places}
+            levels={levels}
+            linePlaceFor={(line, wanted) =>
+              placeOfLine(line, wanted).forward ?? line.forward
+            }
+            needs={needsMore}
+            onAddLevel={(wanted) => setLining({ wanted })}
+            onOpenLevel={(line) => line.id !== NEW_LINE && setLining(line)}
+            canAddLevel={
+              chart.cards.length <= TREE_LIMITS.cards &&
+              levels.length < TREE_LIMITS.levels
+            }
+            onMoveLevel={moveLevel}
             readOnly={readOnly}
             onOpenLine={setEditing}
             onMoveCards={moveCards}
@@ -763,11 +988,7 @@ export default function RelationshipChartPage() {
           open
           onOpenChange={(open) => !open && setAddingTo(null)}
           projectSlug={slug}
-          description={
-            addingTo.newIs === "needing"
-              ? `It will need ${addingTo.card.entity.name}.`
-              : `${addingTo.card.entity.name} will need it.`
-          }
+          description={newCardText(addingTo)}
           defaultType={type ? "ITEM" : addingTo.card.entity.type}
           itemTypeId={type?.id ?? addingTo.card.entity.item?.itemType?.id}
           initialFields={linkValue}
@@ -776,6 +997,14 @@ export default function RelationshipChartPage() {
             setAddingTo(null);
             reload();
           }}
+        />
+      )}
+      {lining && (
+        <LevelLineDialog
+          line={"id" in lining ? lining : null}
+          onSave={saveLevel}
+          onRemove={() => "id" in lining && removeLevel(lining)}
+          onClose={() => setLining(null)}
         />
       )}
       {picturing?.choosing === "icon" && (

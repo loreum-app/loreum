@@ -1,6 +1,7 @@
 import { CardGrid } from "@/lib/card-grid";
 import { CARD_GAP } from "@/lib/quests/flow";
 import { connectedParts, withoutLoops } from "@/lib/quests/layout";
+import { isPastLine } from "@loreum/references";
 import { TREE_LIMITS, type TreePlace } from "@loreum/types";
 import {
   CHART_CARD,
@@ -20,6 +21,10 @@ import {
  * with the card it needs stays in that row, and one ahead of it goes to the
  * next row. Cards keep their left-to-right order within a row. The parts then
  * go back to where they were, on a grid that they share.
+ *
+ * Level lines divide the tree into bands. Every card stays in its band: the
+ * rows of one band come before those of the next, and the lines move along
+ * into the gaps between them.
  */
 
 const { width: CARD } = CHART_CARD;
@@ -100,11 +105,13 @@ function rowOrders(
   chart: RelationshipChart,
   ids: readonly string[],
   places: Places,
+  bandOf: ReadonlyMap<string, number>,
 ): Order[] {
+  const sameBand = (a: string, b: string) => bandOf.get(a) === bandOf.get(b);
   const byPlace = (from: string, to: string, needs: boolean): Order => {
     const [a, b] = [places.get(from)!, places.get(to)!];
     const ahead = b.y - a.y;
-    if (Math.abs(ahead) < LEVEL) {
+    if (Math.abs(ahead) < LEVEL && sameBand(from, to)) {
       // Neither comes first, so they are taken from left to right.
       return needs || a.x <= b.x
         ? { from, to, rows: 0, needs }
@@ -123,8 +130,9 @@ function rowOrders(
     else strengths.push(byPlace(from, to, false));
   }
 
-  // A card behind something it needs goes after it. In a ring of cards that
-  // need each other that can't hold for all, and the places decide.
+  // A card behind something it needs goes after it, unless a level line is
+  // between them. In a ring of cards that need each other that can't hold for
+  // all, and the places decide.
   const required = chart.lines.flatMap((rel): Order[] => {
     const { from, to } = drawnEnds(rel);
     return rel.meaning === "needs" && from !== to
@@ -135,7 +143,9 @@ function rowOrders(
   const settled = needs.map((order, i): Order => {
     const { from, to } = required[i]!;
     const behind = order.from !== from;
-    return behind && ring.get(from) !== ring.get(to) ? required[i]! : order;
+    return behind && sameBand(from, to) && ring.get(from) !== ring.get(to)
+      ? required[i]!
+      : order;
   });
 
   // What is strong against what never moves a card before one it needs.
@@ -147,7 +157,7 @@ function rowOrders(
   return withoutLoops(ids, kept);
 }
 
-/** Each card's row within its part, counted from 0. */
+/** Each card's row among these cards of one part and band, counted from 0. */
 function rowsOf(
   ids: readonly string[],
   orders: readonly Order[],
@@ -317,56 +327,155 @@ function partLayout(
   return at;
 }
 
-function tidyOnce(chart: RelationshipChart, places: Places): Places {
+/** A tree that reads down, with the y of its level lines, in order. */
+export interface Arrangement {
+  places: Places;
+  lines: readonly number[];
+}
+
+/** The cards of one part in one band, whose rows follow each other. */
+interface Block {
+  band: number;
+  /** Each card's row in the block, from 0. */
+  rowOf: ReadonlyMap<string, number>;
+  rows: number;
+  /** Where its first card was. */
+  y: number;
+}
+
+/** The first row of each block in the whole tree, and of each band. */
+function stackBands(
+  parts: readonly { blocks: readonly Block[] }[],
+  lineCount: number,
+): { rowOfBlock: ReadonlyMap<Block, number>; firstRows: number[] } {
+  const byBand = Array.from({ length: lineCount + 1 }, (): Block[] => []);
+  for (const { blocks } of parts) {
+    for (const block of blocks) byBand[block.band]!.push(block);
+  }
+  const rowOfBlock = new Map<Block, number>();
+  const firstRows: number[] = [];
+  let next = 0;
+  byBand.forEach((blocks, band) => {
+    firstRows.push(next);
+    // The largest part comes first, and the others go into its rows.
+    const rows = blocks.map((block) =>
+      Math.round((block.y - blocks[0]!.y) / ROW),
+    );
+    let first = Infinity;
+    for (const row of rows) first = Math.min(first, row);
+    let count = 0;
+    blocks.forEach((block, i) => {
+      const row = rows[i]! - first;
+      rowOfBlock.set(block, next + row);
+      count = Math.max(count, row + block.rows);
+    });
+    // Between two lines without a card there is space for a row.
+    const between = band > 0 && band < lineCount;
+    next += count || Number(between);
+  });
+  return { rowOfBlock, firstRows };
+}
+
+function tidyOnce(
+  chart: RelationshipChart,
+  { places, lines }: Arrangement,
+): Arrangement {
   const names = chart.cards.map((card) => card.entity.id);
   const ids = [...names].sort((a, b) => {
     const [p, q] = [places.get(a)!, places.get(b)!];
     return p.y - q.y || p.x - q.x;
   });
-  const ordersOf = groupBy(rowOrders(chart, ids, places), "from");
-  const inRows = connectedParts(ids, chart.lines.map(drawnEnds)).map((part) => {
-    const orders = part.flatMap((id) => ordersOf.get(id) ?? []);
-    return { part, orders, rowOf: rowsOf(part, orders, places) };
-  });
+  const bandOf = new Map(
+    ids.map((id) => {
+      const { y } = places.get(id)!;
+      return [id, lines.filter((line) => isPastLine(y, line)).length];
+    }),
+  );
+  const ordersOf = groupBy(rowOrders(chart, ids, places, bandOf), "from");
+  const inBlocks = connectedParts(ids, chart.lines.map(drawnEnds))
+    .map((part) => {
+      const orders = part.flatMap((id) => ordersOf.get(id) ?? []);
+      const inBands = new Map<number, string[]>();
+      for (const id of part) {
+        const band = bandOf.get(id)!;
+        const own = inBands.get(band);
+        if (own) own.push(id);
+        else inBands.set(band, [id]);
+      }
+      const blocks = Array.from(inBands, ([band, own]): Block => {
+        const rowOf = rowsOf(
+          own,
+          orders.filter(
+            ({ from, to }) =>
+              bandOf.get(from) === band && bandOf.get(to) === band,
+          ),
+          places,
+        );
+        let rows = 0;
+        for (const row of rowOf.values()) rows = Math.max(rows, row + 1);
+        const [first] = own
+          .filter((id) => rowOf.get(id) === 0)
+          .sort((a, b) => places.get(a)!.x - places.get(b)!.x);
+        return { band, rowOf, rows, y: places.get(first!)!.y };
+      });
+      return { part, orders, blocks };
+    })
+    .sort((a, b) => b.part.length - a.part.length);
+
+  const { rowOfBlock, firstRows } = stackBands(inBlocks, lines.length);
+  const rowOf = new Map<string, number>();
+  for (const { blocks } of inBlocks) {
+    for (const block of blocks) {
+      for (const [id, row] of block.rowOf) {
+        rowOf.set(id, rowOfBlock.get(block)! + row);
+      }
+    }
+  }
   // A line between two cards of a row needs the same space as one between
   // rows. The whole tree then has it, so that its columns stay even.
-  const isBeside = inRows.some(({ orders, rowOf }) =>
+  const isBeside = inBlocks.some(({ orders }) =>
     orders.some(({ from, to }) => rowOf.get(from) === rowOf.get(to)),
   );
   const step = CARD + (isBeside ? STEP_GAP : CARD_GAP);
 
-  const parts = inRows.map(({ part, orders, rowOf }) => {
-    const rows: string[][] = [];
-    for (const id of part) (rows[rowOf.get(id)!] ??= []).push(id);
-    for (const row of rows) {
-      row.sort((a, b) => places.get(a)!.x - places.get(b)!.x);
+  const parts = inBlocks.map(({ part, orders }) => {
+    const byRow = new Map<number, string[]>();
+    for (const id of part) {
+      const row = byRow.get(rowOf.get(id)!);
+      if (row) row.push(id);
+      else byRow.set(rowOf.get(id)!, [id]);
     }
-    const xs = partLayout(rows, rowOf, orders, step);
+    const rows = [...byRow.keys()]
+      .sort((a, b) => a - b)
+      .map((row) =>
+        byRow.get(row)!.sort((a, b) => places.get(a)!.x - places.get(b)!.x),
+      );
+    const index = new Map(rows.flatMap((row, i) => row.map((id) => [id, i])));
+    const xs = partLayout(rows, index, orders, step);
     // A part is where its first card was.
     const first = rows[0]![0]!;
-    const from = places.get(first)!;
     return {
-      x: from.x,
-      y: from.y,
+      first,
+      x: places.get(first)!.x,
+      row: rowOf.get(first)!,
       cards: part.map((id) => ({
         id,
         x: Math.round(xs.get(id)! - xs.get(first)!),
-        y: rowOf.get(id)! * ROW,
+        row: rowOf.get(id)!,
       })),
     };
   });
 
   // The largest part stays, and the others go to the nearest free place that
   // is a number of columns and rows away from it.
-  const [main, ...others] = [...parts].sort(
-    (a, b) => b.cards.length - a.cards.length,
-  );
-  if (!main) return new Map();
+  const [main, ...others] = parts;
+  if (!main) return { places: new Map(), lines };
+  const top = places.get(main.first)!.y - main.row * ROW;
   const grid = new CardGrid(CHART_CARD);
   const tidy: Places = new Map();
-  const put = (part: typeof main, x: number, y: number) => {
+  const put = (part: typeof main, x: number) => {
     for (const card of part.cards) {
-      const at = { x: x + card.x, y: y + card.y };
+      const at = { x: x + card.x, y: top + card.row * ROW };
       tidy.set(card.id, at);
       grid.add(card.id, at);
     }
@@ -412,28 +521,24 @@ function tidyOnce(chart: RelationshipChart, places: Places): Places {
     for (const taken of passed) after.set(taken, column);
     return column - whole;
   };
-  put(main, main.x, main.y);
-  const snapped = others
-    .map((part) => ({
-      part,
-      column: Math.round((part.x - main.x) / step),
-      row: Math.round((part.y - main.y) / ROW),
-    }))
-    .sort((a, b) => a.row - b.row || a.part.x - b.part.x);
-  for (const { part, row, column: wanted } of snapped) {
-    const y = main.y + row * ROW;
-    let column = wanted;
+  put(main, main.x);
+  const inOrder = [...others].sort((a, b) => a.row - b.row || a.x - b.x);
+  for (const part of inOrder) {
+    let column = Math.round((part.x - main.x) / step);
     // A card that has to go further takes the others along, so all are asked
     // again until none has to.
     for (let settled = 0, i = 0; settled < part.cards.length; i++) {
       const card = part.cards[i % part.cards.length]!;
-      const free = freeColumn(column, card.x, y + card.y);
+      const free = freeColumn(column, card.x, top + card.row * ROW);
       settled = free === column ? settled + 1 : 1;
       column = free;
     }
-    put(part, main.x + column * step, y);
+    put(part, main.x + column * step);
   }
-  return new Map(names.map((id) => [id, tidy.get(id)!]));
+  return {
+    places: new Map(names.map((id) => [id, tidy.get(id)!])),
+    lines: lines.map((_, i) => top + firstRows[i + 1]! * ROW - STEP_GAP / 2),
+  };
 }
 
 export const samePlaces = (a: Places, b: Places): boolean =>
@@ -444,21 +549,30 @@ export const samePlaces = (a: Places, b: Places): boolean =>
   });
 
 /**
- * Where Tidy up puts every card of a tree that an author has arranged. Doing
- * it again changes nothing.
+ * Where Tidy up puts every card and level line of a tree that an author has
+ * arranged. Every card stays on its side of every line. Doing it again changes
+ * nothing.
  */
-export function tidyPlaces(chart: RelationshipChart, places: Places): Places {
-  let tidy = places;
+export function tidyTree(
+  chart: RelationshipChart,
+  arrangement: Arrangement,
+): Arrangement {
+  let tidy = arrangement;
   for (let pass = 0; pass < PASSES; pass++) {
     const next = tidyOnce(chart, tidy);
-    if (samePlaces(next, tidy)) break;
+    if (
+      samePlaces(next.places, tidy.places) &&
+      next.lines.every((line, i) => line === tidy.lines[i])
+    ) {
+      break;
+    }
     tidy = next;
   }
   return withinLimits(tidy);
 }
 
 /** Moves the whole tree back when it reaches further than a card can be. */
-function withinLimits(places: Places): Places {
+function withinLimits({ places, lines }: Arrangement): Arrangement {
   const shift = (values: number[]) => {
     let [least, most] = [Infinity, -Infinity];
     for (const value of values) {
@@ -470,25 +584,30 @@ function withinLimits(places: Places): Places {
       : 0;
   };
   const all = [...places.values()];
-  const [dx, dy] = [shift(all.map(({ x }) => x)), shift(all.map(({ y }) => y))];
-  if (dx === 0 && dy === 0) return places;
-  return new Map(
-    Array.from(places, ([id, { x, y }]) => [id, { x: x + dx, y: y + dy }]),
-  );
+  const dx = shift(all.map(({ x }) => x));
+  const dy = shift([...all.map(({ y }) => y), ...lines]);
+  if (dx === 0 && dy === 0) return { places, lines };
+  return {
+    places: new Map(
+      Array.from(places, ([id, { x, y }]) => [id, { x: x + dx, y: y + dy }]),
+    ),
+    lines: lines.map((line) => line + dy),
+  };
 }
 
 /**
  * Where each card of the tree is shown, as it reads from top to bottom. A tree
  * that nobody has arranged is shown tidied up, so that Tidy up never moves a
- * card that no author moved.
+ * card that no author moved. `lines` is where its level lines are.
  */
 export function shownPlaces(
   chart: RelationshipChart,
   stored: readonly TreePlace[],
+  lines: readonly number[] = [],
 ): Places {
-  const places = placeCards(chart, stored);
+  const places = placeCards(chart, stored, lines);
   const shown = new Set(chart.cards.map((card) => card.entity.id));
-  return stored.some(({ entityId }) => shown.has(entityId))
+  return lines.length > 0 || stored.some(({ entityId }) => shown.has(entityId))
     ? places
-    : tidyPlaces(chart, places);
+    : tidyTree(chart, { places, lines }).places;
 }

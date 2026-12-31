@@ -21,6 +21,12 @@ export const TREE_LIMITS = {
   cards: 5000,
   /** How far from the middle a card can be, in pixels. */
   position: 1_000_000,
+  /** Level lines across one tree. */
+  levels: 50,
+  /** The highest level a line can ask for; the lowest is 1. */
+  level: 1_000_000,
+  /** Letters in the name of a level line. */
+  levelName: 60,
 } as const;
 
 /** Which tree: each has a direction and an arrangement of its own. */
@@ -43,6 +49,30 @@ export interface TreePlace {
   side: number;
 }
 
+/** Where a level line is, like a place's `forward`. */
+export interface TreeLevelPlace {
+  id: string;
+  forward: number;
+}
+
+/**
+ * A line across a tree. Every card whose middle is past it needs its level or
+ * its name, of which one is set. Levels rise in the direction the tree reads.
+ */
+export interface TreeLevel extends TreeLevelPlace {
+  level: number | null;
+  name: string | null;
+}
+
+/**
+ * What a record needs because of level lines: the strictest of all the trees
+ * it is in, and at least what the records it needs ask for.
+ */
+export interface LevelRequirement {
+  level: number | null;
+  name: string | null;
+}
+
 /** How a tree is laid out, as far as the reader can see its records. */
 export interface TreeLayout {
   /**
@@ -52,6 +82,13 @@ export interface TreeLayout {
   direction: TreeDirection | null;
   /** The same for every direction; empty when the app arranges the tree. */
   places: TreePlace[];
+  /** The level lines, in the direction the tree reads. */
+  levels: TreeLevel[];
+  /**
+   * What records need, from the lines of all the world's trees. A record that
+   * needs no level is not here.
+   */
+  requirements: ({ entityId: string } & LevelRequirement)[];
 }
 
 /** One end of a relationship's period, shaped like an other name's. */

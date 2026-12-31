@@ -33,9 +33,11 @@ import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
+  AddTreeLevelDto,
   ArrangeTreeDto,
   TreeDirectionDto,
   TreeQueryDto,
+  UpdateTreeLevelDto,
   viewOfQuery,
 } from "./dto/tree-layout.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -178,6 +180,68 @@ export class RelationshipsController {
       res,
       await this.treeLayouts.clearPlaces(
         project.id,
+        viewOfQuery(query),
+        auditContextFromUser(user),
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @Post("tree/levels")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Draw a level line across a skill or tech tree" })
+  async addTreeLevel(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Body() dto: AddTreeLevelDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.addLevel(
+        project.id,
+        dto,
+        auditContextFromUser(user),
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @Patch("tree/levels/:id")
+  @ApiOperation({ summary: "Move or change a level line" })
+  async updateTreeLevel(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Param("id") id: string,
+    @Body() dto: UpdateTreeLevelDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.updateLevel(
+        project.id,
+        id,
+        dto,
+        auditContextFromUser(user),
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @Delete("tree/levels/:id")
+  @ApiOperation({ summary: "Remove a level line" })
+  async removeTreeLevel(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Param("id") id: string,
+    @Query() query: TreeQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.removeLevel(
+        project.id,
+        id,
         viewOfQuery(query),
         auditContextFromUser(user),
       ),

@@ -72,6 +72,8 @@ interface EntityHub {
   /** The record's own icon, by name. */
   icon: string | null;
   gallery: GalleryImage[];
+  /** What it needs because of level lines in skill and tech trees. */
+  requirement: EntityHubRecord["requirement"];
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
@@ -293,6 +295,7 @@ export default function ItemDetailPage() {
                 name={entity.name}
                 summary={entity.summary}
                 secret={entity.secret}
+                requirement={entity.requirement}
                 draftKey={draftKey("header")}
                 onSave={patch}
                 onDelete={handleDelete}
