@@ -236,7 +236,7 @@ class WorldAnvilReader {
     for (const [name, count] of leftOut) {
       warnings.add(
         name,
-        `${count} ${count === 1 ? "file" : "files"} of this kind ${count === 1 ? "was" : "were"} left out. Loreum reads articles, secrets, and pictures from World Anvil.`,
+        `${count} ${count === 1 ? "file" : "files"} of this kind ${count === 1 ? "was" : "were"} left out.`,
       );
     }
   }
@@ -254,7 +254,7 @@ class WorldAnvilReader {
     if (this.missingPictures) {
       this.warnings.add(
         "Pictures",
-        `World Anvil's export doesn't include ${this.missingPictures} ${this.missingPictures === 1 ? "picture" : "pictures"} that your articles use. Download ${this.missingPictures === 1 ? "it" : "them"} from World Anvil and add ${this.missingPictures === 1 ? "it" : "them"} to the galleries.`,
+        `${this.missingPictures} ${this.missingPictures === 1 ? "picture" : "pictures"} from your articles ${this.missingPictures === 1 ? "isn't" : "aren't"} in the export. You can add ${this.missingPictures === 1 ? "it" : "them"} to the galleries yourself.`,
       );
     }
     return records;
@@ -273,7 +273,7 @@ class WorldAnvilReader {
     if (name !== title) {
       this.warnings.add(
         file,
-        `Loreum changed the name to "${name}", because the original was too long or had characters that names can't have.`,
+        `The name was too long or had characters that names can't have, so it's now "${name}".`,
       );
     }
     const kind = KINDS.get(template) ?? "ARTICLE";
@@ -542,7 +542,7 @@ class WorldAnvilReader {
     if (state !== "public" && state !== "private") {
       this.warnings.add(
         file,
-        "The file doesn't say who can read this article, so the article is hidden until you share it.",
+        "The file doesn't say who can read this article, so it's hidden until you share it.",
       );
     }
     return (

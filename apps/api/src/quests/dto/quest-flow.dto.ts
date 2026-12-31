@@ -12,14 +12,16 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   QUEST_LIMITS,
   type QuestFlowChange,
   type QuestNodeInput,
   type QuestNodeKind,
+  type QuestOutcomeInput,
   type QuestPathInput,
+  type QuestPoint,
 } from "@loreum/types";
 import { QuestNodeKind as QuestNodeKinds } from "../../../generated/prisma/client";
 import { PROSE_MAX } from "../../common/prose-limits";
@@ -125,6 +127,20 @@ export class QuestNodeInputDto implements QuestNodeInput {
   makesTrue?: string[];
 }
 
+export class QuestPointDto implements QuestPoint {
+  @ApiProperty()
+  @IsInt()
+  @Min(-QUEST_POSITION_LIMIT)
+  @Max(QUEST_POSITION_LIMIT)
+  x!: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(-QUEST_POSITION_LIMIT)
+  @Max(QUEST_POSITION_LIMIT)
+  y!: number;
+}
+
 export class QuestPathInputDto implements QuestPathInput {
   @ApiProperty({ description: CLIENT_ID_NOTE })
   @IsString()
@@ -177,6 +193,18 @@ export class QuestPathInputDto implements QuestPathInput {
   sortOrder?: number;
 
   @ApiPropertyOptional({
+    type: [QuestPointDto],
+    description:
+      "Points its line on the flowchart passes through, in order; replaces the whole list",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(QUEST_LIMITS.points)
+  @ValidateNested({ each: true })
+  @Type(() => QuestPointDto)
+  points?: QuestPointDto[];
+
+  @ApiPropertyOptional({
     nullable: true,
     description:
       "Id of the ENDING line a path from a CONVERSATION card continues; without one, the path is for a conversation that ends any other way",
@@ -187,7 +215,49 @@ export class QuestPathInputDto implements QuestPathInput {
   endingLineId?: string | null;
 }
 
+export class QuestOutcomeInputDto implements QuestOutcomeInput {
+  @ApiProperty({ description: "A new id for the ENDING line" })
+  @IsString()
+  id!: string;
+
+  @ApiProperty({ description: "Id of a CONVERSATION card of the quest" })
+  @IsString()
+  nodeId!: string;
+
+  @ApiProperty({ maxLength: QUEST_FIELD_LIMITS.name })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim() : value,
+  )
+  @IsString()
+  @MinLength(1)
+  @MaxLength(QUEST_FIELD_LIMITS.name)
+  name!: string;
+
+  @ApiProperty({ description: "A new id for the REPLY that leads to it" })
+  @IsString()
+  replyId!: string;
+
+  @ApiProperty({
+    description:
+      "A new id for the first line, used only when the conversation is empty",
+  })
+  @IsString()
+  firstLineId!: string;
+}
+
 export class QuestFlowChangeDto implements QuestFlowChange {
+  @ApiPropertyOptional({
+    type: [QuestOutcomeInputDto],
+    description:
+      "Endings to add to the conversations of cards. Refused when a conversation has lines whose order the author has to decide.",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(QUEST_LIMITS.lines)
+  @ValidateNested({ each: true })
+  @Type(() => QuestOutcomeInputDto)
+  newOutcomes?: QuestOutcomeInputDto[];
+
   @ApiPropertyOptional({ type: [QuestNodeInputDto] })
   @ValidateIf((_, value) => value !== undefined)
   @IsArray()

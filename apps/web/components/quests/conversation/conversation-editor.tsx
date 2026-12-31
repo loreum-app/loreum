@@ -999,7 +999,7 @@ function DeleteLineDialog({
     jumpsHere > 0 &&
       `${jumpsHere} ${jumpsHere === 1 ? "jump" : "jumps"} from elsewhere to what is deleted ${jumpsHere === 1 ? "is" : "are"} also deleted.`,
     losing.length > 0 &&
-      `${joinWords(losing)} ${losing.length === 1 ? "loses" : "lose"} the paths from the endings that are deleted.`,
+      `${joinWords(losing)} ${losing.length === 1 ? "loses" : "lose"} the paths from the outcomes that are deleted.`,
   ].filter(Boolean);
   return (
     <ConfirmDeleteDialog

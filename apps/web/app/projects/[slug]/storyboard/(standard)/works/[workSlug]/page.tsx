@@ -66,6 +66,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { EmptyList } from "@/components/empty-list";
 import {
   chapterOf,
   formatWords,
@@ -121,6 +122,7 @@ import {
 } from "@/components/storyboard/work-format";
 import {
   SCENE_NAMES,
+  castOf,
   SceneForm,
   sceneConflictWords,
   sceneCreateBody,
@@ -129,6 +131,7 @@ import {
   useScenePickers,
   type OutlineScene,
   type SceneFormValues,
+  upgradeSceneValues,
 } from "@/components/storyboard/scene-form";
 import { SmoothHeight } from "@/components/workspace/smooth-height";
 
@@ -275,6 +278,7 @@ function restoreWorkForms(
       }
       return undefined;
     },
+    (draft) => ({ ...draft, values: upgradeSceneValues(draft.values) }),
   );
   return { newChapterTitle, chapterForm, sceneForm };
 }
@@ -789,7 +793,7 @@ export default function WorkDetailPage() {
           }),
         });
         // The create response has no relations; read the scene back so the
-        // row shows its POV, location, and plotline names.
+        // row shows its character, location, and plotline names.
         const full = await api<OutlineScene>(`${base}/scenes/${created.id}`);
         setScenes((prev) => ({ ...prev, [full.id]: { ...full, chapterId } }));
         outline.replace((current) =>
@@ -1071,19 +1075,16 @@ export default function WorkDetailPage() {
           )}
 
           {shown.length === 0 && !addingChapter ? (
-            <div className="rounded-xl border border-dashed py-12 text-center">
-              <p className="mb-1 font-medium">No {nouns.many} yet</p>
-              <WhenWritable>
-                <p className="mb-5 text-sm text-muted-foreground">
-                  Add the first {nouns.one}, then add scenes to it and write
-                  them here.
-                </p>
+            <EmptyList
+              title={`No ${nouns.many} yet`}
+              hint={`Add the first ${nouns.one}, then add scenes to it and write them here.`}
+              action={
                 <Button onClick={() => setAddingChapter(true)}>
                   <Plus />
                   Add {nouns.one}
                 </Button>
-              </WhenWritable>
-            </div>
+              }
+            />
           ) : (
             <DndContext
               sensors={sensors}
@@ -1342,6 +1343,7 @@ export default function WorkDetailPage() {
                                                         })
                                                       }
                                                       pickers={pickers}
+                                                      format={format}
                                                       onSubmit={
                                                         handleSubmitScene
                                                       }
@@ -1434,6 +1436,7 @@ export default function WorkDetailPage() {
                                         setSceneDraft({ ...sceneDraft, values })
                                       }
                                       pickers={pickers}
+                                      format={format}
                                       onSubmit={handleSubmitScene}
                                       onCancel={() => setSceneDraft(null)}
                                       submitLabel="Add scene"
@@ -1717,14 +1720,14 @@ function SceneRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const povs = scene.characters.filter((c) => c.isPov);
-  const others = scene.characters.filter((c) => !c.isPov);
   const facts = [
-    povs.length > 0 && `POV ${povs.map((c) => c.entity.name).join(", ")}`,
+    scene.characters.length > 0 &&
+      castOf(scene)
+        .map((c) => (c.isPov ? `${c.entity.name} (POV)` : c.entity.name))
+        .join(", "),
     scene.locations.length > 0 && scene.locations.map((l) => l.name).join(", "),
     scene.plotlines.length > 0 && scene.plotlines.map((p) => p.name).join(", "),
     scene.timelineEvent?.name,
-    others.length > 0 && others.map((c) => c.entity.name).join(", "),
   ].filter((fact): fact is string => Boolean(fact));
 
   return (

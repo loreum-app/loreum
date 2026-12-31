@@ -420,8 +420,7 @@ export function MembersPanel({
 
       {!viewer.isAdmin && (
         <div className="rounded-lg border border-l-2 border-l-signal bg-signal/5 px-4 py-2.5 text-sm">
-          {adminNames} can invite people and change roles. Ask one of them if
-          something here needs to change.
+          {adminNames} can invite people.
         </div>
       )}
 
@@ -551,13 +550,12 @@ export function MembersPanel({
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {author}s can edit everything in the world.{" "}
         {playedAtTable(world.kind)
-          ? `${player}s will edit only the characters assigned to them.`
-          : `${player}s will read the world and comment.`}{" "}
+          ? `${author}s can edit everything. ${player}s can edit only their own characters.`
+          : `${author}s can edit everything. ${player}s can read and comment.`}{" "}
         {isOwner
-          ? "Only you can change roles, change the plan, or delete the world."
-          : `Only ${firstName(owner.name)}, the owner, can change roles, change the plan, or delete the world.`}
+          ? "Only you can change roles or delete the world."
+          : `Only ${firstName(owner.name)}, the owner, can change roles or delete the world.`}
       </p>
 
       {inviteOpen && allowance && (
@@ -678,8 +676,8 @@ function PendingChange({
         }
       >
         <p>
-          The invite{invite.email ? ` for ${invite.email}` : ""} stops working
-          now, and the place it holds becomes free.
+          The invite{invite.email ? ` for ${invite.email}` : ""} will stop
+          working.
         </p>
       </ConfirmMemberDialog>
     );
@@ -716,10 +714,10 @@ function PendingChange({
         <p>
           {n} loses access to {world.name}.
           {chars.length > 0 &&
-            ` ${listNames(chars)} ${chars.length === 1 ? "stays" : "stay"} in the world with no ${player.toLowerCase()}.`}
+            ` ${listNames(chars)} ${chars.length === 1 ? "stays" : "stay"} in the world without a ${player.toLowerCase()}.`}
           {freesSeat &&
-            ` Their seat becomes free, unless they use it in another of your worlds.${allowance.planSource === "paid" ? " It stays on your bill until you remove the seat." : ""}`}{" "}
-          Their past changes stay in the world&apos;s history.
+            allowance.planSource === "paid" &&
+            " You keep paying for their seat until you remove it from your plan."}
           {m.role === "AUTHOR" && !allowance.teamPlanAvailable && (
             <> {noAuthorAgain}</>
           )}
@@ -741,8 +739,8 @@ function PendingChange({
       >
         <p>
           {pending.on
-            ? `${n} will be able to invite and remove ${player.toLowerCase()}s, assign characters, change the world's visibility and address, and export it. Billing, roles, and deleting the world stay with you.`
-            : `${n} keeps editing the whole world but can no longer manage ${player.toLowerCase()}s or change the world's visibility and address.`}
+            ? `${n} will be able to invite and remove ${player.toLowerCase()}s, assign characters, change the world's visibility and address, and export it.`
+            : `${n} can still edit the world, but can't manage ${player.toLowerCase()}s, change the world's visibility and address, or export it.`}
         </p>
       </ConfirmMemberDialog>
     );
@@ -775,11 +773,8 @@ function PendingChange({
       >
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            {n} can edit everything in {world.name}, including other{" "}
-            {player.toLowerCase()}s&apos; characters.
-          </li>
-          <li>
-            {n} can see everything hidden from {player.toLowerCase()}s.
+            {n} can edit everything in {world.name} and see everything hidden
+            from {player.toLowerCase()}s.
           </li>
           {chars.length > 0 && (
             <li>
@@ -790,12 +785,11 @@ function PendingChange({
           {seats > 0 ? (
             <li>
               This uses 1 of your {planSeats(allowance).total} seats, unless {n}{" "}
-              already uses one in another of your worlds.
+              already has one.
             </li>
           ) : (
             <li>
-              Every seat is taken, so this works only if {n} already uses one in
-              another of your worlds.
+              Every seat is taken, so this only works if {n} already has one.
               {allowance.billingInterval &&
                 " You can add a seat under Team plan on this page."}
             </li>
@@ -834,19 +828,14 @@ function PendingChange({
           <li>
             {n} no longer sees what is hidden from {player.toLowerCase()}s.
           </li>
-          <li>
-            {freesSeat
-              ? "Their seat becomes free, unless they use it in another of your worlds, and they"
-              : "They"}{" "}
-            use one {player.toLowerCase()} place.
-          </li>
+          <li>This uses one {player.toLowerCase()} place.</li>
           {!allowance.teamPlanAvailable && <li>{noAuthorAgain}</li>}
         </ul>
       ) : (
         <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
           All {allowance.players.limit} {player.toLowerCase()} places are in
-          use, counting places held by unused invite links, so {n} can&apos;t
-          become {withArticle(player.toLowerCase())} until one is free.
+          use, including unused invites. {n} can&apos;t become{" "}
+          {withArticle(player.toLowerCase())} until one is free.
         </p>
       )}
     </ConfirmMemberDialog>
@@ -875,8 +864,8 @@ function LimitNoticeBanner({
   const Plan = chooser ? plan : "Your plan";
   const worlds = chooser ? `${chooser}'s worlds` : "your worlds";
   const choose = chooser
-    ? `${chooser} chooses who stays from this page`
-    : "Use Keep active to choose who stays";
+    ? `${chooser} chooses who stays active`
+    : "Use Keep active to choose who stays active";
   const counts: string[] = [];
   if (notice.authors) {
     counts.push(
@@ -903,8 +892,8 @@ function LimitNoticeBanner({
       <p>{counts.join(" ")}</p>
       <p className="text-muted-foreground">
         {notice.passed
-          ? `Since ${date}, the members past ${plan}'s limits can read the world but can't change it. ${choose}; adding seats or changing the plan makes everyone active again.`
-          : `On ${date}, the members marked below become read-only: they can still read the world but can't change it. ${choose}; otherwise the people who joined most recently become read-only first. Nothing is deleted.`}
+          ? `They can still read the world. ${choose}. Adding seats or changing the plan makes everyone active again.`
+          : `After that, the members marked below can only read the world. ${choose}. Nothing is deleted.`}
         {!chooser && (
           <>
             {" "}
@@ -1001,8 +990,8 @@ function TeamPlanPanel({
         )}
         <p className="text-muted-foreground">
           {ownerName
-            ? `${ownerName} is one seat, and so is each ${author} in any of ${ownerName}'s worlds.`
-            : `You are one seat, and so is each ${author} in any of your worlds.`}{" "}
+            ? `${ownerName} uses one seat, and so does every ${author} in ${ownerName}'s worlds.`
+            : `You use one seat, and so does every ${author} in your worlds.`}{" "}
           {allowance.billingInterval &&
             `A seat is ${teamPrice(1, allowance.billingInterval)}, plus tax. `}
           {player}s are free.

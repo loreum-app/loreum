@@ -54,7 +54,7 @@ export function Writing({
     >
       {works === 0 && scenes === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">
-          No works yet. A work, such as a novel or a game, holds your scenes.
+          No works yet. A work is your novel, film, or game.
         </p>
       ) : (
         <ul className="mt-2 flex flex-wrap items-baseline gap-x-9 gap-y-1 text-sm">

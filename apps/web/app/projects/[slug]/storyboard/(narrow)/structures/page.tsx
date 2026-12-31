@@ -12,7 +12,7 @@ import {
 } from "@loreum/ui/collapsible";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { LoadFailure } from "@/components/load-failure";
-import { EmptyList } from "@/components/storyboard/rows";
+import { EmptyList } from "@/components/empty-list";
 import { StructureBeats } from "@/components/storyboard/structure-beats";
 import { StructureEditor } from "@/components/storyboard/structure-editor";
 import { useStoryboardNotices } from "@/components/storyboard/storyboard-notices";

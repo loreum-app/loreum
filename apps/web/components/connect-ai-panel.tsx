@@ -68,9 +68,8 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
           Connect AI
         </h2>
         <p className="text-sm text-muted-foreground">
-          Give Claude, Cursor, or any MCP-compatible assistant access to this
-          world. Each app signs in with your Loreum account and you approve what
-          it can do.
+          Let Claude, ChatGPT, or another AI app work in this world. You choose
+          whether it can only read or also edit.
         </p>
       </div>
 
@@ -103,7 +102,7 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
 
           {tab === "claude" && (
             <Steps
-              intro="Works in Claude on the web, the desktop app, and mobile. No keys to copy: Claude opens a Loreum page where you approve access."
+              intro="Works in Claude on the web, desktop, and mobile."
               steps={[
                 <>
                   Open Claude → <b>Settings</b> → <b>Connectors</b> (or
@@ -118,10 +117,7 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
                   Click <b>Connect</b>. A Loreum page opens: pick read &amp;
                   write or read only, then <b>Allow access</b>.
                 </>,
-                <>
-                  Enable the connector in a chat and ask about your world. It
-                  also appears in Claude Code automatically.
-                </>,
+                <>Turn on the connector in a chat and ask about your world.</>,
               ]}
             />
           )}
@@ -149,21 +145,18 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
 
           {tab === "chatgpt" && (
             <Steps
-              intro="ChatGPT connects with the same URL and signs in through Loreum. Its standard connectors use the search and fetch tools; developer mode exposes every tool."
+              intro="ChatGPT can only search and read your world unless you turn on developer mode."
               steps={[
                 <>
-                  In ChatGPT open <b>Settings</b> → <b>Connectors</b> (turn on{" "}
-                  <b>Developer mode</b> under Advanced to see all tools).
+                  In ChatGPT open <b>Settings</b> → <b>Connectors</b>. To let
+                  ChatGPT edit, turn on <b>Developer mode</b> under Advanced.
                 </>,
                 <>
                   Choose <b>Create</b>, give it a name, paste the URL above, and
                   pick <b>OAuth</b> for authentication.
                 </>,
                 <>Save, then approve access on the Loreum page that opens.</>,
-                <>
-                  Enable the connector in a chat (or in deep research) and ask
-                  about your world.
-                </>,
+                <>Turn on the connector in a chat and ask about your world.</>,
               ]}
             />
           )}
@@ -189,11 +182,8 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
           {tab === "other" && (
             <div className="space-y-3 text-sm">
               <p className="text-muted-foreground">
-                Any client that speaks MCP over Streamable HTTP works. Clients
-                that support OAuth (Windsurf, VS Code, the MCP Inspector…)
-                discover Loreum&apos;s sign-in flow from the URL alone. Clients
-                that only support static headers can use an API key from the
-                section below:
+                Most MCP apps only need the URL above. If yours can&apos;t sign
+                in, create an API key below and use it like this:
               </p>
               <CopyBlock
                 value={JSON.stringify(
@@ -230,8 +220,7 @@ export function ConnectAiPanel({ projectSlug }: { projectSlug: string }) {
           <p className="text-sm text-muted-foreground">Loading...</p>
         ) : connections.length === 0 ? (
           <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-            No apps are connected to this world yet. Apps you approve will
-            appear here and can be disconnected at any time.
+            No apps connected yet.
           </p>
         ) : (
           <ul className="space-y-2">

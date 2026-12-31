@@ -39,11 +39,11 @@ const OLDER = "The king murdered his brother.";
 const NEWER = "The king is ill.";
 
 const GOT_WORDS_BACK =
-  'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.';
+  'A secret section of the lore article "Tides" got its earlier words back and is hidden until you share it again.';
 const CAME_BACK =
-  'A secret section of the lore article "Tides" came back and is shared with nobody until you share it again.';
+  'A secret section of the lore article "Tides" came back and is hidden until you share it again.';
 const WILL_GET_WORDS_BACK =
-  "This section gets its earlier words back and will be shared with nobody until you share it again.";
+  "This section gets its earlier words back and will be hidden until you share it again.";
 
 describe("Undo and who can read something secret (integration)", () => {
   let app: INestApplication;
@@ -252,7 +252,7 @@ describe("Undo and who can read something secret (integration)", () => {
       ]);
       expect(await grants()).toBe(0);
       expect(undone.notices).toEqual([
-        'These got their earlier words back and are shared with nobody until you share them again: a secret section of the lore article "Crown", and a secret section of the lore article "Tides".',
+        'These got their earlier words back and are hidden until you share them again: a secret section of the lore article "Crown", and a secret section of the lore article "Tides".',
       ]);
     });
   });
@@ -340,10 +340,10 @@ describe("Undo and who can read something secret (integration)", () => {
       const undone = await undoEntry(move);
 
       expect(preview.body.notices).toEqual([
-        "This section comes back and will be shared with nobody until you share it again.",
+        "This section comes back and will be hidden until you share it again.",
       ]);
       expect(undone.notices).toEqual([
-        'A secret section of the entity "Kael" came back and is shared with nobody until you share it again.',
+        'A secret section of the entity "Kael" came back and is hidden until you share it again.',
       ]);
       expect(await grants()).toBe(0);
       const kael = await api(mira, "get", "/entities/kael").expect(200);
@@ -396,7 +396,7 @@ describe("Undo and who can read something secret (integration)", () => {
 
       expect(await namesRead(ben)).toEqual([]);
       expect(undone.notices).toEqual([
-        'The secret name "Darth Vader" of the entity "Anakin" got its earlier words back and is shared with nobody until you share it again.',
+        'The secret name "Darth Vader" of the entity "Anakin" got its earlier words back and is hidden until you share it again.',
       ]);
     });
 
@@ -411,7 +411,7 @@ describe("Undo and who can read something secret (integration)", () => {
 
       expect(await statusesRead(ben)).toEqual([]);
       expect(undone.notices).toEqual([
-        'The secret status change "Fallen" of the entity "Anakin" got its earlier words back and is shared with nobody until you share it again.',
+        'The secret status change "Fallen" of the entity "Anakin" got its earlier words back and is hidden until you share it again.',
       ]);
     });
 
@@ -423,7 +423,7 @@ describe("Undo and who can read something secret (integration)", () => {
 
       expect(await namesRead(ben)).toEqual([]);
       expect(undone.notices).toEqual([
-        'The secret name "Darth Vader" of the entity "Anakin" came back and is shared with nobody until you share it again.',
+        'The secret name "Darth Vader" of the entity "Anakin" came back and is hidden until you share it again.',
       ]);
     });
 
@@ -587,10 +587,10 @@ describe("Undo and who can read something secret (integration)", () => {
 
         expect([afterRewrite, await grants()]).toEqual([0, 0]);
         expect(rewrite.notices).toEqual([
-          `The ${called} got its earlier words back and is shared with nobody until you share it again.`,
+          `The ${called} got its earlier words back and is hidden until you share it again.`,
         ]);
         expect(deletion.notices).toEqual([
-          `The ${called} came back and is shared with nobody until you share it again.`,
+          `The ${called} came back and is hidden until you share it again.`,
         ]);
       },
     );
@@ -758,7 +758,7 @@ describe("Undo and who can read something secret (integration)", () => {
 
           await api(mira, "get", "/entities/orrin").expect(404);
           expect(undone.notices).toEqual([
-            'The entity "Orrin" got its earlier words back and is shared with nobody until you share it again.',
+            'The entity "Orrin" got its earlier words back and is hidden until you share it again.',
           ]);
         },
       );
@@ -867,7 +867,7 @@ describe("Undo and who can read something secret (integration)", () => {
     const undone = await undo(historyEntryId);
 
     expect(undone.notices).toEqual([
-      'These got their earlier words back and are shared with nobody until you share them again: the lore article "G", the lore article "F", the lore article "E", the lore article "D", the lore article "C", and 2 more.',
+      'These got their earlier words back and are hidden until you share them again: the lore article "G", the lore article "F", the lore article "E", the lore article "D", the lore article "C", and 2 more.',
     ]);
   });
 
@@ -915,7 +915,7 @@ describe("Undo and who can read something secret (integration)", () => {
     expect(await words("sword")).toBe(OLDER);
     expect(await grants()).toBe(0);
     expect(undone.notices).toEqual([
-      'A secret section of the entity "Dawn" came back and is shared with nobody until you share it again.',
+      'A secret section of the entity "Dawn" came back and is hidden until you share it again.',
     ]);
     expect(kaelUndone.notices).toEqual([
       'Not shared again: a secret section of the entity "Dawn", because its words may have changed since the deletion.',
@@ -1298,7 +1298,7 @@ describe("Undo and who can read something secret (integration)", () => {
 
       expect(res.body).toEqual({
         notices: [
-          '2 secret sections of the lore article "Tides" come back and will be shared with nobody until you share them again.',
+          '2 secret sections of the lore article "Tides" come back and will be hidden until you share them again.',
         ],
       });
     });

@@ -473,7 +473,7 @@ export function RelationshipFields({
               className="text-xs text-muted-foreground"
             >
               {membershipUnavailable ??
-                "The character belongs to the organization. Memberships of the same pair can't overlap."}
+                "The character belongs to the organization."}
             </p>
           </div>
         </div>

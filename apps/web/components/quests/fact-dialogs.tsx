@@ -131,7 +131,7 @@ export function FactDialog({
             <DialogDescription>
               {fact
                 ? "A new name shows everywhere the fact is used."
-                : "Something the story remembers, such as whether the player met someone or how much a companion trusts them."}
+                : "Something the story keeps track of, like whether the player has a key."}
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 space-y-4">
@@ -171,7 +171,7 @@ export function FactDialog({
                 </div>
               )}
               <div className="space-y-2">
-                <Label htmlFor="fact-start">When the story starts</Label>
+                <Label htmlFor="fact-start">Starts as</Label>
                 {form.type === "BOOLEAN" ? (
                   <Select
                     value={form.start}

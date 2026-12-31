@@ -6,13 +6,10 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { BookOpen, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { CreateWorkDialog } from "@/components/dialogs/create-work-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
-import {
-  EmptyList,
-  useStoryboardLists,
-  WorkRows,
-} from "@/components/storyboard/rows";
+import { useStoryboardLists, WorkRows } from "@/components/storyboard/rows";
 
 export default function WorksPage() {
   const params = useRouteParams<{ slug: string }>();

@@ -1455,7 +1455,7 @@ describe("World members", () => {
         .expect(403);
 
       expect(res.body.message).toBe(
-        "Saltmere has no free player place, counting places held by unused invites. Revoke an invite or remove someone to free a place.",
+        "Saltmere has no free player places. Revoke an invite or remove someone first.",
       );
     });
 
@@ -1484,9 +1484,7 @@ describe("World members", () => {
         .send({ role: "AUTHOR", email: "priya@example.com", expiresInDays: 7 })
         .expect(403);
 
-      expect(res.body.message).toBe(
-        "Only the world's owner can invite GMs, because each one takes a seat.",
-      );
+      expect(res.body.message).toBe("Only the world's owner can invite GMs.");
     });
 
     it("stops a revoked link from working", async () => {
@@ -1959,7 +1957,7 @@ describe("World members", () => {
         .expect(403);
 
       expect(res.body.message).toBe(
-        "Saltmere has no free player place: members take 1 of its 3, and unused invite links hold 2. Revoke a link or remove someone to free a place.",
+        "Saltmere has no free player places. Revoke an unused invite or remove someone first.",
       );
       expect((await membership(ravi.userId))?.role).toBe("AUTHOR");
     });

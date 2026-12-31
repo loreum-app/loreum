@@ -573,6 +573,7 @@ export function recordedTables(): {
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
   loreArticle: ["infobox"],
+  questPath: ["points"],
 };
 
 const NOUN: Record<Table, [string, string]> = {
@@ -2507,6 +2508,7 @@ function flowchartView(
       return path.label ? `${String(path.label)} (${ends})` : ends;
     }),
     pathOrder: digestOf(paths.map((path) => [path.id, path.sortOrder])),
+    pathLines: digestOf(paths.map((path) => [path.id, path.points ?? null])),
     conditions: usesDigest(snapshot, [...nodes, ...paths]),
   };
 }

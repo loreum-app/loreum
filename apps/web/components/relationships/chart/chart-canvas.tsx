@@ -521,15 +521,12 @@ function Canvas({
             <LegendLine text="is strong against" dashed />
           </ul>
           {!readOnly && (
-            <p>
-              Drag from a card&apos;s dot to another card, or to an empty space
-              to add one.
-            </p>
+            <p>Drag from a dot to a card, or to empty space to add one.</p>
           )}
           {large && (
             <p>
-              Only the cards in view are drawn. The list has all{" "}
-              {chart.cards.length.toLocaleString("en")}.
+              See all {chart.cards.length.toLocaleString("en")} at once in the
+              list.
             </p>
           )}
         </div>

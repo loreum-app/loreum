@@ -27,7 +27,8 @@ export default function WorldsDocsPage() {
         MCP URL. World-wide settings, including visibility, timeline
         configuration, connected AI apps, API keys, and{" "}
         <DocLink href="/docs/export">exports</DocLink>, are under{" "}
-        <Ui>Settings</Ui> in the world sidebar.
+        <Ui>Settings</Ui> in the world sidebar. Renaming a world changes its web
+        address, so old links to it stop working.
       </P>
 
       <H3 id="templates">Templates</H3>
@@ -140,13 +141,13 @@ export default function WorldsDocsPage() {
 
       <H2 id="custom-types">Custom types</H2>
       <P>
-        Use <Ui>Add new type</Ui> in the world sidebar to define types such as
-        weapons, spells, ships, or species. A type has a name, an icon chosen
-        from the icon picker, a colour, and its own list of fields. Open the
-        type&apos;s list page and choose <Ui>Fields</Ui> to define them, or use{" "}
-        <Ui>Edit fields</Ui> when editing the type. Deleting a type that still
-        holds entities asks whether to move those entities to another type or
-        delete them.
+        Use <Ui>Add new type</Ui> in the world sidebar and choose{" "}
+        <Ui>Your own</Ui> to define types such as weapons or ships. A type has a
+        name, an icon chosen from the icon picker, a colour, and its own list of
+        fields. Open the type&apos;s list page and choose <Ui>Fields</Ui> to
+        define them, or use <Ui>Edit fields</Ui> when editing the type. Deleting
+        a type that still holds entities asks whether to move those entities to
+        another type or delete them.
       </P>
       <P>
         Fields can describe game stats. A number field can have a unit such as
@@ -157,8 +158,9 @@ export default function WorldsDocsPage() {
 
       <H3 id="ready-made-types">Ready-made types</H3>
       <P>
-        Choose <Ui>Add ready-made types</Ui> on the Entities page to add
-        species, cultures, languages, magic systems, spells and abilities, or
+        Use <Ui>Add new type</Ui> in the world sidebar, or <Ui>Add a type</Ui>{" "}
+        on the Entities page, and choose <Ui>Ready-made</Ui> to add species,
+        cultures, languages, magic systems, spells and abilities, or
         technologies with their fields and a stat sheet already set up. They
         work like types you made yourself, so you can rename them and change or
         delete their fields. If your world already has a type with the same
@@ -167,9 +169,12 @@ export default function WorldsDocsPage() {
       <P>
         With species added, a character&apos;s species links to a record of its
         own instead of being plain text. Loreum can make those records from the
-        species you have already written on your characters. A species&apos;
-        page lists its characters. A species that is marked secret stays hidden
-        from players and the public wiki, also on the characters that have it.
+        species you have already written on your characters. A species stays as
+        text if it is longer than 100 characters, contains <Code>[[ ]]</Code> or{" "}
+        <Code>|</Code>, or the character&apos;s kind has no species field. A
+        species&apos; page lists its characters. A species that is marked secret
+        stays hidden from players and the public wiki, also on the characters
+        that have it.
       </P>
 
       <H2 id="custom-fields">Custom fields</H2>

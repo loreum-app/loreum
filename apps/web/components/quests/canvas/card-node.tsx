@@ -48,10 +48,12 @@ export type CardNodeType = Node<
 export const CardActions = createContext<{
   openPath: (path: PathKey) => void;
   addNext: (kind: QuestNodeKind, from: PathRow) => void;
+  addOutcome: (nodeId: string) => void;
   openMenu: (nodeId: string, point: ScreenPoint) => void;
 }>({
   openPath: () => undefined,
   addNext: () => undefined,
+  addOutcome: () => undefined,
   openMenu: () => undefined,
 });
 
@@ -79,6 +81,9 @@ function PathStart({
   );
 }
 
+const addButtonClass =
+  "nodrag nopan -my-1 inline-flex shrink-0 items-center gap-1 rounded px-1 py-1 text-xs text-signal-text hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
+
 /** Adds the card a path leads to. Shown on paths that lead nowhere yet. */
 function NextButton({ row }: { row: PathRow }) {
   const { addNext } = useContext(CardActions);
@@ -92,7 +97,7 @@ function NextButton({ row }: { row: PathRow }) {
           }
           // Keeps the row, which opens the path's fields, from taking it.
           onClick={(event) => event.stopPropagation()}
-          className="nodrag nopan -my-1 inline-flex shrink-0 items-center gap-1 rounded px-1 py-1 text-xs text-signal-text hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+          className={addButtonClass}
         >
           <Plus aria-hidden className="size-3" />
           Next
@@ -131,7 +136,7 @@ export const CardNode = memo(function CardNode({
   data,
 }: NodeProps<CardNodeType>) {
   const { node, rows, active, openKey, readOnly } = data;
-  const { openPath } = useContext(CardActions);
+  const { openPath, addOutcome } = useContext(CardActions);
   const { icon: Icon, label } = cardKind(node.kind);
   const ending = node.kind === "ENDING";
   const next = onlyPath(rows);
@@ -247,6 +252,22 @@ export const CardNode = memo(function CardNode({
             />
           </div>
         ))}
+      {node.conversation && !readOnly && (
+        <div className="flex min-h-9 items-center border-t px-2.5">
+          <button
+            type="button"
+            aria-label="Add outcome"
+            onClick={(event) => {
+              event.stopPropagation();
+              addOutcome(node.id);
+            }}
+            className={addButtonClass}
+          >
+            <Plus aria-hidden className="size-3" />
+            Outcome
+          </button>
+        </div>
+      )}
     </div>
   );
 });

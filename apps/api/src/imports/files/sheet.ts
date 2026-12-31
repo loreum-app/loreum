@@ -40,4 +40,4 @@ export function isGuide([titles]: readonly SheetRow[]): boolean {
 }
 
 export const tooManyRows = (maxRows: number) =>
-  `One import can hold ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import one part at a time.`;
+  `One import can have up to ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import one part at a time.`;

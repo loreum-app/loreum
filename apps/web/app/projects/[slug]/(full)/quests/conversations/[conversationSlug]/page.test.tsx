@@ -764,7 +764,7 @@ describe("deleting", () => {
     await openMenu(/^Actions for Reply: Double/);
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(
-      "Everything under it is deleted too: 1 line and 1 ending. The Quiet Relay loses the paths from the endings that are deleted.",
+      "Everything under it is deleted too: 1 line and 1 outcome. The Quiet Relay loses the paths from the outcomes that are deleted.",
     );
     expect(sent).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));

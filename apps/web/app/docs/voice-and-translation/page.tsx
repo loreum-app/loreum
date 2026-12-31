@@ -86,7 +86,8 @@ export default function VoiceAndTranslationDocsPage() {
           </>,
           <>
             Choose <Ui>Upload translations</Ui> and pick the file. It has to be
-            an <Code>.xlsx</Code> file of at most 10 MB.
+            an <Code>.xlsx</Code> file of at most 10 MB. Loreum reads the
+            language from the sheet.
           </>,
           <>
             Check the review, then save. Nothing is saved before that, and you

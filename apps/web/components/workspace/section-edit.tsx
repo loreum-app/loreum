@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ApiError } from "@/lib/api";
 import {
@@ -412,11 +412,14 @@ export function useSectionEdit<T>({
 export function SectionEditButton({
   section,
   label,
+  empty = false,
   className,
 }: {
   section: Pick<SectionEdit<unknown>, "editing" | "open" | "attachEditButton">;
   /** What the button edits, for its accessible name: "Edit {label}". */
   label: string;
+  /** Nothing is stored yet, so the button says Add. */
+  empty?: boolean;
   className?: string;
 }) {
   const { editing, open, attachEditButton } = section;
@@ -427,15 +430,30 @@ export function SectionEditButton({
       ref={attachEditButton}
       variant="ghost"
       size="sm"
-      aria-label={`Edit ${label}`}
+      aria-label={`${empty ? "Add" : "Edit"} ${label}`}
       onClick={() => open()}
       className={cn("text-muted-foreground", className)}
     >
-      <Pencil />
-      Edit
+      {empty ? <Plus /> : <Pencil />}
+      {empty ? "Add" : "Edit"}
     </Button>
   );
 }
+
+/**
+ * For a SectionEditButton that shows while the pointer is over its part of
+ * the page, which has the class group/part, or a keyboard moves through it.
+ * Screens without a pointer always show it.
+ */
+export const EDIT_ON_HOVER =
+  "opacity-0 group-hover/part:opacity-100 group-has-focus-visible/part:opacity-100 [@media(hover:none)]:opacity-100";
+
+/**
+ * For what an EDIT_ON_HOVER button takes the place of. It takes no clicks, as
+ * it would otherwise cover the button while faded.
+ */
+export const GIVES_WAY_ON_HOVER =
+  "pointer-events-none group-hover/part:opacity-0 group-has-focus-visible/part:opacity-0 [@media(hover:none)]:opacity-0";
 
 /**
  * Wraps a section's inputs with the keyboard shortcuts, then shows the

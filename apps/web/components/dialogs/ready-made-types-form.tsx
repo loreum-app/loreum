@@ -12,8 +12,6 @@ import type {
 import { Button } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -32,7 +30,7 @@ const characters = (count: number) =>
   count === 1 ? "1 character" : `${count} characters`;
 
 const skippedText = (count: number) =>
-  `${characters(count)} ${count === 1 ? "keeps its" : "keep their"} species as text, because it can't become a record. Usually the text is longer than 100 characters or contains [[ ]] or |, or the character's kind has no species field.`;
+  `${characters(count)} ${count === 1 ? "keeps its" : "keep their"} species as text, because it can't become a record.`;
 
 /** What the requests of this dialog have done, added up. */
 interface Outcome {
@@ -46,42 +44,22 @@ interface Outcome {
 
 /**
  * Adds Species, Cultures, and the other types Loreum has ready. They are
- * ordinary custom types once added.
+ * ordinary custom types once added. After adding, it shows what was done under
+ * a dialog title of its own.
  */
-export function AddReadyMadeTypesDialog({
-  open,
-  onOpenChange,
+export function ReadyMadeTypesForm({
   projectSlug,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  projectSlug: string;
-  /** Called after types were added, and after that was undone. */
-  onChanged: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-        {open && (
-          <AddTypes
-            projectSlug={projectSlug}
-            onChanged={onChanged}
-            close={() => onOpenChange(false)}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AddTypes({
-  projectSlug,
-  onChanged,
+  onAdded,
+  onUndone,
+  onDirtyChange,
   close,
 }: {
   projectSlug: string;
-  onChanged: () => void;
+  /** Called after each request that added types or linked characters. */
+  onAdded: () => void;
+  /** Called after some or all of that was undone. */
+  onUndone: () => void;
+  onDirtyChange: (dirty: boolean) => void;
   close: () => void;
 }) {
   const path = `/projects/${projectSlug}/ready-made-types`;
@@ -111,6 +89,11 @@ function AddTypes({
   const skipped = offer?.speciesAsText.skipped ?? 0;
   const links = linkSpecies && hasSpecies && written > 0;
   const canAdd = !saving && (picked.length > 0 || links);
+  const dirty = outcome === null && (picked.length > 0 || links);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const send = async (body: AddReadyMadeTypesRequest, action: string) => {
     setSaving(true);
@@ -130,7 +113,7 @@ function AddTypes({
           ...(result.historyEntryId === null ? [] : [result.historyEntryId]),
         ],
       }));
-      onChanged();
+      onAdded();
     } catch (err) {
       setError(failureMessage(err, action));
     } finally {
@@ -162,11 +145,11 @@ function AddTypes({
             },
         );
       }
-      onChanged();
+      onUndone();
       close();
     } catch (err) {
       setError(undoFailureText(err, "Couldn't undo it. "));
-      onChanged();
+      onUndone();
       setSaving(false);
     }
   };
@@ -189,7 +172,7 @@ function AddTypes({
           </DialogTitle>
           <DialogDescription>
             {types.length > 0 &&
-              "You can rename them and change their fields like any other type. "}
+              "You can rename them and change their fields. "}
             {linked > 0 &&
               `${characters(linked)} now ${
                 linked === 1 ? "links" : "link"
@@ -232,13 +215,6 @@ function AddTypes({
 
   return (
     <form onSubmit={add}>
-      <DialogHeader>
-        <DialogTitle>Add ready-made types</DialogTitle>
-        <DialogDescription>
-          Each one comes with its own fields. You can change everything about it
-          afterwards.
-        </DialogDescription>
-      </DialogHeader>
       <div className="mt-4 space-y-4">
         {offer ? (
           <ul className="divide-y rounded-xl border">
@@ -317,7 +293,7 @@ function TypeRow({
             {type.added
               ? `Already in your world as "${type.added.name}".`
               : type.uses
-                ? `Uses your own type "${type.uses.name}" and adds its links.`
+                ? `Uses your "${type.uses.name}" type and links it to the others.`
                 : `Fields: ${type.fields.join(", ")}.`}
           </p>
         </div>
@@ -350,8 +326,8 @@ function SpeciesChoice({
           Make species from what is written on {characters(offer.characters)}
         </Label>
         <p id={`${id}-about`} className="text-xs text-muted-foreground">
-          Loreum creates a record for each species and links the characters to
-          it: {names.format(offer.names)}.
+          This adds {names.format(offer.names)} and links the characters to
+          them.
           {offer.skipped > 0 && ` ${skippedText(offer.skipped)}`}
         </p>
       </div>

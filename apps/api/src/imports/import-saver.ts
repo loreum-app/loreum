@@ -200,7 +200,7 @@ export class ImportSaver {
       await this.entitlements.imageStorage(ownerId);
     if (usedBytes + bytes > limitBytes) {
       throw new ImportStopped(
-        "The world's owner doesn't have enough image storage for these pictures. Import without pictures, or free up space first.",
+        "These pictures don't fit in the world owner's image storage. Import without them, or free up space first.",
       );
     }
   }

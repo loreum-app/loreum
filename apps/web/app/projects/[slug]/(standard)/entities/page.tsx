@@ -8,9 +8,10 @@ import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { Building2, MapPin, Plus, Users, type LucideIcon } from "lucide-react";
 import { Button } from "@loreum/ui/button";
-import { AddReadyMadeTypesDialog } from "@/components/dialogs/add-ready-made-types-dialog";
+import { AddEntityTypeDialog } from "@/components/dialogs/add-entity-type-dialog";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
 import type { ProjectSummaryResponse } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
@@ -41,6 +42,8 @@ export default function EntitiesOverviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const readOnly = useWorldReadOnly();
+  const { project } = useProject();
+  const hasQuests = useQuestsAvailable(params.slug, project.kind);
 
   // Entity counts change with every write elsewhere, so the shared type list
   // is refreshed for its counts whenever this page opens.
@@ -114,7 +117,7 @@ export default function EntitiesOverviewPage() {
         <div>
           <h1 className="text-3xl tracking-[-0.035em]">Entities</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Every kind of thing in your world, and how many of each.
+            Everything in your world, by type.
           </p>
         </div>
         {!readOnly && (
@@ -124,7 +127,7 @@ export default function EntitiesOverviewPage() {
             onClick={() => setAdding(true)}
           >
             <Plus />
-            Add ready-made types
+            Add a type
           </Button>
         )}
       </div>
@@ -175,11 +178,11 @@ export default function EntitiesOverviewPage() {
           <TileGridFillers count={tiles.length} />
         </ul>
       )}
-      <AddReadyMadeTypesDialog
+      <AddEntityTypeDialog
         open={adding}
         onOpenChange={setAdding}
         projectSlug={params.slug}
-        onChanged={reloadTypes}
+        hasQuests={hasQuests}
       />
     </>
   );

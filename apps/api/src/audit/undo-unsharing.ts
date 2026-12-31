@@ -833,8 +833,8 @@ function sharingSentence(
   if (!first) return [];
   const [singly, together] =
     tense === "will"
-      ? ["will be shared with nobody", "will be shared with nobody"]
-      : ["is shared with nobody", "are shared with nobody"];
+      ? ["will be hidden", "will be hidden"]
+      : ["is hidden", "are hidden"];
   if (things.length > 1) {
     const groups = named(things);
     const rest = `${verbs.many} and ${together} until you share them again`;

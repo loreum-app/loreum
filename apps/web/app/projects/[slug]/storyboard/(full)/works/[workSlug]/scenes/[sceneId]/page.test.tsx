@@ -426,7 +426,7 @@ describe("scene outline", () => {
     fireEvent.click(outlineButton("Show outline"));
 
     const drawer = screen.getByRole("dialog", { name: "Outline" });
-    expect(drawer).toHaveTextContent("No description yet.");
+    expect(drawer).toHaveTextContent("Description");
     expect(editor.view.dom.isConnected).toBe(true);
     expect(editor.isDestroyed).toBe(false);
 
@@ -456,7 +456,7 @@ describe("scene outline", () => {
     setWidth(1280);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getAllByText("No description yet.")).toHaveLength(1);
+    expect(screen.getAllByText("Description")).toHaveLength(1);
     expect(
       screen.getByRole("complementary", { name: "Scene outline" }),
     ).toBeVisible();
@@ -511,9 +511,9 @@ describe("editing the outline from the scene", () => {
     }) as typeof api);
     return sent;
   }
-  const editOutline = () =>
+  const press = (name: string) =>
     act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Edit outline" }));
+      fireEvent.click(screen.getByRole("button", { name }));
     });
   const describeScene = (text: string) =>
     act(() => {
@@ -522,46 +522,155 @@ describe("editing the outline from the scene", () => {
       );
       box.editor.commands.setContent(text);
     });
-  const saveOutline = () => {
-    const form = screen.getByLabelText("Description").closest("form")!;
-    return act(async () => {
-      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+  /** Saves the form that is open in the outline. */
+  const saveField = () =>
+    act(async () => {
+      fireEvent.click(
+        within(
+          screen.getByRole("complementary", { name: "Scene outline" }),
+        ).getByRole("button", { name: "Save" }),
+      );
     });
-  };
+  const oldDraftKey = "loreum:section-draft:project-1/scene-1/outline";
 
-  it("saves the outline and leaves the unsaved text and the draft status alone", async () => {
+  it("saves only the field that was edited, and leaves the unsaved text alone", async () => {
     const sent = serveSaves();
     const editor = await renderManuscript();
     act(() => {
       editor.commands.setContent("Unsaved words.");
     });
 
-    await editOutline();
-    expect(screen.getByLabelText("Title")).toHaveValue("The Bell");
-    fireEvent.change(screen.getByLabelText("Title"), {
-      target: { value: "The Drowned Bell" },
-    });
+    await press("Add description");
+    expect(screen.queryByLabelText("Title")).toBeNull();
     describeScene("Mira hears it.");
-    await saveOutline();
+    await saveField();
 
-    expect(sent).toEqual([
-      {
-        title: "The Drowned Bell",
-        description: "Mira hears it.",
-        plotlineSlugs: [],
-        povCharacterSlugs: [],
-        locationSlugs: [],
-        timelineEventId: null,
-        styleNotes: null,
-        characterSlugs: [],
-      },
-    ]);
+    expect(sent).toEqual([{ description: "Mira hears it." }]);
+    expect(screen.getByText("Mira hears it.")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Edit description" }),
+    ).toHaveFocus();
+    expect(editor.getText()).toBe("Unsaved words.");
+  });
+
+  it("renames the scene at its heading", async () => {
+    const sent = serveSaves();
+    await renderManuscript();
+
+    await press("Edit title");
+    const title = screen.getByLabelText("Title");
+    fireEvent.change(title, { target: { value: "The Drowned Bell" } });
+    await act(async () => {
+      fireEvent.keyDown(title, { key: "s", ctrlKey: true });
+    });
+
+    expect(sent).toEqual([{ title: "The Drowned Bell" }]);
     expect(
       screen.getByRole("heading", { name: "The Drowned Bell" }),
     ).toBeVisible();
-    expect(screen.getByText("Mira hears it.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Edit outline" })).toHaveFocus();
-    expect(editor.getText()).toBe("Unsaved words.");
+  });
+
+  it("adds a character, marks them as the POV, and shows them after saving", async () => {
+    const mira = {
+      id: "e1",
+      name: "Mira",
+      slug: "mira",
+      type: "CHARACTER",
+      itemTypeSlug: null,
+    };
+    const sent: unknown[] = [];
+    const novel = {
+      ...scene,
+      chapter: {
+        ...scene.chapter,
+        work: { ...scene.chapter.work, format: "NOVEL" },
+      },
+    };
+    let stored: Record<string, unknown> = novel;
+    vi.mocked(api).mockImplementation(((
+      url: string,
+      init?: { method?: string; body?: string },
+    ) => {
+      if (init?.method === "PATCH") {
+        sent.push(JSON.parse(init.body ?? "{}"));
+        stored = {
+          ...novel,
+          characters: [
+            { entityId: "e1", role: null, isPov: true, entity: mira },
+          ],
+        };
+        return Promise.resolve(stored);
+      }
+      if (url === "/projects/reach/entities") return Promise.resolve([mira]);
+      return Promise.resolve(url.includes("/scenes/") ? stored : []);
+    }) as typeof api);
+    await renderManuscript();
+
+    await press("Add characters");
+    fireEvent.click(screen.getByLabelText("Characters"));
+    const search = screen.getByLabelText("Search characters and items...");
+    fireEvent.change(search, { target: { value: "mira" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "POV: Mira" }));
+    await saveField();
+
+    expect(sent).toEqual([{ povCharacterSlugs: ["mira"], characterSlugs: [] }]);
+    expect(
+      screen.getByRole("link", { name: "Mira" }).parentElement,
+    ).toHaveTextContent("Mira POV");
+  });
+
+  it("closes an unchanged field when another is opened, and keeps a changed one", async () => {
+    serveSaves();
+    await renderManuscript();
+
+    await press("Add description");
+    await press("Add style notes");
+    expect(screen.queryByLabelText("Description")).toBeNull();
+    act(() => {
+      screen
+        .getByLabelText<HTMLElement & { editor: Editor }>("Style notes")
+        .editor.commands.setContent("Present tense.");
+    });
+    await press("Add location");
+
+    expect(screen.getByLabelText("Style notes")).toBeVisible();
+    expect(screen.getByLabelText("Locations")).toBeVisible();
+  });
+
+  it("reopens the fields that a draft of the whole outline had changed", async () => {
+    const opened = {
+      title: "The Bell",
+      description: "",
+      draftStatus: "DRAFT",
+      plotlineSlugs: [],
+      povSlugs: [],
+      locationSlugs: [],
+      timelineEventId: "",
+      characterSlugs: [],
+      styleNotes: "",
+    };
+    window.localStorage.setItem(
+      oldDraftKey,
+      JSON.stringify({
+        values: {
+          ...opened,
+          title: "The Drowned Bell",
+          povSlugs: ["mira"],
+        },
+        opened,
+      }),
+    );
+    serveSaves();
+    await renderManuscript();
+
+    expect(screen.getByLabelText("Title")).toHaveValue("The Drowned Bell");
+    expect(screen.getByRole("button", { name: "POV: mira" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByLabelText("Description")).toBeNull();
+    expect(window.localStorage.getItem(oldDraftKey)).toBeNull();
   });
 
   it("keeps what was typed in the drawer when it is closed and opened again", async () => {
@@ -569,7 +678,7 @@ describe("editing the outline from the scene", () => {
     serveSaves();
     await renderManuscript();
     fireEvent.click(screen.getByRole("button", { name: "Show outline" }));
-    await editOutline();
+    await press("Add description");
     describeScene("Mira hears it.");
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -586,15 +695,15 @@ describe("editing the outline from the scene", () => {
     serveSaves();
     await renderManuscript();
     fireEvent.click(screen.getByRole("button", { name: "Show outline" }));
-    await editOutline();
-    fireEvent.change(screen.getByLabelText("Title"), {
-      target: { value: "The Drowned Bell" },
-    });
+    await press("Add description");
+    describeScene("Mira hears it.");
 
     setWidth(1280);
 
-    expect(screen.getAllByLabelText("Title")).toHaveLength(1);
-    expect(screen.getByLabelText("Title")).toHaveValue("The Drowned Bell");
+    expect(screen.getAllByLabelText("Description")).toHaveLength(1);
+    expect(screen.getByLabelText("Description")).toHaveTextContent(
+      "Mira hears it.",
+    );
   });
 
   it("names what the scene has chosen when the lists of choices can't load", async () => {
@@ -609,19 +718,20 @@ describe("editing the outline from the scene", () => {
         : Promise.reject(new Error("offline"))) as typeof api);
     await renderManuscript();
 
-    await editOutline();
+    await press("Edit location");
 
-    const form = screen.getByLabelText("Title").closest("form")!;
-    expect(form).toHaveTextContent("The Reach");
-    expect(form).not.toHaveTextContent("reach-island");
+    expect(
+      screen.getByRole("button", { name: "Remove The Reach" }),
+    ).toBeVisible();
   });
 
-  it("loads the form's choices only once the form is open", async () => {
+  it("loads the choices only once a form that needs them is open", async () => {
     serveSaves();
     await renderManuscript();
+    await press("Add description");
     expect(api).not.toHaveBeenCalledWith("/projects/reach/entities");
 
-    await editOutline();
+    await press("Add characters");
 
     expect(api).toHaveBeenCalledWith("/projects/reach/entities");
   });

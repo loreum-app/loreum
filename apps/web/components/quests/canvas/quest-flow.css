@@ -93,6 +93,49 @@
   background: var(--background);
 }
 
+/* A point of a line: a quiet dot in a larger area to grab. */
+.quest-flow .quest-line-point {
+  position: absolute;
+  /* Above every line and card, so none of them takes the press. */
+  z-index: 1001;
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  outline: none;
+  cursor: move;
+  pointer-events: all;
+  touch-action: none;
+}
+
+.quest-flow .quest-line-point::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  content: "";
+}
+
+.quest-flow .quest-line-point[data-shown="true"]::before,
+.quest-flow .quest-line-point:hover::before,
+.quest-flow .quest-line-point:focus::before {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--signal);
+  background: var(--background);
+}
+
+.quest-flow .quest-line-point:focus::before {
+  background: var(--signal);
+}
+
+.quest-flow .quest-line-point:focus-visible::before {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .quest-flow .react-flow__edge:focus-visible .react-flow__edge-path {
   stroke: var(--ring);
   stroke-width: 3;

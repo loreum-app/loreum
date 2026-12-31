@@ -77,12 +77,12 @@ export function columnUseGroups(
         {
           use: "notes",
           label: "Notes",
-          hint: "Your own working notes. In a lore article, they become a secret section.",
+          hint: "Only authors can read these.",
         },
         {
           use: "secrets",
           label: "Secrets",
-          hint: "Hidden facts. A character's own player sees them too. In a lore article, they become a secret section.",
+          hint: "Hidden facts. A character's player can read them too.",
         },
       ],
     },
@@ -92,12 +92,12 @@ export function columnUseGroups(
         {
           use: "field",
           label: `Field "${heading}"`,
-          hint: "Uses the matching field, or adds a new one. In a lore article, it becomes one of the facts.",
+          hint: "Adds the field if you don't have it yet.",
         },
         {
           use: "secret",
           label: "Marks hidden records (yes/no)",
-          hint: "Yes hides the record. In a column named Public, no hides the record.",
+          hint: "Yes hides the record. In a column named Public, No does.",
         },
         { use: "ignore", label: "Don't import" },
       ],
@@ -114,10 +114,10 @@ export function columnRowsNote(
   use: ImportColumnUse,
 ): string | null {
   if (use === "category" && kind !== "ARTICLE") {
-    return "Only lore articles have a category, so Loreum imports this column only for rows that are lore articles.";
+    return "Only lore articles have a category. Other rows skip this column.";
   }
   if (use === "otherNames" && kind === "ARTICLE") {
-    return "Lore articles don't have other names, so Loreum imports this column only for rows that aren't lore articles.";
+    return "Lore articles don't have other names, so they skip this column.";
   }
   return null;
 }

@@ -60,8 +60,8 @@ function UnlinkedNames() {
       <h1>Unlinked names</h1>
       <p className="mt-1 mb-8 text-sm text-muted-foreground">
         {model && id
-          ? "Names in this text that match a record and aren't linked to it yet."
-          : "Names in your texts that match a record and aren't linked to it yet."}
+          ? "Names in this text that could link to a record."
+          : "Names in your writing that could link to a record."}
       </p>
       {model && id ? (
         <>
@@ -107,7 +107,9 @@ function WholeWorld({ slug }: { slug: string }) {
       });
     }
     setOfferedAgain(
-      change.dismissed ? null : `"${change.names[0]!.name}" is offered again.`,
+      change.dismissed
+        ? null
+        : `"${change.names[0]!.name}" will be suggested again.`,
     );
     // The row can be gone, and with it the button that had the focus.
     if (isFromRefused) status.current?.focus({ preventScroll: true });
@@ -118,9 +120,7 @@ function WholeWorld({ slug }: { slug: string }) {
   }
   if (!summary) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Searching the world&apos;s texts...
-      </p>
+      <p className="text-sm text-muted-foreground">Searching your world...</p>
     );
   }
   const { named, shared, total, refused } = summary;
@@ -129,9 +129,7 @@ function WholeWorld({ slug }: { slug: string }) {
     <div className="space-y-10">
       {!total && (
         <p className="text-sm text-muted-foreground">
-          {refused.length
-            ? "No other names in your texts are waiting for a link."
-            : "Every name in your texts that matches a record is linked."}
+          {refused.length ? "Nothing else to link." : "Every name is linked."}
         </p>
       )}
       {named.length > 0 && (
@@ -174,8 +172,7 @@ function WholeWorld({ slug }: { slug: string }) {
       )}
       {named.length + shared.length < total && (
         <p className="text-sm text-muted-foreground">
-          These are the {named.length + shared.length} names with the most
-          places, of {total} in all.
+          Showing {named.length + shared.length} of {total} names.
         </p>
       )}
       <div className="space-y-4">
@@ -186,7 +183,7 @@ function WholeWorld({ slug }: { slug: string }) {
           className="text-sm text-muted-foreground outline-none"
         >
           {offeredAgain}
-          {searching && " Searching the world's texts again..."}
+          {searching && " Searching again..."}
         </p>
         {error && <LoadFailure message={error} onRetry={retry} />}
         {refused.length > 0 && (

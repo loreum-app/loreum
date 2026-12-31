@@ -165,9 +165,7 @@ describe("MembersPanel", () => {
     renderPanel();
 
     expect(
-      await screen.findByText(
-        /Dana and Ravi can invite people and change roles\./,
-      ),
+      await screen.findByText(/Dana and Ravi can invite people\./),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Invite" }),
@@ -316,7 +314,7 @@ describe("MembersPanel", () => {
     expect(notice).toHaveTextContent(
       "Dana's plan has 1 seat for GMs, and Dana's worlds have 2.",
     );
-    expect(notice).toHaveTextContent("Dana chooses who stays from this page");
+    expect(notice).toHaveTextContent("Dana chooses who stays active");
     expect(
       within(notice).queryByRole("link", { name: "Change your plan" }),
     ).toBeNull();
@@ -336,7 +334,7 @@ describe("MembersPanel", () => {
     expect(screen.getAllByText("Author")).toHaveLength(2);
     expect(screen.getByText("Reader")).toBeInTheDocument();
     expect(
-      screen.getByText(/so is each Author in any of your worlds/),
+      screen.getByText(/so does every Author in your worlds/),
     ).toBeInTheDocument();
   });
 
@@ -411,11 +409,7 @@ describe("MembersPanel", () => {
     expect(screen.getByTestId("invite-link")).toHaveTextContent(
       "http://localhost:3420/invite/lrmi_abc",
     );
-    expect(
-      screen.getByText(
-        /This invite is for sam@example\.com\. To join with an account that uses another address, they need a code/,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/They'll join as a Player/)).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
       "/projects/saltmere/members/invites",
       {
@@ -480,7 +474,7 @@ describe("MembersPanel", () => {
 
     expect(
       await screen.findByText(
-        /Loreum can't send email from this server, so copy this link and send it to sam@example\.com\./,
+        /Copy this link and send it to sam@example\.com\./,
       ),
     ).toBeInTheDocument();
     expect(
@@ -570,7 +564,7 @@ describe("MembersPanel", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
 
     expect(within(dialog).getByTestId("seat-note")).toHaveTextContent(
-      "Every seat is taken. Until one is free, you can only invite someone who already uses a seat in another of your worlds.",
+      "Every seat is taken. You can only invite someone who already has one in another of your worlds.",
     );
     expect(
       within(dialog).getByRole("button", { name: "Add a seat" }),
@@ -903,7 +897,7 @@ describe("MembersPanel", () => {
       expect(await screen.findByText("3 of 3")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /a seat/ })).toBeNull();
       expect(
-        screen.getByText(/Dana is one seat, and so is each GM/),
+        screen.getByText(/Dana uses one seat, and so does every GM/),
       ).toBeInTheDocument();
     });
 
@@ -920,27 +914,35 @@ describe("MembersPanel", () => {
 
         expect(
           await screen.findByText(
-            `You are one seat, and so is each ${author} in any of your worlds. A seat is $12 a month, plus tax. ${players} are free.`,
+            `You use one seat, and so does every ${author} in your worlds. A seat is $12 a month, plus tax. ${players} are free.`,
           ),
         ).toBeInTheDocument();
       },
     );
 
-    it("says a removed GM's seat stays on the bill only when the owner pays for it", async () => {
-      serve(teamPlan({ planSource: "complimentary", billingInterval: null }));
-      renderPanel();
+    it.each([
+      ["paid", "month", true],
+      ["complimentary", null, false],
+    ] as const)(
+      "says whether the owner keeps paying for a removed GM's seat on a %s plan",
+      async (planSource, billingInterval, pays) => {
+        serve(teamPlan({ planSource, billingInterval }));
+        renderPanel();
 
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Actions for Ravi Menon" }),
-      );
-      fireEvent.click(
-        await screen.findByRole("menuitem", { name: "Remove from world" }),
-      );
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Actions for Ravi Menon" }),
+        );
+        fireEvent.click(
+          await screen.findByRole("menuitem", { name: "Remove from world" }),
+        );
 
-      const dialog = await screen.findByRole("dialog");
-      expect(dialog).toHaveTextContent("Their seat becomes free");
-      expect(dialog).not.toHaveTextContent("bill");
-    });
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog).toHaveTextContent("Ravi loses access to");
+        expect(
+          dialog.textContent!.includes("You keep paying for their seat"),
+        ).toBe(pays);
+      },
+    );
   });
 
   describe("before the Team plan is available", () => {

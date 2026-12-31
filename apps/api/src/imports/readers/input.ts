@@ -61,7 +61,7 @@ export class Warnings {
     this.hid(
       `${mark} may mean a secret`,
       ({ isOne, these }) =>
-        `${mark} may mean a secret, so Loreum hid ${these}. If ${isOne ? "it isn't" : "they aren't"} secret, untick Hidden for ${isOne ? "it" : "them"} under Records.`,
+        `${mark} may mean a secret, so ${these} ${isOne ? "is" : "are"} hidden. You can untick Hidden under Records.`,
       { file, key, row },
     );
   }
@@ -71,7 +71,7 @@ export class Warnings {
     this.hid(
       `${mark} may mean a secret text`,
       ({ these }) =>
-        `${mark} may mean a secret, so Loreum made its text a secret section in ${these}. If the text isn't secret, share it after the import.`,
+        `${mark} may mean a secret, so its text is hidden in ${these}. You can share it after the import.`,
       { file, key },
     );
   }
@@ -80,8 +80,8 @@ export class Warnings {
   hidUnreadable(file: string, key: string, row?: number): void {
     this.hid(
       "HTML",
-      ({ isOne, these }) =>
-        `Loreum couldn't read the HTML in ${these}, so it hid the text in case it holds ${isOne ? "a secret" : "secrets"}.`,
+      ({ these }) =>
+        `Loreum couldn't read the HTML in ${these}, so the text is hidden to be safe.`,
       { file, key, row },
     );
   }
@@ -135,5 +135,5 @@ export function extensionOf(path: string): string {
 
 export const tooManyRecords = (maxRecords: number) =>
   new FileRefusal(
-    `One import can hold ${maxRecords.toLocaleString("en-US")} records. Split the files into smaller imports.`,
+    `One import can have up to ${maxRecords.toLocaleString("en-US")} records. Split the files into smaller imports.`,
   );

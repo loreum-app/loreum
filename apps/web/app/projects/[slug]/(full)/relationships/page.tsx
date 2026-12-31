@@ -13,6 +13,7 @@ import { Network, Plus, Workflow } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import type { GalaxyEditing } from "@/components/galaxy/detail-card";
@@ -59,8 +60,7 @@ interface CreateRequest {
 // The server can't see the address; the page reads it after hydrating.
 const serverView = (): GalaxyViewName => "map";
 
-const DELETE_DESCRIPTION =
-  "Both entities stay; only the connection between them is removed. You can undo the delete from History.";
+const DELETE_DESCRIPTION = "Both entities stay. You can undo this in History.";
 
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -385,27 +385,21 @@ function PageFrame({
   );
 }
 
-/**
- * The empty state; with onCreate it offers New relationship itself. The hint
- * to connect entities shows only when the world accepts writes.
- */
+/** The empty state; with onCreate it offers New relationship itself. */
 function EmptyWorld({ onCreate }: { onCreate?: () => void }) {
-  const readOnly = useWorldReadOnly();
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-      <Network className="mb-4 h-10 w-10 text-muted-foreground" />
-      <p className="mb-2 text-lg font-medium">No relationships yet</p>
-      {!readOnly && (
-        <p className="text-sm text-muted-foreground">
-          Connect entities to define how they relate to each other
-        </p>
-      )}
-      {onCreate && (
-        <Button className="mt-6" onClick={onCreate}>
-          <Plus className="mr-1 h-4 w-4" />
-          New relationship
-        </Button>
-      )}
-    </div>
+    <EmptyList
+      icon={Network}
+      title="No relationships yet"
+      hint="Connect entities to define how they relate to each other."
+      action={
+        onCreate && (
+          <Button onClick={onCreate}>
+            <Plus className="mr-1 h-4 w-4" />
+            New relationship
+          </Button>
+        )
+      }
+    />
   );
 }

@@ -97,6 +97,7 @@ export function path(
     outcomes: [],
     sortOrder: 0,
     endingLineId: null,
+    points: [],
     ...more,
   };
 }
@@ -143,6 +144,8 @@ export function quietRelay(): Quest {
             name: "Fenn asks for help",
             slug: "fenn-asks-for-help",
             speakers: [FENN],
+            takesOutcomes: false,
+            openLineId: null,
           },
         },
       ),
@@ -201,6 +204,8 @@ export function quietRelay(): Quest {
             name: "Sable on the channel",
             slug: "sable-on-the-channel",
             speakers: [SABLE],
+            takesOutcomes: false,
+            openLineId: "line-threat",
           },
         },
       ),

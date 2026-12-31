@@ -160,6 +160,7 @@ describe("ProjectSidebar", () => {
 
     expect(navigation()).toEqual([
       "Dashboard",
+      "Entities",
       "Characters",
       "Locations",
       "Organizations",
@@ -175,11 +176,46 @@ describe("ProjectSidebar", () => {
     ]);
   });
 
+  it("opens the Entities page from the group's heading, and the arrow only hides the types", async () => {
+    address.path = "/projects/saltmere/entities";
+    renderSidebar(membership("OWNER"));
+
+    const heading = screen.getByRole("link", { name: "Entities" });
+    expect(heading).toHaveAttribute("href", "/projects/saltmere/entities");
+    expect(heading).toHaveAttribute("aria-current", "page");
+    const arrow = screen.getByRole("button", { name: "Entity types" });
+    expect(arrow).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(arrow);
+
+    expect(arrow).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Characters" })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: "Entities" })).toBeVisible();
+  });
+
+  it("adds a type in a dialog", async () => {
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/ready-made-types")
+        ? { types: [], speciesAsText: { characters: 0, names: [], skipped: 0 } }
+        : [],
+    );
+    renderSidebar(membership("OWNER"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add new type" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Add a type" }),
+    ).toBeVisible();
+  });
+
   it("shows a player only the sections players can read", () => {
     renderSidebar(membership("PLAYER"));
 
     expect(navigation()).toEqual([
       "Dashboard",
+      "Entities",
       "Characters",
       "Locations",
       "Organizations",
@@ -198,6 +234,7 @@ describe("ProjectSidebar", () => {
     renderSidebar(membership("PLAYER"), open);
     expect(navigation()).toEqual([
       "Dashboard",
+      "Entities",
       "Characters",
       "Locations",
       "Organizations",

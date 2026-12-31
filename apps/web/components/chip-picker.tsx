@@ -16,6 +16,7 @@ export function ChipPicker({
   selected,
   options,
   exclude = [],
+  chipAction,
   onChange,
   addLabel,
   searchLabel,
@@ -32,8 +33,10 @@ export function ChipPicker({
    * with no option shows as the slug.
    */
   options: { slug: string; name: string; sublabel?: string }[];
-  /** Slugs the picker doesn't offer, such as the POV in the cast. */
+  /** Slugs the picker doesn't offer. */
   exclude?: string[];
+  /** A control shown on a chosen record's chip. */
+  chipAction?: (chosen: { slug: string; name: string }) => React.ReactNode;
   onChange: (slugs: string[]) => void;
   addLabel: string;
   searchLabel: string;
@@ -57,6 +60,7 @@ export function ChipPicker({
               className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
             >
               {name}
+              {chipAction?.({ slug, name })}
               <button
                 type="button"
                 aria-label={`Remove ${name}`}

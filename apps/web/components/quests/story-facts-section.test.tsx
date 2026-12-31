@@ -86,7 +86,7 @@ describe("the story facts page", () => {
     await show();
     const approval = row("Approval");
     expect(approval.getByText("Number")).toBeVisible();
-    expect(approval.getByText("Starts at 0")).toBeVisible();
+    expect(approval.getByText("Starts as 0")).toBeVisible();
     expect(approval.getByText("in Meeting: goes up by 2")).toBeVisible();
     expect(approval.getByRole("link", { name: "Yes." })).toHaveAttribute(
       "href",
@@ -113,7 +113,7 @@ describe("the story facts page", () => {
     fireEvent.pointerDown(number);
     fireEvent.click(number);
     const start = dialog.getByRole("textbox", {
-      name: "When the story starts",
+      name: "Starts as",
     });
     fireEvent.change(start, { target: { value: "some" } });
     fireEvent.click(dialog.getByRole("button", { name: "Create" }));

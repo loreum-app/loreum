@@ -55,7 +55,7 @@ const FIRST_RECORDS: {
   {
     icon: BookOpen,
     title: "Start a work",
-    description: "A novel, film, game, or campaign, with its scenes",
+    description: "A novel, film, game, or campaign",
     record: { kind: "work" },
   },
 ];

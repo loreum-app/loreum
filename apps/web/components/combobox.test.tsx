@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 
@@ -219,5 +225,55 @@ describe("Combobox", () => {
     expect(onCreate).not.toHaveBeenCalled();
     expect(onValueChange).not.toHaveBeenCalled();
     expect(search).toBeInTheDocument();
+  });
+});
+
+describe("Pressing Enter in the search field", () => {
+  const search = (text: string) => {
+    const field = screen.getByLabelText("Search locations...");
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.keyDown(field, { key: "Enter" });
+  };
+
+  it("chooses the first match and closes the list", async () => {
+    const { onValueChange } = renderCombobox();
+    openPopup("Link a location...");
+
+    search("arch");
+
+    expect(onValueChange.mock.calls).toEqual([["the-archive"]]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("chooses the option with exactly that name before one that contains it", () => {
+    const { onValueChange } = renderCombobox({
+      options: [{ value: "old-harbor", label: "Old Harbor" }, ...LOCATIONS],
+    });
+    openPopup("Link a location...");
+
+    search("harbor");
+
+    expect(onValueChange.mock.calls).toEqual([["harbor"]]);
+  });
+
+  it("chooses nothing when nothing is typed or nothing matches", () => {
+    const { onValueChange } = renderCombobox();
+    openPopup("Link a location...");
+
+    search("");
+    search("moon");
+
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("still creates where Enter creates, though an option matches", () => {
+    const onCreate = vi.fn();
+    const { onValueChange } = renderCombobox({ onCreate, createOnEnter: true });
+    openPopup("Link a location...");
+
+    search("Harbor");
+
+    expect(onCreate.mock.calls).toEqual([["Harbor"]]);
+    expect(onValueChange).not.toHaveBeenCalled();
   });
 });

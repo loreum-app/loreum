@@ -352,7 +352,7 @@ export function FieldSettings({
           />
           <p id={id("key-hint")} className="text-xs text-muted-foreground">
             {draft.saved
-              ? "A saved key can't change, because values are stored under it."
+              ? "You can't change this after saving."
               : "Formulas, MCP, and the API use this name."}
           </p>
         </div>
@@ -483,7 +483,6 @@ export function FieldSettings({
                 className="text-xs text-muted-foreground"
               >
                 A calculated field shown under the number, such as a modifier.
-                It isn&apos;t shown again as its own cell.
               </p>
             </div>
           )}

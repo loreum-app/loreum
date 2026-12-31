@@ -35,6 +35,7 @@ describe("A closed dropdown", () => {
         onCancel={vi.fn()}
         submitLabel="Save"
         submitting={false}
+        format="NOVEL"
       />,
     );
 

@@ -52,9 +52,9 @@ const scene: OutlineScene = {
 };
 
 describe("Scene form lists", () => {
-  it("sends every POV, location and plotline in order, main first", () => {
+  it("sends every POV, and the locations and plotlines in order, main first", () => {
     expect(sceneUpdateBody(sceneFormValues(scene))).toMatchObject({
-      povCharacterSlugs: ["obi-wan", "anakin"],
+      povCharacterSlugs: ["anakin", "obi-wan"],
       locationSlugs: ["mustafar", "polis-massa"],
       plotlineSlugs: ["fall", "rise"],
     });
@@ -94,6 +94,7 @@ describe("Scene form lists", () => {
         onCancel={vi.fn()}
         submitLabel="Save"
         submitting={false}
+        format="NOVEL"
       />,
     );
 

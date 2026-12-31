@@ -611,7 +611,7 @@ describe("Imports (integration)", () => {
         result: { parts: [{ undo: "possible" }, { undo: "done" }] },
       });
       expect(stopped.error).toMatch(
-        /P5.*Loreum undid 1 of 2 parts of this import, starting with the newest\. The other part is unchanged\./,
+        /P5.*Only 1 of 2 parts of this import were undone\./,
       );
       expect(await countPeople()).toBe(PART_SIZE);
 
@@ -820,7 +820,7 @@ describe("Imports (integration)", () => {
         },
         { timeout: 20_000, interval: 100 },
       );
-      expect(ended.error).toContain("Loreum undid 1 of 2 parts");
+      expect(ended.error).toContain("Only 1 of 2 parts");
       expect(await countPeople()).toBe(PART_SIZE);
       await undoImport(body.id, author).expect(404);
     }, 90_000);
@@ -854,7 +854,7 @@ describe("Imports (integration)", () => {
       const stalled = await settled(read.id);
 
       expect(stalled.state).toBe("DONE");
-      expect(stalled.error).toMatch(/^The undo stopped before it was done\./);
+      expect(stalled.error).toMatch(/^The undo stopped partway\./);
       await undoImport(read.id).expect(202);
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
@@ -918,7 +918,7 @@ describe("Imports (integration)", () => {
     await stalled(11);
     const { body } = await now();
     expect(body.state).toBe("READY");
-    expect(body.error).toMatch(/^The import stopped before it was done\./);
+    expect(body.error).toMatch(/^The import stopped partway\./);
     expect((await save(read.id)).state).toBe("DONE");
   }, 40_000);
 

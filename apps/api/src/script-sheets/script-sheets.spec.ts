@@ -438,7 +438,7 @@ describe("Voice scripts and translation sheets (integration)", () => {
         .expect(409);
 
       expect(res.body.message).toBe(
-        "The story changed since this page showed it. Look at it again, then repeat this.",
+        "The story has changed since you opened this. Check it, then try again.",
       );
       expect((await summary()).hasRecorded).toBe(false);
     });

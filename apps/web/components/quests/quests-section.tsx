@@ -16,7 +16,7 @@ import { NewConversationDialog } from "@/components/quests/new-conversation-dial
 import { NewQuestDialog } from "@/components/quests/new-quest-dialog";
 import { ConversationRows, QuestGroups } from "@/components/quests/quest-rows";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
-import { EmptyList } from "@/components/storyboard/rows";
+import { EmptyList } from "@/components/empty-list";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { MissingFilterNotice } from "@/components/workspace/missing-filter-notice";
 import { audienceLabel, playedAtTable, useMembership } from "@/lib/members";

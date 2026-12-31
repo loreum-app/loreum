@@ -3,6 +3,8 @@ import { CLIENT_ID_PATTERN } from "@loreum/types";
 import {
   addCard,
   addOption,
+  addOutcome,
+  bend,
   applyFlowChange,
   connect,
   conversationRows,
@@ -14,6 +16,7 @@ import {
   onlyPath,
   pathRows,
   reorderOptions,
+  tidyCards,
   type FlowLookups,
 } from "./flow";
 import {
@@ -39,6 +42,8 @@ const lookups: FlowLookups = {
         name: "The guard at the door",
         slug: "the-guard-at-the-door",
         speakers: [SABLE],
+        takesOutcomes: true,
+        openLineId: null,
       },
     ],
   ]),
@@ -76,6 +81,7 @@ describe("the paths a card shows", () => {
         conditions: [],
         outcomes: [],
         toNodeId: null,
+        points: [],
       },
     ]);
   });
@@ -286,6 +292,69 @@ describe("deleting a card", () => {
   });
 });
 
+describe("adding an outcome to a conversation", () => {
+  const talk = {
+    conversation: {
+      id: "talk",
+      name: "Talk to Johnny",
+      slug: "talk-to-johnny",
+      speakers: [],
+      takesOutcomes: true,
+      openLineId: null,
+    },
+  };
+  const talkCard = (id: string) =>
+    card(id, "CONVERSATION", "Talk to Johnny", undefined, talk);
+  const shown = (quest: ReturnType<typeof quietRelay>, nodeId: string) =>
+    pathRows(quest, nodeId).map((row) => [row.label, row.toNodeId]);
+
+  it("gives the first outcome the path the card already had", () => {
+    const quest = questOf(
+      [talkCard("a"), card("b", "CHOICE", "Decide")],
+      [path("plain", "a", "b")],
+    );
+    const { change, endingLineId } = addOutcome(quest, "a", "Agrees");
+    expect(change).toEqual({
+      newOutcomes: [
+        {
+          id: endingLineId,
+          nodeId: "a",
+          name: "Agrees",
+          replyId: expect.stringMatching(CLIENT_ID_PATTERN),
+          firstLineId: expect.stringMatching(CLIENT_ID_PATTERN),
+        },
+      ],
+      paths: [
+        {
+          id: expect.stringMatching(CLIENT_ID_PATTERN),
+          fromNodeId: "a",
+          toNodeId: "b",
+          endingLineId,
+        },
+      ],
+      deletePathIds: ["plain"],
+    });
+
+    const first = apply(quest, change);
+    expect(shown(first, "a")).toEqual([["Agrees", "b"]]);
+    const second = apply(first, addOutcome(first, "a", "Refuses").change);
+    expect(shown(second, "a")).toEqual([
+      ["Agrees", "b"],
+      ["Refuses", null],
+    ]);
+  });
+
+  it("adds it to every card of the conversation, and each keeps its own path", () => {
+    const quest = questOf(
+      [talkCard("a"), talkCard("again"), card("b", "STEP", "Leave")],
+      [path(null, "a", null), path("plain", "again", "b")],
+    );
+    const added = apply(quest, addOutcome(quest, "a", "Agrees").change);
+    expect(shown(added, "a")).toEqual([["Agrees", null]]);
+    expect(shown(added, "again")).toEqual([["Agrees", "b"]]);
+  });
+});
+
 describe("options", () => {
   it("adds one after the last", () => {
     const quest = quietRelay();
@@ -338,6 +407,60 @@ describe("moving cards", () => {
 
   it("sends nothing when no card moved", () => {
     expect(moveCards(quietRelay(), [{ id: "fenn", x: 0, y: 112 }])).toBeNull();
+  });
+});
+
+describe("the points of a line", () => {
+  const POINTS = [{ x: 100, y: 300 }];
+  const bent = questOf(
+    [
+      card("a", "STEP", "Arrive", { x: 0, y: 0 }),
+      card("b", "STEP", "Leave", { x: 300, y: 0 }),
+      card("c", "STEP", "Rest", { x: 600, y: 0 }),
+    ],
+    [path("ab", "a", "b", { points: POINTS }), path("bc", "b", "c")],
+  );
+
+  it("are saved in whole pixels", () => {
+    const row = pathRows(bent, "b")[0]!;
+    expect(bend(row, [{ x: 10.4, y: 9.6 }])).toEqual({
+      paths: [{ id: "bc", points: [{ x: 10, y: 10 }] }],
+    });
+  });
+
+  it("stay when one end moves or leads elsewhere, and go when the line does", () => {
+    const pointsOf = (change: Parameters<typeof apply>[1]) =>
+      apply(bent, change).paths[0]!.points;
+    expect(pointsOf(moveCards(bent, [{ id: "a", x: 50, y: 0 }])!)).toEqual(
+      POINTS,
+    );
+    const row = pathRows(bent, "a")[0]!;
+    expect(pointsOf(connect(row, "c"))).toEqual(POINTS);
+    expect(pointsOf(connect(row, null))).toEqual([]);
+    expect(pointsOf({ deleteNodeIds: ["b"] })).toEqual([]);
+  });
+
+  it("move with both of the line's cards", () => {
+    expect(
+      moveCards(bent, [
+        { id: "a", x: 20, y: 30 },
+        { id: "b", x: 320, y: 30 },
+      ]),
+    ).toEqual({
+      nodes: [
+        { id: "a", x: 20, y: 30 },
+        { id: "b", x: 320, y: 30 },
+      ],
+      paths: [{ id: "ab", points: [{ x: 120, y: 330 }] }],
+    });
+  });
+
+  it("are removed when the cards are tidied up", () => {
+    const places = new Map(bent.nodes.map(({ id, x, y }) => [id, { x, y }]));
+    expect(tidyCards(bent, places)).toEqual({
+      paths: [{ id: "ab", points: [] }],
+    });
+    expect(tidyCards(apply(bent, tidyCards(bent, places)!), places)).toBeNull();
   });
 });
 

@@ -25,23 +25,16 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
         Have your notes in another format?
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Loreum can&apos;t read Word files, Google Docs, or plain text. An AI app
-        that you use can bring them in for you.
+        Loreum can&apos;t read Word files, Google Docs, or plain text, but your
+        AI app can bring them in for you.
       </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <Route title="Use your AI app" recommended>
           <p>
             Connect an app such as Claude or ChatGPT to your world. It reads
-            your notes, shows you a plan, and adds the records for you.
+            your notes, shows you a plan, and adds the records.
           </p>
-          <p>
-            It can add relationships, timeline events, and quests too. It can
-            add a map only if it can send Loreum the picture.
-          </p>
-          <p>
-            The app saves as it goes. In your world&apos;s History, you can undo
-            its changes one batch at a time.
-          </p>
+          <p>It saves as it goes, but you can undo its changes in History.</p>
           {world ? (
             <>
               <div className="flex flex-wrap gap-2 pt-1">
@@ -60,8 +53,8 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
                 </CopyButton>
               </div>
               <p>
-                Connect the app to {world.name} with read and write access. Then
-                give it the instructions and your notes.{" "}
+                Give the app read and write access, then paste in the
+                instructions and your notes.{" "}
                 <DocLink href="/docs/mcp">How to connect</DocLink>
               </p>
               <Instructions text={connectedAppInstructions(world)} />
@@ -69,8 +62,7 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
           ) : (
             <>
               <p className="text-foreground">
-                An app can only connect to a world that exists. Create the world
-                first, then choose it above.
+                Create a world first, then choose it above.
               </p>
               <Link
                 href="/projects/new"
@@ -83,13 +75,10 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
         </Route>
         <Route title="Use a spreadsheet">
           <p>
-            Give the blank spreadsheet and your notes to any AI chat that can
-            make files, or fill it in yourself. Then upload it above.
+            Fill in the blank spreadsheet, or ask an AI chat to do it from your
+            notes. Then upload it above.
           </p>
-          <p>
-            You can check everything before it is saved. A spreadsheet
-            can&apos;t bring in relationships, timeline events, or maps.
-          </p>
+          <p>It can&apos;t include relationships, timeline events, or maps.</p>
           <div className="flex flex-wrap gap-2 pt-1">
             <DownloadTemplate world={world} />
             <CopyButton
@@ -100,11 +89,6 @@ export function OtherFormats({ world }: { world: ImportWorld | null }) {
               {() => spreadsheetInstructions(world)}
             </CopyButton>
           </div>
-          <p>
-            {world
-              ? `The file has the types and fields of ${world.name}.`
-              : "The file has sheets for characters, locations, organizations, and lore."}
-          </p>
           <Instructions text={spreadsheetInstructions(world)} />
         </Route>
       </div>

@@ -7,6 +7,7 @@ import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { designerPath } from "@/lib/sheet-designer";
 import { Plus, PackageOpen } from "lucide-react";
 import { LoadFailure } from "@/components/load-failure";
@@ -202,30 +203,17 @@ export default function CustomTypePage() {
 
       <div className="mt-8">
         {entities.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            {untyped ? (
-              <PackageOpen className="mb-4 size-10 text-muted-foreground" />
-            ) : (
-              <EntityTypeIcon
-                icon={itemType.icon}
-                color={itemType.color}
-                className="mb-4 size-10 text-muted-foreground"
-              />
-            )}
-            <p className="mb-1 text-lg font-medium">
-              {untyped
-                ? "Nothing untyped"
-                : `No ${itemType.name.toLowerCase()} yet`}
-            </p>
-            {(untyped || !readOnly) && (
-              <p className="mb-6 text-sm text-muted-foreground">
-                {untyped
-                  ? "Every item in this world belongs to a type."
-                  : "Create your first one."}
-              </p>
-            )}
-            {newButton}
-          </div>
+          <EmptyList
+            icon={Icon}
+            iconColor={itemType.color}
+            title={
+              untyped
+                ? "Every item in this world has a type"
+                : `No ${itemType.name.toLowerCase()} yet`
+            }
+            hint={untyped ? undefined : "Create your first one."}
+            action={newButton}
+          />
         ) : (
           <EntityList
             icon={Icon}

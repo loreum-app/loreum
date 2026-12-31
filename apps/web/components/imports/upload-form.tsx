@@ -23,17 +23,17 @@ const KINDS_OF_FILES = [
   {
     title: "Spreadsheets",
     files: ".csv or .xlsx",
-    text: "Each row becomes a record. The first row holds the headings.",
+    text: "Put headings in the first row. Every other row becomes a record.",
   },
   {
     title: "Markdown notes",
     files: ".zip of the folder, or .md files",
-    text: "Loreum also imports folders, properties, tags, links, and pictures. You can upload an Obsidian vault.",
+    text: "An Obsidian vault works too, with its links, tags, and pictures.",
   },
   {
     title: "World Anvil",
     files: ".zip or .json from World Anvil",
-    text: "World Anvil doesn't document its export format, so check the result carefully.",
+    text: "Check the result carefully. Some things may be missing.",
   },
 ];
 
@@ -58,9 +58,9 @@ export function UploadForm({
   const bytes = files.reduce((total, { size }) => total + size, 0);
   const tooMuch =
     bytes > IMPORT_LIMITS.bytes
-      ? `These files are ${formatBytes(bytes)} in total. One import can be up to ${formatBytes(IMPORT_LIMITS.bytes)}, so split the files into smaller imports.`
+      ? `These files add up to ${formatBytes(bytes)}. The limit is ${formatBytes(IMPORT_LIMITS.bytes)}, so split them into smaller imports.`
       : files.length > IMPORT_LIMITS.files
-        ? `One import can have up to ${IMPORT_LIMITS.files} files. Put them in a .zip file and upload that.`
+        ? `That's more than ${IMPORT_LIMITS.files} files. Put them in a .zip file and upload that.`
         : null;
   const ready =
     files.length > 0 && !tooMuch && (world !== NEW_WORLD || name.trim() !== "");
@@ -139,8 +139,8 @@ export function UploadForm({
             disabled={uploading}
           />
           <p className="text-xs text-muted-foreground">
-            Loreum creates the world when you press Import on the next page. The
-            new world is private.
+            It&apos;s created when you press Import on the next page, and starts
+            out private.
           </p>
         </div>
       )}

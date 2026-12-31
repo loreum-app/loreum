@@ -460,7 +460,7 @@ describe("EditRelationshipDialog", () => {
 
     expect(membership).toHaveAttribute("aria-disabled", "true");
     expect(membership).toHaveAccessibleDescription(
-      "A membership runs from the character to the organization. Create it from Leia's side to make it a membership.",
+      "To make this a membership, create it with Leia as the source.",
     );
 
     fireEvent.click(membership);
@@ -504,7 +504,7 @@ describe("EditRelationshipDialog", () => {
       name: "Delete this relationship?",
     });
     expect(confirmation).toHaveTextContent(
-      "Both entities stay; only the connection between them is removed. You can undo the delete from History.",
+      "Both entities stay. You can undo this in History.",
     );
     expect(confirmation).not.toHaveTextContent("cannot be undone");
   });

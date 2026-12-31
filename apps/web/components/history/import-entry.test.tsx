@@ -149,7 +149,7 @@ it("undoes the whole import after saying what stays, and shows the progress on i
     await screen.findByRole("button", { name: "Undo this import" }),
   );
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("3 records can't be undone");
+  expect(dialog).toHaveTextContent("3 records will stay as they are");
 
   refuseUndo = new ApiError(409, null, "Another import of yours is running.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));

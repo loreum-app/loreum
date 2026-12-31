@@ -251,7 +251,7 @@ function recordsOf(
     if (name !== given.replace(/\s+/g, " ").trim()) {
       warnings.add(
         group,
-        `Loreum changed the name to "${name}", because the original was too long or had characters that names can't have.`,
+        `The name was too long or had characters that names can't have, so it's now "${name}".`,
         row.number,
       );
     }

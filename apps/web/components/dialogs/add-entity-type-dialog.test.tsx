@@ -1,12 +1,26 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   AddReadyMadeTypesResponse,
   ReadyMadeTypeOption,
   ReadyMadeTypesResponse,
 } from "@loreum/types";
-import { api } from "@/lib/api";
-import { AddReadyMadeTypesDialog } from "./add-ready-made-types-dialog";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { api, ApiError } from "@/lib/api";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
+import { AddEntityTypeDialog } from "./add-entity-type-dialog";
+
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => router,
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const api = vi.fn();
@@ -69,25 +83,129 @@ const writes = () =>
     ]);
 
 beforeEach(() => {
+  router.push.mockReset();
+  vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(async (path, options) =>
     path.endsWith("/undo") ? {} : options?.method === "POST" ? ADDED : OFFER,
   );
 });
 
-async function open() {
+async function open({ hasQuests = true } = {}) {
   const onChanged = vi.fn();
   const onOpenChange = vi.fn();
+  const upsert = vi.fn();
   render(
-    <AddReadyMadeTypesDialog
-      open
-      onOpenChange={onOpenChange}
-      projectSlug="reach"
-      onChanged={onChanged}
-    />,
+    <CustomTypesValueProvider
+      value={{
+        types: [],
+        error: null,
+        reload: onChanged,
+        upsert,
+        remove: vi.fn(),
+      }}
+    >
+      <AddEntityTypeDialog
+        open
+        onOpenChange={onOpenChange}
+        projectSlug="reach"
+        hasQuests={hasQuests}
+      />
+      <UnsavedChangesDialog />
+    </CustomTypesValueProvider>,
   );
   await screen.findByRole("checkbox", { name: "Species" });
-  return { onChanged, onOpenChange };
+  return { onChanged, onOpenChange, upsert };
 }
+
+const choose = (name: "Ready-made" | "Your own") =>
+  fireEvent.click(screen.getByRole("button", { name }));
+
+const typeName = (value: string) =>
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value } });
+
+const addOwn = () =>
+  act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add type" }));
+  });
+
+it("adds a type of the author's own with everything chosen for it, and opens its page", async () => {
+  const created = { id: "t2", name: "Droids", slug: "droids" };
+  vi.mocked(api).mockImplementation(async (_path, options) =>
+    options?.method === "POST" ? created : OFFER,
+  );
+  const { onOpenChange, upsert } = await open();
+
+  choose("Your own");
+  typeName(" Droids ");
+  fireEvent.change(screen.getByLabelText("Description"), {
+    target: { value: "Thinking machines" },
+  });
+  fireEvent.change(screen.getByLabelText("Color"), {
+    target: { value: "#112233" },
+  });
+  fireEvent.click(screen.getByRole("switch", { name: "These are characters" }));
+  await addOwn();
+
+  expect(writes()).toEqual([
+    [
+      "/projects/reach/entity-types",
+      {
+        name: "Droids",
+        description: "Thinking machines",
+        color: "#112233",
+        actsAsCharacter: true,
+      },
+    ],
+  ]);
+  expect(upsert).toHaveBeenCalledWith(created);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(router.push).toHaveBeenCalledWith("/projects/reach/entities/droids");
+});
+
+it("shows why the server refused a type, and keeps what was typed", async () => {
+  vi.mocked(api).mockImplementation(async (_path, options) => {
+    if (options?.method === "POST") {
+      throw new ApiError(409, null, "Your world already has this type.");
+    }
+    return OFFER;
+  });
+  const { onOpenChange } = await open();
+  choose("Your own");
+  typeName("Droids");
+
+  await addOwn();
+
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Your world already has this type.",
+  );
+  expect(screen.getByLabelText("Name")).toHaveValue("Droids");
+  expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+it("doesn't offer to make the records characters in a world without quests", async () => {
+  await open({ hasQuests: false });
+  choose("Your own");
+  expect(screen.queryByRole("switch")).toBeNull();
+});
+
+it("keeps both choices while switching between them, and asks before closing loses them", async () => {
+  const { onOpenChange } = await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Species" }));
+  choose("Your own");
+  typeName("Droids");
+  choose("Ready-made");
+
+  expect(screen.getByRole("checkbox", { name: "Species" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  choose("Your own");
+  expect(screen.getByLabelText("Name")).toHaveValue("Droids");
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+});
 
 it("says which types the world has and which of the author's own it uses", async () => {
   await open();
@@ -103,7 +221,7 @@ it("says which types the world has and which of the author's own it uses", async
   ).toEqual([
     ["false", false, "Fields: Homeland, Traits."],
     ["true", true, 'Already in your world as "Peoples".'],
-    ["false", false, 'Uses your own type "Spells" and adds its links.'],
+    ["false", false, 'Uses your "Spells" type and links it to the others.'],
   ]);
 });
 

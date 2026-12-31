@@ -36,6 +36,7 @@ export function CardMenuAt({
   onOpenConversation,
   onAddNext,
   onAddOption,
+  onAddOutcome,
   onDelete,
 }: {
   open: boolean;
@@ -52,6 +53,7 @@ export function CardMenuAt({
   onOpenConversation: (slug: string) => void;
   onAddNext: (kind: QuestNodeKind, from: PathRow) => void;
   onAddOption: (nodeId: string) => void;
+  onAddOutcome: (nodeId: string) => void;
   onDelete: () => void;
 }) {
   const conversation = node?.conversation ?? null;
@@ -80,6 +82,12 @@ export function CardMenuAt({
           >
             <MessagesSquare />
             Open conversation
+          </DropdownMenuItem>
+        )}
+        {opens && !readOnly && (
+          <DropdownMenuItem onClick={() => onAddOutcome(node!.id)}>
+            <Plus />
+            Add outcome
           </DropdownMenuItem>
         )}
         {adds && next && (

@@ -286,7 +286,7 @@ function recordOf(
   if (note.unread !== null) {
     warnings.add(
       file.path,
-      "Loreum couldn't read the properties at the top of this note. The properties stay in the text, and the record is hidden until you share it.",
+      "Loreum couldn't read the properties at the top of this note, so they stay in the text and the record is hidden.",
     );
     hidden = true;
   }
@@ -295,7 +295,7 @@ function recordOf(
   if (safe !== name.trim()) {
     warnings.add(
       file.path,
-      `Loreum changed the name to "${safe}", because the original was too long or had characters that names can't have.`,
+      `The name was too long or had characters that names can't have, so it's now "${safe}".`,
     );
   }
   // Links in the vault use the file's name, so it stays findable.
@@ -312,7 +312,7 @@ function recordOf(
   if (read.leftOut.length) {
     warnings.add(
       file.path,
-      `These parts of the text were left out: ${read.leftOut.join(", ")}. Loreum doesn't import scripts or embedded pages.`,
+      `These parts of the text were left out: ${read.leftOut.join(", ")}.`,
     );
   }
   for (const mark of read.unclear) warnings.hidText(mark, file.path, key);
@@ -388,7 +388,7 @@ function linksOf(
       if (!/^https?:/i.test(source)) return words;
       warnings.add(
         note.file.path,
-        "A picture from another website was imported as a link. Loreum doesn't download pictures from other websites.",
+        "A picture from another website was imported as a link.",
       );
       return `[${words || "Picture"}](${source})`;
     }

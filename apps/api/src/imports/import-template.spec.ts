@@ -372,7 +372,8 @@ describe("The blank spreadsheet", () => {
     ]);
     expect(warnings).toEqual([
       {
-        message: expect.stringContaining('The tag "secret" may point'),
+        message:
+          'The tag "secret" may mean a secret, so this record is hidden. You can untick Hidden under Records.',
         place: { file: `${FILE} › Secret Societies`, row: 4 },
       },
     ]);

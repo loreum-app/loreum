@@ -102,9 +102,7 @@ it("says when copying failed", async () => {
 
 it("asks to create a new world before an app can connect to it", () => {
   render(<OtherFormats world={null} />);
-  expect(
-    screen.getByText(/can only connect to a world that exists/),
-  ).toBeInTheDocument();
+  expect(screen.getByText(/Create a world first/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Create a world" })).toHaveAttribute(
     "href",
     "/projects/new",

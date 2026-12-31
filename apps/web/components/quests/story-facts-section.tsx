@@ -25,7 +25,7 @@ import {
 } from "@/components/quests/fact-dialogs";
 import { QuestChip } from "@/components/quests/quest-rows";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
-import { EmptyList } from "@/components/storyboard/rows";
+import { EmptyList } from "@/components/empty-list";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -132,10 +132,10 @@ function FactPlaces({
 }
 
 function startWords({ type, startValue }: StoryFact): string {
-  if (type === "BOOLEAN") return startValue ? "Starts at yes" : "Starts at no";
+  if (type === "BOOLEAN") return startValue ? "Starts as yes" : "Starts as no";
   return startValue === ""
     ? "Starts empty"
-    : `Starts at ${type === "TEXT" ? `“${startValue}”` : factValueText(startValue)}`;
+    : `Starts as ${type === "TEXT" ? `“${startValue}”` : factValueText(startValue)}`;
 }
 
 type Action = "edit" | "merge" | "delete";
@@ -307,7 +307,7 @@ export function StoryFactsSection() {
       <ListHeader
         eyebrow="Quests"
         title="Story facts"
-        description="What the story remembers, and every quest and conversation that checks or changes it."
+        description="What the story keeps track of, and where it's used."
         count={facts.length}
         actions={readOnly || facts.length === 0 ? undefined : create}
       />
@@ -317,7 +317,7 @@ export function StoryFactsSection() {
           <EmptyList
             icon={ListChecks}
             title="No story facts yet"
-            hint="A story fact is something the story remembers, such as whether the player has the vault key or how much a companion approves of them. You can also add one while writing a quest or conversation."
+            hint="Something the story keeps track of, like whether the player has a key. You can also add one while writing a quest or conversation."
             action={readOnly ? undefined : create}
           />
         ) : (

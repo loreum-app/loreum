@@ -31,6 +31,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { EmptyList } from "@/components/empty-list";
 import { useGuidanceHidden } from "@/lib/plotlines/guidance";
 import {
   isWritten,
@@ -733,12 +734,10 @@ export default function PlotlineDetailPage() {
             />
           )}
           {order.order.length === 0 && !pointDraft ? (
-            <div className="rounded-xl border border-dashed py-12 text-center">
-              <p className="mb-1 font-medium">No plot points yet</p>
-              <WhenWritable>
-                <p className="mb-5 text-sm text-muted-foreground">
-                  Add the beats of this plotline, then drag them into order.
-                </p>
+            <EmptyList
+              title="No plot points yet"
+              hint="Add the beats of this plotline, then drag them into order."
+              action={
                 <Button
                   onClick={() =>
                     setPointDraft({ id: null, values: emptyPoint })
@@ -747,8 +746,8 @@ export default function PlotlineDetailPage() {
                   <Plus />
                   Add plot point
                 </Button>
-              </WhenWritable>
-            </div>
+              }
+            />
           ) : (
             <DndContext
               sensors={sensors}

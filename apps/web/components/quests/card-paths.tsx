@@ -50,11 +50,12 @@ export interface CardPathsProps {
   onChange: (change: QuestFlowChange, done?: string) => boolean;
   onConnect: (row: PathRow, toNodeId: string | null) => void;
   onAddCard: (kind: QuestNodeKind, from: PathRow) => void;
+  onAddOutcome: (nodeId: string) => void;
   readOnly: boolean;
   facts: FactsContext;
 }
 
-/** What leaves the selected card: a choice's options, or a conversation's endings. */
+/** What leaves the selected card: a choice's options, or a conversation's outcomes. */
 export function CardPaths(props: CardPathsProps) {
   const { quest, node, readOnly } = props;
   const rows = pathRows(quest, node.id);
@@ -75,7 +76,10 @@ export function CardPaths(props: CardPathsProps) {
   ) : (
     <>
       {leadsTo}
-      <Endings {...props} rows={next ? [] : conversationRows(quest, node.id)} />
+      <Outcomes
+        {...props}
+        rows={next ? [] : conversationRows(quest, node.id)}
+      />
     </>
   );
 }
@@ -281,24 +285,34 @@ function Options({
 }
 
 /**
- * A conversation's endings. Their names and conditions belong to the
+ * A conversation's outcomes. Their names and conditions belong to the
  * conversation, so only where each one leads can change here.
  */
-function Endings({
+function Outcomes({
   quest,
+  node,
   rows,
   openPath,
   onOpenPath,
   onConnect,
   onAddCard,
+  onAddOutcome,
   readOnly,
   facts,
 }: CardPathsProps & { rows: PathRow[] }) {
   return (
-    <section aria-label="Ways it can end" className="space-y-2.5">
-      <h3 className="font-sans text-[13px] font-medium tracking-normal">
-        Ways it can end
-      </h3>
+    <section aria-label="Outcomes" className="space-y-2.5">
+      <div className="flex min-h-8 items-center justify-between">
+        <h3 className="font-sans text-[13px] font-medium tracking-normal">
+          Outcomes
+        </h3>
+        {!readOnly && (
+          <Button variant="ghost" onClick={() => onAddOutcome(node.id)}>
+            <Plus />
+            Add outcome
+          </Button>
+        )}
+      </div>
       <ul className="space-y-2.5">
         {rows.map((row) => {
           const open = samePath(row, openPath);
@@ -335,11 +349,7 @@ function Endings({
         })}
       </ul>
       {rows.length === 0 && (
-        <p className="text-[13px] text-muted-foreground">
-          {readOnly
-            ? "This conversation has no endings."
-            : "Add endings in the conversation, such as “Agrees” and “Refuses”, and the card gets a path to connect for each."}
-        </p>
+        <p className="text-[13px] text-muted-foreground">No outcomes yet.</p>
       )}
     </section>
   );

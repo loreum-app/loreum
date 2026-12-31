@@ -1911,6 +1911,9 @@ model QuestPath {
   /// key, so undoing the deletion of an ending connects its path again; a
   /// path whose line is gone is left out of reads.
   endingLineId String?
+  /// The points its line on the flowchart passes through, in order, as a list
+  /// of { x, y } in pixels at 100% zoom. Null for a line drawn by itself.
+  points       Json?
 
   quest Quest      @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
   from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)

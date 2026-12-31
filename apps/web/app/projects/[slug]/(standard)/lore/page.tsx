@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { CreateLoreArticleDialog } from "@/components/dialogs/create-lore-article-dialog";
+import { EmptyList } from "@/components/empty-list";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
@@ -207,18 +208,13 @@ export default function LorePage() {
       )}
 
       {isEmpty ? (
-        <div className="mt-8 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-          <ScrollText className="mb-4 size-10 text-muted-foreground" />
-          <p className="mb-1 text-lg font-medium">No lore articles yet</p>
-          {!readOnly && (
-            <>
-              <p className="mb-6 text-sm text-muted-foreground">
-                Write articles to document your world&apos;s history, beliefs,
-                and institutions.
-              </p>
-              {newArticleButton}
-            </>
-          )}
+        <div className="mt-8">
+          <EmptyList
+            icon={ScrollText}
+            title="No lore articles yet"
+            hint="Write articles to document your world's history, beliefs, and institutions."
+            action={newArticleButton}
+          />
         </div>
       ) : (
         <div className="mt-8 grid gap-10 lg:grid-cols-[13rem_minmax(0,1fr)]">

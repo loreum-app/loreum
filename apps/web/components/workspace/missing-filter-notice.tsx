@@ -17,7 +17,7 @@ export function MissingFilterNotice({
   return (
     <p className="mb-4 text-sm text-muted-foreground">
       {found === 0
-        ? `No ${noun} are without a ${missing}.`
+        ? `All ${noun} have a ${missing}.`
         : `Showing ${noun} without a ${missing}.`}{" "}
       <Link
         href={allHref}

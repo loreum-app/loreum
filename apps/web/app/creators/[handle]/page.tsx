@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { markdownPlainText } from "@/lib/article-outline";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
+import { EmptyList } from "@/components/empty-list";
 import { wikiGet } from "@/lib/wiki-api";
 import { PageHeader } from "@/components/page-header";
 import { ProfileAvatar } from "@/components/world-byline";
@@ -87,9 +88,8 @@ export default async function CreatorPage({ params }: Params) {
           <span className="mr-3 text-signal-text">01</span>Worlds
         </p>
         {profile.worlds.length === 0 ? (
-          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            <Globe aria-hidden className="mb-4 size-10 text-muted-foreground" />
-            <p className="text-lg font-medium">No public worlds yet</p>
+          <div className="mt-6">
+            <EmptyList icon={Globe} title="No public worlds yet" />
           </div>
         ) : (
           <ul

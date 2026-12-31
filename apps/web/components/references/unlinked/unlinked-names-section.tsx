@@ -72,8 +72,8 @@ export function UnlinkedNamesSection({
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Find where {target.name} is mentioned without a link, and other names
-          in these texts that could be linked.
+          Find mentions of {target.name} and other names that aren&apos;t linked
+          yet.
         </p>
       )}
     </WorkspaceSection>

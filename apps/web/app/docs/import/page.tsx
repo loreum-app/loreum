@@ -170,7 +170,8 @@ export default function ImportDocsPage() {
           <>
             <Ui>Marks hidden records (yes/no)</Ui> is for a column that says
             which records are secret. Yes hides the record. In a column named
-            Public, no hides the record.
+            Public, no hides the record. If a value isn&apos;t clear, Loreum
+            hides the record and saves the value under <Ui>Secrets</Ui>.
           </>,
           <>
             Choose <Ui>Don&apos;t import</Ui> to leave a column out.
@@ -240,7 +241,11 @@ export default function ImportDocsPage() {
         on how much history your plan keeps, so the oldest entries of a very
         large import can be out of reach. The review tells you before you import
         when that will happen, or when the import pushes older changes out of
-        the history.
+        the history. Each undo counts as a change in the history too.
+      </P>
+      <P>
+        If you imported into a new world, undoing the import removes the records
+        but doesn&apos;t delete the world.
       </P>
 
       <H2 id="not-included">What isn&apos;t imported</H2>
