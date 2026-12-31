@@ -71,18 +71,20 @@ export function GallerySection({
           <div className="mt-3 space-y-1.5">
             <div className="flex items-center gap-3">
               <Label htmlFor={iconId}>Icon</Label>
-              <EntityTypeIconPicker
-                id={iconId}
-                value={ownIcon ?? ""}
-                color={props.iconColor}
-                typeIcon={props.icon}
-                onChange={(name) => {
-                  setIconError(null);
-                  onIconChange(name || null).catch((error: unknown) =>
-                    setIconError(failureMessage(error, "save the icon")),
-                  );
-                }}
-              />
+              <div className="min-w-0 flex-1">
+                <EntityTypeIconPicker
+                  id={iconId}
+                  value={ownIcon ?? ""}
+                  color={props.iconColor}
+                  typeIcon={props.icon}
+                  onChange={(name) => {
+                    setIconError(null);
+                    onIconChange(name || null).catch((error: unknown) =>
+                      setIconError(failureMessage(error, "save the icon")),
+                    );
+                  }}
+                />
+              </div>
             </div>
             {props.gallery.length > 0 && (
               <p className="text-xs text-muted-foreground">
