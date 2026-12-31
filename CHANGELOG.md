@@ -21,6 +21,8 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Before an undo in the history, Loreum says how many records it takes back.
 - The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
 - A world opens on a Dashboard with its counts, the progress of its scenes, the last changes, and what needs attention.
+- You can add outcomes to a conversation from its card in a quest.
+- Bend the lines in a quest flowchart.
 - A world's settings share one menu, with members, reader or game setup, custom fields, API keys, and export.
 - Adding a type opens one dialog, where you choose a ready-made type or make your own with its icon and color.
 - The Entities heading in the sidebar opens the Entities page.
@@ -35,6 +37,7 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Checkboxes without a label are easier to press.
 - When something still in use stops an undo, Loreum says which record it is.
 - Links to an event open it on the timeline.
+- A line back to an earlier card in a quest goes around the cards.
 - Two people can check the same world's consistency at once.
 - The account page's link to a world's credit opens the credit.
 - Every page of a world is centered, with the same margins.

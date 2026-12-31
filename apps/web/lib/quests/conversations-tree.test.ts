@@ -452,7 +452,7 @@ describe("what a deletion takes with it", () => {
         CHECK: 1,
         SECTION: 0,
       }),
-    ).toBe("1 reply, 2 lines, 1 check, and 1 ending");
+    ).toBe("1 reply, 2 lines, 1 check, and 1 outcome");
     expect(joinWords(["a", "b"])).toBe("a and b");
   });
 });

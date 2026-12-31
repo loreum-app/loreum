@@ -1102,7 +1102,7 @@ class StoryWalk {
 const LINE_NAME: Record<PlayLine["kind"], string> = {
   LINE: "line",
   REPLY: "reply",
-  ENDING: "ending",
+  ENDING: "outcome",
   JUMP: "jump",
   CHECK: "skill check",
   SECTION: "section",

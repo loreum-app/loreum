@@ -21,6 +21,8 @@ export type CheckOutcome = "PASS" | "FAIL";
 export const QUEST_LIMITS = {
   nodes: 300,
   paths: 1000,
+  /** Points that one path's line passes through. */
+  points: 50,
   lines: 1000,
   /** Conditions, or outcomes, of one card, path, or line. */
   phrases: 20,
@@ -91,11 +93,25 @@ export interface QuestNode {
     slug: string;
     /** Who speaks in it, in order of first line. */
     speakers: QuestEntityRef[];
+    /**
+     * Whether an outcome can be added from the card (see QuestOutcomeInput).
+     * It can while the conversation is empty or has only outcomes added so;
+     * otherwise where an ending belongs is for the author to choose.
+     */
+    takesOutcomes: boolean;
+    /** The first line that nothing follows yet, where an ending can go. */
+    openLineId: string | null;
   } | null;
   /** What changes once the party gets here. */
   outcomes: StoryOutcome[];
   /** The outcomes in words, for clients from before story facts. */
   makesTrue?: string[];
+}
+
+/** A place on the flowchart, in whole pixels at 100% zoom. */
+export interface QuestPoint {
+  x: number;
+  y: number;
 }
 
 export interface QuestPath {
@@ -117,6 +133,8 @@ export interface QuestPath {
   makesTrue?: string[];
   sortOrder: number;
   endingLineId: string | null;
+  /** What its line on the flowchart passes through, from its start. */
+  points: QuestPoint[];
 }
 
 export interface Quest extends QuestSummary {
@@ -176,6 +194,8 @@ export interface QuestPathInput {
   onlyIf?: string[];
   makesTrue?: string[];
   sortOrder?: number;
+  /** Replaces all the points. A path that leads nowhere has none. */
+  points?: QuestPoint[];
   /**
    * The ending a new path from a CONVERSATION card continues. Without one, the
    * path is where the conversation leads when it ends any other way.
@@ -184,12 +204,31 @@ export interface QuestPathInput {
 }
 
 /**
- * Changes to a flowchart, saved together as one history entry. A card or path
+ * A new way for the conversation of a CONVERSATION card to end: a reply with
+ * the name under the conversation's first line, and an ENDING with the name
+ * after it. An empty conversation first gets a line without text.
+ */
+export interface QuestOutcomeInput {
+  /** The id of the new ENDING line, which a path can continue. */
+  id: string;
+  /** The card, which the quest already has. */
+  nodeId: string;
+  name: string;
+  /** The id of the new REPLY. */
+  replyId: string;
+  /** The id of the first line, used only when the conversation is empty. */
+  firstLineId: string;
+}
+
+/**
+ * Changes to a flowchart, saved together and undone together. A card or path
  * whose id is new is created; otherwise only the fields sent are changed.
  * Deleting a card deletes the paths that leave it, and paths that led to it
  * lead nowhere.
  */
 export interface QuestFlowChange {
+  /** Added to their conversations before the paths change. */
+  newOutcomes?: QuestOutcomeInput[];
   nodes?: QuestNodeInput[];
   paths?: QuestPathInput[];
   deleteNodeIds?: string[];

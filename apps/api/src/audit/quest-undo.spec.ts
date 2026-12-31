@@ -521,6 +521,12 @@ describe("Undoing changes to quests and conversations (integration)", () => {
         "Moved cards",
       ],
       [
+        "bending a line",
+        "/quests/relay/flow",
+        { paths: [{ id: clientId("pathtalk"), points: [{ x: 9, y: 90 }] }] },
+        "Bent a line",
+      ],
+      [
         "changing a card's characters",
         "/quests/relay/flow",
         { nodes: [{ id: ARRIVE, characterIds: [] }] },

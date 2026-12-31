@@ -8,6 +8,7 @@ import type {
   ConversationLineChange,
   ConversationSummary,
   CreateConversationRequest,
+  QuestOutcomeInput,
   UpdateConversationRequest,
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
@@ -30,7 +31,12 @@ import {
 } from "../story-facts/fact-uses";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
-import { applyLineChange, inReadingOrder, type TreeLine } from "./line-rules";
+import {
+  applyLineChange,
+  inReadingOrder,
+  outcomeLines,
+  type TreeLine,
+} from "./line-rules";
 import {
   assertCharacters,
   assertWorldHasQuests,
@@ -255,21 +261,7 @@ export class ConversationsService {
         id,
         "update",
       );
-      const rows = await tx.conversationLine.findMany({
-        where: { conversationId: id },
-        orderBy: { id: "asc" },
-        omit: {
-          projectId: true,
-          conversationId: true,
-          onlyIf: true,
-          makesTrue: true,
-        },
-        include: { factUses: storedUsesSelect },
-      });
-      const current: TreeLine[] = rows.map(({ factUses, ...line }) => ({
-        ...line,
-        ...storedUses(factUses),
-      }));
+      const current = await linesOf(tx, id);
       const read = await resolveUses(
         tx,
         ledger,
@@ -303,6 +295,46 @@ export class ConversationsService {
         });
       }
       return this.written(tx, ledger, projectId, id);
+    });
+  }
+
+  /**
+   * Adds outcomes to a conversation as part of a change to a quest that shows
+   * it, in that change's transaction. Returns the operation the entry is in,
+   * which it opens when none is given.
+   */
+  async addOutcomes(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    id: string,
+    outcomes: readonly QuestOutcomeInput[],
+    operationId?: string,
+  ): Promise<string | undefined> {
+    const before = await ledger.capture(
+      projectId,
+      "Conversation",
+      id,
+      "update",
+    );
+    const current = await linesOf(tx, id);
+    const lines = rowChanges(
+      current,
+      applyLineChange(current, outcomeLines(current, outcomes)),
+    );
+    await writeLines(tx, { projectId, conversationId: id }, current, lines);
+    await tx.conversation.update({
+      where: { id },
+      data: { updatedAt: new Date() },
+    });
+    return ledger.record({
+      projectId,
+      operation: "UPDATE",
+      model: "Conversation",
+      targetId: id,
+      before,
+      operationId,
+      opensOperation: operationId === undefined,
     });
   }
 
@@ -376,6 +408,25 @@ export class ConversationsService {
       historyEntryId: ledger.entryIdFor("Conversation", id) ?? null,
     };
   }
+}
+
+/** A conversation's lines as stored. */
+async function linesOf(tx: Tx, conversationId: string): Promise<TreeLine[]> {
+  const rows = await tx.conversationLine.findMany({
+    where: { conversationId },
+    orderBy: { id: "asc" },
+    omit: {
+      projectId: true,
+      conversationId: true,
+      onlyIf: true,
+      makesTrue: true,
+    },
+    include: { factUses: storedUsesSelect },
+  });
+  return rows.map(({ factUses, ...line }) => ({
+    ...line,
+    ...storedUses(factUses),
+  }));
 }
 
 /**

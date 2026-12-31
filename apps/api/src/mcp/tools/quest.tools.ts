@@ -526,6 +526,18 @@ export function registerQuestTools(
               sortOrder: sortOrder.describe(
                 "Its place among the card's options; last when left out",
               ),
+              points: z
+                .array(
+                  z.object({
+                    x: position("left").unwrap(),
+                    y: position("top").unwrap(),
+                  }),
+                )
+                .max(QUEST_LIMITS.points)
+                .optional()
+                .describe(
+                  "Points its line passes through, in order, to lead it around cards; replaces the whole list",
+                ),
               endingLineId: idArg(
                 "ENDING line a path from a CONVERSATION card continues",
               ).optional(),
