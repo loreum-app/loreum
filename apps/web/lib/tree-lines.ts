@@ -1,18 +1,20 @@
+import type { TreeDirection } from "@loreum/types";
+import { CardGrid, type Box } from "@/lib/card-grid";
 import {
   CHART_CARD,
   drawnEnds,
   STEP_GAP,
   type Places,
   type RelationshipChart,
-  type TreeDirection,
 } from "@/lib/relationship-chart";
 import { CARD_GAP } from "@/lib/quests/flow";
 
 /*
- * How a tree's lines run between its cards. A line joins the two sides that
- * face each other. When a card is in the way, or another line of the same two
- * records already runs there, it goes round. All of it follows from where the
- * cards are, so nothing about a line is stored.
+ * How a tree's lines run between its cards, wherever an author has put them.
+ * A line joins the two sides that face each other. When a card is in the way,
+ * or another line of the same two records already runs there, it goes round.
+ * All of it follows from where the cards are, so nothing about a line is
+ * stored.
  */
 
 export type Side = "top" | "right" | "bottom" | "left";
@@ -26,43 +28,48 @@ export interface TreeLine {
   arrow: string;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 const ARROW = 7;
 /** How far a line bends out to pass beside a card. */
 const BEND = 56;
 /** Space a line keeps from the cards it passes. */
 const CLEARANCE = 6;
 const CORNER = 12;
+/** The least space between two cards for a line to run through it. */
+const NARROWEST = 28;
+/** How far to the side a line looks for a way round. */
+const REACH = 2400;
 
-/*
- * The rules are written for a tree that reads down. `along` is how far down a
- * point is, and `cross` how far to the right. A tree that reads across uses
- * the same rules with the two exchanged.
- */
-interface Point {
-  along: number;
-  cross: number;
-}
-type Edge = "start" | "end" | "low" | "high";
-
-const SIDES: Record<TreeDirection, Record<Edge, Side>> = {
-  down: { start: "top", end: "bottom", low: "left", high: "right" },
-  across: { start: "left", end: "right", low: "top", high: "bottom" },
+/** Points outward from a card at each of its sides. */
+const OUT: Record<Side, Point> = {
+  top: { x: 0, y: -1 },
+  bottom: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
 };
-
-/** Points outward from a card at each of its edges. */
-const OUT: Record<Edge, Point> = {
-  start: { along: -1, cross: 0 },
-  end: { along: 1, cross: 0 },
-  low: { along: 0, cross: -1 },
-  high: { along: 0, cross: 1 },
-};
-
-const moved = (point: Point, by: Point, distance: number): Point => ({
-  along: point.along + by.along * distance,
-  cross: point.cross + by.cross * distance,
-});
 
 type Curve = [Point, Point, Point, Point];
+type Sides = [Side, Side];
+
+const moved = (point: Point, side: Side, distance: number): Point => ({
+  x: point.x + OUT[side].x * distance,
+  y: point.y + OUT[side].y * distance,
+});
+
+const middleOf = (box: Box, side: Side): Point => ({
+  x:
+    side === "left" || side === "right"
+      ? box[side]
+      : (box.left + box.right) / 2,
+  y:
+    side === "top" || side === "bottom"
+      ? box[side]
+      : (box.top + box.bottom) / 2,
+});
 
 function pointOn([a, b, c, d]: Curve, t: number): Point {
   const s = 1 - t;
@@ -71,7 +78,70 @@ function pointOn([a, b, c, d]: Curve, t: number): Point {
     3 * s * s * t * b[key] +
     3 * s * t * t * c[key] +
     t * t * t * d[key];
-  return { along: mix("along"), cross: mix("cross") };
+  return { x: mix("x"), y: mix("y") };
+}
+
+const write = ({ x, y }: Point) => `${x} ${y}`;
+
+const curvePath = ([a, b, c, d]: Curve) =>
+  `M ${write(a)} C ${write(b)}, ${write(c)}, ${write(d)}`;
+
+function arrowAt(tip: Point, side: Side): string {
+  const base = moved(tip, side, ARROW);
+  const { x, y } = OUT[side];
+  const corner = (by: number) => ({ x: base.x + y * by, y: base.y + x * by });
+  return `M ${write(corner(4))} L ${write(tip)} L ${write(corner(-4))} Z`;
+}
+
+/** A straight run through the points, with round corners. */
+function cornered(all: Point[]): string {
+  const points = all.filter(
+    (point, i) => i === 0 || lengthOf(all[i - 1]!, point) > 0,
+  );
+  const parts = [`M ${write(points[0]!)}`];
+  for (let i = 1; i < points.length - 1; i++) {
+    const corner = points[i]!;
+    const towards = (other: Point) => {
+      const length = lengthOf(corner, other);
+      const part = Math.min(CORNER, length / 2) / length;
+      return {
+        x: corner.x + (other.x - corner.x) * part,
+        y: corner.y + (other.y - corner.y) * part,
+      };
+    };
+    parts.push(
+      `L ${write(towards(points[i - 1]!))} Q ${write(corner)}, ${write(towards(points[i + 1]!))}`,
+    );
+  }
+  parts.push(`L ${write(points.at(-1)!)}`);
+  return parts.join(" ");
+}
+
+/** The length of a run along one axis. */
+const lengthOf = (a: Point, b: Point) =>
+  Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+/**
+ * The sides of two cards that face each other, best first. Cards that are
+ * apart both ways can face each other in two ways; then the direction the
+ * tree reads decides, unless that leaves no space for the line.
+ */
+function facingSides(from: Box, to: Box, direction: TreeDirection): Sides[] {
+  const below = to.top + to.bottom >= from.top + from.bottom;
+  const after = to.left + to.right >= from.left + from.right;
+  const vertical = {
+    sides: (below ? ["bottom", "top"] : ["top", "bottom"]) as Sides,
+    gap: below ? to.top - from.bottom : from.top - to.bottom,
+  };
+  const horizontal = {
+    sides: (after ? ["right", "left"] : ["left", "right"]) as Sides,
+    gap: after ? to.left - from.right : from.left - to.right,
+  };
+  const [main, other] =
+    direction === "across" ? [horizontal, vertical] : [vertical, horizontal];
+  const roomy = [main, other].filter(({ gap }) => gap >= NARROWEST);
+  if (roomy.length > 0) return roomy.map(({ sides }) => sides);
+  return [(other.gap > main.gap ? other : main).sides];
 }
 
 /** The lines of a tree whose cards are at `places`, by relationship id. */
@@ -80,132 +150,114 @@ export function treeLines(
   places: Places,
   direction: TreeDirection,
 ): Map<string, TreeLine> {
-  const down = direction === "down";
-  const long = down ? CHART_CARD.height : CHART_CARD.width;
-  const wide = down ? CHART_CARD.width : CHART_CARD.height;
-  const step = long + STEP_GAP;
+  const grid = new CardGrid(CHART_CARD);
+  for (const [id, at] of places) grid.add(id, at);
 
-  /** A card's corner nearest to the start of both axes. */
-  const cornerOf = (id: string): Point => {
-    const { x, y } = places.get(id)!;
-    return down ? { along: y, cross: x } : { along: x, cross: y };
-  };
+  /** How many cards an area touches, with some space around it. */
+  const covered = (a: Point, b: Point, except: readonly string[] = []) =>
+    grid
+      .within({
+        left: Math.min(a.x, b.x) - CLEARANCE,
+        top: Math.min(a.y, b.y) - CLEARANCE,
+        right: Math.max(a.x, b.x) + CLEARANCE,
+        bottom: Math.max(a.y, b.y) + CLEARANCE,
+      })
+      .filter(({ id }) => !except.includes(id)).length;
 
-  // The cards of the tree by step, each step in order across.
-  const lined = new Set(
-    chart.lines.flatMap((rel) => [rel.sourceEntityId, rel.targetEntityId]),
-  );
-  const steps = new Map<number, number[]>();
-  for (const id of lined) {
-    const { along, cross } = cornerOf(id);
-    const index = Math.round(along / step);
-    steps.set(index, [...(steps.get(index) ?? []), cross]);
-  }
-  for (const crosses of steps.values()) crosses.sort((a, b) => a - b);
-
-  /** Whether a card of the step covers this place across it. */
-  const covered = (index: number, cross: number): boolean => {
-    const crosses = steps.get(index) ?? [];
-    let low = 0;
-    let high = crosses.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (crosses[middle]! <= cross + CLEARANCE) low = middle + 1;
-      else high = middle;
-    }
-    const before = crosses[low - 1];
-    return before !== undefined && cross < before + wide + CLEARANCE;
-  };
-
-  /** Whether a curve stays clear of every card between its two ends. */
-  const isClear = (curve: Curve): boolean => {
-    for (let i = 1; i < 24; i++) {
-      const { along, cross } = pointOn(curve, i / 24);
-      const index = Math.floor(along / step);
-      const inStep = along - index * step;
-      const ownEnd = i < 2 || i > 22;
-      if (inStep <= long && !ownEnd && covered(index, cross)) return false;
+  /** Whether a curve stays clear of every card but its own two. */
+  const isClear = (curve: Curve, own: readonly string[]): boolean => {
+    const length = Math.hypot(curve[3].x - curve[0].x, curve[3].y - curve[0].y);
+    const steps = Math.min(120, Math.max(24, Math.ceil(length / 20)));
+    for (let i = 1; i < steps; i++) {
+      const point = pointOn(curve, i / steps);
+      if (covered(point, point, own) > 0) return false;
     }
     return true;
   };
 
-  const edgeOf = (corner: Point, edge: Edge): Point => ({
-    along:
-      corner.along + (edge === "start" ? 0 : edge === "end" ? long : long / 2),
-    cross:
-      corner.cross + (edge === "low" ? 0 : edge === "high" ? wide : wide / 2),
-  });
+  /**
+   * Straight runs that leave a card, pass the cards in between on a clear
+   * lane, and arrive at the other card. `beside` keeps off the direct way,
+   * where another line of the same two cards runs.
+   */
+  const roundPath = (
+    from: { id: string; box: Box },
+    to: { id: string; box: Box },
+    [a, b]: Sides,
+    count: number,
+    beside: boolean,
+  ): { path: string; crossed: number } => {
+    const start = middleOf(from.box, a);
+    const tip = middleOf(to.box, b);
+    // `along` runs from one card to the other, and `cross` to the side.
+    const [along, cross]: (keyof Point)[] =
+      OUT[a].y === 0 ? ["x", "y"] : ["y", "x"];
+    const sign = OUT[a][along!];
+    const at = (alongValue: number, crossValue: number): Point =>
+      along === "x"
+        ? { x: alongValue, y: crossValue }
+        : { x: crossValue, y: alongValue };
+    const room = Math.max(0, sign * (tip[along!] - start[along!]));
+    // Lines that go round share the space before a card, each at its own depth.
+    const depth = Math.min(room, STEP_GAP) * (0.2 + 0.07 * (count % 5));
+    const depths = [
+      depth,
+      ...[10, 18, CARD_GAP / 2, STEP_GAP / 2, room / 2, STEP_GAP * 2],
+    ];
 
-  const write = ({ along, cross }: Point) =>
-    down ? `${cross} ${along}` : `${along} ${cross}`;
-  const curvePath = ([a, b, c, d]: Curve) =>
-    `M ${write(a)} C ${write(b)}, ${write(c)}, ${write(d)}`;
-  const arrowAt = (tip: Point, edge: Edge) => {
-    const out = OUT[edge];
-    const base = moved(tip, out, ARROW);
-    const side: Point = { along: out.cross, cross: out.along };
-    return `M ${write(moved(base, side, 4))} L ${write(tip)} L ${write(moved(base, side, -4))} Z`;
-  };
-
-  /** A straight run through the points, with round corners. */
-  const cornered = (points: Point[]) => {
-    const parts = [`M ${write(points[0]!)}`];
-    for (let i = 1; i < points.length - 1; i++) {
-      const [before, corner, after] = [
-        points[i - 1]!,
-        points[i]!,
-        points[i + 1]!,
-      ];
-      const towards = (other: Point) => {
-        const length =
-          Math.abs(other.along - corner.along) +
-          Math.abs(other.cross - corner.cross);
-        const part = length === 0 ? 0 : Math.min(CORNER, length / 2) / length;
-        return {
-          along: corner.along + (other.along - corner.along) * part,
-          cross: corner.cross + (other.cross - corner.cross) * part,
-        };
-      };
-      parts.push(
-        `L ${write(towards(before))} Q ${write(corner)}, ${write(towards(after))}`,
-      );
+    let best: { points: Point[]; crossed: number } | null = null;
+    for (const out of depths) {
+      for (const back of depths) {
+        const leave = start[along!] + sign * out;
+        const arrive = tip[along!] - sign * back;
+        const aim = (start[cross!] + tip[cross!]) / 2;
+        const low = Math.min(start[cross!], tip[cross!]) - REACH;
+        const high = Math.max(start[cross!], tip[cross!]) + REACH;
+        const [p, q] = [at(leave, low), at(arrive, high)];
+        const passed = grid.within({
+          left: Math.min(p.x, q.x) - CLEARANCE,
+          top: Math.min(p.y, q.y) - CLEARANCE,
+          right: Math.max(p.x, q.x) + CLEARANCE,
+          bottom: Math.max(p.y, q.y) + CLEARANCE,
+        });
+        const [near, far]: (keyof Box)[] =
+          cross === "x" ? ["left", "right"] : ["top", "bottom"];
+        const ends = [from.box, to.box];
+        const lanes = [
+          ...(beside ? [] : [aim, start[cross!], tip[cross!]]),
+          ...[...passed.map(({ box }) => box), ...ends].flatMap((box) =>
+            [CARD_GAP / 2, CLEARANCE + 2].flatMap((gap) => [
+              box[near!] - gap,
+              box[far!] + gap,
+            ]),
+          ),
+        ].sort((m, n) => Math.abs(m - aim) - Math.abs(n - aim));
+        const outside = Math.max(
+          ...ends.map((box) => Math.abs(box[far!] - aim)),
+          ...ends.map((box) => Math.abs(box[near!] - aim)),
+        );
+        for (const lane of lanes) {
+          if (beside && Math.abs(lane - aim) <= outside) continue;
+          const points = [
+            start,
+            at(leave, start[cross!]),
+            at(leave, lane),
+            at(arrive, lane),
+            at(arrive, tip[cross!]),
+            moved(tip, b, ARROW - 1),
+          ];
+          const crossed =
+            covered(points[0]!, points[1]!, [from.id]) +
+            covered(points[1]!, points[2]!) +
+            covered(points[2]!, points[3]!) +
+            covered(points[3]!, points[4]!) +
+            covered(points[4]!, points[5]!, [to.id]);
+          if (!best || crossed < best.crossed) best = { points, crossed };
+          if (crossed === 0) return { path: cornered(points), crossed };
+        }
+      }
     }
-    parts.push(`L ${write(points.at(-1)!)}`);
-    return parts.join(" ");
-  };
-
-  /** Runs between the steps and past the cards of the steps in between. */
-  const roundPath = (from: Point, to: Point, count: number) => {
-    const start = edgeOf(from, "end");
-    const tip = edgeOf(to, "start");
-    // Lines that go round share the space between steps, each at its own height.
-    const share = 0.3 + 0.1 * (count % 5);
-    const leave = start.along + STEP_GAP * share;
-    const arrive = tip.along - STEP_GAP * share;
-    const first = Math.ceil((Math.min(leave, arrive) - long) / step);
-    const last = Math.floor(Math.max(leave, arrive) / step);
-    const passed = Array.from(
-      { length: Math.max(0, last - first + 1) },
-      (_, i) => first + i,
-    );
-    const aim = (start.cross + tip.cross) / 2;
-    const gaps = passed.flatMap((index) =>
-      (steps.get(index) ?? []).flatMap((cross) => [
-        cross - CARD_GAP / 2,
-        cross + wide + CARD_GAP / 2,
-      ]),
-    );
-    const lane = [aim, ...gaps]
-      .filter((cross) => passed.every((index) => !covered(index, cross)))
-      .sort((a, b) => Math.abs(a - aim) - Math.abs(b - aim))[0]!;
-    return cornered([
-      start,
-      { along: leave, cross: start.cross },
-      { along: leave, cross: lane },
-      { along: arrive, cross: lane },
-      { along: arrive, cross: tip.cross },
-      moved(tip, OUT.start, ARROW - 1),
-    ]);
+    return { path: cornered(best!.points), crossed: best!.crossed };
   };
 
   // What a card needs matters most, so those lines choose their way first.
@@ -217,74 +269,89 @@ export function treeLines(
   return new Map(
     needsFirst.map((rel): [string, TreeLine] => {
       const ends = drawnEnds(rel);
-      const from = cornerOf(ends.from);
-      const to = cornerOf(ends.to);
-      const pair = [ends.from, ends.to].sort().join(" ");
+      const own = [ends.from, ends.to];
+      const from = grid.boxAt(places.get(ends.from)!);
+      const to = grid.boxAt(places.get(ends.to)!);
+      const pair = [...own].sort().join(" ");
+      const wayOf = ([a, b]: Sides) => `${pair} ${[a, b].sort().join(" ")}`;
 
-      const between = (a: Edge, b: Edge, bend: number): Curve => {
-        const start = edgeOf(from, a);
-        const end = moved(edgeOf(to, b), OUT[b], ARROW - 1);
+      const facing = facingSides(from, to, direction);
+      const direct = ([a, b]: Sides): Curve => {
+        const start = middleOf(from, a);
+        const tip = middleOf(to, b);
+        const end = moved(tip, b, ARROW - 1);
+        const bend =
+          Math.abs(OUT[a].x === 0 ? tip.y - start.y : tip.x - start.x) / 2;
+        return [start, moved(start, a, bend), moved(end, b, bend), end];
+      };
+      // Both ends of a loop bend out to the same place beside the two cards.
+      const loop = (side: Side): Curve => {
+        const start = middleOf(from, side);
+        const end = moved(middleOf(to, side), side, ARROW - 1);
+        const out = OUT[side];
+        const reach = (point: Point) => point.x * out.x + point.y * out.y;
+        const far = Math.max(reach(start), reach(end)) + BEND;
         return [
           start,
-          moved(start, OUT[a], bend),
-          moved(end, OUT[b], bend),
+          moved(start, side, far - reach(start)),
+          moved(end, side, far - reach(end)),
           end,
         ];
       };
-      // Both ends of a loop bend out to the same place beside the two cards.
-      const loop = (edge: Edge): Curve => {
-        const curve = between(edge, edge, 0);
-        const key = OUT[edge].along === 0 ? "cross" : "along";
-        const sign = OUT[edge][key];
-        const far =
-          sign *
-            Math.max(
-              ...[curve[0], curve[3]].map((point) => sign * point[key]),
-            ) +
-          sign * BEND;
-        curve[1] = { ...curve[0], [key]: far };
-        curve[2] = { ...curve[3], [key]: far };
-        return curve;
-      };
-
-      const facing: [Edge, Edge] =
-        to.along > from.along
-          ? ["end", "start"]
-          : to.along < from.along
-            ? ["start", "end"]
-            : to.cross > from.cross
-              ? ["high", "low"]
-              : ["low", "high"];
-      const distance = Math.abs(
-        to.along === from.along
-          ? to.cross - from.cross - Math.sign(to.cross - from.cross) * wide
-          : to.along - from.along - Math.sign(to.along - from.along) * long,
-      );
-      const loops: Edge[] =
-        to.along === from.along ? ["end", "start"] : ["high", "low"];
-      const candidates: { a: Edge; b: Edge; curve: Curve }[] = [
-        {
-          a: facing[0],
-          b: facing[1],
-          curve: between(...facing, distance / 2),
-        },
-        ...loops.map((edge) => ({ a: edge, b: edge, curve: loop(edge) })),
+      const loops: Side[] =
+        OUT[facing[0]![0]].x === 0 ? ["right", "left"] : ["bottom", "top"];
+      const candidates: { sides: Sides; curve: Curve }[] = [
+        ...facing.map((sides) => ({ sides, curve: direct(sides) })),
+        ...loops.map((side) => ({
+          sides: [side, side] as Sides,
+          curve: loop(side),
+        })),
       ];
       const chosen = candidates.find(
-        ({ a, b, curve }) =>
-          !taken.has(`${pair} ${[a, b].sort().join(" ")}`) && isClear(curve),
+        ({ sides, curve }) => !taken.has(wayOf(sides)) && isClear(curve, own),
       );
-      const [a, b]: [Edge, Edge] = chosen
-        ? [chosen.a, chosen.b]
-        : ["end", "start"];
-      taken.add(`${pair} ${[a, b].sort().join(" ")}`);
+      let sides = facing[0]!;
+      let path = "";
+      if (chosen) {
+        sides = chosen.sides;
+        path = curvePath(chosen.curve);
+      } else {
+        // The first way round that passes no card, or else the fewest.
+        const aside: Sides[] =
+          loops[0] === "right"
+            ? [
+                ["right", "left"],
+                ["left", "right"],
+              ]
+            : [
+                ["bottom", "top"],
+                ["top", "bottom"],
+              ];
+        let fewest = Infinity;
+        for (const ways of [...facing, ...aside]) {
+          const way = roundPath(
+            { id: ends.from, box: from },
+            { id: ends.to, box: to },
+            ways,
+            round,
+            taken.has(wayOf(ways)),
+          );
+          if (way.crossed >= fewest) continue;
+          fewest = way.crossed;
+          sides = ways;
+          path = way.path;
+          if (fewest === 0) break;
+        }
+        round++;
+      }
+      taken.add(wayOf(sides));
       return [
         rel.id,
         {
-          from: SIDES[direction][a],
-          to: SIDES[direction][b],
-          path: chosen ? curvePath(chosen.curve) : roundPath(from, to, round++),
-          arrow: arrowAt(edgeOf(to, b), b),
+          from: sides[0],
+          to: sides[1],
+          path,
+          arrow: arrowAt(middleOf(to, sides[1]), sides[1]),
         },
       ];
     }),

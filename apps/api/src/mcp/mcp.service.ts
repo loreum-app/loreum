@@ -21,6 +21,7 @@ import { StoryboardService } from "../storyboard/storyboard.service";
 import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { PlotStructuresService } from "../storyboard/plot-structures.service";
 import { RelationshipsService } from "../relationships/relationships.service";
+import { TreeLayoutsService } from "../relationships/tree-layouts.service";
 import { LoreService } from "../lore/lore.service";
 import { LoreCategoriesService } from "../lore/lore-categories.service";
 import { TimelineService } from "../timeline/timeline.service";
@@ -107,6 +108,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private plotStructuresService: PlotStructuresService,
     private readerStoryService: ReaderStoryService,
     private relationshipsService: RelationshipsService,
+    private treeLayouts: TreeLayoutsService,
     private loreService: LoreService,
     private loreCategoriesService: LoreCategoriesService,
     private timelineService: TimelineService,
@@ -312,7 +314,12 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       gallery: this.galleryService,
       remoteImages: this.remoteImageFetcher,
     });
-    registerRelationshipTools(reg, ctx, this.relationshipsService);
+    registerRelationshipTools(
+      reg,
+      ctx,
+      this.relationshipsService,
+      this.treeLayouts,
+    );
     registerLoreTools(reg, ctx, this.loreService, this.loreCategoriesService);
     registerTimelineTools(reg, ctx, {
       timeline: this.timelineService,

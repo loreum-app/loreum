@@ -521,6 +521,8 @@ function Canvas({
             }}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
+            // A path pulled past the edge would move the flowchart forever.
+            autoPanOnConnect={false}
             deleteKeyCode={null}
             zoomOnDoubleClick={false}
             minZoom={0.25}

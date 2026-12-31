@@ -9,6 +9,53 @@ export type RelationshipKind = "general" | "membership";
 export const RELATIONSHIP_MEANINGS = ["needs", "strong_against"] as const;
 export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];
 
+/**
+ * Which way a skill tree or tech tree reads: "down" has what is needed first
+ * at the top, "up" at the bottom, and "across" on the left.
+ */
+export const TREE_DIRECTIONS = ["down", "up", "across"] as const;
+export type TreeDirection = (typeof TREE_DIRECTIONS)[number];
+
+/** The direction a tree of a type, or of everything, has until one is chosen. */
+export function usualTreeDirection(
+  type: { readyMade?: string | null } | null,
+): TreeDirection {
+  return type?.readyMade === "technology" ? "across" : "down";
+}
+
+export const TREE_LIMITS = {
+  /** Cards that one request places. */
+  cards: 5000,
+  /** How far from the middle a card can be, in pixels. */
+  position: 1_000_000,
+} as const;
+
+/** Which tree: each has a direction and an arrangement of its own. */
+export interface TreeView {
+  /** The slug of a custom type; null for everything that has a line. */
+  type: string | null;
+  /** Only the type's entries whose link field holds this record. */
+  link: { field: string; entityId: string } | null;
+}
+
+/** Where a card's top left corner is on the canvas, in whole pixels. */
+export interface TreePlace {
+  entityId: string;
+  x: number;
+  y: number;
+}
+
+/** How a tree is laid out, as far as the reader can see its records. */
+export interface TreeLayout {
+  /**
+   * The direction an author chose for this tree, or else for its whole type.
+   * Null when neither has one.
+   */
+  direction: TreeDirection | null;
+  /** By direction; empty for one that the app arranges. */
+  places: Record<TreeDirection, TreePlace[]>;
+}
+
 /** One end of a relationship's period, shaped like an other name's. */
 export interface RelationshipBound extends EntityNameBound {
   /** True when the end's event was deleted; the date is the one it kept. */

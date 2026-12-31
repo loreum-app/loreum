@@ -660,6 +660,7 @@ const MODEL_NOUN: Record<string, string> = {
   Quest: "quest",
   Conversation: "conversation",
   StoryFact: "story fact",
+  TreeLayout: "tree",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",
@@ -816,6 +817,9 @@ export function describeEntry(
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }
+  if (entry.targetModel === "TreeLayout") {
+    return describeTree(entry.operation, before, after);
+  }
   const format = formatOf(entry, context);
   const record = recordOf(entry.targetModel, after ?? before ?? {}, format);
   const subject = subjectOf(record);
@@ -886,6 +890,71 @@ function summarize(found: Found[]): string | null {
     return `Changed ${labels.slice(0, 3).map(inSentence).join(", ")}, and ${labels.length - 3} other fields`;
   }
   return `Changed ${joinNames(labels.map(inSentence))}`;
+}
+
+// ── Trees ─────────────────────────────────────────────────────────────────
+
+const TREE_DIRECTION: Record<string, string> = {
+  down: "Top to bottom",
+  up: "Bottom to top",
+  across: "Left to right",
+};
+
+/**
+ * A tree's layout. Its record is created with the first change to it, so its
+ * creation reads as that change.
+ */
+function describeTree(
+  operation: HistoryOperation,
+  before: View | null,
+  after: View | null,
+): EntryDescription {
+  const view = after ?? before ?? {};
+  const type = nameIn(view.itemType);
+  const link = nameIn(view.linkEntity);
+  const record: HistoryRecord = {
+    kind: "tree",
+    name: type && link ? `${type}: ${link}` : type,
+  };
+  const subject = record.name ? `the ${record.name} tree` : "the tree";
+  const undone = operation === "UNDO";
+  const directionOf = (of: View | null) =>
+    TREE_DIRECTION[String(of?.direction)] ?? null;
+  const arranged = (of: View | null) =>
+    Array.isArray(of?.arranged) ? of.arranged.length : 0;
+
+  const changes: HistoryChange[] = [];
+  const [from, to] = [directionOf(before), directionOf(after)];
+  if (from !== to) {
+    changes.push({
+      kind: "value",
+      field: "direction",
+      label: "Direction",
+      summary: `Changed the direction of ${subject}`,
+      before: from,
+      after: to,
+    });
+  }
+  if ((before?.cardLayout ?? null) !== (after?.cardLayout ?? null)) {
+    if (arranged(before) + arranged(after) > 0) {
+      changes.push({
+        kind: "other",
+        field: "cardLayout",
+        label: "Layout",
+        summary:
+          arranged(after) < arranged(before)
+            ? `Tidied up ${subject}`
+            : `Moved cards in ${subject}`,
+      });
+    }
+  }
+  return {
+    record,
+    summary: undone
+      ? `Undid a change to ${subject}`
+      : (changes[0]?.summary ?? `Updated ${subject}`),
+    changes,
+  };
 }
 
 // ── Built-in type colors ──────────────────────────────────────────────────

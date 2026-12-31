@@ -394,6 +394,17 @@ note and needs a maintenance window.
   any entity that this release saved: the undo fails and changes nothing. An
   entity that it deletes and brings back itself loses its icon.
 
+- **0.19.0, skill tree layouts:** Expand only, and no maintenance window.
+  `20270414000100_tree_layouts` adds the `tree_layouts` and `tree_places`
+  tables, which the previous release doesn't read. It gives up after waiting 5
+  seconds for a lock, and then changes nothing. If it fails with "canceling
+  statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000100_tree_layouts`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a change of a layout there. An entity or custom type that it deletes
+  and brings back itself loses its places in the trees, and its full export
+  leaves the layouts out.
+
 - **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with
   `CREATE INDEX CONCURRENTLY`. If it fails, run

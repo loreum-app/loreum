@@ -28,6 +28,7 @@ const PAGE_SIZE = 50;
 const TARGET_MODELS = [
   { value: "Entity", label: "Entities" },
   { value: "Relationship", label: "Relationships" },
+  { value: "TreeLayout", label: "Skill and tech trees" },
   { value: "LoreArticle", label: "Lore articles" },
   { value: "LoreCategory", label: "Lore categories" },
   { value: "LoreCategoryOrder", label: "Lore category order" },

@@ -1,4 +1,4 @@
-import { Relationship } from './types';
+import { Relationship } from "./types";
 
 export interface RelationshipResponse extends Relationship {}
 

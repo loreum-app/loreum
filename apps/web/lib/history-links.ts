@@ -6,6 +6,7 @@ import type {
 } from "@loreum/types";
 import { api } from "@/lib/api";
 import { entityPath } from "@/lib/references";
+import { chartHref } from "@/lib/relationship-chart";
 
 /**
  * Looks up what an entry doesn't say: the slugs of the records that the
@@ -77,6 +78,14 @@ async function recordPage(
       return `${base}/entities`;
     case "Relationship":
       return `${base}/relationships?view=list`;
+    case "TreeLayout": {
+      const typeId = text("itemTypeId");
+      const type = typeId && (await lookups.itemTypeSlug(typeId));
+      if (typeId && !type) return null;
+      const field = text("linkField");
+      const link = field && `${field}:${text("linkEntityId")}`;
+      return chartHref(projectSlug, type, link);
+    }
     case "LoreArticle":
       return `${base}/lore/${slug}`;
     case "LoreCategory":

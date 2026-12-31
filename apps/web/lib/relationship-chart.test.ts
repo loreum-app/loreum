@@ -1,14 +1,21 @@
-import { describe, expect, it } from "vitest";
-import type { Entity, Relationship, RelationshipMeaning } from "@loreum/types";
+import { describe, expect, it, vi } from "vitest";
+import {
+  TREE_DIRECTIONS,
+  type Entity,
+  type Relationship,
+  type RelationshipMeaning,
+  type TreeDirection,
+} from "@loreum/types";
+import { CardGrid } from "./card-grid";
 import {
   CHART_CARD,
   chartLayout,
   linkChoices,
   needCircles,
+  placeCards,
+  readingOrder,
   relationshipChart,
-  TREE_DIRECTIONS,
   type RelationshipChart,
-  type TreeDirection,
 } from "./relationship-chart";
 
 function record(
@@ -163,7 +170,7 @@ describe("placing the cards", () => {
     );
   };
 
-  it("puts what is needed above or left of everything that needs it", () => {
+  it("puts what is needed on the side where the tree starts, and first in the list", () => {
     const chart = spells(
       [
         line("inferno", "needs", "blaze"),
@@ -173,9 +180,15 @@ describe("placing the cards", () => {
       ["Blaze", "Ember", "Inferno"],
     );
     const order = { ember: 0, blaze: 1, inferno: 2 };
-    expect([steps(chart, "down", "y"), steps(chart, "across", "x")]).toEqual([
-      order,
-      order,
+    expect([
+      steps(chart, "down", "y"),
+      steps(chart, "across", "x"),
+      steps(chart, "up", "y"),
+    ]).toEqual([order, order, { ember: 2, blaze: 1, inferno: 0 }]);
+    expect(readingOrder(chart).map((card) => card.entity.name)).toEqual([
+      "Ember",
+      "Blaze",
+      "Inferno",
     ]);
   });
 
@@ -206,6 +219,103 @@ describe("placing the cards", () => {
       expect(top("c6")).toBeGreaterThan(top("c1"));
     },
   );
+
+  describe("in a tree that an author has arranged", () => {
+    const at = (entityId: string, x: number, y: number) => ({
+      entityId,
+      x,
+      y,
+    });
+    const chart = spells(
+      [
+        line("blaze", "needs", "ember"),
+        line("nova", "needs", "blaze"),
+        line("spark", "needs", "blaze"),
+      ],
+      ["Blaze", "Ember", "Nova", "Spark", "Drift"],
+    );
+
+    it("shows whole pixels, so that nothing shifts when they are saved", () => {
+      const places = placeCards(
+        spells(
+          [line("a", "needs", "root"), line("b", "needs", "root")],
+          ["Root", "A", "B"],
+        ),
+        "down",
+        [],
+      );
+      expect([...places.values()].flatMap(({ x, y }) => [x, y])).toSatisfy(
+        (all: number[]) => all.every(Number.isInteger),
+      );
+    });
+
+    it.each([
+      ["down", { x: 500, y: 128 }],
+      ["up", { x: 500, y: -328 }],
+      ["across", { x: 728, y: -100 }],
+    ] as const)(
+      "keeps the stored places, and puts a new card after what it needs when it reads %s",
+      (direction, next) => {
+        const stored = [
+          at("ember", 500, -400),
+          at("blaze", 500, -100),
+          at("nova", -900, 700),
+          at("drift", -900, 0),
+          // Someone else's tree can hold a record this one doesn't show.
+          at("elsewhere", 0, 0),
+        ];
+        expect(
+          Object.fromEntries(placeCards(chart, direction, stored)),
+        ).toEqual({
+          ember: { x: 500, y: -400 },
+          blaze: { x: 500, y: -100 },
+          nova: { x: -900, y: 700 },
+          drift: { x: -900, y: 0 },
+          spark: direction === "up" ? { x: 684, y: -328 } : next,
+        });
+      },
+    );
+
+    it("never covers a card with a new one", () => {
+      const names = Array.from({ length: 40 }, (_, i) => `N${i}`);
+      const many = spells(
+        names
+          .slice(0, 25)
+          .map((name) => line(name.toLowerCase(), "needs", "ember")),
+        ["Ember", ...names],
+      );
+      const places = [
+        ...placeCards(many, "down", [at("ember", 3, 5)]).values(),
+      ];
+      expect(places).toHaveLength(41);
+      const overlaps = places.flatMap((a, i) =>
+        places
+          .slice(i + 1)
+          .filter(
+            (b) =>
+              Math.abs(a.x - b.x) < CHART_CARD.width &&
+              Math.abs(a.y - b.y) < CHART_CARD.height,
+          ),
+      );
+      expect(overlaps).toEqual([]);
+    });
+  });
+
+  it("places thousands of new cards without trying the same spots again", () => {
+    const within = vi.spyOn(CardGrid.prototype, "within");
+    const names = Array.from({ length: 4001 }, (_, i) => `n${i}`);
+    // Half are joined to the one placed card, and half to nothing.
+    const lines = names.slice(1, 2001).map((id) => line(id, "needs", "n0"));
+    const places = placeCards(spells(lines, names), "down", [
+      { entityId: "n0", x: 0, y: 0 },
+    ]);
+    const tried = within.mock.calls.length;
+    within.mockRestore();
+    expect(
+      new Set([...places.values()].map(({ x, y }) => `${x},${y}`)).size,
+    ).toBe(4001);
+    expect(tried).toBeLessThan(3 * 4001);
+  });
 
   it("keeps requirements in order when strengths go in a ring", () => {
     expect(

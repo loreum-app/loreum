@@ -13,8 +13,9 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
 - You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world, each with a stat sheet to fill in.
 - A character's species can link to a species record, and the species' page lists its characters.
-- Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree, from top to bottom or side to side.
+- Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree that reads down, up, or from left to right.
 - Drag from a card in a skill tree or tech tree to an empty space to add what comes next.
+- Move the cards of a skill tree or tech tree, or tidy them up again.
 - Cards in a skill tree or tech tree show the record's profile image or icon.
 - Any record can have its own icon, for when it has no image.
 - The game data export includes what needs what and what is strong against what.

@@ -417,6 +417,7 @@ model Project {
 
   /// Slugs entities had before a rename, so their old addresses still resolve.
   entityFormerSlugs EntityFormerSlug[]
+  treeLayouts       TreeLayout[]
 
   // Storyboard
   plotlines       Plotline[]
@@ -535,6 +536,8 @@ model Entity {
 
   // Maps
   mapPlacements MapPlacement[]
+  treePlaces    TreePlace[]
+  treesOfLink   TreeLayout[]    @relation("TreeLink")
   mapRegions    MapRegion[]
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
@@ -781,9 +784,73 @@ model ItemType {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   items   Item[]
+  trees   TreeLayout[]
 
   @@unique([projectId, slug])
   @@map("item_types")
+}
+
+/// Which way a skill tree or tech tree reads: "down" has what is needed first
+/// at the top, "up" at the bottom, and "across" on the left.
+enum TreeDirection {
+  down
+  up
+  across
+}
+
+/// How one tree on the relationship chart is laid out. A tree shows one custom
+/// type, or everything with a line when itemTypeId is null; with a link, only
+/// the entries whose link field holds that record, such as the spells of one
+/// school. Its changes, and those of its places, are recorded as changes of
+/// the layout in the audit ledger. A tree without a row has the usual
+/// direction, and the app arranges its cards.
+///
+/// The unique key is NULLS NOT DISTINCT, which Prisma can't express, so the
+/// tree of everything has one row per world too. Only the migration
+/// 20270414000100_tree_layouts says so: a generated migration must keep that
+/// index as it is.
+model TreeLayout {
+  id           String         @id @default(cuid())
+  projectId    String
+  itemTypeId   String?
+  /// The key of the type's link field, and the record it holds.
+  linkField    String?
+  linkEntityId String?
+  /// Null until an author chooses one.
+  direction    TreeDirection?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  itemType   ItemType?   @relation(fields: [itemTypeId], references: [id], onDelete: Cascade)
+  linkEntity Entity?     @relation("TreeLink", fields: [projectId, linkEntityId], references: [projectId, id], onDelete: Cascade)
+  places     TreePlace[]
+
+  @@unique([projectId, itemTypeId, linkField, linkEntityId])
+  /// Target of the composite foreign key that keeps places inside one world.
+  @@unique([projectId, id])
+  @@index([itemTypeId])
+  @@index([linkEntityId])
+  @@map("tree_layouts")
+}
+
+/// Where a card is in a tree, in pixels of the canvas. Each direction of the
+/// tree has places of its own. A direction without any is arranged by the app.
+model TreePlace {
+  projectId String
+  layoutId  String
+  direction TreeDirection
+  entityId  String
+  x         Int
+  y         Int
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+  entity Entity     @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([layoutId, direction, entityId])
+  @@index([entityId])
+  @@map("tree_places")
 }
 
 // ── Entity Field Schemas (custom fields per built-in type) ──

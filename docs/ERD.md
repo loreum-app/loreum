@@ -455,6 +455,39 @@ A labeled, directed connection between two entities, with a label for each side 
 
 ---
 
+### TreeLayout `tree_layouts` - Built
+
+How a skill tree or tech tree is laid out. There is one row for each tree that an author has changed; the web app arranges the others.
+
+| Field          | Type           | Notes                                                                       |
+| -------------- | -------------- | --------------------------------------------------------------------------- |
+| `id`           | String (cuid)  | PK                                                                          |
+| `projectId`    | String         | FK -> Project                                                               |
+| `itemTypeId`   | String?        | FK -> ItemType, deleted with it; null for the tree of everything            |
+| `linkField`    | String?        | The type's link field that the tree is narrowed by                          |
+| `linkEntityId` | String?        | FK -> Entity, deleted with it. The record in that field                     |
+| `direction`    | TreeDirection? | `down`, `up`, or `across`; null for the type's own choice, or the usual one |
+| `createdAt`    | DateTime       |                                                                             |
+| `updatedAt`    | DateTime       |                                                                             |
+
+**Constraints:** `[projectId, itemTypeId, linkField, linkEntityId]` is unique with nulls counted as equal, so each tree has one row. `linkField` and `linkEntityId` are both set or both null, and a link needs a type.
+
+### TreePlace `tree_places` - Built
+
+Where an author put a card. Each direction of a tree has its own places.
+
+| Field       | Type          | Notes                             |
+| ----------- | ------------- | --------------------------------- |
+| `layoutId`  | String        | FK -> TreeLayout, deleted with it |
+| `direction` | TreeDirection |                                   |
+| `entityId`  | String        | FK -> Entity, deleted with it     |
+| `projectId` | String        | Part of both foreign keys         |
+| `x`, `y`    | Int           | The card's top left corner        |
+
+**Primary key:** `[layoutId, direction, entityId]`. Places are rows, so two authors who move different cards at once both keep their moves.
+
+---
+
 ### Tag `tags` - Built
 
 Reusable labels within a project. Applied to entities and lore articles via join tables.

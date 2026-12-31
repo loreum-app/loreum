@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
+import { NewCardPlaceDto } from "./tree-layout.dto";
 
 export class CreateLinkedEntityDto implements CreateLinkedEntityRequest {
   @ApiProperty({ type: CreateEntityDto })
@@ -50,4 +51,13 @@ export class CreateLinkedEntityDto implements CreateLinkedEntityRequest {
   @IsOptional()
   @IsIn(RELATIONSHIP_MEANINGS)
   meaning?: RelationshipMeaning;
+
+  @ApiPropertyOptional({
+    type: NewCardPlaceDto,
+    description: "Where its card goes in the tree it was added to",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NewCardPlaceDto)
+  place?: NewCardPlaceDto;
 }

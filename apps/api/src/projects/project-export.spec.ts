@@ -274,6 +274,7 @@ describe("Project export (integration)", () => {
         "entityFieldSchemas",
         "builtInTypeAppearances",
         "relationships",
+        "treeLayouts",
         "eras",
         "timelineEvents",
         "loreCategories",

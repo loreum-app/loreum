@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Body,
@@ -26,10 +27,18 @@ import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { RelationshipsService } from "./relationships.service";
+import { TreeLayoutsService, type SavedLayout } from "./tree-layouts.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
+import {
+  ArrangeTreeDto,
+  TidyTreeQueryDto,
+  TreeDirectionDto,
+  TreeQueryDto,
+  viewOfQuery,
+} from "./dto/tree-layout.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -43,12 +52,21 @@ const MEANING_FILTERS = {
   RelationshipMeaning | "any"
 >;
 
+/** The layout after a change, whose history entry the header names. */
+function answer(res: Response, { layout, historyEntryId }: SavedLayout) {
+  setHistoryEntryHeader(res, historyEntryId);
+  return layout;
+}
+
 @ApiTags("Relationships")
 @Controller("projects/:projectSlug/relationships")
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class RelationshipsController {
-  constructor(private relationshipsService: RelationshipsService) {}
+  constructor(
+    private relationshipsService: RelationshipsService,
+    private treeLayouts: TreeLayoutsService,
+  ) {}
 
   @WorldAccess("author")
   @Post()
@@ -113,6 +131,77 @@ export class RelationshipsController {
       project.id,
       { entity, meaning },
       await viewer.visibility(),
+    );
+  }
+
+  @WorldAccess("read")
+  @Get("tree")
+  @ApiOperation({
+    summary: "Which way a skill or tech tree reads, and where its cards are",
+  })
+  async findTree(@Viewer() viewer: WorldViewer, @Query() query: TreeQueryDto) {
+    return this.treeLayouts.find(
+      viewer.project.id,
+      viewOfQuery(query),
+      await viewer.visibility(),
+    );
+  }
+
+  @WorldAccess("author")
+  @Put("tree/places")
+  @ApiOperation({ summary: "Move cards of a skill or tech tree" })
+  async arrangeTree(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Body() dto: ArrangeTreeDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.arrange(
+        project.id,
+        dto,
+        auditContextFromUser(user),
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @Delete("tree/places")
+  @ApiOperation({ summary: "Let the app arrange a skill or tech tree again" })
+  async tidyTree(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Query() query: TidyTreeQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.tidyUp(
+        project.id,
+        viewOfQuery(query),
+        query.direction,
+        auditContextFromUser(user),
+      ),
+    );
+  }
+
+  @WorldAccess("author")
+  @Put("tree/direction")
+  @ApiOperation({ summary: "Choose which way a skill or tech tree reads" })
+  async chooseTreeDirection(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Body() dto: TreeDirectionDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return answer(
+      res,
+      await this.treeLayouts.chooseDirection(
+        project.id,
+        dto,
+        auditContextFromUser(user),
+      ),
     );
   }
 

@@ -891,6 +891,16 @@ export async function createCanaryWorld() {
       y: 1,
     },
   });
+  // The hideout's card in the tree of everything.
+  await prisma.treeLayout.create({
+    data: {
+      projectId,
+      direction: "up",
+      places: {
+        create: { direction: "up", entityId: hideout.id, x: 7, y: 7 },
+      },
+    },
+  });
   // And a pin on a place everyone sees, so counts differ by reader.
   const dock = await entity({ type: "LOCATION", name: "Saltmere Dock" });
   await prisma.mapPlacement.create({
