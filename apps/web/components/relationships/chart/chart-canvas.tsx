@@ -4,6 +4,7 @@ import "@xyflow/react/dist/base.css";
 import "@/components/quests/canvas/quest-flow.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Lock } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
@@ -34,7 +35,6 @@ import {
   DropdownMenuItem,
 } from "@loreum/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
-import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { anchorAt, type ScreenPoint } from "@/components/quests/add-card-menu";
 import {
   duration,
@@ -42,12 +42,10 @@ import {
   ZoomButtons,
 } from "@/components/quests/canvas/view-buttons";
 import { toolbarClass } from "@/components/quests/edit-buttons";
-import { SecretBadge } from "@/components/secret-controls";
 import {
-  ENTITY_TYPE_ICONS,
-  type CustomTypeLook,
-} from "@/components/wiki/entity-image";
-import { useCustomTypes } from "@/lib/custom-types-context";
+  RecordPicture,
+  useTypeLook,
+} from "@/components/relationships/record-picture";
 import { entityTypeLabel } from "@/lib/entity-label";
 import { entityPath } from "@/lib/references";
 import {
@@ -86,7 +84,8 @@ const START_SIDE: Record<TreeDirection, Side> = { down: "top", across: "left" };
 type RecordNodeType = Node<
   {
     card: ChartCard;
-    look: CustomTypeLook | null;
+    /** Says the record's type, in a tree that has several. */
+    showType: boolean;
     projectSlug: string;
     readOnly: boolean;
   },
@@ -94,24 +93,27 @@ type RecordNodeType = Node<
 >;
 
 const RecordNode = memo(function RecordNode({
-  data: { card, look, projectSlug, readOnly },
+  data: { card, showType, projectSlug, readOnly },
 }: NodeProps<RecordNodeType>) {
   const { entity, outside } = card;
-  const BuiltInIcon = ENTITY_TYPE_ICONS[entity.type];
+  const { color } = useTypeLook(entity);
   return (
     <div
       style={CHART_CARD}
       className={cn(
-        "flex items-center gap-2.5 rounded-xl border bg-card px-3.5",
+        "relative flex flex-col items-center rounded-xl border bg-card px-2 pt-3.5 text-center",
         outside && "border-dashed",
       )}
     >
-      {look ? (
-        <EntityTypeIcon icon={look.icon} color={look.color} />
-      ) : (
-        <BuiltInIcon aria-hidden className="size-4 shrink-0" />
+      {color && (
+        <span
+          aria-hidden
+          className="absolute inset-x-5 top-0 h-[3px] rounded-b-full"
+          style={{ background: color }}
+        />
       )}
-      <div className="min-w-0 flex-1">
+      <RecordPicture entity={entity} size="lg" />
+      <div className="mt-1.5 flex w-full min-w-0 flex-1 flex-col items-center justify-center pb-1.5">
         <Link
           href={entityPath(
             projectSlug,
@@ -120,15 +122,28 @@ const RecordNode = memo(function RecordNode({
             entity.slug,
           )}
           title={entity.name}
-          className="nodrag nopan block truncate text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn(
+            "nodrag nopan w-full text-[13px] font-medium leading-4 wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            showType ? "line-clamp-2" : "line-clamp-3",
+          )}
         >
           {entity.name}
         </Link>
-        <p className="truncate text-xs text-muted-foreground">
-          {entityTypeLabel(entity)}
-        </p>
+        {showType && (
+          <p className="w-full truncate text-[11px] leading-4 text-muted-foreground">
+            {entityTypeLabel(entity)}
+          </p>
+        )}
       </div>
-      {entity.secret && <SecretBadge />}
+      {entity.secret && (
+        <span
+          title="Secret"
+          className="absolute left-2.5 top-2.5 text-muted-foreground"
+        >
+          <Lock aria-hidden className="size-3.5" />
+          <span className="sr-only">Secret</span>
+        </span>
+      )}
       {DOTS.map(({ side, position }) => (
         <Handle
           key={side}
@@ -211,7 +226,6 @@ function Canvas({
   onAddCard,
 }: ChartCanvasProps) {
   const flow = useReactFlow();
-  const { types } = useCustomTypes();
   /** The two cards a line was drawn between, in tree order, and where it ended. */
   const [drawn, setDrawn] = useState<{
     left: ChartCard;
@@ -228,6 +242,10 @@ function Canvas({
     () => chartLayout(chart, direction),
     [chart, direction],
   );
+  const showType = useMemo(
+    () => new Set(chart.cards.map((c) => entityTypeLabel(c.entity))).size > 1,
+    [chart],
+  );
   const nodes = useMemo(
     () =>
       chart.cards.map((card): RecordNodeType => ({
@@ -236,15 +254,13 @@ function Canvas({
         position: places.get(card.entity.id)!,
         data: {
           card,
-          look:
-            types?.find((type) => type.id === card.entity.item?.itemType?.id) ??
-            null,
+          showType,
           projectSlug,
           readOnly,
         },
         ...CHART_CARD,
       })),
-    [chart, places, types, projectSlug, readOnly],
+    [chart, places, showType, projectSlug, readOnly],
   );
   const edges = useMemo(() => {
     const lines = treeLines(chart, places, direction);

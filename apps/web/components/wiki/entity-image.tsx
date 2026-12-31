@@ -54,6 +54,7 @@ const SIZES = {
   xs: { box: "size-7 rounded-md", icon: "size-3.5", px: 28 },
   sm: { box: "size-10 rounded-lg", icon: "size-4", px: 40 },
   md: { box: "size-14 rounded-lg", icon: "size-5", px: 56 },
+  lg: { box: "size-16 rounded-lg", icon: "size-8", px: 64 },
 } as const;
 
 /**

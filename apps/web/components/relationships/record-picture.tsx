@@ -1,0 +1,38 @@
+"use client";
+
+import type { Entity } from "@loreum/types";
+import { EntityThumb } from "@/components/wiki/entity-image";
+import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
+import { useCustomTypes } from "@/lib/custom-types-context";
+
+/** How a record's type looks now: its own icon, if it has one, and color. */
+export function useTypeLook(entity: Entity) {
+  const { types } = useCustomTypes();
+  const { colors } = useBuiltInTypeColors();
+  const itemType =
+    types?.find((type) => type.id === entity.item?.itemType?.id) ?? null;
+  const builtInColor =
+    entity.type === "ITEM" ? null : (colors?.[entity.type] ?? null);
+  return { itemType, builtInColor, color: itemType?.color ?? builtInColor };
+}
+
+/** A record's profile image, or its type's icon when it has none. */
+export function RecordPicture({
+  entity,
+  size,
+}: {
+  entity: Entity;
+  size: React.ComponentProps<typeof EntityThumb>["size"];
+}) {
+  const { itemType, builtInColor } = useTypeLook(entity);
+  return (
+    <EntityThumb
+      imageUrl={entity.imageUrl}
+      imageCrop={entity.imageCrop}
+      type={entity.type}
+      itemType={itemType}
+      builtInColor={builtInColor}
+      size={size}
+    />
+  );
+}

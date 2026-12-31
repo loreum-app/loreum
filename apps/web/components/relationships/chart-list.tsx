@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { Relationship } from "@loreum/types";
+import { RecordPicture } from "@/components/relationships/record-picture";
 import { SecretBadge } from "@/components/secret-controls";
 import { entityPath } from "@/lib/references";
 import { readingOrder, type RelationshipChart } from "@/lib/relationship-chart";
@@ -63,6 +64,7 @@ export function ChartList({
       {readingOrder(chart).map(({ entity }) => (
         <li key={entity.id} className="space-y-1.5 px-4 py-3">
           <div className="flex items-center gap-2">
+            <RecordPicture entity={entity} size="xs" />
             <Link
               href={entityPath(
                 projectSlug,

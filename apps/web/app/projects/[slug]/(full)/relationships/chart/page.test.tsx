@@ -10,6 +10,7 @@ import type {
 import type { ChartCanvasProps } from "@/components/relationships/chart/chart-canvas";
 import type { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { api, apiWithHistoryEntry } from "@/lib/api";
+import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { WorldProvider } from "@/components/quests/test-world";
 import { tellChanged } from "@/lib/testing/live-connection";
@@ -150,6 +151,8 @@ const spell = (name: string) =>
     slug: name.toLowerCase(),
     type: "ITEM",
     secret: false,
+    imageUrl: name === "Ember" ? "https://example.com/ember.png" : null,
+    imageCrop: null,
     item: {
       fields: {},
       itemType: { id: "t1", name: "Spells", slug: "spells" },
@@ -196,7 +199,15 @@ function open() {
           remove: nothing,
         }}
       >
-        <RelationshipChartPage />
+        <BuiltInTypeColorsValueProvider
+          value={{
+            colors: { CHARACTER: null, LOCATION: null, ORGANIZATION: null },
+            error: null,
+            setColor: nothing,
+          }}
+        >
+          <RelationshipChartPage />
+        </BuiltInTypeColorsValueProvider>
       </CustomTypesValueProvider>
     </WorldProvider>,
   );
@@ -380,6 +391,13 @@ describe("the skill tree page", () => {
       "BlazeNeeds EmberStrong against Spark",
       "SparkWeak against Blaze",
     ]);
+
+    // Ember has a profile image; the others show their type's icon.
+    expect(
+      Array.from(list.querySelectorAll("li"), (item) =>
+        item.querySelector("img")?.getAttribute("src"),
+      ),
+    ).toEqual(["https://example.com/ember.png", undefined, undefined]);
 
     fireEvent.click(within(list).getByRole("button", { name: /^Needs Ember/ }));
     expect(screen.getByText("Editing Blaze-Ember")).toBeInTheDocument();

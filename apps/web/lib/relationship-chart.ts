@@ -13,7 +13,7 @@ import { flowLayout } from "@/lib/quests/layout";
  * relationships that have a meaning, and nothing about it is stored.
  */
 
-export const CHART_CARD = { width: 216, height: 64 } as const;
+export const CHART_CARD = { width: 144, height: 144 } as const;
 /** Between a card and the next one that needs it, where the lines are. */
 export const STEP_GAP = 84;
 /** Between the tree and the records without a line, and how many share a row. */
