@@ -1742,8 +1742,10 @@ export class AuditLedgerService {
         );
       }
       const changedMembers = await changedSince(tx, group, opener.id);
+      const treesLeft = await treesToLeave(tx, group, changedMembers);
       for (const member of group) {
         assertUndoable(member);
+        if (treesLeft.has(member.id)) continue;
         if (changedMembers.has(member.id)) {
           throw await memberChanged(entries, member, touched.renames);
         }
@@ -1776,7 +1778,9 @@ export class AuditLedgerService {
         }
       }
       for await (const part of entries.parts()) {
-        const others = part.filter(({ id }) => id !== opener.id);
+        const others = part.filter(
+          ({ id }) => id !== opener.id && !treesLeft.has(id),
+        );
         notices.push(
           ...(await reverseEntries(tx, ledger, others, actor, plan)),
         );
@@ -2833,6 +2837,31 @@ async function changedSince(
         return change !== undefined && isLater(change, entry);
       })
       .map((entry) => entry.id),
+  );
+}
+
+/**
+ * The changes to trees that the undo of a larger change leaves out: a card was
+ * added to a tree that authors arranged further since, or that is gone. The
+ * tree keeps its other cards where they are now. The card itself goes with its
+ * record.
+ */
+async function treesToLeave(
+  tx: Tx,
+  group: readonly UndoMember[],
+  changed: ReadonlySet<string>,
+): Promise<ReadonlySet<string>> {
+  const trees = group.filter(({ targetModel }) => targetModel === "TreeLayout");
+  if (!trees.length) return new Set();
+  const stored = await existingRecords(
+    tx,
+    "TreeLayout",
+    trees.map(({ targetId }) => targetId),
+  );
+  return new Set(
+    trees
+      .filter(({ id, targetId }) => changed.has(id) || !stored.has(targetId))
+      .map(({ id }) => id),
   );
 }
 

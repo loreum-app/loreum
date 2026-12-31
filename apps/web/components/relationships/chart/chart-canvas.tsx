@@ -22,12 +22,16 @@ import {
   type OnConnectEnd,
   type OnConnectStart,
   type OnEdgesChange,
+  type OnNodesChange,
 } from "@xyflow/react";
 import {
-  RELATIONSHIP_MEANINGS,
+  TREE_DIRECTIONS,
+  TREE_LIMITS,
   type Entity,
   type Relationship,
   type RelationshipMeaning,
+  type TreeDirection,
+  type TreePlace,
 } from "@loreum/types";
 import { meaningText } from "@loreum/references";
 import {
@@ -53,13 +57,11 @@ import { entityTypeLabel } from "@/lib/entity-label";
 import { entityPath } from "@/lib/references";
 import {
   CHART_CARD,
-  chartLayout,
   drawnEnds,
   TREE_DIRECTION_LABELS,
-  TREE_DIRECTIONS,
   type ChartCard,
+  type Places,
   type RelationshipChart,
-  type TreeDirection,
 } from "@/lib/relationship-chart";
 import { treeLines, type Side, type TreeLine } from "@/lib/tree-lines";
 import { cn } from "@/lib/utils";
@@ -82,7 +84,26 @@ const DOTS: { side: Side; position: Position }[] = [
 ];
 
 /** The side where a tree starts. Its dot adds what a card needs. */
-const START_SIDE: Record<TreeDirection, Side> = { down: "top", across: "left" };
+const START_SIDE: Record<TreeDirection, Side> = {
+  down: "top",
+  up: "bottom",
+  across: "left",
+};
+
+const ARROW_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+
+/** Where a card can be saved: whole pixels, and not endlessly far away. */
+const savedPlace = (
+  entityId: string,
+  { x, y }: { x: number; y: number },
+): TreePlace => {
+  const within = (value: number) =>
+    Math.max(
+      -TREE_LIMITS.position,
+      Math.min(TREE_LIMITS.position, Math.round(value)),
+    );
+  return { entityId, x: within(x), y: within(y) };
+};
 
 /** A record whose icon or image someone is about to choose. */
 export interface PictureChoice {
@@ -104,6 +125,7 @@ type RecordNodeType = Node<
 
 const RecordNode = memo(function RecordNode({
   data: { card, showType, projectSlug, onChoosePicture },
+  selected,
 }: NodeProps<RecordNodeType>) {
   const { entity, outside } = card;
   const { color } = useTypeLook(entity);
@@ -113,6 +135,7 @@ const RecordNode = memo(function RecordNode({
       className={cn(
         "relative flex flex-col items-center rounded-xl border bg-card px-2 pt-3.5 text-center",
         outside && "border-dashed",
+        selected && "border-signal ring-1 ring-signal",
       )}
     >
       {color && (
@@ -132,8 +155,11 @@ const RecordNode = memo(function RecordNode({
             entity.slug,
           )}
           title={entity.name}
+          // The card can be dragged by its name, and the name isn't a drag of
+          // the link itself.
+          draggable={false}
           className={cn(
-            "nodrag nopan w-full text-[13px] font-medium leading-4 wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            "nopan w-full text-[13px] font-medium leading-4 wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring",
             showType ? "line-clamp-2" : "line-clamp-3",
           )}
         >
@@ -232,10 +258,15 @@ export interface NewLine {
   target: ChartCard;
 }
 
-/** A new record to make, which `card` needs or which needs `card`. */
+/**
+ * A new record to make, which `card` needs or which needs `card`, and where
+ * the top left corner of its card goes.
+ */
 export interface NewCard {
   card: ChartCard;
   newIs: "needed" | "needing";
+  x: number;
+  y: number;
 }
 
 export interface ChartCanvasProps {
@@ -244,10 +275,12 @@ export interface ChartCanvasProps {
   label: string;
   chart: RelationshipChart;
   direction: TreeDirection;
-  /** The ids of cards to bring into view, once the tree has them. */
-  reveal: readonly string[] | null;
+  /** Where each card is, in whole pixels. */
+  places: Places;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
+  onMoveCards: (moved: TreePlace[]) => void;
+  onTidyUp: () => void;
   onDirectionChange: (direction: TreeDirection) => void;
   onAddLine: (line: NewLine) => void;
   onAddCard: (card: NewCard) => void;
@@ -260,21 +293,25 @@ function Canvas({
   label,
   chart,
   direction,
-  reveal,
+  places: savedPlaces,
   readOnly,
   onOpenLine,
+  onMoveCards,
+  onTidyUp,
   onDirectionChange,
   onAddLine,
   onAddCard,
   onChoosePicture,
 }: ChartCanvasProps) {
   const flow = useReactFlow();
-  /** The two cards a line was drawn between, in tree order, and where it ended. */
+  /** The lines that a drawn one can stand for, and where it ended. */
   const [drawn, setDrawn] = useState<{
-    left: ChartCard;
-    right: ChartCard;
+    lines: NewLine[];
     point: ScreenPoint;
   } | null>(null);
+  /** Where cards are while someone moves them, until the move is saved. */
+  const [moving, setMoving] = useState<Places>(new Map());
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   const large = chart.cards.length > ALL_DRAWN_UP_TO;
   const cards = useMemo(
@@ -282,8 +319,9 @@ function Canvas({
     [chart],
   );
   const places = useMemo(
-    () => chartLayout(chart, direction),
-    [chart, direction],
+    () =>
+      moving.size === 0 ? savedPlaces : new Map([...savedPlaces, ...moving]),
+    [savedPlaces, moving],
   );
   const showType = useMemo(
     () => new Set(chart.cards.map((c) => entityTypeLabel(c.entity))).size > 1,
@@ -301,12 +339,29 @@ function Canvas({
           projectSlug,
           onChoosePicture: readOnly ? null : onChoosePicture,
         },
+        selected: selected.has(card.entity.id),
+        ariaLabel: card.entity.name,
         ...CHART_CARD,
       })),
-    [chart, places, showType, projectSlug, readOnly, onChoosePicture],
+    [chart, places, selected, showType, projectSlug, readOnly, onChoosePicture],
   );
+  const savedLines = useMemo(
+    () => treeLines(chart, savedPlaces, direction),
+    [chart, savedPlaces, direction],
+  );
+  // While a card moves, only its own lines find their way again. That keeps
+  // the drag smooth in a large tree; the others follow when it is let go.
+  const lines = useMemo(() => {
+    if (moving.size === 0) return savedLines;
+    const own = chart.lines.filter(
+      (rel) => moving.has(rel.sourceEntityId) || moving.has(rel.targetEntityId),
+    );
+    return new Map([
+      ...savedLines,
+      ...treeLines({ ...chart, lines: own }, places, direction),
+    ]);
+  }, [chart, savedLines, places, moving, direction]);
   const edges = useMemo(() => {
-    const lines = treeLines(chart, places, direction);
     return chart.lines.map((rel): TreeLineEdge => {
       const { from, to } = drawnEnds(rel);
       const line = lines.get(rel.id)!;
@@ -325,7 +380,55 @@ function Canvas({
         ),
       };
     });
-  }, [chart, places, direction]);
+  }, [chart, lines]);
+
+  const handleNodesChange: OnNodesChange<RecordNodeType> = (changes) => {
+    const moves = changes
+      .getByType("position")
+      .flatMap(({ id, position }) =>
+        position ? [[id, position] as const] : [],
+      );
+    if (moves.length > 0) setMoving((now) => new Map([...now, ...moves]));
+    const picked = changes.getByType("select");
+    if (picked.length > 0) {
+      setSelected((now) => {
+        const next = new Set(now);
+        for (const { id, selected: isSelected } of picked) {
+          if (isSelected) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      });
+    }
+  };
+
+  /** Saves where the moved cards are now, as one change. */
+  const saveMoves = useCallback(
+    (cards: { id: string; position: { x: number; y: number } }[]) => {
+      const moved = cards
+        .map(({ id, position }) => savedPlace(id, position))
+        .filter(({ entityId, x, y }) => {
+          const saved = savedPlaces.get(entityId);
+          return saved && (saved.x !== x || saved.y !== y);
+        });
+      if (moved.length > 0) onMoveCards(moved);
+      // The tree has the new places now. Keeping these would show them again
+      // if the save failed.
+      setMoving(new Map());
+    },
+    [savedPlaces, onMoveCards],
+  );
+
+  // Arrow keys move the selected cards; letting go saves the move.
+  useEffect(() => {
+    if (moving.size === 0) return;
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!ARROW_KEYS.includes(event.key)) return;
+      saveMoves(Array.from(moving, ([id, position]) => ({ id, position })));
+    };
+    window.addEventListener("keyup", onKeyUp);
+    return () => window.removeEventListener("keyup", onKeyUp);
+  }, [moving, saveMoves]);
 
   const handleEdgesChange: OnEdgesChange<TreeLineEdge> = (changes) => {
     const picked = changes
@@ -365,14 +468,34 @@ function Canvas({
         point.clientY - start.y,
       );
       if (length >= SHORTEST_DRAG && under?.closest(".quest-flow")) {
-        onAddCard({ card: from, newIs: towardsStart ? "needed" : "needing" });
+        const { x, y } = flow.screenToFlowPosition({
+          x: point.clientX,
+          y: point.clientY,
+        });
+        const at = savedPlace(nodeId, {
+          x: x - CHART_CARD.width / 2,
+          y: y - CHART_CARD.height / 2,
+        });
+        onAddCard({
+          card: from,
+          newIs: towardsStart ? "needed" : "needing",
+          x: at.x,
+          y: at.y,
+        });
       }
       return;
     }
     const to = cards.get(target);
     if (!to || from === to) return;
+    // The card nearer the start of the tree, and then the one after it.
+    const [first, next] = towardsStart ? [to, from] : [from, to];
     setDrawn({
-      ...(towardsStart ? { left: to, right: from } : { left: from, right: to }),
+      lines: [
+        { meaning: "needs", source: next, target: first },
+        { meaning: "needs", source: first, target: next },
+        { meaning: "strong_against", source: first, target: next },
+        { meaning: "strong_against", source: next, target: first },
+      ],
       point: { x: point.clientX, y: point.clientY },
     });
   };
@@ -383,53 +506,17 @@ function Canvas({
   );
 
   // Fitting waits for the render that shows the cards in their new places.
-  const fitted = useRef(direction);
+  const [tidied, setTidied] = useState(0);
+  const fitted = useRef({ direction, tidied });
   useEffect(() => {
-    if (fitted.current === direction) return;
-    fitted.current = direction;
+    const before = fitted.current;
+    if (before.direction === direction && before.tidied === tidied) return;
+    fitted.current = { direction, tidied };
     fit();
-  }, [direction, fit]);
-
-  // Moves the view only when one of the cards isn't already all visible.
-  const container = useRef<HTMLDivElement>(null);
-  const latestPlaces = useRef(places);
-  useEffect(() => {
-    latestPlaces.current = places;
-  });
-  const revealable = reveal?.every((id) => places.has(id)) ? reveal : null;
-  useEffect(() => {
-    const box = container.current?.getBoundingClientRect();
-    if (!revealable || !box) return;
-    const { x, y, zoom } = flow.getViewport();
-    const visible = revealable.every((id) => {
-      const place = latestPlaces.current.get(id)!;
-      const left = place.x * zoom + x;
-      const top = place.y * zoom + y;
-      return (
-        left >= 0 &&
-        top >= 0 &&
-        left + CHART_CARD.width * zoom <= box.width &&
-        top + CHART_CARD.height * zoom <= box.height - 84
-      );
-    });
-    if (visible) return;
-    void flow.fitView({
-      ...FIT,
-      nodes: revealable.map((id) => ({ id })),
-      maxZoom: zoom,
-      duration: duration(),
-    });
-  }, [revealable, flow]);
-
-  /** The relationship a drawn line stands for, as the tree draws each kind. */
-  const lineFor = (meaning: RelationshipMeaning): NewLine | null =>
-    drawn &&
-    (meaning === "needs"
-      ? { meaning, source: drawn.right, target: drawn.left }
-      : { meaning, source: drawn.left, target: drawn.right });
+  }, [direction, tidied, fit]);
 
   return (
-    <div ref={container} className="relative size-full overflow-hidden">
+    <div className="relative size-full overflow-hidden">
       <ReactFlow
         className="quest-flow"
         aria-label={label}
@@ -437,14 +524,21 @@ function Canvas({
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onNodesChange={handleNodesChange}
+        onNodeDragStop={(_event, _node, moved) => saveMoves(moved)}
+        onSelectionDragStop={(_event, moved) => saveMoves(moved)}
         onEdgesChange={handleEdgesChange}
         connectionMode={ConnectionMode.Loose}
         onConnectStart={handleConnectStart}
         onConnectEnd={handleConnectEnd}
         isValidConnection={({ source, target }) => source !== target}
-        nodesDraggable={false}
-        nodesFocusable={false}
+        nodesDraggable={!readOnly}
+        nodesFocusable={!readOnly}
         nodesConnectable={!readOnly}
+        // A shaky click on a card's name still opens it.
+        nodeDragThreshold={4}
+        // A line pulled past the edge would move the tree forever.
+        autoPanOnConnect={false}
         elementsSelectable={!readOnly}
         edgesFocusable={!readOnly}
         deleteKeyCode={null}
@@ -471,26 +565,21 @@ function Canvas({
           anchor={anchorAt(drawn?.point ?? { x: 0, y: 0 })}
           className="w-auto max-w-80"
         >
-          {RELATIONSHIP_MEANINGS.map((meaning) => {
-            const line = lineFor(meaning);
-            if (!line) return null;
+          {drawn?.lines.map((line) => {
+            const { meaning, source, target } = line;
             const exists = chart.lines.some(
               (rel) =>
                 rel.meaning === meaning &&
-                rel.sourceEntityId === line.source.entity.id &&
-                rel.targetEntityId === line.target.entity.id,
+                rel.sourceEntityId === source.entity.id &&
+                rel.targetEntityId === target.entity.id,
             );
             return (
               <DropdownMenuItem
-                key={meaning}
+                key={`${meaning} ${source.entity.id}`}
                 disabled={exists}
                 onClick={() => onAddLine(line)}
               >
-                {meaningText(
-                  meaning,
-                  line.source.entity.name,
-                  line.target.entity.name,
-                )}
+                {meaningText(meaning, source.entity.name, target.entity.name)}
               </DropdownMenuItem>
             );
           })}
@@ -499,21 +588,35 @@ function Canvas({
       <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2 xl:inset-x-9 xl:bottom-5">
         <div role="toolbar" aria-label="View" className={toolbarClass}>
           <ZoomButtons fitLabel="Fit the whole tree" onFit={fit} />
-          <span aria-hidden className="mx-1.5 h-5 w-px bg-border" />
-          <ToggleGroup
-            aria-label="Direction"
-            spacing={0}
-            value={[direction]}
-            onValueChange={([next]) => {
-              if (next) onDirectionChange(next as TreeDirection);
-            }}
-          >
-            {TREE_DIRECTIONS.map((value) => (
-              <ToggleGroupItem key={value} value={value}>
-                {TREE_DIRECTION_LABELS[value]}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          {!readOnly && (
+            <>
+              <Separator />
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  onTidyUp();
+                  setTidied((count) => count + 1);
+                }}
+              >
+                Tidy up
+              </Button>
+              <Separator />
+              <ToggleGroup
+                aria-label="Direction"
+                spacing={0}
+                value={[direction]}
+                onValueChange={([next]) => {
+                  if (next) onDirectionChange(next as TreeDirection);
+                }}
+              >
+                {TREE_DIRECTIONS.map((value) => (
+                  <ToggleGroupItem key={value} value={value}>
+                    {TREE_DIRECTION_LABELS[value]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </>
+          )}
         </div>
         <div className="space-y-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
           <ul className="flex gap-4">
@@ -533,6 +636,10 @@ function Canvas({
       </div>
     </div>
   );
+}
+
+function Separator() {
+  return <span aria-hidden className="mx-1 h-[18px] w-px bg-border" />;
 }
 
 function LegendLine({ text, dashed }: { text: string; dashed?: boolean }) {

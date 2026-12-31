@@ -6,6 +6,7 @@ import type {
   ItemTypeWithCount,
   Relationship,
   RelationshipMeaning,
+  TreeLayout,
 } from "@loreum/types";
 import type { ChartCanvasProps } from "@/components/relationships/chart/chart-canvas";
 import type { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
@@ -18,6 +19,7 @@ import RelationshipChartPage from "./page";
 
 const address = vi.hoisted(() => ({ query: "", mobile: false }));
 const replace = vi.hoisted(() => vi.fn());
+const world = vi.hoisted(() => ({ readOnly: false }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "reach" }),
   useRouter: () => ({ replace }),
@@ -31,7 +33,7 @@ vi.mock(
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => address.mobile }));
 vi.mock("@/lib/project-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-context")>()),
-  useWorldReadOnly: () => false,
+  useWorldReadOnly: () => world.readOnly,
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const api = vi.fn();
@@ -48,7 +50,11 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
   default: ({
     chart,
     direction,
+    places,
+    readOnly,
     onDirectionChange,
+    onMoveCards,
+    onTidyUp,
     onAddLine,
     onAddCard,
     onChoosePicture,
@@ -68,13 +74,17 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
       </button>
       <button
         type="button"
-        onClick={() => onAddCard({ card: chart.cards[0]!, newIs: "needing" })}
+        onClick={() =>
+          onAddCard({ card: chart.cards[0]!, newIs: "needing", x: 310, y: -45 })
+        }
       >
         Drag to empty space
       </button>
       <button
         type="button"
-        onClick={() => onAddCard({ card: chart.cards[0]!, newIs: "needed" })}
+        onClick={() =>
+          onAddCard({ card: chart.cards[0]!, newIs: "needed", x: 310, y: -45 })
+        }
       >
         Drag to empty space from the start
       </button>
@@ -85,6 +95,28 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
         }
       >
         Reads {direction}
+      </button>
+      <ul aria-label="Places">
+        {chart.cards.map(({ entity }) => {
+          const { x, y } = places.get(entity.id)!;
+          return (
+            <li key={entity.id}>
+              {entity.name} {x},{y}
+            </li>
+          );
+        })}
+      </ul>
+      {readOnly && <p>Read only</p>}
+      <button
+        type="button"
+        onClick={() =>
+          onMoveCards([{ entityId: chart.cards[0]!.entity.id, x: 900, y: 70 }])
+        }
+      >
+        Move the first card
+      </button>
+      <button type="button" onClick={onTidyUp}>
+        Tidy up
       </button>
       <button
         type="button"
@@ -193,19 +225,42 @@ const line = (source: string, meaning: RelationshipMeaning, target: string) =>
   }) as Relationship;
 
 let relationships: Relationship[];
+/** The layouts the server has, by what follows "/tree" in the address. */
+let layouts: Record<string, TreeLayout>;
+
+const NO_LAYOUT: TreeLayout = {
+  direction: null,
+  places: { down: [], up: [], across: [] },
+};
+const at = (entityId: string, x: number, y: number) => ({ entityId, x, y });
+
+/** Answers a page's requests; `records` and `lines` are read each time. */
+const answers =
+  (records: () => Entity[], lines: () => Relationship[]) =>
+  async (path: string): Promise<unknown> => {
+    if (path.endsWith("/entities")) return records();
+    const [, query] = /\/relationships\/tree(.*)$/.exec(path) ?? [];
+    if (query !== undefined) return layouts[query] ?? NO_LAYOUT;
+    return path.endsWith("/undo") ? {} : lines();
+  };
+
+const shownPlaces = async () =>
+  within(await screen.findByRole("list", { name: "Places" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
 
 beforeEach(() => {
   address.query = "";
   address.mobile = false;
-  window.localStorage.clear();
+  world.readOnly = false;
+  layouts = {};
   vi.mocked(apiWithHistoryEntry).mockReset();
   relationships = [];
-  vi.mocked(api).mockImplementation(async (path) =>
-    path.endsWith("/entities")
-      ? ["Ember", "Blaze", "Spark"].map(spell)
-      : path.endsWith("/undo")
-        ? {}
-        : relationships,
+  vi.mocked(api).mockImplementation(
+    answers(
+      () => ["Ember", "Blaze", "Spark"].map(spell),
+      () => relationships,
+    ),
   );
 });
 
@@ -243,13 +298,17 @@ describe("the skill tree page", () => {
     ["type=inventions", "Tech tree", "Reads across"],
   ])("with ?%s is called %s", async (query, title, reads) => {
     address.query = query;
-    vi.mocked(api).mockImplementation(async (path) =>
-      path.endsWith("/entities")
-        ? [
-            ...["Ember", "Blaze"].map(spell),
-            { ...spell("Forge"), item: { itemType: TECHNOLOGIES } },
-          ]
-        : [line("Blaze", "needs", "Ember")],
+    vi.mocked(api).mockImplementation(
+      answers(
+        () => [
+          ...["Ember", "Blaze"].map(spell),
+          {
+            ...spell("Forge"),
+            item: { itemType: TECHNOLOGIES },
+          } as unknown as Entity,
+        ],
+        () => [line("Blaze", "needs", "Ember")],
+      ),
     );
     open();
     expect(
@@ -258,16 +317,135 @@ describe("the skill tree page", () => {
     expect(await screen.findByRole("button", { name: reads })).toBeVisible();
   });
 
-  it("remembers the direction chosen for a type", async () => {
+  it("saves the direction for everyone and offers to undo it", async () => {
     address.query = "type=spells";
+    const chosen = { ...NO_LAYOUT, direction: "across" as const };
+    vi.mocked(apiWithHistoryEntry).mockImplementation(async () => {
+      layouts["?type=spells"] = chosen;
+      return { data: chosen, historyEntryId: "entry-3" };
+    });
     const { unmount } = open();
     fireEvent.click(await screen.findByRole("button", { name: "Reads down" }));
     expect(screen.getByRole("button", { name: "Reads across" })).toBeVisible();
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "The tree now reads left to right.",
+    );
+    const [path, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+    expect([
+      path,
+      options!.method,
+      JSON.parse(options!.body as string),
+    ]).toEqual([
+      "/projects/reach/relationships/tree/direction",
+      "PUT",
+      { type: "spells", link: null, direction: "across" },
+    ]);
     unmount();
+
+    // Everyone else gets it from the server, and it can be undone.
     open();
     expect(
       await screen.findByRole("button", { name: "Reads across" }),
     ).toBeVisible();
+  });
+
+  it("saves a moved card with the places the others are shown at", async () => {
+    address.query = "type=spells";
+    relationships = [line("Blaze", "needs", "Ember")];
+    const saved: TreeLayout = {
+      ...NO_LAYOUT,
+      places: { ...NO_LAYOUT.places, down: [at("blaze", 900, 70)] },
+    };
+    vi.mocked(apiWithHistoryEntry).mockImplementation(
+      async (_path, options) => {
+        const { moved, others } = JSON.parse(options!.body as string);
+        saved.places.down = [...moved, ...others];
+        layouts["?type=spells"] = saved;
+        return { data: saved, historyEntryId: "entry-4" };
+      },
+    );
+    open();
+    const [, ember, spark] = await shownPlaces();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the first card" }),
+    );
+
+    expect(await shownPlaces()).toEqual(["Blaze 900,70", ember, spark]);
+    expect(await screen.findByRole("status")).toHaveTextContent("Moved Blaze.");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    const [path, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+    const body = JSON.parse(options!.body as string);
+    expect([path, options!.method, body.moved, body.direction]).toEqual([
+      "/projects/reach/relationships/tree/places",
+      "PUT",
+      [at("blaze", 900, 70)],
+      "down",
+    ]);
+    expect(
+      body.others.map((place: { entityId: string }) => place.entityId),
+    ).toEqual(expect.arrayContaining(["ember", "spark"]));
+  });
+
+  it("puts a card back when its move isn't saved", async () => {
+    address.query = "type=spells";
+    vi.mocked(apiWithHistoryEntry).mockRejectedValue(new Error("offline"));
+    open();
+    const before = await shownPlaces();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the first card" }),
+    );
+    expect(await screen.findByRole("alert")).toBeVisible();
+    await vi.waitFor(async () => expect(await shownPlaces()).toEqual(before));
+  });
+
+  it("tidies up an arranged tree, and saves nothing for one that is tidy", async () => {
+    address.query = "type=spells";
+    relationships = [line("Blaze", "needs", "Ember")];
+    const { unmount } = open();
+    const tidy = await shownPlaces();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+    unmount();
+
+    layouts["?type=spells"] = {
+      ...NO_LAYOUT,
+      places: { ...NO_LAYOUT.places, down: [at("blaze", -70, 12)] },
+    };
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: NO_LAYOUT,
+      historyEntryId: "entry-5",
+    });
+    open();
+    expect(await shownPlaces()).not.toEqual(tidy);
+    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    expect(await shownPlaces()).toEqual(tidy);
+    expect(await screen.findByRole("status")).toHaveTextContent("Tidied up.");
+    expect(vi.mocked(apiWithHistoryEntry).mock.calls).toEqual([
+      [
+        "/projects/reach/relationships/tree/places?type=spells&direction=down",
+        { method: "DELETE" },
+      ],
+    ]);
+  });
+
+  it("shows a reader the author's direction and places", async () => {
+    world.readOnly = true;
+    address.query = "type=spells";
+    layouts["?type=spells"] = {
+      direction: "up",
+      places: {
+        ...NO_LAYOUT.places,
+        up: [at("blaze", 5, 6), at("ember", 700, 8), at("spark", 9, 900)],
+      },
+    };
+    open();
+    expect(await shownPlaces()).toEqual([
+      "Blaze 5,6",
+      "Ember 700,8",
+      "Spark 9,900",
+    ]);
+    expect(screen.getByRole("button", { name: "Reads up" })).toBeVisible();
+    expect(screen.getByText("Read only")).toBeVisible();
   });
 
   it.each([
@@ -287,6 +465,14 @@ describe("the skill tree page", () => {
     "%s saves a new record of the type with its line",
     async (drag, says, newEntityIs, done) => {
       address.query = "type=spells";
+      relationships = [line("Spark", "needs", "Blaze")];
+      layouts["?type=spells"] = {
+        ...NO_LAYOUT,
+        places: {
+          ...NO_LAYOUT.places,
+          down: [at("blaze", 0, 0), at("ember", 700, 20)],
+        },
+      };
       vi.mocked(apiWithHistoryEntry).mockResolvedValue({
         data: spell("Inferno"),
         historyEntryId: "entry-2",
@@ -308,6 +494,18 @@ describe("the skill tree page", () => {
           label: "Needs",
           targetLabel: "Needed by",
           meaning: "needs",
+          place: {
+            type: "spells",
+            link: null,
+            direction: "down",
+            x: 310,
+            y: -45,
+            others: [
+              at("blaze", 0, 0),
+              at("ember", 700, 20),
+              at("spark", 0, 228),
+            ],
+          },
         },
       ]);
     },
@@ -330,8 +528,11 @@ describe("the skill tree page", () => {
     const fire = { ...spell("Fire"), item: null } as Entity;
     const blaze = spell("Blaze");
     blaze.item!.fields = { school: "fire" };
-    vi.mocked(api).mockImplementation(async (path) =>
-      path.endsWith("/entities") ? [fire, blaze] : [],
+    vi.mocked(api).mockImplementation(
+      answers(
+        () => [fire, blaze],
+        () => [],
+      ),
     );
     vi.mocked(apiWithHistoryEntry).mockResolvedValue({
       data: spell("Inferno"),
@@ -346,18 +547,33 @@ describe("the skill tree page", () => {
 
     expect(await screen.findByRole("status")).toBeInTheDocument();
     const [, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
-    expect(JSON.parse(options!.body as string).entity).toEqual({
-      type: "ITEM",
-      name: "Inferno",
-      item: { itemTypeId: "t1", fields: { school: "fire" } },
+    expect(JSON.parse(options!.body as string)).toMatchObject({
+      entity: {
+        type: "ITEM",
+        name: "Inferno",
+        item: { itemTypeId: "t1", fields: { school: "fire" } },
+      },
+      place: {
+        type: "spells",
+        link: { field: "school", entityId: "fire" },
+        others: [at("blaze", 0, 0)],
+      },
     });
+    // The arrangement of one school is its own.
+    expect(api).toHaveBeenCalledWith(
+      "/projects/reach/relationships/tree?type=spells&linkField=school&linkEntityId=fire",
+    );
   });
 
   it("uses the dragged card's type when no type is chosen, and saves nothing on cancel", async () => {
-    vi.mocked(api).mockImplementation(async (path) =>
-      path.endsWith("/entities")
-        ? [{ ...spell("Aria"), type: "CHARACTER", item: null }, spell("Blaze")]
-        : [line("Blaze", "needs", "Aria")],
+    vi.mocked(api).mockImplementation(
+      answers(
+        () => [
+          { ...spell("Aria"), type: "CHARACTER", item: null } as Entity,
+          spell("Blaze"),
+        ],
+        () => [line("Blaze", "needs", "Aria")],
+      ),
     );
     vi.mocked(apiWithHistoryEntry).mockResolvedValue({
       data: spell("Inferno"),
@@ -509,10 +725,36 @@ describe("the skill tree page", () => {
     expect(screen.getByText("Editing Blaze-Ember")).toBeInTheDocument();
   });
 
+  it("shows the card that someone else moves", async () => {
+    address.query = "type=spells";
+    open();
+    await shownPlaces();
+    layouts["?type=spells"] = {
+      direction: "up",
+      places: {
+        ...NO_LAYOUT.places,
+        up: [at("blaze", 1, 2), at("ember", 300, 4), at("spark", 600, 6)],
+      },
+    };
+    await act(async () => tellChanged());
+    await vi.waitFor(async () =>
+      expect(await shownPlaces()).toEqual([
+        "Blaze 1,2",
+        "Ember 300,4",
+        "Spark 600,6",
+      ]),
+    );
+  });
+
   it("shows a line that someone else adds", async () => {
     address.mobile = true;
     open();
     expect(await screen.findByText("No lines yet")).toBeInTheDocument();
+    // The page hears of changes once it has loaded.
+    await vi.waitFor(() =>
+      expect(api).toHaveBeenCalledWith("/projects/reach/relationships/tree"),
+    );
+    await act(async () => undefined);
 
     relationships = [line("Blaze", "needs", "Ember")];
     await act(async () => tellChanged());

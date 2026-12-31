@@ -133,6 +133,12 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PATCH projects/:projectSlug/story-facts/:factId": "story_facts.update",
   "POST projects/:projectSlug/story-facts/:factId/merge": "story_facts.merge",
   "DELETE projects/:projectSlug/story-facts/:factId": "delete.story_fact",
+  "PUT projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "PUT projects/:projectSlug/relationships/tree/direction":
+    "relationships.arrange_tree",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",

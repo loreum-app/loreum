@@ -1,16 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plus, TriangleAlert, X } from "lucide-react";
-import type {
-  CreateEntityRequest,
-  CreateLinkedEntityRequest,
-  CreateRelationshipRequest,
-  Entity,
-  Relationship,
+import {
+  TREE_LIMITS,
+  type ArrangeTreeRequest,
+  type CreateEntityRequest,
+  type CreateLinkedEntityRequest,
+  type CreateRelationshipRequest,
+  type Entity,
+  type Relationship,
+  type TreeDirection,
+  type TreeDirectionRequest,
+  type TreeLayout,
+  type TreePlace,
+  type TreeView,
 } from "@loreum/types";
 import { meaningText } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
@@ -40,20 +47,19 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { api, apiWithHistoryEntry } from "@/lib/api";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { undoHistoryEntry } from "@/lib/history";
 import { useLivePage } from "@/lib/live/live-page";
-import { storedMapChoice } from "@/lib/maps/stored-choice";
 import { failureMessage } from "@/lib/quests/api";
 import {
   chartHref,
   linkChoices,
   needCircles,
+  placeCards,
   relationshipChart,
-  TREE_DIRECTIONS,
+  TREE_DIRECTION_LABELS,
   treeName,
   usualDirection,
-  type TreeDirection,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
 import { singularTypeName } from "@/lib/type-noun";
@@ -78,17 +84,47 @@ interface World {
   relationships: Relationship[];
 }
 
-/** The direction a reader chose for a tree; null for the usual one. */
-const useStoredDirection = storedMapChoice<TreeDirection | null>(
-  "loreum:tree-direction:",
-  (stored) =>
-    TREE_DIRECTIONS.find((value) => JSON.stringify(value) === stored) ?? null,
-  null,
-);
+/** A tree's layout as the server has it, and which tree it is of. */
+interface Tree {
+  view: TreeView;
+  layout: TreeLayout;
+}
+
+const sameView = (a: TreeView, b: TreeView) =>
+  a.type === b.type &&
+  a.link?.field === b.link?.field &&
+  a.link?.entityId === b.link?.entityId;
+
+/** The address of a tree's layout: "", "/places", or "/direction" of it. */
+function treePath(
+  projectSlug: string,
+  { type, link }: TreeView,
+  part = "",
+  more: Record<string, string> = {},
+): string {
+  const params = new URLSearchParams({
+    ...(type !== null && { type }),
+    ...(link && { linkField: link.field, linkEntityId: link.entityId }),
+    ...more,
+  });
+  const query = params.size > 0 ? `?${params}` : "";
+  return `/projects/${projectSlug}/relationships/tree${part}${query}`;
+}
+
+const NO_PLACES: TreePlace[] = [];
+
+/** How long the notice about a moved card stays. */
+const MOVE_NOTICE_MS = 6000;
 
 /** The outcome of the last change, shown over the tree. */
 type Notice =
-  | { kind: "done"; text: string; historyEntryId: string | null }
+  | {
+      kind: "done";
+      text: string;
+      historyEntryId: string | null;
+      /** Goes away by itself. */
+      brief?: boolean;
+    }
   | { kind: "failed"; text: string };
 
 const listOfNames = new Intl.ListFormat("en", {
@@ -109,6 +145,7 @@ export default function RelationshipChartPage() {
   const { types, error: typesError, reload: reloadTypes } = useCustomTypes();
   const [world, setWorld] = useState<World | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [treeError, setTreeError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
   const [editing, setEditing] = useState<Relationship | null>(null);
@@ -116,9 +153,8 @@ export default function RelationshipChartPage() {
   /** The card a new record was drawn from, while its dialog is open. */
   const [addingTo, setAddingTo] = useState<NewCard | null>(null);
   const [picturing, setPicturing] = useState<PictureChoice | null>(null);
-  const [reveal, setReveal] = useState<readonly string[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const { project } = useProject();
+  const [tree, setTree] = useState<Tree | null>(null);
 
   const readWorld = useCallback(async (): Promise<World> => {
     const [entities, relationships] = await Promise.all([
@@ -144,21 +180,11 @@ export default function RelationshipChartPage() {
       stale = true;
     };
   }, [readWorld, attempt]);
-  useLivePage({
-    page: { kind: "Relationships" },
-    shown: world,
-    load: readWorld,
-    show: setWorld,
-  });
 
   // The address keeps the choice, so a tree can be opened and shared by link.
   const type = types?.find((t) => t.slug === search.get("type")) ?? null;
   const name = treeName(type);
   useBreadcrumbLabel(name);
-  const [chosenDirection, setDirection] = useStoredDirection(
-    `${project.id}/${type?.id ?? "all"}`,
-  );
-  const direction = chosenDirection ?? usualDirection(type);
   const links = useMemo(
     () => (type && world ? linkChoices(type, world.entities) : []),
     [type, world],
@@ -175,6 +201,82 @@ export default function RelationshipChartPage() {
       }),
     [world, type, link],
   );
+
+  const viewType = type?.slug ?? null;
+  const [linkField, linkEntityId] = [link?.field, link?.entityId];
+  const treeView = useMemo(
+    (): TreeView => ({
+      type: viewType,
+      link:
+        linkField && linkEntityId
+          ? { field: linkField, entityId: linkEntityId }
+          : null,
+    }),
+    [viewType, linkField, linkEntityId],
+  );
+  const readTree = useCallback(
+    async (): Promise<Tree> => ({
+      view: treeView,
+      layout: await api<TreeLayout>(treePath(slug, treeView)),
+    }),
+    [slug, treeView],
+  );
+  /** The last change to the layout; the next one waits for it. */
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  // Which tree the address names is known once its type and link are.
+  const viewKnown = world !== null && types !== null;
+  useEffect(() => {
+    if (!viewKnown) return;
+    let stale = false;
+    const saved = saving.current;
+    saved.then(readTree).then(
+      (loaded) => {
+        // A change made since then brings the layout along when it is saved.
+        if (stale || saving.current !== saved) return;
+        setTree(loaded);
+        setTreeError(null);
+      },
+      (error: unknown) => {
+        if (!stale) setTreeError(failureMessage(error, "load the tree"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [viewKnown, readTree, attempt]);
+  const shownTree = tree && sameView(tree.view, treeView) ? tree : null;
+  const shown = useMemo(
+    () => world && shownTree && { world, tree: shownTree },
+    [world, shownTree],
+  );
+  const latestView = useRef(treeView);
+  useEffect(() => {
+    latestView.current = treeView;
+  }, [treeView]);
+  useLivePage({
+    page: { kind: "Relationships" },
+    shown,
+    load: async () => {
+      const [nextWorld, nextTree] = await Promise.all([
+        readWorld(),
+        readTree(),
+      ]);
+      return { world: nextWorld, tree: nextTree };
+    },
+    show: (next) => {
+      setWorld(next.world);
+      // Someone can have opened another tree meanwhile, which loads itself.
+      if (sameView(next.tree.view, latestView.current)) setTree(next.tree);
+    },
+  });
+  const layout = shownTree?.layout;
+  const direction = layout?.direction ?? usualDirection(type);
+  const stored = layout?.places[direction] ?? NO_PLACES;
+  const places = useMemo(
+    () => chart && placeCards(chart, direction, stored),
+    [chart, direction, stored],
+  );
+
   const circles = useMemo(
     () =>
       world && chart
@@ -183,13 +285,19 @@ export default function RelationshipChartPage() {
     [world, chart],
   );
 
+  useEffect(() => {
+    if (notice?.kind !== "done" || !notice.brief) return;
+    const timer = setTimeout(() => setNotice(null), MOVE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   if (loadError !== null && !world) {
     return <LoadFailure message={loadError} onRetry={reload} />;
   }
   if (types === null && typesError !== null) {
     return <LoadFailure message={typesError} onRetry={reloadTypes} />;
   }
-  if (!chart || types === null) {
+  if (!chart || !places || types === null) {
     return (
       <p className="py-24 text-center text-muted-foreground">Loading...</p>
     );
@@ -198,10 +306,7 @@ export default function RelationshipChartPage() {
   const chooseType = (typeSlug: string) =>
     router.replace(chartHref(slug, typeSlug || undefined), { scroll: false });
   const chooseLink = (value: string) =>
-    router.replace(
-      `${chartHref(slug, type!.slug)}${value && `&link=${encodeURIComponent(value)}`}`,
-      { scroll: false },
-    );
+    router.replace(chartHref(slug, type!.slug, value), { scroll: false });
 
   const addLine = async ({ meaning, source, target }: NewLine) => {
     const text = meaningText(meaning, source.entity.name, target.entity.name);
@@ -227,9 +332,102 @@ export default function RelationshipChartPage() {
     }
   };
 
-  /** Saves a new record with its line to the card it was drawn from. */
+  /** Where every card is shown, for the ones that have no stored place yet. */
+  const allPlaces = (except: readonly TreePlace[] = []): TreePlace[] => {
+    const left = new Set(except.map(({ entityId }) => entityId));
+    return Array.from(places, ([entityId, at]) => ({ entityId, ...at }))
+      .filter(({ entityId }) => !left.has(entityId))
+      .slice(0, TREE_LIMITS.cards);
+  };
+
+  /**
+   * Shows a change to the layout at once and saves it. Changes are saved one
+   * after another, so that an earlier answer never replaces a later change.
+   */
+  const changeLayout = (
+    next: TreeLayout,
+    path: string,
+    options: RequestInit,
+    { done, action, brief }: { done: string; action: string; brief?: boolean },
+  ) => {
+    setNotice(null);
+    setTree({ view: treeView, layout: next });
+    const save = saving.current.then(async () => {
+      try {
+        const { data, historyEntryId } = await apiWithHistoryEntry<TreeLayout>(
+          path,
+          options,
+        );
+        if (saving.current !== save) return;
+        setTree((now) =>
+          now && sameView(now.view, treeView)
+            ? { view: treeView, layout: data }
+            : now,
+        );
+        if (historyEntryId !== null)
+          setNotice({ kind: "done", text: done, historyEntryId, brief });
+      } catch (error) {
+        setNotice({ kind: "failed", text: failureMessage(error, action) });
+        reload();
+      }
+    });
+    saving.current = save;
+  };
+
+  const moveCards = (moved: TreePlace[]) => {
+    const others = allPlaces(moved);
+    const body: ArrangeTreeRequest = { ...treeView, direction, moved, others };
+    const names = moved.map(
+      ({ entityId }) =>
+        chart.cards.find((card) => card.entity.id === entityId)!.entity.name,
+    );
+    changeLayout(
+      {
+        direction: layout!.direction,
+        places: { ...layout!.places, [direction]: [...others, ...moved] },
+      },
+      `/projects/${slug}/relationships/tree/places`,
+      { method: "PUT", body: JSON.stringify(body) },
+      {
+        done:
+          names.length === 1
+            ? `Moved ${names[0]}.`
+            : `Moved ${names.length} cards.`,
+        action: "save the move",
+        brief: true,
+      },
+    );
+  };
+
+  const tidyUp = () => {
+    if (stored.length === 0) return;
+    changeLayout(
+      {
+        direction: layout!.direction,
+        places: { ...layout!.places, [direction]: [] },
+      },
+      treePath(slug, treeView, "/places", { direction }),
+      { method: "DELETE" },
+      { done: "Tidied up.", action: "tidy up" },
+    );
+  };
+
+  const chooseDirection = (next: TreeDirection) => {
+    const body: TreeDirectionRequest = { ...treeView, direction: next };
+    changeLayout(
+      { direction: next, places: layout!.places },
+      `/projects/${slug}/relationships/tree/direction`,
+      { method: "PUT", body: JSON.stringify(body) },
+      {
+        done: `The tree now reads ${TREE_DIRECTION_LABELS[next].toLowerCase()}.`,
+        action: "change the direction",
+      },
+    );
+  };
+
+  /** Saves a new record with its line and place. */
   const addCard = async (
-    { card, newIs }: NewCard,
+    { card, newIs, x, y }: NewCard,
     entity: CreateEntityRequest,
   ): Promise<Entity> => {
     const { label, targetLabel } = MEANING_LABELS.needs;
@@ -240,6 +438,7 @@ export default function RelationshipChartPage() {
       label,
       targetLabel,
       meaning: "needs",
+      place: { ...treeView, direction, x, y, others: allPlaces() },
     };
     const { data: created, historyEntryId } = await apiWithHistoryEntry<Entity>(
       `/projects/${slug}/relationships/new-entity`,
@@ -252,7 +451,6 @@ export default function RelationshipChartPage() {
       text: `${meaningText("needs", needing.name, needed.name)}.`,
       historyEntryId,
     });
-    setReveal([card.entity.id, created.id]);
     return created;
   };
 
@@ -432,6 +630,10 @@ export default function RelationshipChartPage() {
               />
             </div>
           </div>
+        ) : !shownTree && treeError !== null ? (
+          <LoadFailure message={treeError} onRetry={reload} />
+        ) : !shownTree ? (
+          <p className="py-24 text-center text-muted-foreground">Loading...</p>
         ) : (
           <ChartCanvas
             // Another choice fits its own cards into view.
@@ -440,10 +642,12 @@ export default function RelationshipChartPage() {
             label={name}
             chart={chart}
             direction={direction}
-            reveal={reveal}
+            places={places}
             readOnly={readOnly}
             onOpenLine={setEditing}
-            onDirectionChange={setDirection}
+            onMoveCards={moveCards}
+            onTidyUp={tidyUp}
+            onDirectionChange={chooseDirection}
             onAddLine={(line) => void addLine(line)}
             onAddCard={setAddingTo}
             onChoosePicture={setPicturing}

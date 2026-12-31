@@ -1,0 +1,267 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactFlowProps } from "@xyflow/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  TREE_DIRECTIONS,
+  type Entity,
+  type Relationship,
+  type TreeDirection,
+} from "@loreum/types";
+import type { RelationshipChart } from "@/lib/relationship-chart";
+import ChartCanvas, { type ChartCanvasProps } from "./chart-canvas";
+
+// jsdom has no layout, so the library is a stand-in that keeps its props. The
+// tests call them as the library does, on a canvas that is moved and zoomed.
+const flow = vi.hoisted(() => ({ props: null as unknown }));
+const fitView = vi.hoisted(() => vi.fn());
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@xyflow/react")>()),
+  ReactFlow: (props: unknown) => {
+    flow.props = props;
+    return null;
+  },
+  useReactFlow: () => ({
+    fitView,
+    screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({
+      x: (x - 100) / 0.5,
+      y: (y - 50) / 0.5,
+    }),
+  }),
+}));
+
+const record = (name: string) =>
+  ({
+    id: name.toLowerCase(),
+    name,
+    slug: name.toLowerCase(),
+    type: "ITEM",
+    item: { fields: {}, itemType: { name: "Spells", slug: "spells" } },
+  }) as unknown as Entity;
+
+const chart: RelationshipChart = {
+  cards: ["Fireball", "Meteor"].map((name) => ({
+    entity: record(name),
+    outside: false,
+  })),
+  lines: [],
+};
+const places = new Map([
+  ["fireball", { x: 0, y: 0 }],
+  ["meteor", { x: 400, y: 0 }],
+]);
+
+const callbacks = {
+  onOpenLine: vi.fn(),
+  onMoveCards: vi.fn(),
+  onTidyUp: vi.fn(),
+  onDirectionChange: vi.fn(),
+  onAddLine: vi.fn(),
+  onAddCard: vi.fn(),
+  onChoosePicture: vi.fn(),
+};
+
+/** What a pointer is over: a card's id, the canvas, or neither. */
+let under: Element | null;
+
+beforeEach(() => {
+  Object.values(callbacks).forEach((callback) => callback.mockReset());
+  fitView.mockReset();
+  document.elementFromPoint = () => under;
+  window.matchMedia = () => ({ matches: false }) as MediaQueryList;
+});
+
+function show(props: Partial<ChartCanvasProps> = {}) {
+  const element = (more: Partial<ChartCanvasProps> = {}) => (
+    <ChartCanvas
+      projectSlug="reach"
+      label="Skill tree"
+      chart={chart}
+      direction="down"
+      places={places}
+      readOnly={false}
+      {...callbacks}
+      {...props}
+      {...more}
+    />
+  );
+  const { rerender } = render(element());
+  return (more: Partial<ChartCanvasProps>) => rerender(element(more));
+}
+
+const library = () => flow.props as ReactFlowProps;
+
+function canvasElement(cardId?: string): Element {
+  const pane = document.createElement("div");
+  pane.className = "quest-flow";
+  if (!cardId) return pane;
+  const card = document.createElement("div");
+  card.className = "react-flow__node";
+  card.dataset.id = cardId;
+  pane.append(card);
+  return card;
+}
+
+/** Draws a line from a dot of Fireball to a point of the window. */
+function draw(side: string, to: { x: number; y: number }) {
+  const { onConnectStart, onConnectEnd } = library();
+  act(() => {
+    onConnectStart!(new MouseEvent("mousedown", { clientX: 0, clientY: 0 }), {
+      nodeId: "fireball",
+      handleId: side,
+      handleType: "source",
+    });
+    onConnectEnd!(new MouseEvent("mouseup", { clientX: to.x, clientY: to.y }), {
+      fromHandle: { nodeId: "fireball", id: side },
+      toNode: null,
+    } as never);
+  });
+}
+
+const START: Record<TreeDirection, string> = {
+  down: "top",
+  up: "bottom",
+  across: "left",
+};
+const DOTS = TREE_DIRECTIONS.flatMap((direction) =>
+  ["top", "right", "bottom", "left"].map(
+    (side) => [side, direction, side === START[direction]] as const,
+  ),
+);
+
+describe("drawing a line in a skill tree", () => {
+  it.each(DOTS)(
+    "from the %s dot to empty space, in a tree that reads %s, adds a card there (needed first: %s)",
+    (side, direction, isStart) => {
+      show({ direction });
+      under = canvasElement();
+      draw(side, { x: 300, y: 250 });
+      // The point is at 400, 400 of the canvas, and half a card is 72.
+      expect(callbacks.onAddCard.mock.calls).toEqual([
+        [
+          {
+            card: chart.cards[0],
+            newIs: isStart ? "needed" : "needing",
+            x: 328,
+            y: 328,
+          },
+        ],
+      ]);
+    },
+  );
+
+  it.each(DOTS)(
+    "from the %s dot to a card, in a tree that reads %s, offers all four meanings (needed first: %s)",
+    async (side, direction, isStart) => {
+      show({ direction });
+      const needs = ["Fireball needs Meteor", "Meteor needs Fireball"];
+      const beats = [
+        "Meteor is strong against Fireball",
+        "Fireball is strong against Meteor",
+      ];
+      const expected = isStart
+        ? [...needs, ...beats]
+        : [...needs.reverse(), ...beats.reverse()];
+      const saved: unknown[] = [];
+      for (const name of expected) {
+        under = canvasElement("meteor");
+        draw(side, { x: 300, y: 60 });
+        const items = await screen.findAllByRole("menuitem");
+        expect(items.map((item) => item.textContent)).toEqual(expected);
+        fireEvent.click(screen.getByRole("menuitem", { name }));
+        const { meaning, source, target } =
+          callbacks.onAddLine.mock.lastCall![0];
+        saved.push(
+          `${source.entity.name} ${meaning === "needs" ? "needs" : "is strong against"} ${target.entity.name}`,
+        );
+        await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      }
+      expect(saved).toEqual(expected);
+      expect(callbacks.onAddCard).not.toHaveBeenCalled();
+    },
+  );
+
+  it("doesn't offer a line that exists", async () => {
+    const line = {
+      id: "line",
+      meaning: "needs",
+      sourceEntityId: "meteor",
+      targetEntityId: "fireball",
+      sourceEntity: { name: "Meteor" },
+      targetEntity: { name: "Fireball" },
+    } as Relationship;
+    show({ chart: { ...chart, lines: [line] } });
+    under = canvasElement("meteor");
+    draw("bottom", { x: 300, y: 60 });
+    const items = await screen.findAllByRole("menuitem");
+    expect(
+      items.map((item) => item.getAttribute("aria-disabled") === "true"),
+    ).toEqual([true, false, false, false]);
+  });
+
+  it("never moves the canvas, and ends without a card outside it", () => {
+    show();
+    expect(library().autoPanOnConnect).toBe(false);
+    for (const outside of [null, document.body]) {
+      under = outside;
+      draw("right", { x: 5000, y: 60 });
+    }
+    expect(callbacks.onAddCard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("moving the cards of a skill tree", () => {
+  const nodePlaces = () =>
+    library().nodes!.map(({ id, position: { x, y } }) => `${id} ${x},${y}`);
+
+  it("saves a dragged card where it is let go, in whole pixels", () => {
+    show();
+    expect(library().nodesDraggable).toBe(true);
+    const node = {
+      ...library().nodes![0]!,
+      position: { x: 90.4, y: -33.6 },
+    };
+    act(() => library().onNodeDragStop!({} as never, node, [node]));
+    expect(callbacks.onMoveCards.mock.calls).toEqual([
+      [[{ entityId: "fireball", x: 90, y: -34 }]],
+    ]);
+  });
+
+  it("saves nothing for a card that is let go where it was", () => {
+    show();
+    const node = library().nodes![0]!;
+    act(() => library().onNodeDragStop!({} as never, node, [node]));
+    expect(callbacks.onMoveCards).not.toHaveBeenCalled();
+  });
+
+  it("gives a reader the same places, and no way to change them", () => {
+    show({ readOnly: true });
+    expect(nodePlaces()).toEqual(["fireball 0,0", "meteor 400,0"]);
+    const { nodesDraggable, nodesConnectable, nodesFocusable } = library();
+    expect([nodesDraggable, nodesConnectable, nodesFocusable]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(screen.queryByRole("button", { name: "Tidy up" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Direction" })).toBeNull();
+  });
+
+  it("offers an author three directions, and shows all of the tree after a change", () => {
+    const update = show();
+    expect(
+      ["Top to bottom", "Bottom to top", "Left to right"].map((name) =>
+        screen.getByRole("button", { name }).getAttribute("aria-pressed"),
+      ),
+    ).toEqual(["true", "false", "false"]);
+    fireEvent.click(screen.getByRole("button", { name: "Bottom to top" }));
+    expect(callbacks.onDirectionChange).toHaveBeenCalledWith("up");
+    expect(fitView).not.toHaveBeenCalled();
+    update({ direction: "up" });
+    expect(fitView).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    expect(callbacks.onTidyUp).toHaveBeenCalledTimes(1);
+    expect(fitView).toHaveBeenCalledTimes(2);
+  });
+});

@@ -61,6 +61,7 @@ export type LedgerModel =
   | "Map"
   | "Quest"
   | "Conversation"
+  | "TreeLayout"
   | "Project"
   | OutlineModel;
 
@@ -137,6 +138,8 @@ export type Table =
   | "storyFactUse"
   | "scriptTrack"
   | "scriptText"
+  | "treeLayout"
+  | "treePlace"
   | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
@@ -168,7 +171,7 @@ export interface RecordSnapshot {
    */
   expectedRows?: TableRows;
   /**
-   * Updates of quests and conversations only: the keys of the rows the change
+   * Updates of quests, conversations, and trees only: the keys of the rows the change
    * added, by owned set. For a set listed here, `rows` holds only the rows the
    * change altered or removed, and an undo leaves the set's other rows alone.
    */
@@ -206,6 +209,9 @@ const INSERT_ORDER: Table[] = [
   "location",
   "organization",
   "item",
+  // After itemType and entity: a layout can be of a type and a link.
+  "treeLayout",
+  "treePlace",
   "map",
   // Before what can be on a layer.
   "mapLayer",
@@ -307,6 +313,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   storyFactUse: ["id"],
   scriptTrack: ["id"],
   scriptText: ["trackId", "textId"],
+  treeLayout: ["id"],
+  treePlace: ["layoutId", "direction", "entityId"],
   knowledgeGrant: ["id"],
 };
 
@@ -483,6 +491,14 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   // A track has no foreign key to its quest or conversation (see ScriptTrack
   // in schema.prisma).
   scriptText: [["trackId", "scriptTrack", "id"]],
+  treeLayout: [
+    ["itemTypeId", "itemType", "id"],
+    ["linkEntityId", "entity", "id"],
+  ],
+  treePlace: [
+    ["layoutId", "treeLayout", "id"],
+    ["entityId", "entity", "id"],
+  ],
   // Grants whose member or section is gone are left out of a restore first;
   // see restorableGrants.
   knowledgeGrant: [
@@ -553,6 +569,8 @@ const DATABASE_NAME: Record<Table, string> = {
   questNode: "quest_nodes",
   questNodeCharacter: "quest_node_characters",
   questPath: "quest_paths",
+  treeLayout: "tree_layouts",
+  treePlace: "tree_places",
   knowledgeGrant: "knowledge_grants",
 };
 
@@ -632,6 +650,8 @@ const NOUN: Record<Table, [string, string]> = {
     "voice scripts and translations",
   ],
   scriptText: ["marked text", "marked texts"],
+  treeLayout: ["tree", "trees"],
+  treePlace: ["card in a tree", "cards in a tree"],
   knowledgeGrant: ["reveal", "reveals"],
 };
 
@@ -658,6 +678,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Map: "map",
   Quest: "quest",
   Conversation: "conversation",
+  TreeLayout: "treeLayout",
   Project: "project",
   WorkOutline: "work",
   PlotlineOutline: "plotline",
@@ -803,6 +824,8 @@ function linkSets(
       };
     case "ScriptTrack":
       return { scriptText: { trackId: targetId } };
+    case "TreeLayout":
+      return { treePlace: { layoutId: targetId } };
     default:
       return {};
   }
@@ -1131,6 +1154,7 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
   ],
   Conversation: [["conversationLine", "conversationId"]],
   ScriptTrack: [["scriptText", "trackId"]],
+  TreeLayout: [["treePlace", "layoutId"]],
 };
 
 /**
@@ -1484,6 +1508,11 @@ async function entityDependents(
     questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
       entityId,
     }),
+    // Its cards, and the trees of what links to it with their cards.
+    treeLayout: await rowsWhere(tx, "treeLayout", { linkEntityId: entityId }),
+    treePlace: await rowsWhere(tx, "treePlace", {
+      OR: [{ entityId }, { layout: { linkEntityId: entityId } }],
+    }),
     // What the character knows, and who knows the relationships that go
     // with the entity. Grants about the entity are its own rows.
     knowledgeGrant: (
@@ -1628,7 +1657,12 @@ async function captureDependents(
       };
     case "ItemType":
       return {
-        cascade: {},
+        cascade: {
+          treeLayout: await rowsWhere(tx, "treeLayout", { itemTypeId: id }),
+          treePlace: await rowsWhere(tx, "treePlace", {
+            layout: { itemTypeId: id },
+          }),
+        },
         pointers: await pointersTo(tx, "item", "itemTypeId", [id]),
       };
     case "Tag":
@@ -2235,6 +2269,7 @@ const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
   Quest: ["questNode", "questNodeCharacter", "questPath", "storyFactUse"],
   Conversation: ["conversationLine", "storyFactUse"],
   ScriptTrack: ["scriptText"],
+  TreeLayout: ["treePlace"],
 };
 
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
@@ -2266,6 +2301,8 @@ function partOf(table: Table, row: Row): string {
       return String(row.nodeId ?? row.pathId ?? row.lineId);
     case "scriptText":
       return String(row.textId);
+    case "treePlace":
+      return `${String(row.direction)} ${String(row.entityId)}`;
     default:
       return String(row.id);
   }
@@ -2357,6 +2394,9 @@ export function viewOf(
   }
   if (snapshot.model === "ScriptTrack") {
     Object.assign(view, scriptView(snapshot, parts));
+  }
+  if (snapshot.model === "TreeLayout") {
+    Object.assign(view, treeView(snapshot, parts));
   }
 
   // A relationship's period reads as one phrase, like an other name's, in
@@ -2510,6 +2550,24 @@ function flowchartView(
     pathOrder: digestOf(paths.map((path) => [path.id, path.sortOrder])),
     pathLines: digestOf(paths.map((path) => [path.id, path.points ?? null])),
     conditions: usesDigest(snapshot, [...nodes, ...paths]),
+  };
+}
+
+/**
+ * A tree's cards for the history view: a digest that shows a move, and the
+ * directions whose cards an author has placed.
+ */
+function treeView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
+  const places = snapshot.rows.treePlace ?? [];
+  return {
+    arranged: [...new Set(places.map((row) => String(row.direction)))].sort(),
+    cardLayout: digestOf(
+      places
+        .map((row) => ({ part: partOf("treePlace", row), row }))
+        .filter(({ part }) => !parts || parts.has(part))
+        .sort((a, b) => (a.part < b.part ? -1 : 1))
+        .map(({ part, row }) => [part, row.x, row.y]),
+    ),
   };
 }
 
@@ -3054,6 +3112,65 @@ async function restorableFormerSlugs(
     const user = inUse.get(slug);
     return (!user || user === row.entityId) && !recorded.has(slug);
   });
+}
+
+/**
+ * The rows of trees among `rows` that can go back. A card whose record is
+ * gone stays out, and so does a tree whose type or link is. A card of a tree
+ * that isn't put back itself returns only while authors still place that
+ * tree's cards: by itself it would hold one place in a tree the app arranges.
+ */
+async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
+  const { treeLayout = [], treePlace = [] } = rows;
+  if (!treeLayout.length && !treePlace.length) return rows;
+  const present = async (table: Table, ids: unknown[]) => {
+    const found = new Set((rows[table] ?? []).map((row) => row.id));
+    const missing = [...new Set(ids)].filter((id) => id && !found.has(id));
+    for (const batch of inBatches(missing)) {
+      for (const { id } of await db(tx, table).findMany({
+        where: { id: { in: batch } },
+        select: { id: true },
+      })) {
+        found.add(id);
+      }
+    }
+    return (id: unknown) => id == null || found.has(id);
+  };
+  const hasType = await present(
+    "itemType",
+    treeLayout.map((row) => row.itemTypeId),
+  );
+  const hasEntity = await present("entity", [
+    ...treeLayout.map((row) => row.linkEntityId),
+    ...treePlace.map((row) => row.entityId),
+  ]);
+  const layouts = treeLayout.filter(
+    (row) => hasType(row.itemTypeId) && hasEntity(row.linkEntityId),
+  );
+  const returning = new Set(layouts.map((row) => row.id));
+  const arranged = new Set(
+    (
+      await tx.treePlace.findMany({
+        where: {
+          layoutId: {
+            in: [...new Set(treePlace.map((row) => String(row.layoutId)))],
+          },
+        },
+        distinct: ["layoutId", "direction"],
+        select: { layoutId: true, direction: true },
+      })
+    ).map(({ layoutId, direction }) => `${layoutId} ${direction}`),
+  );
+  return {
+    ...rows,
+    treeLayout: layouts,
+    treePlace: treePlace.filter(
+      (row) =>
+        hasEntity(row.entityId) &&
+        (returning.has(row.layoutId) ||
+          arranged.has(`${String(row.layoutId)} ${String(row.direction)}`)),
+    ),
+  };
 }
 
 /**
@@ -3920,7 +4037,7 @@ export async function restoreDeleted(
   const toWrite = await reconcileEventLinks(
     tx,
     projectId,
-    mergeRows(snapshot.rows, snapshot.cascade),
+    await withStandingTrees(tx, mergeRows(snapshot.rows, snapshot.cascade)),
   );
   if (toWrite.entityFormerSlug) {
     toWrite.entityFormerSlug = await restorableFormerSlugs(
@@ -4080,6 +4197,29 @@ async function withLayersKept(
   return out;
 }
 
+/** A tree's earlier cards, without those of records deleted since. */
+async function withCardsOfRecords(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<TableRows> {
+  if (!rows.treePlace?.length) return rows;
+  const entityIds = rows.treePlace.map((row) => String(row.entityId));
+  const present = new Set<unknown>();
+  for (const ids of inBatches([...new Set(entityIds)])) {
+    for (const { id } of await tx.entity.findMany({
+      where: { projectId, id: { in: ids } },
+      select: { id: true },
+    })) {
+      present.add(id);
+    }
+  }
+  return {
+    ...rows,
+    treePlace: rows.treePlace.filter((row) => present.has(row.entityId)),
+  };
+}
+
 /**
  * Owned sets whose rows other rows refer to with ON DELETE CASCADE: a map's
  * routes end at its pins, and a quest's paths and card appearances belong to
@@ -4119,7 +4259,9 @@ export async function restoreUpdated(
     projectId,
     snapshot.model === "Map"
       ? await withLayersKept(tx, snapshot.targetId, snapshot.rows)
-      : snapshot.rows,
+      : snapshot.model === "TreeLayout"
+        ? await withCardsOfRecords(tx, projectId, snapshot.rows)
+        : snapshot.rows,
   );
   const chosenAt = new Date();
   const about = grantsAbout(snapshot.model, snapshot.targetId);
@@ -4588,6 +4730,13 @@ export async function restoreOutline(
   }
 }
 
+/** Rows about a record that no other record needs. */
+const GOES_WITH_RECORD: ReadonlySet<Table> = new Set<Table>([
+  "entityFormerSlug",
+  "treeLayout",
+  "treePlace",
+]);
+
 /**
  * Reverses a CREATE by deleting the record. Refused while other records
  * depend on it, since the delete would silently take their rows with it.
@@ -4606,8 +4755,9 @@ export async function deleteCreated(
   const nouns = await nounsFor(tx, current);
   const blockers: string[] = [];
   for (const [table, rows] of eachTable(current.cascade)) {
-    // Old addresses only lead to the record; they go with it.
-    if (table === "entityFormerSlug") continue;
+    // Old addresses only lead to the record, and its cards in trees only show
+    // it; they go with it.
+    if (GOES_WITH_RECORD.has(table)) continue;
     blockers.push(countPhrase(nouns, table, rows.length));
   }
   for (const pointer of current.pointers) {

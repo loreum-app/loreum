@@ -3,14 +3,18 @@ import {
   type Entity,
   type ItemType,
   type Relationship,
+  type TreeDirection,
+  type TreePlace,
 } from "@loreum/types";
+import { CardGrid } from "@/lib/card-grid";
 import { CARD_GAP } from "@/lib/quests/flow";
 import { flowLayout } from "@/lib/quests/layout";
 
 /*
  * The tree of what needs what and what is strong against what: a skill
  * tree, a tech tree, or a ring of elements. It is drawn from the world's
- * relationships that have a meaning, and nothing about it is stored.
+ * relationships that have a meaning. The app arranges it until an author
+ * moves a card; from then on the server keeps where the cards are.
  */
 
 export const CHART_CARD = { width: 144, height: 144 } as const;
@@ -20,13 +24,10 @@ export const STEP_GAP = 84;
 const LOOSE_GAP = 80;
 const LOOSE_PER_ROW = 5;
 
-/** Which way a tree reads: what is needed first is at the top or on the left. */
-export const TREE_DIRECTIONS = ["down", "across"] as const;
-export type TreeDirection = (typeof TREE_DIRECTIONS)[number];
-
 export const TREE_DIRECTION_LABELS: Record<TreeDirection, string> = {
   down: "Top to bottom",
-  across: "Side to side",
+  up: "Bottom to top",
+  across: "Left to right",
 };
 
 type TreeType = Pick<ItemType, "readyMade">;
@@ -37,15 +38,23 @@ export function treeName(type: TreeType | null): string {
   return type.readyMade === "technology" ? "Tech tree" : "Skill tree";
 }
 
-/** The direction a tree has until the reader chooses one. */
+/** The direction a tree has until an author chooses one. */
 export function usualDirection(type: TreeType | null): TreeDirection {
   return type?.readyMade === "technology" ? "across" : "down";
 }
 
-/** The chart's address, opened on one custom type or on everything. */
-export function chartHref(projectSlug: string, typeSlug?: string): string {
-  const query = typeSlug ? `?type=${encodeURIComponent(typeSlug)}` : "";
-  return `/projects/${projectSlug}/relationships/chart${query}`;
+/**
+ * The chart's address, opened on one custom type or on everything. `link` is
+ * the field and the record it holds, as in "school:abc".
+ */
+export function chartHref(
+  projectSlug: string,
+  typeSlug?: string | null,
+  link?: string | null,
+): string {
+  const type = typeSlug ? `?type=${encodeURIComponent(typeSlug)}` : "";
+  const only = type && link ? `&link=${encodeURIComponent(link)}` : "";
+  return `/projects/${projectSlug}/relationships/chart${type}${only}`;
 }
 
 /** What the chart shows. */
@@ -184,8 +193,8 @@ function addLine(
 export type Places = Map<string, { x: number; y: number }>;
 
 /**
- * Where each card goes: what is needed stands above what needs it, or left of
- * it. Records without a line stand in rows below the tree.
+ * Where the app puts each card: what is needed stands on the side where the
+ * tree starts. Records without a line stand in rows below the tree.
  */
 export function chartLayout(
   chart: RelationshipChart,
@@ -209,9 +218,11 @@ export function chartLayout(
   );
   const ids = chart.cards.map((card) => card.entity.id);
   // flowLayout places columns from left to right. A tree that reads down is
-  // the same layout with its two axes exchanged.
+  // the same layout with its two axes exchanged, and one that reads up is that
+  // tree upside down.
   const { width, height } = CHART_CARD;
-  const down = direction === "down";
+  const down = direction !== "across";
+  const turn = direction === "up" ? -1 : 1;
   const flow = flowLayout({
     ids: ids.filter((id) => lined.has(id)),
     links: links.map((line) => ({ ...line, height: 0.5 })),
@@ -221,7 +232,7 @@ export function chartLayout(
   const places: Places = new Map(
     Array.from(flow, ([id, { x, y }]) => [
       id,
-      down ? { x: y, y: x } : { x, y },
+      down ? { x: y, y: x * turn } : { x, y },
     ]),
   );
   const bottom = Math.max(
@@ -239,6 +250,143 @@ export function chartLayout(
           Math.floor(index / LOOSE_PER_ROW) * (height + CARD_GAP),
       }),
     );
+  return places;
+}
+
+const SPACED = {
+  width: CHART_CARD.width + CARD_GAP,
+  height: CHART_CARD.height + CARD_GAP,
+};
+
+/** The first of these spots where a card leaves space to the others. */
+function firstFree(
+  spots: Iterable<{ x: number; y: number }>,
+  grid: CardGrid,
+): { x: number; y: number } {
+  for (const { x, y } of spots) {
+    const { left, top, right, bottom } = grid.boxAt({ x, y });
+    const gap = CARD_GAP / 2;
+    const around = {
+      left: left - gap,
+      top: top - gap,
+      right: right + gap,
+      bottom: bottom + gap,
+    };
+    if (grid.within(around).length === 0) return { x, y };
+  }
+  throw new Error("Ran out of spots for a card");
+}
+
+/** From a spot to both sides in turn, and then one row or column further. */
+function* spotsBeside(
+  from: { x: number; y: number },
+  direction: TreeDirection,
+  /** 1 to go on in the direction the tree reads, -1 to go back. */
+  onward: 1 | -1,
+) {
+  const turn = direction === "up" ? -onward : onward;
+  for (let step = 0; ; step++) {
+    for (let i = 0; i <= 8; i++) {
+      const aside = Math.ceil(i / 2) * (i % 2 === 0 ? -1 : 1);
+      yield direction === "across"
+        ? {
+            x: from.x + step * turn * SPACED.width,
+            y: from.y + aside * SPACED.height,
+          }
+        : {
+            x: from.x + aside * SPACED.width,
+            y: from.y + step * turn * SPACED.height,
+          };
+    }
+  }
+}
+
+function* spotsBelow(left: number, top: number) {
+  for (let i = 0; ; i++) {
+    yield {
+      x: left + (i % LOOSE_PER_ROW) * SPACED.width,
+      y: top + Math.floor(i / LOOSE_PER_ROW) * SPACED.height,
+    };
+  }
+}
+
+/**
+ * Where each card is shown, in whole pixels: where an author put it, or where
+ * the app puts it. In a tree that an author has arranged, a card without a
+ * place goes beside a card it is joined to, and moves none of the others.
+ */
+export function placeCards(
+  chart: RelationshipChart,
+  direction: TreeDirection,
+  stored: readonly TreePlace[],
+): Places {
+  const shown = new Set(chart.cards.map((card) => card.entity.id));
+  const places: Places = new Map(
+    stored
+      .filter(({ entityId }) => shown.has(entityId))
+      .map(({ entityId, x, y }) => [entityId, { x, y }]),
+  );
+  if (places.size === 0) {
+    return new Map(
+      Array.from(chartLayout(chart, direction), ([id, { x, y }]) => [
+        id,
+        { x: Math.round(x), y: Math.round(y) },
+      ]),
+    );
+  }
+  if (places.size === shown.size) return places;
+
+  const grid = new CardGrid(CHART_CARD);
+  let left = Infinity;
+  let bottom = -Infinity;
+  const put = (id: string, at: { x: number; y: number }) => {
+    places.set(id, at);
+    grid.add(id, at);
+    left = Math.min(left, at.x);
+    bottom = Math.max(bottom, at.y + CHART_CARD.height);
+  };
+  for (const [id, at] of [...places]) put(id, at);
+
+  /** What each card is joined to, and whether that goes after or before it. */
+  const joined = new Map<string, { id: string; onward: 1 | -1 }[]>();
+  const join = (id: string, other: string, onward: 1 | -1) =>
+    joined.set(id, [...(joined.get(id) ?? []), { id: other, onward }]);
+  for (const rel of chart.lines) {
+    const { from, to } = drawnEnds(rel);
+    join(from, to, 1);
+    join(to, from, -1);
+  }
+
+  const { width, height } = CHART_CARD;
+  const step = (direction === "across" ? width : height) + STEP_GAP;
+  /** Places the cards joined to placed ones, one after another. */
+  const follow = (start: Iterable<string>) => {
+    const waiting = [...start];
+    for (let i = 0; i < waiting.length; i++) {
+      const at = places.get(waiting[i]!)!;
+      for (const { id, onward } of joined.get(waiting[i]!) ?? []) {
+        if (places.has(id)) continue;
+        const by = (direction === "up" ? -onward : onward) * step;
+        const next =
+          direction === "across"
+            ? { x: at.x + by, y: at.y }
+            : { x: at.x, y: at.y + by };
+        put(id, firstFree(spotsBeside(next, direction, onward), grid));
+        waiting.push(id);
+      }
+    }
+  };
+  follow([...places.keys()]);
+  // The rest is joined to no card that has a place.
+  const [start, top] = [left, bottom + LOOSE_GAP];
+  const rest = readingOrder(chart)
+    .map((card) => card.entity.id)
+    .sort((a, b) => Number(joined.has(b)) - Number(joined.has(a)));
+  for (const id of rest) {
+    if (places.has(id)) continue;
+    put(id, firstFree(spotsBelow(start, top), grid));
+    follow([id]);
+  }
   return places;
 }
 

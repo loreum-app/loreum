@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { RELATIONSHIP_MEANINGS } from "@loreum/types";
+import {
+  RELATIONSHIP_MEANINGS,
+  TREE_DIRECTIONS,
+  TREE_LIMITS,
+  type TreeView,
+} from "@loreum/types";
+import { TreeLayoutsService } from "../../relationships/tree-layouts.service";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -38,11 +44,110 @@ const TARGET_LABEL_TEXT =
 const MEMBERSHIP_OVERLAP_RULE =
   "Two memberships of the same character and organization can't overlap in time; touching ends are allowed, so a character can leave and rejoin at the same event.";
 
+const treeArgs = {
+  typeSlug: slugArg("entity type")
+    .optional()
+    .describe(
+      "The tree of one custom type, from get_entity_types; leave out for the tree of everything that needs something or is strong against something",
+    ),
+  link: z
+    .object({
+      field: z
+        .string()
+        .max(200)
+        .describe("Key of a link field of the type, such as school"),
+      entityId: idArg("entity that the field holds"),
+    })
+    .optional()
+    .describe("Only the type's entries with this link"),
+};
+
+const treeOf = ({
+  typeSlug,
+  link,
+}: {
+  typeSlug?: string;
+  link?: { field: string; entityId: string };
+}): TreeView => ({ type: typeSlug ?? null, link: link ?? null });
+
+const treePosition = (edge: string) =>
+  z
+    .number()
+    .int()
+    .min(-TREE_LIMITS.position)
+    .max(TREE_LIMITS.position)
+    .describe(`The card's ${edge} edge, in pixels; a card is 144 by 144`);
+
 export function registerRelationshipTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   relationships: RelationshipsService,
+  treeLayouts: TreeLayoutsService,
 ) {
+  reg.tool(
+    "get_tree",
+    {
+      title: "Get a tree's layout",
+      description:
+        "Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) and where authors put its cards, by direction. A direction without places is arranged by the app. list_relationships with a meaning gives what needs what.",
+      access: "read",
+      input: z.object(treeArgs),
+    },
+    async (input) =>
+      treeLayouts.find(ctx.projectId, treeOf(input), await reg.visibility()),
+  );
+
+  reg.operation(
+    "arrange_tree",
+    {
+      description:
+        "Lay out one skill tree or tech tree: choose its direction, move cards, or let the app arrange them again (tidyUp). Leave it out unless the user asks for a layout; the app arranges new cards by itself.",
+      input: z.object({
+        ...treeArgs,
+        direction: z
+          .enum(TREE_DIRECTIONS)
+          .describe(
+            "What is needed first is at the top (down), at the bottom (up), or on the left (across). Each direction has places of its own; this becomes the one everyone sees",
+          ),
+        tidyUp: z
+          .boolean()
+          .optional()
+          .describe("Removes every card's place in this direction first"),
+        cards: z
+          .array(
+            z.object({
+              entityId: idArg("entity"),
+              x: treePosition("left"),
+              y: treePosition("top"),
+            }),
+          )
+          .max(TREE_LIMITS.cards)
+          .optional()
+          .describe("Cards to place; the others stay as they are"),
+      }),
+    },
+    async ({ direction, tidyUp, cards = [], ...tree }) => {
+      const view = treeOf(tree);
+      const audit = auditContextFromMcp(ctx);
+      if (tidyUp) {
+        await treeLayouts.tidyUp(ctx.projectId, view, direction, audit);
+      }
+      if (cards.length) {
+        await treeLayouts.arrange(
+          ctx.projectId,
+          { ...view, direction, moved: cards, others: [] },
+          audit,
+        );
+      }
+      const { layout } = await treeLayouts.chooseDirection(
+        ctx.projectId,
+        { ...view, direction },
+        audit,
+      );
+      return layout;
+    },
+  );
+
   reg.tool(
     "list_relationships",
     {

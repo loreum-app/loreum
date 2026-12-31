@@ -111,14 +111,16 @@ export default function RelationshipsDocsPage() {
       <P>
         Open <Ui>Skill and tech trees</Ui> on the Relationships page, or{" "}
         <Ui>Skill tree</Ui> on the list page of a custom type. What is needed
-        first is at the top. Choose <Ui>Side to side</Ui> to have it on the left
-        instead.
+        first is at the top, or on the left in a tech tree. An author can choose{" "}
+        <Ui>Top to bottom</Ui>, <Ui>Bottom to top</Ui>, or{" "}
+        <Ui>Left to right</Ui>, and everyone sees the tree that way.
       </P>
       <List
         items={[
           "Point at a card to see its dots, and drag from a dot to another card to draw a line",
-          "Drag from a dot to an empty space to add a new record with its line: the dot where the tree starts adds something the card needs, and the others add something that needs the card",
-          "Click a line to change or delete its relationship",
+          "Drag from a dot to an empty space to add a new record there with its line: the dot where the tree starts adds something the card needs, and the others add something that needs the card",
+          "Click a line to turn it around, change what it means, or delete its relationship",
+          "Drag a card to move it, and use Tidy up to let Loreum arrange the cards again",
           "Point at a card and use the button in its corner to choose its icon or image",
           "Narrow the tree to one type, and then to one link, such as the spells of one school",
         ]}

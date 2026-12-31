@@ -4,7 +4,13 @@ import type {
   EntityNameBoundInput,
 } from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
-import type { RelationshipKind, RelationshipMeaning } from "./types";
+import type {
+  RelationshipKind,
+  RelationshipMeaning,
+  TreeDirection,
+  TreePlace,
+  TreeView,
+} from "./types";
 
 export interface CreateRelationshipRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
@@ -41,6 +47,32 @@ export interface CreateLinkedEntityRequest {
   /** The label read from the target side. */
   targetLabel: string;
   meaning?: RelationshipMeaning;
+  /** Where its card goes in the tree it was added to. */
+  place?: NewCardPlace;
+}
+
+/** The place of a new card, and where the tree's other cards are shown. */
+export interface NewCardPlace extends TreeView {
+  direction: TreeDirection;
+  x: number;
+  y: number;
+  others: TreePlace[];
+}
+
+/** Puts cards of a tree somewhere else. */
+export interface ArrangeTreeRequest extends TreeView {
+  direction: TreeDirection;
+  moved: TreePlace[];
+  /**
+   * Where the other cards are shown. Those without a stored place keep this
+   * one, so that a move never makes them shift.
+   */
+  others: TreePlace[];
+}
+
+/** Chooses which way a tree reads, for everyone. */
+export interface TreeDirectionRequest extends TreeView {
+  direction: TreeDirection;
 }
 
 export interface UpdateRelationshipRequest extends ExpectsValues {

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Entity, Relationship, RelationshipMeaning } from "@loreum/types";
+import {
+  TREE_DIRECTIONS,
+  type Entity,
+  type Relationship,
+  type RelationshipMeaning,
+  type TreeDirection,
+} from "@loreum/types";
 import {
   CHART_CARD,
   chartLayout,
   drawnEnds,
   relationshipChart,
-  TREE_DIRECTIONS,
-  type TreeDirection,
+  type Places,
 } from "./relationship-chart";
 import { treeLines } from "./tree-lines";
 
@@ -22,7 +27,12 @@ const line = (
     targetEntityId: target,
   }) as Relationship;
 
-function draw(lines: Relationship[], direction: TreeDirection) {
+/** The lines between cards that an author put somewhere, or the app did. */
+function draw(
+  lines: Relationship[],
+  direction: TreeDirection,
+  arranged?: Places,
+) {
   const ids = new Set(
     lines.flatMap((rel) => [rel.sourceEntityId, rel.targetEntityId]),
   );
@@ -31,7 +41,7 @@ function draw(lines: Relationship[], direction: TreeDirection) {
     lines,
     { type: null, link: null },
   );
-  const places = chartLayout(chart, direction);
+  const places = arranged ?? chartLayout(chart, direction);
   return { places, lines: treeLines(chart, places, direction) };
 }
 
@@ -91,6 +101,7 @@ const sides = (rel: Relationship, drawn: ReturnType<typeof draw>) => {
 describe("a tree's lines", () => {
   it.each([
     ["down", "bottom to top"],
+    ["up", "top to bottom"],
     ["across", "right to left"],
   ] as const)(
     "that read %s leave one card and fan out to four",
@@ -108,6 +119,7 @@ describe("a tree's lines", () => {
 
   it.each([
     ["down", "right to right"],
+    ["up", "right to right"],
     ["across", "bottom to bottom"],
   ] as const)(
     "that read %s keep two lines of the same two cards apart",
@@ -149,6 +161,80 @@ describe("a tree's lines", () => {
           crossed(drawn, rel).map((id) => `${rel.id} runs behind ${id}`),
         ),
       ).toEqual([]);
+    },
+  );
+
+  it.each([
+    // Where the second card is from the first, and the sides in each direction.
+    [{ x: 0, y: 300 }, "bottom to top", "bottom to top", "bottom to top"],
+    [{ x: 0, y: -300 }, "top to bottom", "top to bottom", "top to bottom"],
+    [{ x: 300, y: 20 }, "right to left", "right to left", "right to left"],
+    [{ x: -300, y: 20 }, "left to right", "left to right", "left to right"],
+    [{ x: 300, y: 300 }, "bottom to top", "bottom to top", "right to left"],
+    [{ x: -300, y: -300 }, "top to bottom", "top to bottom", "left to right"],
+    // Too little space between the rows, or between the columns.
+    [{ x: 300, y: 154 }, "right to left", "right to left", "right to left"],
+    [{ x: 154, y: 300 }, "bottom to top", "bottom to top", "bottom to top"],
+  ])("join the sides that face each other for a card at %o", (at, ...all) => {
+    const needs = line("blaze", "needs", "ember");
+    const places = new Map([
+      ["ember", { x: 0, y: 0 }],
+      ["blaze", at],
+    ]);
+    expect(
+      TREE_DIRECTIONS.map((direction) =>
+        sides(needs, draw([needs], direction, places)),
+      ),
+    ).toEqual(all);
+  });
+
+  it("point their arrowheads into the card they lead to", () => {
+    const needs = line("blaze", "needs", "ember");
+    const places = new Map([
+      ["ember", { x: 0, y: 0 }],
+      ["blaze", { x: 400, y: 0 }],
+    ]);
+    const { arrow, path } = draw([needs], "down", places).lines.get(needs.id)!;
+    expect(arrow).toBe("M 393 68 L 400 72 L 393 76 Z");
+    expect(pointsOn(path).at(-1)).toEqual({ x: 394, y: 72 });
+  });
+
+  it.each(TREE_DIRECTIONS)(
+    "that read %s go round the cards an author scattered",
+    (direction) => {
+      // Cards at random places with space between them, the same every time.
+      let seed = 7;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const behind: string[] = [];
+      for (let tree = 0; tree < 30; tree++) {
+        const places: Places = new Map();
+        while (places.size < 14) {
+          const at = {
+            x: Math.round(random() * 1100),
+            y: Math.round(random() * 1100),
+          };
+          const apart = [...places.values()].every(
+            ({ x, y }) =>
+              Math.abs(x - at.x) >= CHART_CARD.width + 36 ||
+              Math.abs(y - at.y) >= CHART_CARD.height + 36,
+          );
+          if (apart) places.set(`c${places.size}`, at);
+        }
+        const ids = [...places.keys()];
+        const lines = ids
+          .slice(1)
+          .map((id, i) =>
+            line(id, "needs", ids[Math.floor(random() * (i + 1))]!),
+          );
+        lines.push(line("c0", "strong_against", "c13"));
+        const drawn = draw(lines, direction, places);
+        behind.push(
+          ...lines.flatMap((rel) =>
+            crossed(drawn, rel).map((id) => `${tree}: ${rel.id} behind ${id}`),
+          ),
+        );
+      }
+      expect(behind).toEqual([]);
     },
   );
 });

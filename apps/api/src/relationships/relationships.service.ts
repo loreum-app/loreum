@@ -22,6 +22,7 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
+import { TreeLayoutsService } from "./tree-layouts.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
@@ -51,6 +52,7 @@ export class RelationshipsService {
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
     private entitiesService: EntitiesService,
+    private treeLayouts: TreeLayoutsService,
   ) {}
 
   /** Also returns the history entry that undoes it. */
@@ -172,6 +174,14 @@ export class RelationshipsService {
           },
           audit,
         );
+        if (dto.place) {
+          const { x, y, ...tree } = dto.place;
+          await this.treeLayouts.arrange(
+            projectId,
+            { ...tree, moved: [{ entityId: created.id, x, y }] },
+            audit,
+          );
+        }
         return created;
       },
       { lockRenames: false },

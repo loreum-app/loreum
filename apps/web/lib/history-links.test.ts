@@ -64,6 +64,12 @@ describe("historyLinks", () => {
         entry("Quest", "q1", { slug: "cold-harbor" }),
         entry("Map", "m1", { slug: "the-coast" }),
         entry("StyleGuide", "s1", { tone: "wry" }),
+        entry("TreeLayout", "t1", { itemTypeId: null }),
+        entry("TreeLayout", "t2", {
+          itemTypeId: "type-1",
+          linkField: "maker",
+          linkEntityId: "e1",
+        }),
       ),
     ).toEqual([
       "/projects/reach/entities/characters/mara",
@@ -74,6 +80,8 @@ describe("historyLinks", () => {
       "/projects/reach/quests/cold-harbor",
       "/projects/reach/maps/the-coast",
       "/projects/reach/style-guide",
+      "/projects/reach/relationships/chart",
+      "/projects/reach/relationships/chart?type=weapons&link=maker%3Ae1",
     ]);
   });
 

@@ -8,6 +8,7 @@ import { EntitiesService } from "../entities/entities.service";
 import { GalaxyService } from "../galaxy/galaxy.service";
 import { LoreService } from "../lore/lore.service";
 import { RelationshipsService } from "../relationships/relationships.service";
+import { TreeLayoutsService } from "../relationships/tree-layouts.service";
 import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { ErasService } from "../timeline/eras.service";
 import { TimelineService } from "../timeline/timeline.service";
@@ -25,6 +26,7 @@ export class PageViews {
     private readonly timeline: TimelineService,
     private readonly eras: ErasService,
     private readonly relationships: RelationshipsService,
+    private readonly treeLayouts: TreeLayoutsService,
     private readonly galaxy: GalaxyService,
     private readonly story: ReaderStoryService,
   ) {}
@@ -85,6 +87,7 @@ export class PageViews {
         return [
           await this.relationships.findAllByProject(project.id, {}, visibility),
           await this.galaxy.build(project, visibility),
+          await this.treeLayouts.findAll(project.id, visibility),
         ];
       case "Storyboard":
         return this.story.overview(project.id, visibility);
