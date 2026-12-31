@@ -252,7 +252,7 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { places: AS_STORED },
+        include: { places: AS_STORED, levels: AS_STORED },
       }),
   },
   // Not in the world's history, so every export sends them whole.
@@ -614,6 +614,7 @@ const ROW_HOLDER: Record<
   itemType: null,
   treeLayout: null,
   treePlace: null,
+  treeLevel: null,
   map: { section: "maps", column: "id" },
   mapLayer: { section: "maps", column: "mapId" },
   mapRegion: { section: "maps", column: "mapId" },

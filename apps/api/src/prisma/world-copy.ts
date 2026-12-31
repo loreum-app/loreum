@@ -23,4 +23,5 @@ export const WORLD_COPY_MODELS = [
   "entityImage",
   "mapPlacement",
   "treePlace",
+  "treeLevel",
 ] as const;

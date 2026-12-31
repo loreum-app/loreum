@@ -2,9 +2,25 @@
 
 import "@xyflow/react/dist/base.css";
 import "@/components/quests/canvas/quest-flow.css";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
-import { ImagePlus, Lock, Shapes } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ImagePlus,
+  Lock,
+  Shapes,
+} from "lucide-react";
 import {
   Background,
   BackgroundVariant,
@@ -15,6 +31,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewport,
   type Edge,
   type EdgeProps,
   type Node,
@@ -31,9 +48,9 @@ import {
   type Relationship,
   type RelationshipMeaning,
   type TreeDirection,
-  type TreePlace,
+  type TreeLevel,
 } from "@loreum/types";
-import { meaningText } from "@loreum/references";
+import { levelLineText, meaningText } from "@loreum/references";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -46,6 +63,7 @@ import { anchorAt, type ScreenPoint } from "@/components/quests/add-card-menu";
 import {
   duration,
   FIT,
+  FIT_EDGES,
   ZoomButtons,
 } from "@/components/quests/canvas/view-buttons";
 import { toolbarClass } from "@/components/quests/edit-buttons";
@@ -63,6 +81,7 @@ import {
   type Places,
   type RelationshipChart,
 } from "@/lib/relationship-chart";
+import { linesOutside, shownLine } from "@/lib/tree-levels";
 import { treeLines, type Side, type TreeLine } from "@/lib/tree-lines";
 import { cn } from "@/lib/utils";
 
@@ -75,6 +94,9 @@ const ALL_DRAWN_UP_TO = 500;
 
 /** A drag shorter than this, in pixels, was a click. */
 const SHORTEST_DRAG = 32;
+
+/** The same for a level line, whose click opens it. */
+const SHORTEST_LINE_DRAG = 4;
 
 const DOTS: { side: Side; position: Position }[] = [
   { side: "top", position: Position.Top },
@@ -92,11 +114,11 @@ const START_SIDE: Record<TreeDirection, Side> = {
 
 const ARROW_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
-/** Where a card can be saved: whole pixels, and not endlessly far away. */
-const savedPlace = (
+/** Where a card can be put: whole pixels, and not endlessly far away. */
+const placeAt = (
   entityId: string,
   { x, y }: { x: number; y: number },
-): TreePlace => {
+): MovedCard => {
   const within = (value: number) =>
     Math.max(
       -TREE_LIMITS.position,
@@ -104,6 +126,13 @@ const savedPlace = (
     );
   return { entityId, x: within(x), y: within(y) };
 };
+
+/** Where the top left corner of a card is shown now. */
+export interface MovedCard {
+  entityId: string;
+  x: number;
+  y: number;
+}
 
 /** A record whose icon or image someone is about to choose. */
 export interface PictureChoice {
@@ -116,6 +145,8 @@ type RecordNodeType = Node<
     card: ChartCard;
     /** Says the record's type, in a tree that has several. */
     showType: boolean;
+    /** What it needs beyond the level lines it is past, such as "level 10". */
+    needs: string | null;
     projectSlug: string;
     /** Null when nobody may change the record here. */
     onChoosePicture: ((choice: PictureChoice) => void) | null;
@@ -124,7 +155,7 @@ type RecordNodeType = Node<
 >;
 
 const RecordNode = memo(function RecordNode({
-  data: { card, showType, projectSlug, onChoosePicture },
+  data: { card, showType, needs, projectSlug, onChoosePicture },
   selected,
 }: NodeProps<RecordNodeType>) {
   const { entity, outside } = card;
@@ -160,15 +191,24 @@ const RecordNode = memo(function RecordNode({
           draggable={false}
           className={cn(
             "nopan w-full text-[13px] font-medium leading-4 wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-ring",
-            showType ? "line-clamp-2" : "line-clamp-3",
+            showType || needs ? "line-clamp-2" : "line-clamp-3",
           )}
         >
           {entity.name}
         </Link>
-        {showType && (
-          <p className="w-full truncate text-[11px] leading-4 text-muted-foreground">
-            {entityTypeLabel(entity)}
+        {needs ? (
+          <p
+            title={`Needs ${needs}`}
+            className="w-full truncate text-[11px] leading-4 text-signal-text"
+          >
+            Needs {needs}
           </p>
+        ) : (
+          showType && (
+            <p className="w-full truncate text-[11px] leading-4 text-muted-foreground">
+              {entityTypeLabel(entity)}
+            </p>
+          )
         )}
       </div>
       {entity.secret && (
@@ -269,6 +309,206 @@ export interface NewCard {
   y: number;
 }
 
+/** The arrow points to the cards that need the level. */
+const ONWARD: Record<TreeDirection, typeof ArrowDown> = {
+  down: ArrowDown,
+  up: ArrowUp,
+  across: ArrowRight,
+};
+
+/** What an arrow key does to a line in each direction: on, or back. */
+const LINE_KEYS: Record<TreeDirection, Record<string, 1 | -1>> = {
+  down: { ArrowDown: 1, ArrowUp: -1 },
+  up: { ArrowUp: 1, ArrowDown: -1 },
+  across: { ArrowRight: 1, ArrowLeft: -1 },
+};
+
+/** The most room that a view of the whole tree keeps for lines outside it. */
+const MOST_LINE_ROOM = 160;
+/** Half of a label, which is in the middle of a line down the screen. */
+const HALF_LABEL = 40;
+
+/** Around the toolbar and the legend, which wrap onto two rows when narrow. */
+const BAR_MARGIN = 24;
+
+/** Shows every card, and the level lines close before and after them. */
+function fitWithLines(
+  places: Places,
+  levels: readonly TreeLevel[],
+  direction: TreeDirection,
+  barHeight: number,
+) {
+  const across = direction === "across";
+  const { before, after } = linesOutside(
+    [...places.values()].map(({ x, y }) => (across ? x : y)),
+    levels,
+    direction,
+  );
+  const room = (reach: number) =>
+    reach > 0 ? Math.min(MOST_LINE_ROOM, reach + (across ? HALF_LABEL : 0)) : 0;
+  const { top, right, left } = FIT_EDGES;
+  const bottom = Math.max(FIT_EDGES.bottom, barHeight + BAR_MARGIN);
+  return {
+    maxZoom: FIT.maxZoom,
+    padding: {
+      top: `${top + (across ? 0 : room(before))}px`,
+      right: `${right + (across ? room(after) : 0)}px`,
+      bottom: `${bottom + (across ? 0 : room(after))}px`,
+      left: `${left + (across ? room(before) : 0)}px`,
+    },
+  } as const;
+}
+
+/**
+ * A level line across the whole view, with its label at the edge. It is drawn
+ * over the canvas and moves with it. While someone drags it, it is shown where
+ * it would rest.
+ */
+function LevelLine({
+  line,
+  direction,
+  placeFor,
+  onMove,
+  onStep,
+  onOpen,
+}: {
+  line: TreeLevel;
+  direction: TreeDirection;
+  placeFor: (line: TreeLevel, wanted: number) => number;
+  /** Null when nobody may change the line here. */
+  onMove: ((line: TreeLevel, wanted: number) => void) | null;
+  onStep: (line: TreeLevel, way: 1 | -1) => void;
+  onOpen: (line: TreeLevel) => void;
+}) {
+  const flow = useReactFlow();
+  const { x, y, zoom } = useViewport();
+  const [wanted, setWanted] = useState<number | null>(null);
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const across = direction === "across";
+  const forward = wanted === null ? line.forward : placeFor(line, wanted);
+  const at = shownLine(forward, direction) * zoom + (across ? x : y);
+  const text = levelLineText(line);
+  const Onward = ONWARD[direction];
+
+  const pointedAt = (event: React.PointerEvent) => {
+    const point = flow.screenToFlowPosition({
+      x: event.clientX,
+      y: event.clientY,
+    });
+    return shownLine(across ? point.x : point.y, direction);
+  };
+  const canMove = onMove !== null;
+  const keysHelp = useId();
+  const drag = onMove && {
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      press.current = { x: event.clientX, y: event.clientY, moved: false };
+    },
+    onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
+      const from = press.current;
+      if (!from) return;
+      const far = Math.hypot(event.clientX - from.x, event.clientY - from.y);
+      if (!from.moved && far < SHORTEST_LINE_DRAG) return;
+      from.moved = true;
+      setWanted(pointedAt(event));
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLElement>) => {
+      if (press.current?.moved) onMove(line, pointedAt(event));
+      setWanted(null);
+    },
+    onPointerCancel: () => {
+      press.current = null;
+      setWanted(null);
+    },
+  };
+  const label = (
+    <>
+      {text}
+      <Onward aria-hidden className="size-3" />
+    </>
+  );
+  const labelClass =
+    "absolute flex max-w-48 items-center gap-1 whitespace-nowrap rounded-md border border-signal bg-card px-2 py-0.5 text-xs font-medium";
+  const labelPlace = across
+    ? // Below the notices.
+      "left-1/2 top-16 -translate-x-1/2"
+    : "left-3 top-1/2 -translate-y-1/2 xl:left-9";
+  return (
+    <div
+      className={cn(
+        "absolute",
+        across ? "inset-y-0 w-0" : "inset-x-0 h-0",
+        wanted !== null && "z-10",
+      )}
+      style={across ? { left: at } : { top: at }}
+    >
+      <div
+        {...drag}
+        onClick={() => {
+          press.current = null;
+        }}
+        data-testid="level-line"
+        className={cn(
+          "absolute touch-none",
+          across ? "inset-y-0 -left-1.5 w-3" : "inset-x-0 -top-1.5 h-3",
+          canMove &&
+            (across
+              ? "pointer-events-auto cursor-ew-resize"
+              : "pointer-events-auto cursor-ns-resize"),
+        )}
+      >
+        <span
+          className={cn(
+            "absolute bg-signal",
+            across
+              ? "inset-y-0 left-1/2 w-0.5 -translate-x-1/2"
+              : "inset-x-0 top-1/2 h-0.5 -translate-y-1/2",
+            wanted === null && "opacity-60",
+          )}
+        />
+      </div>
+      {canMove && (
+        <span id={keysHelp} hidden>
+          The {across ? "left and right" : "up and down"} arrow keys move it.
+        </span>
+      )}
+      {canMove ? (
+        <button
+          type="button"
+          {...drag}
+          aria-label={`${text}, edit`}
+          aria-describedby={keysHelp}
+          aria-keyshortcuts={Object.keys(LINE_KEYS[direction]).join(" ")}
+          title={text}
+          className={cn(
+            labelClass,
+            labelPlace,
+            "pointer-events-auto touch-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+          )}
+          onClick={() => {
+            // Letting go of a drag also ends in a click.
+            if (!press.current?.moved) onOpen(line);
+            press.current = null;
+          }}
+          onKeyDown={(event) => {
+            const way = LINE_KEYS[direction][event.key];
+            if (!way) return;
+            event.preventDefault();
+            onStep(line, way);
+          }}
+        >
+          {label}
+        </button>
+      ) : (
+        <span title={text} className={cn(labelClass, labelPlace)}>
+          {label}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export interface ChartCanvasProps {
   projectSlug: string;
   /** What the page calls the tree. */
@@ -277,12 +517,28 @@ export interface ChartCanvasProps {
   direction: TreeDirection;
   /** Where each card is, in whole pixels. */
   places: Places;
-  /** Whether an author placed any of the cards in this direction. */
-  arranged: boolean;
+  levels: readonly TreeLevel[];
+  /** Where a level line goes that someone puts at `wanted`. */
+  linePlaceFor: (line: TreeLevel, wanted: number) => number;
+  /** An arrow key moves a line on (1) or back (-1) along the tree. */
+  onStepLevel: (line: TreeLevel, way: 1 | -1) => void;
+  /**
+   * What cards need beyond the level lines they are past, by id, such as
+   * "level 10". Must keep its identity between renders.
+   */
+  needs: ReadonlyMap<string, string>;
+  /** Whether an author has arranged the tree, so that it can be tidied up. */
+  canTidy: boolean;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
-  onMoveCards: (moved: TreePlace[]) => void;
+  onMoveCards: (moved: MovedCard[]) => void;
   onTidyUp: () => void;
+  /** Whether the tree can have one more level line. */
+  canAddLevel: boolean;
+  /** Draws a level line near the middle of what is in view. */
+  onAddLevel: (wanted: number) => void;
+  onOpenLevel: (line: TreeLevel) => void;
+  onMoveLevel: (line: TreeLevel, wanted: number) => void;
   onDirectionChange: (direction: TreeDirection) => void;
   onAddLine: (line: NewLine) => void;
   onAddCard: (card: NewCard) => void;
@@ -296,11 +552,19 @@ function Canvas({
   chart,
   direction,
   places: savedPlaces,
-  arranged,
+  levels,
+  linePlaceFor,
+  needs,
+  canTidy,
   readOnly,
   onOpenLine,
   onMoveCards,
   onTidyUp,
+  canAddLevel,
+  onAddLevel,
+  onOpenLevel,
+  onMoveLevel,
+  onStepLevel,
   onDirectionChange,
   onAddLine,
   onAddCard,
@@ -339,6 +603,7 @@ function Canvas({
         data: {
           card,
           showType,
+          needs: needs.get(card.entity.id) ?? null,
           projectSlug,
           onChoosePicture: readOnly ? null : onChoosePicture,
         },
@@ -346,7 +611,16 @@ function Canvas({
         ariaLabel: card.entity.name,
         ...CHART_CARD,
       })),
-    [chart, places, selected, showType, projectSlug, readOnly, onChoosePicture],
+    [
+      chart,
+      places,
+      selected,
+      showType,
+      needs,
+      projectSlug,
+      readOnly,
+      onChoosePicture,
+    ],
   );
   const savedLines = useMemo(
     () => treeLines(chart, savedPlaces, direction),
@@ -409,7 +683,7 @@ function Canvas({
   const saveMoves = useCallback(
     (cards: { id: string; position: { x: number; y: number } }[]) => {
       const moved = cards
-        .map(({ id, position }) => savedPlace(id, position))
+        .map(({ id, position }) => placeAt(id, position))
         .filter(({ entityId, x, y }) => {
           const saved = savedPlaces.get(entityId);
           return saved && (saved.x !== x || saved.y !== y);
@@ -475,7 +749,7 @@ function Canvas({
           x: point.clientX,
           y: point.clientY,
         });
-        const at = savedPlace(nodeId, {
+        const at = placeAt(nodeId, {
           x: x - CHART_CARD.width / 2,
           y: y - CHART_CARD.height / 2,
         });
@@ -503,10 +777,20 @@ function Canvas({
     });
   };
 
-  const fit = useCallback(
-    () => void flow.fitView({ ...FIT, duration: duration() }),
-    [flow],
+  const bar = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setBarHeight(bar.current!.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar.current!);
+    return () => observer.disconnect();
+  }, []);
+  const fitOptions = useMemo(
+    () => fitWithLines(places, levels, direction, barHeight),
+    [places, levels, direction, barHeight],
   );
+  const fit = () => void flow.fitView({ ...fitOptions, duration: duration() });
 
   // Fitting waits for the render that shows the cards in their new places.
   const [tidied, setTidied] = useState(0);
@@ -515,11 +799,22 @@ function Canvas({
     const before = fitted.current;
     if (before.direction === direction && before.tidied === tidied) return;
     fitted.current = { direction, tidied };
-    fit();
-  }, [direction, tidied, fit]);
+    void flow.fitView({ ...fitOptions, duration: duration() });
+  }, [direction, tidied, flow, fitOptions]);
+
+  const canvas = useRef<HTMLDivElement>(null);
+  const addLevel = () => {
+    const { left, top, width, height } =
+      canvas.current!.getBoundingClientRect();
+    const { x, y } = flow.screenToFlowPosition({
+      x: left + width / 2,
+      y: top + height / 2,
+    });
+    onAddLevel(shownLine(direction === "across" ? x : y, direction));
+  };
 
   return (
-    <div className="relative size-full overflow-hidden">
+    <div ref={canvas} className="relative size-full overflow-hidden">
       <ReactFlow
         className="quest-flow"
         aria-label={label}
@@ -550,7 +845,7 @@ function Canvas({
         minZoom={0.1}
         maxZoom={2}
         fitView
-        fitViewOptions={FIT}
+        fitViewOptions={fitOptions}
         attributionPosition="top-right"
       >
         <Background
@@ -559,6 +854,19 @@ function Canvas({
           color="var(--grid-line)"
         />
       </ReactFlow>
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {levels.map((line) => (
+          <LevelLine
+            key={line.id}
+            line={line}
+            direction={direction}
+            placeFor={linePlaceFor}
+            onMove={readOnly ? null : onMoveLevel}
+            onStep={onStepLevel}
+            onOpen={onOpenLevel}
+          />
+        ))}
+      </div>
       <DropdownMenu
         open={drawn !== null}
         onOpenChange={(open) => !open && setDrawn(null)}
@@ -588,7 +896,10 @@ function Canvas({
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-      <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2 xl:inset-x-9 xl:bottom-5">
+      <div
+        ref={bar}
+        className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2 xl:inset-x-9 xl:bottom-5"
+      >
         <div role="toolbar" aria-label="View" className={toolbarClass}>
           <ZoomButtons fitLabel="Fit the whole tree" onFit={fit} />
           {!readOnly && (
@@ -596,13 +907,20 @@ function Canvas({
               <Separator />
               <Button
                 variant="ghost"
-                disabled={!arranged}
+                disabled={!canTidy}
                 onClick={() => {
                   onTidyUp();
                   setTidied((count) => count + 1);
                 }}
               >
                 Tidy up
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={!canAddLevel}
+                onClick={addLevel}
+              >
+                Add level line
               </Button>
               <Separator />
               <ToggleGroup
@@ -622,8 +940,8 @@ function Canvas({
             </>
           )}
         </div>
-        <div className="space-y-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
-          <ul className="flex gap-4">
+        <div className="max-w-fit flex-1 basis-60 space-y-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+          <ul className="flex flex-wrap gap-x-4 gap-y-1">
             <LegendLine text="leads to what needs it" />
             <LegendLine text="is strong against" dashed />
           </ul>

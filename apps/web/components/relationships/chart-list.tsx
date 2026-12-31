@@ -50,11 +50,14 @@ export function ChartList({
   projectSlug,
   label,
   chart,
+  requirements,
   onOpenLine,
 }: {
   projectSlug: string;
   label: string;
   chart: RelationshipChart;
+  /** What records need because of level lines, by id, such as "level 10". */
+  requirements: ReadonlyMap<string, string>;
   /** Opens a line for editing. Without it, the other records are plain text. */
   onOpenLine?: (relationship: Relationship) => void;
 }) {
@@ -78,6 +81,9 @@ export function ChartList({
             </Link>
             {entity.secret && <SecretBadge />}
           </div>
+          {requirements.has(entity.id) && (
+            <p className="text-sm">Needs {requirements.get(entity.id)}</p>
+          )}
           {groupsOf(lines.get(entity.id) ?? [], entity.id).map((group) => (
             <p
               key={group.label}

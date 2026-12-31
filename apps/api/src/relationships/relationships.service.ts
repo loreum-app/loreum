@@ -175,10 +175,10 @@ export class RelationshipsService {
           audit,
         );
         if (dto.place) {
-          const { x, y, ...tree } = dto.place;
+          const { forward, side, ...tree } = dto.place;
           await this.treeLayouts.arrange(
             projectId,
-            { ...tree, moved: [{ entityId: created.id, x, y }] },
+            { ...tree, moved: [{ entityId: created.id, forward, side }] },
             audit,
           );
         }

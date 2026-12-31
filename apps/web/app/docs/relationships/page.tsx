@@ -120,11 +120,16 @@ export default function RelationshipsDocsPage() {
           "Point at a card to see its dots, and drag from a dot to another card to draw a line",
           "Drag from a dot to an empty space to add a new record there with its line: the dot where the tree starts adds something the card needs, and the others add something that needs the card",
           "Click a line to turn it around, change what it means, or delete its relationship",
-          "Drag a card to move it, and use Tidy up to let Loreum arrange the cards again",
+          "Drag a card to move it, and use Tidy up to line the cards up where you put them",
+          "Use Add level line to draw a line across the tree, with a level or a name such as Bronze Age: every card past it needs that, and you can drag the line or click its label to change it",
           "Point at a card and use the button in its corner to choose its icon or image",
           "Narrow the tree to one type, and then to one link, such as the spells of one school",
         ]}
       />
+      <P>
+        A record also needs at least the level of everything it needs, wherever
+        its card is. Its own page shows the level.
+      </P>
       <P>
         When records need each other in a circle, nobody could ever get any of
         them, so Loreum names them above the tree. On a phone the tree is a

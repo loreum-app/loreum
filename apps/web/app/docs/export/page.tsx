@@ -103,6 +103,10 @@ export default function ExportDocsPage() {
             "RecordLinks",
             "What needs what, such as a skill tree, and what is strong against what",
           ],
+          [
+            "RecordRequirements",
+            "The level or era that a record needs, from the level lines in your trees",
+          ],
         ]}
       />
       <P>

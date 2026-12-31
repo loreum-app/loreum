@@ -3,12 +3,15 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   TREE_DIRECTIONS,
   TREE_LIMITS,
+  type AddTreeLevelRequest,
   type ArrangeTreeRequest,
   type NewCardPlace,
   type TreeDirection,
   type TreeDirectionRequest,
+  type TreeLevelPlace,
   type TreePlace,
   type TreeView,
+  type UpdateTreeLevelRequest,
 } from "@loreum/types";
 import { Type } from "class-transformer";
 import {
@@ -56,15 +59,14 @@ export class TreeViewDto implements TreeView {
   link: TreeLinkDto | null = null;
 }
 
-class DirectedTreeDto extends TreeViewDto {
+export class TreeDirectionDto
+  extends TreeViewDto
+  implements TreeDirectionRequest
+{
   @ApiProperty({ enum: TREE_DIRECTIONS })
   @IsIn(TREE_DIRECTIONS)
   direction!: TreeDirection;
 }
-
-export class TreeDirectionDto
-  extends DirectedTreeDto
-  implements TreeDirectionRequest {}
 
 export class TreePlaceDto implements TreePlace {
   @ApiProperty()
@@ -72,23 +74,39 @@ export class TreePlaceDto implements TreePlace {
   @MaxLength(64)
   entityId!: string;
 
-  @ApiProperty({ description: "The card's left edge, in pixels" })
+  @ApiProperty({
+    description:
+      "How far the card is in the direction the tree reads, in pixels",
+  })
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  x!: number;
+  forward!: number;
 
-  @ApiProperty({ description: "The card's top edge, in pixels" })
+  @ApiProperty({
+    description:
+      "How far the card is to the right, or down in a tree that reads across, in pixels",
+  })
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  y!: number;
+  side!: number;
 }
 
-export class ArrangeTreeDto
-  extends DirectedTreeDto
-  implements ArrangeTreeRequest
-{
+export class TreeLevelPlaceDto implements TreeLevelPlace {
+  @ApiProperty()
+  @IsString()
+  @MaxLength(64)
+  id!: string;
+
+  @ApiProperty({ description: "Where the line is, like a place's forward" })
+  @IsInt()
+  @Min(-TREE_LIMITS.position)
+  @Max(TREE_LIMITS.position)
+  forward!: number;
+}
+
+export class ArrangeTreeDto extends TreeViewDto implements ArrangeTreeRequest {
   @ApiProperty({ type: [TreePlaceDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -107,20 +125,122 @@ export class ArrangeTreeDto
   @ValidateNested({ each: true })
   @Type(() => TreePlaceDto)
   others!: TreePlaceDto[];
+
+  @ApiPropertyOptional({
+    type: [TreePlaceDto],
+    description:
+      "Every stored place the change was worked out from. The answer is 409 when they have changed",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.cards)
+  @ValidateNested({ each: true })
+  @Type(() => TreePlaceDto)
+  seen?: TreePlaceDto[];
+
+  @ApiPropertyOptional({
+    type: [TreeLevelPlaceDto],
+    description: "Level lines that move along with the cards",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.levels)
+  @ValidateNested({ each: true })
+  @Type(() => TreeLevelPlaceDto)
+  levels?: TreeLevelPlaceDto[];
+
+  @ApiPropertyOptional({
+    type: [TreeLevelPlaceDto],
+    description:
+      "Every level line the change was worked out from. The answer is 409 when they have changed",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.levels)
+  @ValidateNested({ each: true })
+  @Type(() => TreeLevelPlaceDto)
+  seenLevels?: TreeLevelPlaceDto[];
 }
 
-export class NewCardPlaceDto extends DirectedTreeDto implements NewCardPlace {
+class TreeLevelTextDto extends TreeViewDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    example: 10,
+    description: "The level that cards past the line need. Send this or name",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(TREE_LIMITS.level)
+  level?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    example: "Bronze Age",
+    description: "What cards past the line need, for a line without a level",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(TREE_LIMITS.levelName)
+  name?: string | null;
+}
+
+export class AddTreeLevelDto
+  extends TreeLevelTextDto
+  implements AddTreeLevelRequest
+{
+  @ApiProperty({ description: "Where the line is, like a place's forward" })
+  @IsInt()
+  @Min(-TREE_LIMITS.position)
+  @Max(TREE_LIMITS.position)
+  forward!: number;
+
+  @ApiProperty({
+    type: [TreePlaceDto],
+    description:
+      "Where the tree's cards are shown. Those without a stored place keep this one",
+  })
+  @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.cards)
+  @ValidateNested({ each: true })
+  @Type(() => TreePlaceDto)
+  others!: TreePlaceDto[];
+}
+
+export class UpdateTreeLevelDto
+  extends TreeLevelTextDto
+  implements UpdateTreeLevelRequest
+{
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(-TREE_LIMITS.position)
+  @Max(TREE_LIMITS.position)
+  forward?: number;
+
+  @ApiPropertyOptional({ type: [TreePlaceDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.cards)
+  @ValidateNested({ each: true })
+  @Type(() => TreePlaceDto)
+  others?: TreePlaceDto[];
+}
+
+export class NewCardPlaceDto extends TreeViewDto implements NewCardPlace {
   @ApiProperty()
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  x!: number;
+  forward!: number;
 
   @ApiProperty()
   @IsInt()
   @Min(-TREE_LIMITS.position)
   @Max(TREE_LIMITS.position)
-  y!: number;
+  side!: number;
 
   @ApiProperty({ type: [TreePlaceDto] })
   @IsArray()
@@ -149,12 +269,6 @@ export class TreeQueryDto {
   @IsString()
   @MaxLength(64)
   linkEntityId?: string;
-}
-
-export class TidyTreeQueryDto extends TreeQueryDto {
-  @ApiProperty({ enum: TREE_DIRECTIONS })
-  @IsIn(TREE_DIRECTIONS)
-  direction!: TreeDirection;
 }
 
 export function viewOfQuery(query: TreeQueryDto): TreeView {

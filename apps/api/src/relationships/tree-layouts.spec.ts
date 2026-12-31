@@ -15,7 +15,12 @@ import { TestMcpClient } from "../test/mcp-client";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import type { Session } from "../test/world-members";
 
-const EMPTY = { down: [], up: [], across: [] };
+const UNARRANGED: TreeLayout = {
+  direction: null,
+  places: [],
+  levels: [],
+  requirements: [],
+};
 
 describe("How a skill tree is laid out (integration)", () => {
   let app: INestApplication;
@@ -57,10 +62,10 @@ describe("How a skill tree is laid out (integration)", () => {
     }
   });
 
-  const at = (name: string, x: number, y: number): TreePlace => ({
+  const at = (name: string, side: number, forward: number): TreePlace => ({
     entityId: ids[name]!,
-    x,
-    y,
+    forward,
+    side,
   });
   const move = (
     moved: TreePlace[],
@@ -71,7 +76,6 @@ describe("How a skill tree is laid out (integration)", () => {
     world.as(session, "put", "/relationships/tree/places", {
       type: "spells",
       link: null,
-      direction: "down",
       moved,
       others,
       ...extra,
@@ -93,41 +97,41 @@ describe("How a skill tree is laid out (integration)", () => {
   ) =>
     (await world.as(session, "get", `/relationships/tree?${query}`).expect(200))
       .body as TreeLayout;
-  /** The places as "Ember 10,20", for the direction that reads down. */
-  const placed = ({ places }: TreeLayout, direction: "down" | "up" = "down") =>
-    places[direction]
-      .map(({ entityId, x, y }) => {
+  /** The places as "Ember 10,20": the side, and how far forward. */
+  const placed = ({ places }: TreeLayout) =>
+    places
+      .map(({ entityId, forward, side }) => {
         const name = Object.keys(ids).find((key) => ids[key] === entityId);
-        return `${name ?? entityId} ${x},${y}`;
+        return `${name ?? entityId} ${side},${forward}`;
       })
       .sort();
 
   it("keeps moved cards, and the others where they were shown", async () => {
-    expect(await layout()).toEqual({ direction: null, places: EMPTY });
+    expect(await layout()).toEqual(UNARRANGED);
     await move([at("Ember", 300, -40)], [at("Spark", 0, 0)]).expect(200);
     // The second move finds Spark placed already.
     await move([at("Frost", 9, 9)], [at("Spark", 777, 777)]).expect(200);
 
-    const saved = await layout();
-    expect(placed(saved)).toEqual(["Ember 300,-40", "Frost 9,9", "Spark 0,0"]);
-    expect(saved.places.up).toEqual([]);
+    expect(placed(await layout())).toEqual([
+      "Ember 300,-40",
+      "Frost 9,9",
+      "Spark 0,0",
+    ]);
   });
 
-  it("keeps an arrangement for each direction, type, and link", async () => {
+  it("keeps an arrangement for each type and link", async () => {
     const link = { field: "school", entityId: school.id };
     await move([at("Ember", 1, 1)]).expect(200);
-    await move([at("Ember", 2, 2)], [], { direction: "up" }).expect(200);
     await move([at("Ember", 3, 3)], [], { link }).expect(200);
     await move([at("Ember", 4, 4)], [], { type: null }).expect(200);
 
     expect([
       placed(await layout()),
-      placed(await layout(), "up"),
       placed(
         await layout(`type=spells&linkField=school&linkEntityId=${school.id}`),
       ),
       placed(await layout("")),
-    ]).toEqual([["Ember 1,1"], ["Ember 2,2"], ["Ember 3,3"], ["Ember 4,4"]]);
+    ]).toEqual([["Ember 1,1"], ["Ember 3,3"], ["Ember 4,4"]]);
   });
 
   it("keeps the moves of two authors who start on a new tree at once", async () => {
@@ -190,34 +194,135 @@ describe("How a skill tree is laid out (integration)", () => {
     expect(placed(await layout())).toEqual(["Spark 9,9"]);
   });
 
-  it("undoes a move, and Tidy up", async () => {
+  it("undoes a move, and starting over", async () => {
     await move([at("Ember", 1, 1)], [at("Spark", 0, 0)]).expect(200);
     const second = await move([at("Ember", 50, 50)]).expect(200);
     await world.undo(second).expect(200);
     expect(placed(await layout())).toEqual(["Ember 1,1", "Spark 0,0"]);
 
-    const tidied = await world
-      .call("delete", "/relationships/tree/places?type=spells&direction=down")
+    const cleared = await world
+      .call("delete", "/relationships/tree/places?type=spells")
       .expect(200);
-    expect(tidied.body).toEqual({ direction: null, places: EMPTY });
-    await world.undo(tidied).expect(200);
+    expect(cleared.body).toEqual(UNARRANGED);
+    await world.undo(cleared).expect(200);
     expect(placed(await layout())).toEqual(["Ember 1,1", "Spark 0,0"]);
+  });
+
+  it("changes only the direction when the tree is turned, and back", async () => {
+    await move([at("Ember", 0, 0), at("Spark", -228, 228)]).expect(200);
+    const before = await layout();
+    for (const direction of ["up", "across", "down"]) {
+      const turned = await setDirection(direction).expect(200);
+      expect(turned.body).toEqual({ ...before, direction });
+    }
+  });
+
+  describe("tidying up", () => {
+    /** Ember stays, and the others go into rows. */
+    const tidy = (seen: TreePlace[]) =>
+      move([at("Spark", 0, 228), at("Frost", 228, 228)], [at("Ember", 0, 0)], {
+        seen,
+      });
+    const shown = () => [
+      at("Ember", 0, 0),
+      at("Spark", 14, 240),
+      at("Frost", 250, 210),
+    ];
+
+    it("is one change, and undone at once", async () => {
+      await move(shown()).expect(200);
+      const entries = await prisma.ledgerEntry.count();
+      const tidied = await tidy(shown()).expect(200);
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 228,228",
+        "Spark 0,228",
+      ]);
+      expect(await prisma.ledgerEntry.count()).toBe(entries + 1);
+      await world.undo(tidied).expect(200);
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 250,210",
+        "Spark 14,240",
+      ]);
+    });
+
+    it("refuses places that name a card twice, or more cards than a tree can place", async () => {
+      await move(shown()).expect(200);
+      const [ember, spark] = shown();
+      await tidy([ember!, spark!, spark!]).expect(400);
+      await tidy(
+        Array.from({ length: 5001 }, (_, i) => ({
+          entityId: `gone${i}`,
+          forward: 0,
+          side: i,
+        })),
+      ).expect(400);
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 250,210",
+        "Spark 14,240",
+      ]);
+    });
+
+    it("never takes back a move that another author made meanwhile", async () => {
+      const other = await world.join("AUTHOR", "Ada");
+      await move(shown()).expect(200);
+      // Ada's move is made, and waits to be saved, when the tidying starts.
+      const held = await heldTransaction(
+        prisma,
+        (tx) => tx.$queryRaw`SELECT "id" FROM "tree_layouts" FOR UPDATE`,
+      );
+      const moving = move([at("Spark", 500, 500)], [], {}, other).then(
+        (res) => res,
+      );
+      await sessionsWait(prisma, 1);
+      const tidying = tidy(shown()).then((res) => res);
+      await sessionsWait(prisma, 2);
+      await held.commit();
+      expect([(await moving).status, (await tidying).status]).toEqual([
+        200, 409,
+      ]);
+      expect((await tidying).body.message).toBe(
+        "Someone else moved cards just now. Try again.",
+      );
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 250,210",
+        "Spark 500,500",
+      ]);
+    });
+
+    it("keeps a move that another author makes from the older tree", async () => {
+      const other = await world.join("AUTHOR", "Ada");
+      await move(shown()).expect(200);
+      await tidy(shown()).expect(200);
+      const [ember, , frost] = shown();
+      await move([at("Spark", 500, 500)], [ember!, frost!], {}, other).expect(
+        200,
+      );
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 228,228",
+        "Spark 500,500",
+      ]);
+    });
   });
 
   it("goes back to the app's arrangement when the first move is undone", async () => {
     const first = await move([at("Ember", 1, 1)], [at("Spark", 0, 0)]);
     await world.undo(first).expect(200);
-    expect(await layout()).toEqual({ direction: null, places: EMPTY });
+    expect(await layout()).toEqual(UNARRANGED);
   });
 
-  it("undoes Tidy up without the card of a record deleted since", async () => {
+  it("undoes starting over without the card of a record deleted since", async () => {
     await move([at("Ember", 1, 1)], [at("Spark", 0, 0)]).expect(200);
-    const tidied = await world.call(
+    const cleared = await world.call(
       "delete",
-      "/relationships/tree/places?type=spells&direction=down",
+      "/relationships/tree/places?type=spells",
     );
     await world.call("delete", "/entities/ember").expect(204);
-    await world.undo(tidied).expect(200);
+    await world.undo(cleared).expect(200);
     expect(placed(await layout())).toEqual(["Spark 0,0"]);
   });
 
@@ -253,13 +358,9 @@ describe("How a skill tree is laid out (integration)", () => {
       await setDirection("up", {}, player).expect(403);
       await move([at("Ember", 1, 1)], [], {}, player).expect(403);
       await world
-        .as(
-          player,
-          "delete",
-          "/relationships/tree/places?type=spells&direction=down",
-        )
+        .as(player, "delete", "/relationships/tree/places?type=spells")
         .expect(403);
-      expect(await layout()).toEqual({ direction: null, places: EMPTY });
+      expect(await layout()).toEqual(UNARRANGED);
     });
   });
 
@@ -279,10 +380,7 @@ describe("How a skill tree is laid out (integration)", () => {
     const ofCult = `type=spells&linkField=school&linkEntityId=${cult.id}`;
 
     expect(placed(await layout("type=spells", player))).toEqual(["Ember 1,1"]);
-    expect(await layout(ofCult, player)).toEqual({
-      direction: null,
-      places: EMPTY,
-    });
+    expect(await layout(ofCult, player)).toEqual(UNARRANGED);
     expect(placed(await layout(ofCult))).toEqual(["Ember 3,3"]);
   });
 
@@ -299,7 +397,7 @@ describe("How a skill tree is laid out (integration)", () => {
       },
     });
     const statuses = [
-      await move([{ entityId: foreign.id, x: 0, y: 0 }]),
+      await move([{ entityId: foreign.id, forward: 0, side: 0 }]),
       await move([at("Ember", 0, 0)], [], { type: "nothing" }),
       await move([at("Ember", 0, 0)], [], {
         link: { field: "school", entityId: foreign.id },
@@ -327,7 +425,7 @@ describe("How a skill tree is laid out (integration)", () => {
       const query = `type=spells&${half}`;
       await world.call("get", `/relationships/tree?${query}`).expect(400);
       await world
-        .call("delete", `/relationships/tree/places?${query}&direction=down`)
+        .call("delete", `/relationships/tree/places?${query}`)
         .expect(400);
     }
     expect(placed(await layout())).toEqual(["Ember 0,0"]);
@@ -335,13 +433,13 @@ describe("How a skill tree is laid out (integration)", () => {
     // A card shown to the author can be gone by now, and is left out.
     await move(
       [at("Ember", 0, 0)],
-      [{ entityId: foreign.id, x: 5, y: 5 }],
+      [{ entityId: foreign.id, forward: 5, side: 5 }],
     ).expect(200);
     expect(placed(await layout())).toEqual(["Ember 0,0"]);
   });
 
   describe("a card dropped on empty space", () => {
-    const drop = (name: string, x: number, y: number) =>
+    const drop = (name: string, side: number, forward: number) =>
       world.call("post", "/relationships/new-entity", {
         entity: { type: "ITEM", name, item: { itemTypeId: spells } },
         otherEntitySlug: "ember",
@@ -352,9 +450,8 @@ describe("How a skill tree is laid out (integration)", () => {
         place: {
           type: "spells",
           link: null,
-          direction: "down",
-          x,
-          y,
+          forward,
+          side,
           others: [at("Ember", 0, 0), at("Spark", 200, 0)],
         },
       });
@@ -375,7 +472,7 @@ describe("How a skill tree is laid out (integration)", () => {
       expect(entry).toMatchObject({ targetModel: "Entity", batch: true });
 
       await world.undo(dropped).expect(200);
-      expect(await layout()).toEqual({ direction: null, places: EMPTY });
+      expect(await layout()).toEqual(UNARRANGED);
       await world.call("get", "/entities/blaze").expect(404);
     });
 
@@ -403,7 +500,7 @@ describe("How a skill tree is laid out (integration)", () => {
       await world.undo(lastMove).expect(200);
       expect(placed(await layout())).toEqual(["Ember 5,5", "Spark 0,0"]);
       await world.undo(firstMove).expect(200);
-      expect(await layout()).toEqual({ direction: null, places: EMPTY });
+      expect(await layout()).toEqual(UNARRANGED);
 
       // The history says that the drop was undone, and not its part that
       // stayed in the tree.
@@ -464,7 +561,7 @@ describe("How a skill tree is laid out (integration)", () => {
     await world
       .call("delete", "/entity-types/spells?entities=delete")
       .expect(204);
-    expect(await layout()).toEqual({ direction: null, places: EMPTY });
+    expect(await layout()).toEqual(UNARRANGED);
     await undoDelete(spells);
     const restored = await layout();
     expect([restored.direction, placed(restored)]).toEqual([
@@ -478,12 +575,12 @@ describe("How a skill tree is laid out (integration)", () => {
     await move([at("Ember", 2, 2)]).expect(200);
     await setDirection("up").expect(200);
     await world
-      .call("delete", "/relationships/tree/places?type=spells&direction=down")
+      .call("delete", "/relationships/tree/places?type=spells")
       .expect(200);
     const history = (await world.call("get", "/history?targetModel=TreeLayout"))
       .body as HistoryListResponse;
     expect(history.entries.map(({ summary }) => summary)).toEqual([
-      "Tidied up the Spells tree",
+      "Cleared the places of the cards in the Spells tree",
       "Changed the direction of the Spells tree",
       "Moved cards in the Spells tree",
       "Moved cards in the Spells tree",
@@ -503,10 +600,9 @@ describe("How a skill tree is laid out (integration)", () => {
           {
             projectId: world.projectId,
             layoutId: body.treeLayouts[0].id,
-            direction: "down",
             entityId: ids.Ember,
-            x: 1,
-            y: 2,
+            forward: 2,
+            side: 1,
           },
         ],
       }),
@@ -548,40 +644,30 @@ describe("How a skill tree is laid out (integration)", () => {
     expect(placed(await layout())).toEqual(["Ember 30,30"]);
   });
 
-  it("places cards over MCP in the direction shown, and turns the tree only when asked", async () => {
+  it("moves, turns, and starts over over MCP, each only when asked", async () => {
     const mcp = await mcpClient();
-    const arrange = (input: object) =>
-      mcp.run("relationships", {
+    const arrange = async (input: object) => {
+      const { ok } = await mcp.run("relationships", {
         arrange_tree: { typeSlug: "spells", ...input },
       });
-    expect((await arrange({ cards: [at("Ember", 1, 2)] })).ok).toBe(true);
-    let saved = await layout();
-    expect([saved.direction, placed(saved)]).toEqual([null, ["Ember 1,2"]]);
-
-    expect((await arrange({ direction: "up" })).ok).toBe(true);
-    expect((await arrange({ cards: [at("Ember", 3, 4)] })).ok).toBe(true);
-    saved = await layout();
-    expect([saved.direction, placed(saved), placed(saved, "up")]).toEqual([
+      const saved = await layout();
+      return [ok, saved.direction, placed(saved)];
+    };
+    expect(await arrange({ cards: [at("Ember", 1, 2)] })).toEqual([
+      true,
+      null,
+      ["Ember 1,2"],
+    ]);
+    expect(await arrange({ direction: "up" })).toEqual([
+      true,
       "up",
       ["Ember 1,2"],
-      ["Ember 3,4"],
     ]);
-
-    expect((await arrange({ tidyUp: true })).ok).toBe(true);
-    expect(placed(await layout(), "up")).toEqual([]);
-    expect((await arrange({})).ok).toBe(false);
-
-    await prisma.itemType.update({
-      where: { id: spells },
-      data: { readyMade: "technology" },
-    });
-    await prisma.treeLayout.deleteMany();
-    expect((await arrange({ cards: [at("Ember", 5, 6)] })).ok).toBe(true);
-    saved = await layout();
-    expect([saved.direction, saved.places.across]).toEqual([
-      null,
-      [at("Ember", 5, 6)],
-    ]);
+    expect(await arrange({})).toEqual([false, "up", ["Ember 1,2"]]);
+    expect(
+      await arrange({ startOver: true, cards: [at("Spark", 3, 4)] }),
+    ).toEqual([true, "up", ["Spark 3,4"]]);
+    expect(await arrange({ startOver: true })).toEqual([true, "up", []]);
   });
 
   it("is read and changed over MCP", async () => {
@@ -595,7 +681,7 @@ describe("How a skill tree is laid out (integration)", () => {
     });
     expect(written.ok, written.text).toBe(true);
     const read = await mcp.run<TreeLayout>("get_tree", { typeSlug: "spells" });
-    expect([read.data.direction, placed(read.data, "up")]).toEqual([
+    expect([read.data.direction, placed(read.data)]).toEqual([
       "up",
       ["Ember 10,20"],
     ]);

@@ -29,6 +29,15 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
   }),
 }));
 
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 const record = (name: string) =>
   ({
     id: name.toLowerCase(),
@@ -54,11 +63,18 @@ const callbacks = {
   onOpenLine: vi.fn(),
   onMoveCards: vi.fn(),
   onTidyUp: vi.fn(),
+  onAddLevel: vi.fn(),
+  onOpenLevel: vi.fn(),
+  onMoveLevel: vi.fn(),
+  onStepLevel: vi.fn(),
   onDirectionChange: vi.fn(),
   onAddLine: vi.fn(),
   onAddCard: vi.fn(),
   onChoosePicture: vi.fn(),
 };
+
+const NO_LEVELS: ChartCanvasProps["levels"] = [];
+const NO_NEEDS: ChartCanvasProps["needs"] = new Map();
 
 /** What a pointer is over: a card's id, the canvas, or neither. */
 let under: Element | null;
@@ -78,7 +94,11 @@ function show(props: Partial<ChartCanvasProps> = {}) {
       chart={chart}
       direction="down"
       places={places}
-      arranged
+      levels={NO_LEVELS}
+      linePlaceFor={(_line, wanted) => wanted}
+      needs={NO_NEEDS}
+      canAddLevel
+      canTidy
       readOnly={false}
       {...callbacks}
       {...props}
@@ -280,7 +300,7 @@ describe("moving the cards of a skill tree", () => {
     expect(callbacks.onTidyUp).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(2);
 
-    update({ direction: "up", arranged: false });
+    update({ direction: "up", canTidy: false });
     expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
   });
 });
@@ -321,5 +341,100 @@ describe("moving a card in a skill tree", () => {
     expect(callbacks.onMoveCards.mock.calls).toEqual([
       [[{ entityId: "fireball", x: 10, y: 0 }]],
     ]);
+  });
+});
+
+it("keeps the whole tree clear of a toolbar and legend on two rows", () => {
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockReturnValue(110);
+  show();
+  height.mockRestore();
+  expect(library().fitViewOptions).toEqual({
+    maxZoom: 1,
+    padding: { top: "84px", right: "36px", bottom: "134px", left: "36px" },
+  });
+});
+
+describe("a level line across a skill tree", () => {
+  it.each<[TreeDirection, object]>([
+    ["down", { top: "126px", right: "36px", bottom: "84px", left: "36px" }],
+    ["up", { top: "84px", right: "36px", bottom: "126px", left: "36px" }],
+    ["across", { top: "84px", right: "36px", bottom: "84px", left: "118px" }],
+  ])(
+    "leaves room for a line before the first card in a tree that reads %s",
+    (direction, padding) => {
+      show({
+        direction,
+        levels: [{ id: "five", forward: -42, level: 5, name: null }],
+      });
+      expect(library().fitViewOptions).toEqual({ maxZoom: 1, padding });
+    },
+  );
+
+  const ten = { id: "ten", forward: 186, level: 10, name: null };
+  // jsdom has no pointer capture.
+  beforeEach(() => {
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+  });
+
+  /** Drags an element, as the browser reports it, and lets it go. */
+  const drag = (element: Element, to: { x: number; y: number }) => {
+    fireEvent.pointerDown(element, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(element, { clientX: to.x, clientY: to.y });
+    fireEvent.pointerUp(element, { clientX: to.x, clientY: to.y });
+    fireEvent.click(element);
+  };
+
+  // The window's 300,250 is 400,400 on the canvas. A place in a tree that
+  // reads up counts from the bottom of a card, 144 further down.
+  it.each([
+    ["down", 400],
+    ["up", -256],
+    ["across", 400],
+  ] as const)(
+    "is dragged by its label in a tree that reads %s, which doesn't open it",
+    (direction, wanted) => {
+      show({ direction, levels: [ten] });
+      const label = screen.getByRole("button", { name: "Level 10, edit" });
+      drag(label, { x: 300, y: 250 });
+      expect(callbacks.onMoveLevel.mock.calls).toEqual([[ten, wanted]]);
+      expect(callbacks.onOpenLevel).not.toHaveBeenCalled();
+
+      drag(label, { x: 1, y: 1 });
+      expect(callbacks.onMoveLevel).toHaveBeenCalledTimes(1);
+      expect(callbacks.onOpenLevel).toHaveBeenCalledWith(ten);
+    },
+  );
+
+  it("is moved on and back with the arrow keys along the tree, and says so", () => {
+    show({ direction: "up", levels: [ten] });
+    const label = screen.getByRole("button", { name: "Level 10, edit" });
+    for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft"]) {
+      fireEvent.keyDown(label, { key });
+    }
+    expect(callbacks.onStepLevel.mock.calls).toEqual([
+      [ten, 1],
+      [ten, -1],
+    ]);
+    expect(label).toHaveAccessibleDescription(
+      "The up and down arrow keys move it.",
+    );
+  });
+
+  it("is shown to a reader, who can't change it", () => {
+    show({ readOnly: true, levels: [{ ...ten, level: null, name: "Iron" }] });
+    expect(screen.getByText("Iron")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Iron/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add level line" })).toBeNull();
+    drag(screen.getByTestId("level-line"), { x: 300, y: 250 });
+    expect(callbacks.onMoveLevel).not.toHaveBeenCalled();
+  });
+
+  it("is added in the middle of what is in view", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Add level line" }));
+    // Without a layout, the middle of the view is the window's corner.
+    expect(callbacks.onAddLevel).toHaveBeenCalledWith(-100);
   });
 });

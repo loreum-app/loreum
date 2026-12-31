@@ -15,6 +15,9 @@ import {
   placeCards,
   readingOrder,
   relationshipChart,
+  savedPlace,
+  turned,
+  turnedPoint,
   type RelationshipChart,
 } from "./relationship-chart";
 
@@ -161,7 +164,7 @@ describe("placing the cards", () => {
     direction: TreeDirection,
     axis: "x" | "y",
   ) => {
-    const places = chartLayout(chart, direction);
+    const places = turned(chartLayout(chart), direction);
     const values = [...new Set([...places.values()].map((p) => p[axis]))].sort(
       (a, b) => a - b,
     );
@@ -197,7 +200,7 @@ describe("placing the cards", () => {
       ["a", "b", "c", "d"].map((id) => line(id, "needs", "root")),
       ["Root", "A", "B", "C", "D"],
     );
-    const places = chartLayout(chart, "down");
+    const places = chartLayout(chart);
     const xs = ["a", "b", "c", "d"].map((id) => places.get(id)!.x);
     expect(places.get("root")!.x).toBe((xs[0]! + xs[3]!) / 2);
     expect(xs.slice(1).every((x, i) => x - xs[i]! > CHART_CARD.width)).toBe(
@@ -205,26 +208,118 @@ describe("placing the cards", () => {
     );
   });
 
+  it("puts cards without a line in rows after the tree", () => {
+    const loose = ["C1", "C2", "C3", "C4", "C5", "C6"];
+    const places = chartLayout(
+      spells([line("blaze", "needs", "ember")], ["Blaze", "Ember", ...loose]),
+    );
+    expect(Object.fromEntries(places)).toEqual({
+      ember: { x: 0, y: 0 },
+      blaze: { x: 0, y: 228 },
+      c1: { x: 0, y: 456 },
+      c2: { x: 184, y: 456 },
+      c3: { x: 368, y: 456 },
+      c4: { x: 552, y: 456 },
+      c5: { x: 736, y: 456 },
+      c6: { x: 0, y: 684 },
+    });
+  });
+
+  it("is the same picture turned, in every direction", () => {
+    const places = new Map([
+      ["ember", { x: 0, y: 0 }],
+      ["left", { x: -228, y: 228 }],
+      ["right", { x: 228, y: 228 }],
+    ]);
+    expect(
+      TREE_DIRECTIONS.map((direction) =>
+        Object.fromEntries(turned(places, direction)),
+      ),
+    ).toEqual([
+      {
+        ember: { x: 0, y: 0 },
+        left: { x: -228, y: 228 },
+        right: { x: 228, y: 228 },
+      },
+      {
+        ember: { x: 0, y: 0 },
+        left: { x: -228, y: -228 },
+        right: { x: 228, y: -228 },
+      },
+      {
+        ember: { x: 0, y: 0 },
+        left: { x: 228, y: -228 },
+        right: { x: 228, y: 228 },
+      },
+    ]);
+  });
+
+  it("saves how far right a card is as its way forward in a tree that reads from left to right", () => {
+    expect(savedPlace({ entityId: "ember", x: 30, y: -70 }, "across")).toEqual({
+      entityId: "ember",
+      forward: 30,
+      side: -70,
+    });
+  });
+
   it.each(TREE_DIRECTIONS)(
-    "puts cards without a line in rows below a tree that reads %s",
+    "saves a card shown in a tree that reads %s so that it is shown there again",
     (direction) => {
-      const loose = ["C1", "C2", "C3", "C4", "C5", "C6"];
-      const places = chartLayout(
-        spells([line("blaze", "needs", "ember")], ["Blaze", "Ember", ...loose]),
+      const { entityId, forward, side } = savedPlace(
+        { entityId: "ember", x: 30, y: -70 },
         direction,
       );
-      const top = (id: string) => places.get(id)!.y;
-      expect(top("c1")).toBeGreaterThan(Math.max(top("blaze"), top("ember")));
-      expect(top("c5")).toBe(top("c1"));
-      expect(top("c6")).toBeGreaterThan(top("c1"));
+      expect([
+        entityId,
+        turnedPoint({ x: side, y: forward }, direction),
+      ]).toEqual(["ember", { x: 30, y: -70 }]);
     },
   );
 
-  describe("in a tree that an author has arranged", () => {
-    const at = (entityId: string, x: number, y: number) => ({
+  describe("in a tree with level lines", () => {
+    const tree = spells(
+      [
+        line("blaze", "needs", "ember"),
+        line("inferno", "needs", "blaze"),
+        line("ember", "needs", "flint"),
+      ],
+      ["Ember", "Blaze", "Inferno", "Flint", "Loose"],
+    );
+    const at = (entityId: string, forward: number) => ({
       entityId,
-      x,
-      y,
+      forward,
+      side: 0,
+    });
+
+    it("puts a new card past a line only when it needs a card there", () => {
+      const places = placeCards(
+        tree,
+        [at("ember", 0), at("blaze", 228)],
+        [186, 414],
+      );
+      expect(Object.fromEntries(places)).toEqual({
+        ember: { x: 0, y: 0 },
+        blaze: { x: 0, y: 228 },
+        // Needs Blaze, so it is past the first line and not the second.
+        inferno: { x: 184, y: 228 },
+        flint: { x: 0, y: -228 },
+        loose: { x: 184, y: 0 },
+      });
+    });
+
+    it("puts all cards before the first line when none has a place", () => {
+      const places = placeCards(tree, [], [100]);
+      expect(Math.max(...[...places.values()].map(({ y }) => y + 144))).toBe(
+        58,
+      );
+    });
+  });
+
+  describe("in a tree that an author has arranged", () => {
+    const at = (entityId: string, side: number, forward: number) => ({
+      entityId,
+      forward,
+      side,
     });
     const chart = spells(
       [
@@ -241,7 +336,6 @@ describe("placing the cards", () => {
           [line("a", "needs", "root"), line("b", "needs", "root")],
           ["Root", "A", "B"],
         ),
-        "down",
         [],
       );
       expect([...places.values()].flatMap(({ x, y }) => [x, y])).toSatisfy(
@@ -249,32 +343,23 @@ describe("placing the cards", () => {
       );
     });
 
-    it.each([
-      ["down", { x: 500, y: 128 }],
-      ["up", { x: 500, y: -328 }],
-      ["across", { x: 728, y: -100 }],
-    ] as const)(
-      "keeps the stored places, and puts a new card after what it needs when it reads %s",
-      (direction, next) => {
-        const stored = [
-          at("ember", 500, -400),
-          at("blaze", 500, -100),
-          at("nova", -900, 700),
-          at("drift", -900, 0),
-          // Someone else's tree can hold a record this one doesn't show.
-          at("elsewhere", 0, 0),
-        ];
-        expect(
-          Object.fromEntries(placeCards(chart, direction, stored)),
-        ).toEqual({
-          ember: { x: 500, y: -400 },
-          blaze: { x: 500, y: -100 },
-          nova: { x: -900, y: 700 },
-          drift: { x: -900, y: 0 },
-          spark: direction === "up" ? { x: 684, y: -328 } : next,
-        });
-      },
-    );
+    it("keeps the stored places, and puts a new card after what it needs", () => {
+      const stored = [
+        at("ember", 500, -400),
+        at("blaze", 500, -100),
+        at("nova", -900, 700),
+        at("drift", -900, 0),
+        // Someone else's tree can hold a record this one doesn't show.
+        at("elsewhere", 0, 0),
+      ];
+      expect(Object.fromEntries(placeCards(chart, stored))).toEqual({
+        ember: { x: 500, y: -400 },
+        blaze: { x: 500, y: -100 },
+        nova: { x: -900, y: 700 },
+        drift: { x: -900, y: 0 },
+        spark: { x: 500, y: 128 },
+      });
+    });
 
     it("never covers a card with a new one", () => {
       const names = Array.from({ length: 40 }, (_, i) => `N${i}`);
@@ -284,9 +369,7 @@ describe("placing the cards", () => {
           .map((name) => line(name.toLowerCase(), "needs", "ember")),
         ["Ember", ...names],
       );
-      const places = [
-        ...placeCards(many, "down", [at("ember", 3, 5)]).values(),
-      ];
+      const places = [...placeCards(many, [at("ember", 3, 5)]).values()];
       expect(places).toHaveLength(41);
       const overlaps = places.flatMap((a, i) =>
         places
@@ -306,8 +389,8 @@ describe("placing the cards", () => {
     const names = Array.from({ length: 4001 }, (_, i) => `n${i}`);
     // Half are joined to the one placed card, and half to nothing.
     const lines = names.slice(1, 2001).map((id) => line(id, "needs", "n0"));
-    const places = placeCards(spells(lines, names), "down", [
-      { entityId: "n0", x: 0, y: 0 },
+    const places = placeCards(spells(lines, names), [
+      { entityId: "n0", forward: 0, side: 0 },
     ]);
     const tried = within.mock.calls.length;
     within.mockRestore();

@@ -304,6 +304,7 @@ describe("a record's form with WhoKnows", () => {
           name="The Duke"
           summary={null}
           secret
+          requirement={null}
           draftKey="project-1/duke/header"
           onSave={onSave}
           onDelete={async () => {}}

@@ -16,6 +16,7 @@ import {
 } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
+import { requirementOf } from "../relationships/tree-requirements";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   assertTextsAsShown,
@@ -455,6 +456,9 @@ export class EntitiesService {
         {
           ...toHub(shown!, calendar, lives, formerSlugs),
           speciesCharacters,
+          requirement: await requirementOf(db, entity, (id) =>
+            visibility.hides(id),
+          ),
           calculated: sheet.whole
             ? calculatedValues(sheet.fields, sheet.values, { links })
             : {},

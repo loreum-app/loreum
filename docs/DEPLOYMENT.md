@@ -395,15 +395,18 @@ note and needs a maintenance window.
   entity that it deletes and brings back itself loses its icon.
 
 - **0.19.0, skill tree layouts:** Expand only, and no maintenance window.
-  `20270414000100_tree_layouts` adds the `tree_layouts` and `tree_places`
-  tables, which the previous release doesn't read. It gives up after waiting 5
-  seconds for a lock, and then changes nothing. If it fails with "canceling
-  statement due to lock timeout", run
+  `20270414000100_tree_layouts` adds the `tree_layouts`, `tree_places`, and
+  `tree_levels` tables, which the previous release doesn't read. It gives up
+  after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
   `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000100_tree_layouts`
   and then the migrations again. The previous release answers 409 when someone
-  undoes a change of a layout there. An entity or custom type that it deletes
-  and brings back itself loses its places in the trees, and its full export
-  leaves the layouts out.
+  undoes a change of a layout or of its level lines there. An entity or custom
+  type that it deletes and brings back itself loses its places in the trees,
+  and the tree of that type, or of what links to that entity, loses its
+  arrangement and level lines. Its pages and game data export don't say which
+  level a record needs, and its full export leaves the layouts and level lines
+  out.
 
 - **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with

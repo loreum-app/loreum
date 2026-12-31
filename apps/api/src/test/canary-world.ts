@@ -692,7 +692,10 @@ export async function createCanaryWorld() {
   // A sheet whose formula reads a secret linked record.
   const weapons = await post("/entity-types", {
     name: "Weapons",
-    fieldSchema: [{ key: "damage", label: "Damage", type: "number" }],
+    fieldSchema: [
+      { key: "damage", label: "Damage", type: "number" },
+      { key: "kept_in", label: "Kept in", type: "entity_ref" },
+    ],
   });
   await as(owner, "put", `${world}/entity-schemas/CHARACTER`)
     .send({
@@ -897,8 +900,18 @@ export async function createCanaryWorld() {
       projectId,
       direction: "up",
       places: {
-        create: { direction: "up", entityId: hideout.id, x: 7, y: 7 },
+        create: { entityId: hideout.id, forward: 7, side: 7 },
       },
+    },
+  });
+  // The tree of the weapons kept in the hideout, with a level line.
+  await prisma.treeLayout.create({
+    data: {
+      projectId,
+      itemTypeId: weapons.body.id,
+      linkField: "kept_in",
+      linkEntityId: hideout.id,
+      levels: { create: { forward: 0, name: "Zqxcanary Rank" } },
     },
   });
   // And a pin on a place everyone sees, so counts differ by reader.

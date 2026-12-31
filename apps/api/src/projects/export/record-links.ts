@@ -1,5 +1,6 @@
 import type { RelationshipMeaning } from "@loreum/types";
 import type { Tx } from "../../audit/record-snapshot";
+import { loadRequirements } from "../../relationships/tree-requirements";
 import type { StoryContext } from "./game-data-story";
 import type { GameRow } from "./game-data-tables";
 import { pages } from "./pages";
@@ -50,5 +51,31 @@ export async function* recordLinkRows(
         Note: text(row.description),
         Secret: row.secret,
       }));
+  }
+}
+
+/**
+ * The rows of RecordRequirements. An export without secrets keeps a level that
+ * a record needs because of a secret one, and leaves out the secret one.
+ */
+export async function* recordRequirementRows(
+  tx: Tx,
+  projectId: string,
+  { secrets, isSecret }: StoryContext,
+): AsyncGenerator<GameRow[]> {
+  const isLeftOut = (id: string) => !secrets && isSecret(id);
+  const requirements = await loadRequirements(tx, projectId, isLeftOut);
+  const rows = [...requirements]
+    .filter(([id]) => !isLeftOut(id))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([id, { level, name, nameOrder }]) => ({
+      Name: id,
+      RecordId: id,
+      Level: level ?? 0,
+      LevelName: name ?? "",
+      LevelNameOrder: nameOrder ?? 0,
+    }));
+  for (let start = 0; start < rows.length; start += BATCH) {
+    yield rows.slice(start, start + BATCH);
   }
 }
