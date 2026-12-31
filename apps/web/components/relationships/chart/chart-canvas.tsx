@@ -105,7 +105,7 @@ const RecordNode = memo(function RecordNode({
             entity.slug,
           )}
           title={entity.name}
-          className="nodrag nopan block truncate text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          className="nodrag nopan block w-fit max-w-full truncate text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
         >
           {entity.name}
         </Link>

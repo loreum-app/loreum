@@ -236,21 +236,49 @@ export async function dropFromOthers(
   }
 }
 
-/** Makes `ids` the scene's POV characters, keeping the rest of the cast. */
-export async function writeScenePovs(
+/**
+ * Replaces the scene's POV characters, the rest of its cast, or both; the one
+ * left out stays. Someone in both is a POV character. Those who stay keep
+ * their role in the scene.
+ */
+export async function writeSceneCast(
   tx: Tx,
   projectId: string,
   sceneId: string,
-  ids: string[],
+  { povIds, otherIds }: { povIds?: string[]; otherIds?: string[] },
 ): Promise<void> {
-  await tx.sceneCharacter.deleteMany({ where: { sceneId, isPov: true } });
-  for (const entityId of ids) {
-    await tx.sceneCharacter.upsert({
-      where: { sceneId_entityId: { sceneId, entityId } },
-      create: { projectId, sceneId, entityId, isPov: true },
-      update: { isPov: true },
-    });
+  const stored = await tx.sceneCharacter.findMany({
+    where: { sceneId },
+    select: { entityId: true, isPov: true },
+  });
+  const storedIds = (isPov: boolean) =>
+    stored.filter((row) => row.isPov === isPov).map((row) => row.entityId);
+  const povs = new Set(povIds ?? storedIds(true));
+  const cast = new Set([...povs, ...(otherIds ?? storedIds(false))]);
+
+  await tx.sceneCharacter.deleteMany({
+    where: { sceneId, entityId: { notIn: [...cast] } },
+  });
+  for (const isPov of [true, false]) {
+    const changed = storedIds(!isPov).filter(
+      (id) => cast.has(id) && povs.has(id) === isPov,
+    );
+    if (changed.length) {
+      await tx.sceneCharacter.updateMany({
+        where: { sceneId, entityId: { in: changed } },
+        data: { isPov },
+      });
+    }
   }
+  await tx.sceneCharacter.createMany({
+    data: [...cast].map((entityId) => ({
+      projectId,
+      sceneId,
+      entityId,
+      isPov: povs.has(entityId),
+    })),
+    skipDuplicates: true,
+  });
 }
 
 /**

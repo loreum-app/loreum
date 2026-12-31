@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
-import { api, ApiError } from "@/lib/api";
-import { confirmDiscard } from "@/lib/unsaved-changes";
+import { api } from "@/lib/api";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
@@ -19,8 +19,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@loreum/ui/sidebar";
-import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
 import {
   Collapsible,
   CollapsibleContent,
@@ -42,6 +40,7 @@ import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
 import { roleLabel, useMembership } from "@/lib/members";
 import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
 import { QuestIcon } from "@/components/quests/icons";
+import { AddEntityTypeDialog } from "@/components/dialogs/add-entity-type-dialog";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -58,8 +57,6 @@ import {
   MapPinned,
   ChevronRight,
   Plus,
-  Check,
-  X,
   Settings,
   MoreHorizontal,
   PackageOpen,
@@ -187,14 +184,11 @@ export function ProjectSidebar({
   const { colors: builtInColors } = useBuiltInTypeColors();
   const itemTypes = types ?? [];
   const [addingType, setAddingType] = useState(false);
-  const [newTypeName, setNewTypeName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [editingType, setEditingType] = useState<ItemType | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(false);
 
   const [untypedCount, setUntypedCount] = useState(0);
-  const [addTypeError, setAddTypeError] = useState<string | null>(null);
 
   // Items with no custom type belong to no type's page, so the sidebar offers
   // a way in whenever any exist.
@@ -206,37 +200,6 @@ export function ProjectSidebar({
 
   const handleNavClick = () => {
     if (isMobile) setOpenMobile(false);
-  };
-
-  const closeAddType = () => {
-    setAddingType(false);
-    setNewTypeName("");
-    setAddTypeError(null);
-  };
-
-  const handleAddType = async () => {
-    if (!newTypeName.trim() || submitting) return;
-    setSubmitting(true);
-    setAddTypeError(null);
-    try {
-      const created = await api<ItemTypeWithCount>(
-        `/projects/${projectSlug}/entity-types`,
-        {
-          method: "POST",
-          body: JSON.stringify({ name: newTypeName.trim() }),
-        },
-      );
-      upsert(created);
-      setNewTypeName("");
-      setAddingType(false);
-    } catch (err) {
-      // Swallowing this left the input sitting there with no explanation.
-      setAddTypeError(
-        err instanceof ApiError ? err.message : "Could not create the type",
-      );
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   const isActive = (href: string) => {
@@ -302,15 +265,24 @@ export function ProjectSidebar({
         <SidebarGroup>
           <Collapsible defaultOpen className="group/entities">
             <SidebarGroupLabel
-              className="eyebrow"
+              className="eyebrow w-fit hover:text-sidebar-foreground aria-[current=page]:text-sidebar-foreground"
+              aria-current={
+                pathname === `${basePath}/entities` ? "page" : undefined
+              }
               render={
-                <CollapsibleTrigger className="flex w-full items-center justify-between" />
+                <Link href={`${basePath}/entities`} onClick={handleNavClick} />
               }
             >
               Entities
-              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-data-open/entities:rotate-90" />
             </SidebarGroupLabel>
-            <CollapsibleContent>
+            <SidebarGroupAction
+              aria-label="Entity types"
+              render={<CollapsibleTrigger />}
+            >
+              <ChevronRight className="transition-transform duration-200 group-data-open/entities:rotate-90" />
+            </SidebarGroupAction>
+            {/* The padding leaves room for focus rings. */}
+            <CollapsibleContent className="-m-1 p-1">
               <SidebarMenu>
                 {builtInTypes.map((item) => (
                   <SidebarMenuItem key={item.href}>
@@ -396,63 +368,10 @@ export function ProjectSidebar({
                 )}
                 {!readOnly && (
                   <SidebarMenuItem>
-                    {addingType ? (
-                      <div className="px-2 py-1">
-                        <div className="flex items-center gap-1">
-                          <Input
-                            value={newTypeName}
-                            onChange={(e) => {
-                              setNewTypeName(e.target.value);
-                              setAddTypeError(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") handleAddType();
-                              if (e.key !== "Escape") return;
-                              // Escape asks before dropping a typed name; the
-                              // X button is the field's Cancel.
-                              if (!newTypeName.trim()) closeAddType();
-                              else
-                                void confirmDiscard().then(
-                                  (discard) => discard && closeAddType(),
-                                );
-                            }}
-                            placeholder="Type name..."
-                            className="h-7 text-sm"
-                            autoFocus
-                            disabled={submitting}
-                            aria-invalid={addTypeError !== null}
-                          />
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={handleAddType}
-                            disabled={!newTypeName.trim() || submitting}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={closeAddType}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                        {addTypeError && (
-                          <p
-                            role="alert"
-                            className="mt-1 text-xs text-destructive"
-                          >
-                            {addTypeError}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <SidebarMenuButton onClick={() => setAddingType(true)}>
-                        <Plus className="h-4 w-4" />
-                        Add new type
-                      </SidebarMenuButton>
-                    )}
+                    <SidebarMenuButton onClick={() => setAddingType(true)}>
+                      <Plus className="h-4 w-4" />
+                      Add new type
+                    </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
               </SidebarMenu>
@@ -528,6 +447,13 @@ export function ProjectSidebar({
           </SidebarMenu>
         </SidebarFooter>
       </SidebarContent>
+      <AddEntityTypeDialog
+        open={addingType}
+        onOpenChange={setAddingType}
+        projectSlug={projectSlug}
+        hasQuests={hasQuests}
+        onNavigate={handleNavClick}
+      />
       <EditEntityTypeDialog
         open={editOpen}
         onOpenChange={setEditOpen}

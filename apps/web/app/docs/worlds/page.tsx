@@ -141,13 +141,13 @@ export default function WorldsDocsPage() {
 
       <H2 id="custom-types">Custom types</H2>
       <P>
-        Use <Ui>Add new type</Ui> in the world sidebar to define types such as
-        weapons, spells, ships, or species. A type has a name, an icon chosen
-        from the icon picker, a colour, and its own list of fields. Open the
-        type&apos;s list page and choose <Ui>Fields</Ui> to define them, or use{" "}
-        <Ui>Edit fields</Ui> when editing the type. Deleting a type that still
-        holds entities asks whether to move those entities to another type or
-        delete them.
+        Use <Ui>Add new type</Ui> in the world sidebar and choose{" "}
+        <Ui>Your own</Ui> to define types such as weapons or ships. A type has a
+        name, an icon chosen from the icon picker, a colour, and its own list of
+        fields. Open the type&apos;s list page and choose <Ui>Fields</Ui> to
+        define them, or use <Ui>Edit fields</Ui> when editing the type. Deleting
+        a type that still holds entities asks whether to move those entities to
+        another type or delete them.
       </P>
       <P>
         Fields can describe game stats. A number field can have a unit such as
@@ -158,8 +158,9 @@ export default function WorldsDocsPage() {
 
       <H3 id="ready-made-types">Ready-made types</H3>
       <P>
-        Choose <Ui>Add ready-made types</Ui> on the Entities page to add
-        species, cultures, languages, magic systems, spells and abilities, or
+        Use <Ui>Add new type</Ui> in the world sidebar, or <Ui>Add a type</Ui>{" "}
+        on the Entities page, and choose <Ui>Ready-made</Ui> to add species,
+        cultures, languages, magic systems, spells and abilities, or
         technologies with their fields already set up. They work like types you
         made yourself, so you can rename them and change or delete their fields.
         If your world already has a type with the same name, Loreum uses that

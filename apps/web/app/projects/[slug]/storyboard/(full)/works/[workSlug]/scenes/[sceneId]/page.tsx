@@ -68,6 +68,7 @@ import {
   SceneOutline,
   type SceneOutlineRecord,
 } from "@/components/storyboard/scene-outline";
+import { SceneTitle } from "@/components/storyboard/scene-title";
 
 interface SceneDetail extends SceneOutlineRecord {
   content: string | null;
@@ -395,6 +396,16 @@ export default function WriteScenePage() {
     );
   };
 
+  const saveOutline = async (update: Record<string, unknown>) => {
+    const updated = await live.save(update, (sent) =>
+      api<SceneOutlineRecord>(`${base}/scenes/${params.sceneId}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
+    );
+    showOutline(updated);
+  };
+
   const changeStatus = async (draftStatus: SceneDraftStatus) => {
     if (!scene) return;
     const previous = scene.draftStatus;
@@ -621,9 +632,7 @@ export default function WriteScenePage() {
           }
         >
           <div className="mx-auto w-full max-w-[72ch]">
-            <h1 className="text-[clamp(1.6rem,3vw,2.2rem)] leading-tight tracking-[-0.03em]">
-              {title}
-            </h1>
+            <SceneTitle key={scene.id} scene={scene} save={saveOutline} />
             {readOnly ? (
               <div className="mt-6">
                 {text.trim() ? (
@@ -705,19 +714,12 @@ export default function WriteScenePage() {
             key={scene.id}
             projectSlug={params.slug}
             scene={scene}
+            format={work.format}
             beside={outlineBeside}
             drawerOpen={drawerOpen}
             onDrawerOpenChange={setDrawerOpen}
             drawerButton={outlineButton}
-            save={async (update) => {
-              const updated = await live.save(update, (sent) =>
-                api<SceneOutlineRecord>(`${base}/scenes/${scene.id}`, {
-                  method: "PATCH",
-                  body: JSON.stringify(sent),
-                }),
-              );
-              showOutline(updated);
-            }}
+            save={saveOutline}
           />
         </div>
 

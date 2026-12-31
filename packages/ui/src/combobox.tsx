@@ -48,7 +48,8 @@ interface ComboboxProps {
   maxLength?: number;
   /**
    * Enter in the search field creates with the typed text, as the create row
-   * does. Enter on a focused row still activates that row.
+   * does, where it otherwise chooses the first match. Enter on a focused row
+   * still activates that row.
    */
   createOnEnter?: boolean;
   /** Names the trigger where no visible label does. The value is added to it. */
@@ -121,6 +122,11 @@ export function Combobox({
 
   const selected = options.find((o) => o.value === value);
   const trimmedQuery = query.trim();
+  /** What Enter in the search field chooses. */
+  const firstMatch =
+    filtered.find(
+      (o) => o.label.toLowerCase() === trimmedQuery.toLowerCase(),
+    ) ?? filtered[0];
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -203,15 +209,12 @@ export function Combobox({
                 onChange={(e) => setQuery(e.target.value)}
                 onFocus={(e) => e.currentTarget.select()}
                 onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    createOnEnter &&
-                    onCreate &&
-                    trimmedQuery
-                  ) {
-                    e.preventDefault();
-                    handleCreate();
-                  }
+                  // Enter that ends composing a character isn't a choice.
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  if (!trimmedQuery) return;
+                  e.preventDefault();
+                  if (createOnEnter && onCreate) handleCreate();
+                  else if (firstMatch) choose(firstMatch.value);
                 }}
                 maxLength={maxLength}
                 placeholder={searchPlaceholder}

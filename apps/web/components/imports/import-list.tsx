@@ -46,7 +46,7 @@ export function ImportList({
             <div className="min-w-0 flex-1">
               <Link
                 href={`/import/${one.id}`}
-                className="block truncate text-sm font-medium hover:underline"
+                className="block w-fit max-w-full truncate text-sm font-medium hover:underline"
               >
                 {filesLabel(one)}
               </Link>

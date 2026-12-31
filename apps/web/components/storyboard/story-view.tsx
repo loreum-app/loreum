@@ -556,7 +556,9 @@ export function StoryWork({
                         )}
                         {cast.length > 0 && (
                           <>
-                            <dt className="text-muted-foreground">Also here</dt>
+                            <dt className="text-muted-foreground">
+                              {pov.length > 0 ? "Also here" : "Characters"}
+                            </dt>
                             <dd className="flex flex-wrap gap-x-4 gap-y-1">
                               {cast.map(({ entity, role }) => (
                                 <span
