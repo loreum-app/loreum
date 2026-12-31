@@ -54,6 +54,7 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
     readOnly,
     onDirectionChange,
     onMoveCards,
+    arranged,
     onTidyUp,
     onAddLine,
     onAddCard,
@@ -115,7 +116,7 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
       >
         Move the first card
       </button>
-      <button type="button" onClick={onTidyUp}>
+      <button type="button" disabled={!arranged} onClick={onTidyUp}>
         Tidy up
       </button>
       <button
@@ -398,13 +399,12 @@ describe("the skill tree page", () => {
     await vi.waitFor(async () => expect(await shownPlaces()).toEqual(before));
   });
 
-  it("tidies up an arranged tree, and saves nothing for one that is tidy", async () => {
+  it("tidies up an arranged tree, and offers nothing for one that is tidy", async () => {
     address.query = "type=spells";
     relationships = [line("Blaze", "needs", "Ember")];
     const { unmount } = open();
     const tidy = await shownPlaces();
-    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
-    expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
     unmount();
 
     layouts["?type=spells"] = {

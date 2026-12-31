@@ -78,6 +78,7 @@ function show(props: Partial<ChartCanvasProps> = {}) {
       chart={chart}
       direction="down"
       places={places}
+      arranged
       readOnly={false}
       {...callbacks}
       {...props}
@@ -116,6 +117,21 @@ function draw(side: string, to: { x: number; y: number }) {
     } as never);
   });
 }
+
+/** Moves Fireball as the library reports it, without letting go. */
+function moveFireball(x: number, y: number) {
+  const changes = [{ id: "fireball", type: "position", position: { x, y } }];
+  act(() =>
+    library().onNodesChange!({
+      getByType: (type: string) => changes.filter((c) => c.type === type),
+    } as never),
+  );
+}
+
+const shownAt = () =>
+  Object.fromEntries(
+    library().nodes!.map(({ id, position }) => [id, position]),
+  );
 
 const START: Record<TreeDirection, string> = {
   down: "top",
@@ -263,5 +279,47 @@ describe("moving the cards of a skill tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
     expect(callbacks.onTidyUp).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(2);
+
+    update({ direction: "up", arranged: false });
+    expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
+  });
+});
+
+describe("moving a card in a skill tree", () => {
+  it("keeps the card under the pointer when someone else's change arrives", () => {
+    const update = show();
+    moveFireball(50, 60);
+    update({
+      places: new Map([
+        ["fireball", { x: 0, y: 0 }],
+        ["meteor", { x: 700, y: 300 }],
+      ]),
+    });
+    expect(shownAt()).toEqual({
+      fireball: { x: 50, y: 60 },
+      meteor: { x: 700, y: 300 },
+    });
+
+    const dropped = { id: "fireball", position: { x: 55, y: 65 } };
+    act(() =>
+      library().onNodeDragStop!({} as never, dropped as never, [
+        dropped as never,
+      ]),
+    );
+    expect(callbacks.onMoveCards.mock.calls).toEqual([
+      [[{ entityId: "fireball", x: 55, y: 65 }]],
+    ]);
+  });
+
+  it("saves a move with the arrow keys once, when the key is let go", () => {
+    show();
+    moveFireball(5, 0);
+    moveFireball(10, 0);
+    expect(callbacks.onMoveCards).not.toHaveBeenCalled();
+    fireEvent.keyUp(window, { key: "ArrowRight" });
+    fireEvent.keyUp(window, { key: "ArrowRight" });
+    expect(callbacks.onMoveCards.mock.calls).toEqual([
+      [[{ entityId: "fireball", x: 10, y: 0 }]],
+    ]);
   });
 });

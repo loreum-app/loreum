@@ -16,6 +16,13 @@ export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];
 export const TREE_DIRECTIONS = ["down", "up", "across"] as const;
 export type TreeDirection = (typeof TREE_DIRECTIONS)[number];
 
+/** The direction a tree of a type, or of everything, has until one is chosen. */
+export function usualTreeDirection(
+  type: { readyMade?: string | null } | null,
+): TreeDirection {
+  return type?.readyMade === "technology" ? "across" : "down";
+}
+
 export const TREE_LIMITS = {
   /** Cards that one request places. */
   cards: 5000,

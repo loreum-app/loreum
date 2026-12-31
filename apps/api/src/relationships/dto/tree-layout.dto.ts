@@ -1,3 +1,4 @@
+import { BadRequestException } from "@nestjs/common";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   TREE_DIRECTIONS,
@@ -158,6 +159,9 @@ export class TidyTreeQueryDto extends TreeQueryDto {
 
 export function viewOfQuery(query: TreeQueryDto): TreeView {
   const { type, linkField, linkEntityId } = query;
+  if (Boolean(linkField) !== Boolean(linkEntityId)) {
+    throw new BadRequestException("Send linkField and linkEntityId together.");
+  }
   return {
     type: type || null,
     link:

@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Plus, TriangleAlert, X } from "lucide-react";
 import {
   TREE_LIMITS,
+  usualTreeDirection,
   type ArrangeTreeRequest,
   type CreateEntityRequest,
   type CreateLinkedEntityRequest,
@@ -59,7 +60,6 @@ import {
   relationshipChart,
   TREE_DIRECTION_LABELS,
   treeName,
-  usualDirection,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
 import { singularTypeName } from "@/lib/type-noun";
@@ -270,7 +270,7 @@ export default function RelationshipChartPage() {
     },
   });
   const layout = shownTree?.layout;
-  const direction = layout?.direction ?? usualDirection(type);
+  const direction = layout?.direction ?? usualTreeDirection(type);
   const stored = layout?.places[direction] ?? NO_PLACES;
   const places = useMemo(
     () => chart && placeCards(chart, direction, stored),
@@ -400,7 +400,6 @@ export default function RelationshipChartPage() {
   };
 
   const tidyUp = () => {
-    if (stored.length === 0) return;
     changeLayout(
       {
         direction: layout!.direction,
@@ -646,6 +645,7 @@ export default function RelationshipChartPage() {
             readOnly={readOnly}
             onOpenLine={setEditing}
             onMoveCards={moveCards}
+            arranged={stored.length > 0}
             onTidyUp={tidyUp}
             onDirectionChange={chooseDirection}
             onAddLine={(line) => void addLine(line)}

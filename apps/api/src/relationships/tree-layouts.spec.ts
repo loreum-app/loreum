@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { TestMcpClient } from "../test/mcp-client";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import type { Session } from "../test/world-members";
@@ -155,6 +156,40 @@ describe("How a skill tree is laid out (integration)", () => {
     expect(placed(await layout(""))).toEqual(["Ember 5,5", "Frost 8,8"]);
   });
 
+  it("keeps the moves of two authors who both have an older tree open", async () => {
+    const other = await world.join("AUTHOR", "Ada");
+    const shown = [at("Ember", 0, 0), at("Frost", 1, 1), at("Spark", 2, 2)];
+    await move([shown[2]!], shown.slice(0, 2)).expect(200);
+    await Promise.all([
+      move([at("Ember", 50, 50)], [shown[1]!, shown[2]!]).expect(200),
+      move([at("Frost", 80, 80)], [shown[0]!, shown[2]!], {}, other).expect(
+        200,
+      ),
+    ]);
+    expect(placed(await layout())).toEqual([
+      "Ember 50,50",
+      "Frost 80,80",
+      "Spark 2,2",
+    ]);
+  });
+
+  it("saves a move while another author's undo takes the tree's layout away", async () => {
+    const first = await move([at("Ember", 1, 1)]).expect(200);
+    // Both wait for the row, the undo before the move.
+    const held = await heldTransaction(
+      prisma,
+      (tx) => tx.$queryRaw`SELECT "id" FROM "tree_layouts" FOR UPDATE`,
+    );
+    const undoing = world.undo(first).then((res) => res);
+    await sessionsWait(prisma, 1);
+    const moving = move([at("Spark", 9, 9)]).then((res) => res);
+    await sessionsWait(prisma, 2);
+    await held.commit();
+    expect((await undoing).status).toBe(200);
+    expect((await moving).status).toBe(200);
+    expect(placed(await layout())).toEqual(["Spark 9,9"]);
+  });
+
   it("undoes a move, and Tidy up", async () => {
     await move([at("Ember", 1, 1)], [at("Spark", 0, 0)]).expect(200);
     const second = await move([at("Ember", 50, 50)]).expect(200);
@@ -286,6 +321,17 @@ describe("How a skill tree is laid out (integration)", () => {
       404, 404, 404, 400, 400, 400, 400, 400, 400, 400,
     ]);
 
+    // Half a link names no tree, and never the whole type's.
+    await move([at("Ember", 0, 0)]).expect(200);
+    for (const half of ["linkField=school", `linkEntityId=${school.id}`]) {
+      const query = `type=spells&${half}`;
+      await world.call("get", `/relationships/tree?${query}`).expect(400);
+      await world
+        .call("delete", `/relationships/tree/places?${query}&direction=down`)
+        .expect(400);
+    }
+    expect(placed(await layout())).toEqual(["Ember 0,0"]);
+
     // A card shown to the author can be gone by now, and is left out.
     await move(
       [at("Ember", 0, 0)],
@@ -340,6 +386,49 @@ describe("How a skill tree is laid out (integration)", () => {
 
       await world.undo(dropped).expect(200);
       expect(placed(await layout())).toEqual(["Ember 0,0", "Spark 30,30"]);
+    });
+
+    it("leaves the changes before it to be undone, after a later move kept the tree", async () => {
+      const firstMove = await move([at("Ember", 5, 5)], [at("Spark", 0, 0)]);
+      const dropped = await drop("Blaze", 160, -90).expect(201);
+      ids.Blaze = dropped.body.id;
+      const lastMove = await move([at("Spark", 30, 30)]).expect(200);
+
+      await world.undo(dropped).expect(200);
+      expect(placed(await layout())).toEqual(["Ember 5,5", "Spark 30,30"]);
+      // It is undone once, and the first move still waits for the last one.
+      await world.undo(dropped).expect(409);
+      await world.undo(firstMove).expect(409);
+
+      await world.undo(lastMove).expect(200);
+      expect(placed(await layout())).toEqual(["Ember 5,5", "Spark 0,0"]);
+      await world.undo(firstMove).expect(200);
+      expect(await layout()).toEqual({ direction: null, places: EMPTY });
+
+      // The history says that the drop was undone, and not its part that
+      // stayed in the tree.
+      const parts = await prisma.ledgerEntry.findMany({
+        where: { operationId: dropped.headers["loreum-history-entry"] },
+        select: { targetModel: true, undoneByEntryId: true },
+      });
+      expect(
+        parts
+          .filter(({ undoneByEntryId }) => undoneByEntryId === null)
+          .map(({ targetModel }) => targetModel),
+      ).toEqual(["TreeLayout"]);
+    });
+
+    it("keeps the places of other cards when a change before it is undone", async () => {
+      await setDirection("down").expect(200);
+      await move([at("Spark", 1, 1)]).expect(200);
+      const second = await move([at("Spark", 2, 2)]).expect(200);
+      // The drop is the first to place Ember.
+      const dropped = await drop("Blaze", 160, -90).expect(201);
+      const lastMove = await move([at("Frost", 70, 70)]).expect(200);
+      await world.undo(dropped).expect(200);
+      await world.undo(lastMove).expect(200);
+      await world.undo(second).expect(200);
+      expect(placed(await layout())).toEqual(["Ember 0,0", "Spark 1,1"]);
     });
 
     it("saves nothing when its place is refused", async () => {
@@ -424,14 +513,79 @@ describe("How a skill tree is laid out (integration)", () => {
     ]);
   });
 
-  it("is read and changed over MCP", async () => {
+  const mcpClient = async () => {
     const { key } = await module
       .get(ApiKeysService)
       .create(world.projectId, world.owner.userId, {
         name: "rw",
         permissions: "READ_WRITE",
       });
-    const mcp = new TestMcpClient(app, `/v1/mcp/${world.slug}`, key);
+    return new TestMcpClient(app, `/v1/mcp/${world.slug}`, key);
+  };
+
+  it("refuses to undo lines and a tree change made together once the tree changed", async () => {
+    const mcp = await mcpClient();
+    const written = await mcp.run("relationships", {
+      create: [
+        {
+          sourceEntitySlug: "spark",
+          targetEntitySlug: "ember",
+          label: "Needs",
+          targetLabel: "Needed by",
+          meaning: "needs",
+        },
+      ],
+      arrange_tree: { typeSlug: "spells", cards: [at("Ember", 10, 20)] },
+    });
+    expect(written.ok, written.text).toBe(true);
+    const { operationId } = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetModel: "TreeLayout" },
+    });
+    await move([at("Ember", 30, 30)]).expect(200);
+
+    await world.call("post", `/history/${operationId}/undo`).expect(409);
+    expect(await prisma.relationship.count()).toBe(1);
+    expect(placed(await layout())).toEqual(["Ember 30,30"]);
+  });
+
+  it("places cards over MCP in the direction shown, and turns the tree only when asked", async () => {
+    const mcp = await mcpClient();
+    const arrange = (input: object) =>
+      mcp.run("relationships", {
+        arrange_tree: { typeSlug: "spells", ...input },
+      });
+    expect((await arrange({ cards: [at("Ember", 1, 2)] })).ok).toBe(true);
+    let saved = await layout();
+    expect([saved.direction, placed(saved)]).toEqual([null, ["Ember 1,2"]]);
+
+    expect((await arrange({ direction: "up" })).ok).toBe(true);
+    expect((await arrange({ cards: [at("Ember", 3, 4)] })).ok).toBe(true);
+    saved = await layout();
+    expect([saved.direction, placed(saved), placed(saved, "up")]).toEqual([
+      "up",
+      ["Ember 1,2"],
+      ["Ember 3,4"],
+    ]);
+
+    expect((await arrange({ tidyUp: true })).ok).toBe(true);
+    expect(placed(await layout(), "up")).toEqual([]);
+    expect((await arrange({})).ok).toBe(false);
+
+    await prisma.itemType.update({
+      where: { id: spells },
+      data: { readyMade: "technology" },
+    });
+    await prisma.treeLayout.deleteMany();
+    expect((await arrange({ cards: [at("Ember", 5, 6)] })).ok).toBe(true);
+    saved = await layout();
+    expect([saved.direction, saved.places.across]).toEqual([
+      null,
+      [at("Ember", 5, 6)],
+    ]);
+  });
+
+  it("is read and changed over MCP", async () => {
+    const mcp = await mcpClient();
     const written = await mcp.run("relationships", {
       arrange_tree: {
         typeSlug: "spells",

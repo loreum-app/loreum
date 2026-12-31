@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   TREE_DIRECTIONS,
   type Entity,
@@ -6,6 +6,7 @@ import {
   type RelationshipMeaning,
   type TreeDirection,
 } from "@loreum/types";
+import { CardGrid } from "./card-grid";
 import {
   CHART_CARD,
   chartLayout,
@@ -298,6 +299,22 @@ describe("placing the cards", () => {
       );
       expect(overlaps).toEqual([]);
     });
+  });
+
+  it("places thousands of new cards without trying the same spots again", () => {
+    const within = vi.spyOn(CardGrid.prototype, "within");
+    const names = Array.from({ length: 4001 }, (_, i) => `n${i}`);
+    // Half are joined to the one placed card, and half to nothing.
+    const lines = names.slice(1, 2001).map((id) => line(id, "needs", "n0"));
+    const places = placeCards(spells(lines, names), "down", [
+      { entityId: "n0", x: 0, y: 0 },
+    ]);
+    const tried = within.mock.calls.length;
+    within.mockRestore();
+    expect(
+      new Set([...places.values()].map(({ x, y }) => `${x},${y}`)).size,
+    ).toBe(4001);
+    expect(tried).toBeLessThan(3 * 4001);
   });
 
   it("keeps requirements in order when strengths go in a ring", () => {

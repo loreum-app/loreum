@@ -38,11 +38,6 @@ export function treeName(type: TreeType | null): string {
   return type.readyMade === "technology" ? "Tech tree" : "Skill tree";
 }
 
-/** The direction a tree has until an author chooses one. */
-export function usualDirection(type: TreeType | null): TreeDirection {
-  return type?.readyMade === "technology" ? "across" : "down";
-}
-
 /**
  * The chart's address, opened on one custom type or on everything. `link` is
  * the field and the record it holds, as in "school:abc".
@@ -258,12 +253,18 @@ const SPACED = {
   height: CHART_CARD.height + CARD_GAP,
 };
 
-/** The first of these spots where a card leaves space to the others. */
-function firstFree(
-  spots: Iterable<{ x: number; y: number }>,
+/**
+ * The next of these spots where a card leaves space to the others. Taken spots
+ * stay taken, so cards that share `spots` go on where the last one stopped,
+ * and placing many of them stays quick.
+ */
+function nextFree(
+  spots: Iterator<{ x: number; y: number }>,
   grid: CardGrid,
 ): { x: number; y: number } {
-  for (const { x, y } of spots) {
+  // A for...of loop would close the iterator when it returns.
+  for (let spot = spots.next(); !spot.done; spot = spots.next()) {
+    const { x, y } = spot.value;
     const { left, top, right, bottom } = grid.boxAt({ x, y });
     const gap = CARD_GAP / 2;
     const around = {
@@ -349,8 +350,11 @@ export function placeCards(
 
   /** What each card is joined to, and whether that goes after or before it. */
   const joined = new Map<string, { id: string; onward: 1 | -1 }[]>();
-  const join = (id: string, other: string, onward: 1 | -1) =>
-    joined.set(id, [...(joined.get(id) ?? []), { id: other, onward }]);
+  const join = (id: string, other: string, onward: 1 | -1) => {
+    const others = joined.get(id);
+    if (others) others.push({ id: other, onward });
+    else joined.set(id, [{ id: other, onward }]);
+  };
   for (const rel of chart.lines) {
     const { from, to } = drawnEnds(rel);
     join(from, to, 1);
@@ -364,27 +368,31 @@ export function placeCards(
     const waiting = [...start];
     for (let i = 0; i < waiting.length; i++) {
       const at = places.get(waiting[i]!)!;
+      const spots = new Map<1 | -1, ReturnType<typeof spotsBeside>>();
       for (const { id, onward } of joined.get(waiting[i]!) ?? []) {
         if (places.has(id)) continue;
-        const by = (direction === "up" ? -onward : onward) * step;
-        const next =
-          direction === "across"
-            ? { x: at.x + by, y: at.y }
-            : { x: at.x, y: at.y + by };
-        put(id, firstFree(spotsBeside(next, direction, onward), grid));
+        if (!spots.has(onward)) {
+          const by = (direction === "up" ? -onward : onward) * step;
+          const next =
+            direction === "across"
+              ? { x: at.x + by, y: at.y }
+              : { x: at.x, y: at.y + by };
+          spots.set(onward, spotsBeside(next, direction, onward));
+        }
+        put(id, nextFree(spots.get(onward)!, grid));
         waiting.push(id);
       }
     }
   };
   follow([...places.keys()]);
   // The rest is joined to no card that has a place.
-  const [start, top] = [left, bottom + LOOSE_GAP];
+  const below = spotsBelow(left, bottom + LOOSE_GAP);
   const rest = readingOrder(chart)
     .map((card) => card.entity.id)
     .sort((a, b) => Number(joined.has(b)) - Number(joined.has(a)));
   for (const id of rest) {
     if (places.has(id)) continue;
-    put(id, firstFree(spotsBelow(start, top), grid));
+    put(id, nextFree(below, grid));
     follow([id]);
   }
   return places;

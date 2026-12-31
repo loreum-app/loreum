@@ -277,6 +277,8 @@ export interface ChartCanvasProps {
   direction: TreeDirection;
   /** Where each card is, in whole pixels. */
   places: Places;
+  /** Whether an author placed any of the cards in this direction. */
+  arranged: boolean;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
   onMoveCards: (moved: TreePlace[]) => void;
@@ -294,6 +296,7 @@ function Canvas({
   chart,
   direction,
   places: savedPlaces,
+  arranged,
   readOnly,
   onOpenLine,
   onMoveCards,
@@ -593,6 +596,7 @@ function Canvas({
               <Separator />
               <Button
                 variant="ghost"
+                disabled={!arranged}
                 onClick={() => {
                   onTidyUp();
                   setTidied((count) => count + 1);

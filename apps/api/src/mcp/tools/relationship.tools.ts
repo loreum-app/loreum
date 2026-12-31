@@ -1,3 +1,4 @@
+import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
 import {
   RELATIONSHIP_MEANINGS,
@@ -106,13 +107,14 @@ export function registerRelationshipTools(
         ...treeArgs,
         direction: z
           .enum(TREE_DIRECTIONS)
+          .optional()
           .describe(
-            "What is needed first is at the top (down), at the bottom (up), or on the left (across). Each direction has places of its own; this becomes the one everyone sees",
+            "Turns the tree for everyone: what is needed first is at the top (down), at the bottom (up), or on the left (across). Each direction has places of its own. Leave it out to keep the direction shown now",
           ),
         tidyUp: z
           .boolean()
           .optional()
-          .describe("Removes every card's place in this direction first"),
+          .describe("Removes every card's place in the tree's direction first"),
         cards: z
           .array(
             z.object({
@@ -129,21 +131,37 @@ export function registerRelationshipTools(
     async ({ direction, tidyUp, cards = [], ...tree }) => {
       const view = treeOf(tree);
       const audit = auditContextFromMcp(ctx);
-      if (tidyUp) {
-        await treeLayouts.tidyUp(ctx.projectId, view, direction, audit);
-      }
-      if (cards.length) {
-        await treeLayouts.arrange(
-          ctx.projectId,
-          { ...view, direction, moved: cards, others: [] },
-          audit,
+      if (!direction && !tidyUp && !cards.length) {
+        throw new BadRequestException(
+          "Send direction, cards, or tidyUp: true.",
         );
       }
-      const { layout } = await treeLayouts.chooseDirection(
-        ctx.projectId,
-        { ...view, direction },
-        audit,
-      );
+      const { projectId } = ctx;
+      const shown = await treeLayouts.shown(projectId, view, audit);
+      const arranged = direction ?? shown.direction;
+      let { layout } = shown;
+      if (tidyUp) {
+        ({ layout } = await treeLayouts.tidyUp(
+          projectId,
+          view,
+          arranged,
+          audit,
+        ));
+      }
+      if (cards.length) {
+        ({ layout } = await treeLayouts.arrange(
+          projectId,
+          { ...view, direction: arranged, moved: cards, others: [] },
+          audit,
+        ));
+      }
+      if (direction) {
+        ({ layout } = await treeLayouts.chooseDirection(
+          projectId,
+          { ...view, direction },
+          audit,
+        ));
+      }
       return layout;
     },
   );

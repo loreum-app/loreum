@@ -806,7 +806,9 @@ enum TreeDirection {
 /// direction, and the app arranges its cards.
 ///
 /// The unique key is NULLS NOT DISTINCT, which Prisma can't express, so the
-/// tree of everything has one row per world too.
+/// tree of everything has one row per world too. Only the migration
+/// 20270414000100_tree_layouts says so: a generated migration must keep that
+/// index as it is.
 model TreeLayout {
   id           String         @id @default(cuid())
   projectId    String

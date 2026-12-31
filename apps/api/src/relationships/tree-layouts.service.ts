@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import {
   TREE_DIRECTIONS,
+  usualTreeDirection,
   type ArrangeTreeRequest,
   type TreeDirection,
   type TreeDirectionRequest,
@@ -31,6 +33,9 @@ export interface SavedLayout {
   /** Null when nothing changed. */
   historyEntryId: string | null;
 }
+
+/** How often a change looks for a layout that others keep removing. */
+const LAYOUT_ATTEMPTS = 5;
 
 const samePlace = (a: TreePlace, b: TreePlace | undefined) =>
   b !== undefined && a.x === b.x && a.y === b.y;
@@ -92,6 +97,27 @@ export class TreeLayoutsService {
       layout.direction = ofType?.direction ?? null;
     }
     return layout;
+  }
+
+  /** A tree's layout with all its cards, and which way everyone sees it. */
+  async shown(
+    projectId: string,
+    view: TreeView,
+    audit: AuditContext | undefined,
+  ): Promise<{ layout: TreeLayout; direction: TreeDirection }> {
+    return this.auditLedger.transact(audit, async (tx) => {
+      const all = Visibility.all();
+      const layout = await this.find(projectId, view, all, tx);
+      if (layout.direction) return { layout, direction: layout.direction };
+      const itemType =
+        view.type === null
+          ? null
+          : await tx.itemType.findFirst({
+              where: { projectId, slug: view.type },
+              select: { readyMade: true },
+            });
+      return { layout, direction: usualTreeDirection(itemType) };
+    });
   }
 
   /** Every layout of the world as the reader sees it, for live updates. */
@@ -220,18 +246,7 @@ export class TreeLayoutsService {
     write: (tx: Tx, layoutId: string) => Promise<boolean>,
   ): Promise<SavedLayout> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const key = await keyOf(tx, projectId, view);
-      // Of two authors who change a new tree at once, the second waits here
-      // and then finds the first one's row.
-      const { count } = await tx.treeLayout.createMany({
-        data: [{ projectId, ...key }],
-        skipDuplicates: true,
-      });
-      const { id } = await tx.treeLayout.findFirstOrThrow({
-        where: { projectId, ...key },
-        select: { id: true },
-      });
-      const created = count > 0;
+      const { id, created } = await lockLayout(tx, projectId, view);
       const before = await ledger.capture(
         projectId,
         "TreeLayout",
@@ -262,6 +277,35 @@ export class TreeLayoutsService {
       };
     });
   }
+}
+
+/** Finds or creates a tree's layout, and locks it. */
+async function lockLayout(
+  tx: Tx,
+  projectId: string,
+  view: TreeView,
+): Promise<{ id: string; created: boolean }> {
+  for (let attempt = 0; attempt < LAYOUT_ATTEMPTS; attempt++) {
+    const key = await keyOf(tx, projectId, view);
+    // Of two authors who change a new tree at once, the second waits here
+    // and then finds the first one's row.
+    const { count } = await tx.treeLayout.createMany({
+      data: [{ projectId, ...key }],
+      skipDuplicates: true,
+    });
+    const found = await tx.treeLayout.findFirst({
+      where: { projectId, ...key },
+      select: { id: true },
+    });
+    if (!found) continue;
+    // Another author's undo can delete the row until it is locked.
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "tree_layouts" WHERE "id" = ${found.id} FOR UPDATE`;
+    if (locked.length) return { id: found.id, created: count > 0 };
+  }
+  throw new ConflictException(
+    "Someone else changed this tree just now. Try again.",
+  );
 }
 
 /** Which of these entities the world has. They can't be deleted meanwhile. */

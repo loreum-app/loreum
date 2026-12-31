@@ -1742,7 +1742,7 @@ export class AuditLedgerService {
         );
       }
       const changedMembers = await changedSince(tx, group, opener.id);
-      const treesLeft = await treesToLeave(tx, group, changedMembers);
+      const treesLeft = await treesToLeave(tx, opener, group, changedMembers);
       for (const member of group) {
         assertUndoable(member);
         if (treesLeft.has(member.id)) continue;
@@ -2777,7 +2777,9 @@ function describe(entry: EntryRow): string | null {
 /**
  * The ids of those of the entries whose record changed after them, other than
  * by entries of the operation. Entries written in the same millisecond share
- * a createdAt, so the order is (createdAt, sequence).
+ * a createdAt, so the order is (createdAt, sequence). A change to a tree that
+ * the undo of its operation left out (see treesToLeave) doesn't count: it can
+ * never be undone, and would keep every change before it from being undone.
  */
 async function changedSince(
   tx: Tx,
@@ -2823,9 +2825,15 @@ async function changedSince(
         targetId: true,
         createdAt: true,
         sequence: true,
+        operationId: true,
       },
     });
+    const undone = await undoneOperations(
+      tx,
+      changes.filter(({ targetModel }) => targetModel === "TreeLayout"),
+    );
     for (const change of changes) {
+      if (change.operationId && undone.has(change.operationId)) continue;
       const known = newest.get(keyOf(change));
       if (!known || isLater(change, known)) newest.set(keyOf(change), change);
     }
@@ -2840,17 +2848,42 @@ async function changedSince(
   );
 }
 
+/** Which of the operations that these entries belong to have been undone. */
+async function undoneOperations(
+  tx: Tx,
+  entries: readonly { operationId: string | null }[],
+): Promise<ReadonlySet<string>> {
+  const operationIds = new Set(
+    entries.flatMap(({ operationId }) => operationId ?? []),
+  );
+  const undone = new Set<string>();
+  for (const ids of inBatches([...operationIds])) {
+    // The first entry of an operation has its id.
+    const openers = await tx.ledgerEntry.findMany({
+      where: { id: { in: ids }, undoneByEntryId: { not: null } },
+      select: { id: true },
+    });
+    for (const { id } of openers) undone.add(id);
+  }
+  return undone;
+}
+
 /**
- * The changes to trees that the undo of a larger change leaves out: a card was
- * added to a tree that authors arranged further since, or that is gone. The
- * tree keeps its other cards where they are now. The card itself goes with its
- * record.
+ * The changes to trees that the undo of a dropped card leaves out: the record
+ * was created with a place in a tree that authors arranged further since, or
+ * that is gone. The tree keeps its other cards where they are now, and the
+ * dropped card goes with its record. Any other operation is undone whole or
+ * not at all.
  */
 async function treesToLeave(
   tx: Tx,
+  opener: UndoMember,
   group: readonly UndoMember[],
   changed: ReadonlySet<string>,
 ): Promise<ReadonlySet<string>> {
+  if (opener.targetModel !== "Entity" || opener.operation !== "CREATE") {
+    return new Set();
+  }
   const trees = group.filter(({ targetModel }) => targetModel === "TreeLayout");
   if (!trees.length) return new Set();
   const stored = await existingRecords(
