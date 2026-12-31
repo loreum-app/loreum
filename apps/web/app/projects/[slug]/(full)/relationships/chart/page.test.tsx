@@ -190,7 +190,8 @@ vi.mock("@/components/dialogs/create-entity-dialog", () => ({
                   ...(initialFields && { fields: initialFields }),
                 },
               }),
-            }).then(onCreated)
+              // The real dialog shows a failure itself.
+            }).then(onCreated, () => {})
           }
         >
           Create Inferno
