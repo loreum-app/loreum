@@ -126,7 +126,8 @@ export class TreeLayoutsService {
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
     const wanted = new Map(moved.map((place) => [place.entityId, place]));
-    if (wanted.size !== moved.length) {
+    const known = new Set(seen?.map(({ entityId }) => entityId));
+    if (wanted.size !== moved.length || known.size !== (seen?.length ?? 0)) {
       throw new BadRequestException("Send each card once.");
     }
     return this.change(projectId, view, audit, async (tx, layoutId) => {

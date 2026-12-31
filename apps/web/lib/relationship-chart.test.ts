@@ -216,12 +216,12 @@ describe("placing the cards", () => {
     expect(Object.fromEntries(places)).toEqual({
       ember: { x: 0, y: 0 },
       blaze: { x: 0, y: 228 },
-      c1: { x: 0, y: 452 },
-      c2: { x: 184, y: 452 },
-      c3: { x: 368, y: 452 },
-      c4: { x: 552, y: 452 },
-      c5: { x: 736, y: 452 },
-      c6: { x: 0, y: 636 },
+      c1: { x: 0, y: 456 },
+      c2: { x: 184, y: 456 },
+      c3: { x: 368, y: 456 },
+      c4: { x: 552, y: 456 },
+      c5: { x: 736, y: 456 },
+      c6: { x: 0, y: 684 },
     });
   });
 
@@ -252,6 +252,14 @@ describe("placing the cards", () => {
         right: { x: 228, y: 228 },
       },
     ]);
+  });
+
+  it("saves how far right a card is as its way forward in a tree that reads from left to right", () => {
+    expect(savedPlace({ entityId: "ember", x: 30, y: -70 }, "across")).toEqual({
+      entityId: "ember",
+      forward: 30,
+      side: -70,
+    });
   });
 
   it.each(TREE_DIRECTIONS)(

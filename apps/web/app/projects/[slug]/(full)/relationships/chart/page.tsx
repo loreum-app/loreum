@@ -56,7 +56,6 @@ import {
   chartHref,
   linkChoices,
   needCircles,
-  placeCards,
   relationshipChart,
   savedPlace,
   TREE_DIRECTION_LABELS,
@@ -66,7 +65,7 @@ import {
   type Places,
 } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
-import { tidyPlaces } from "@/lib/tree-tidy";
+import { shownPlaces, tidyPlaces } from "@/lib/tree-tidy";
 import { singularTypeName } from "@/lib/type-noun";
 import { undoFailureText } from "@/lib/undo-failure";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -291,21 +290,19 @@ export default function RelationshipChartPage() {
   const stored = layout?.places ?? NO_PLACES;
   /** Where the cards are, as the tree reads from top to bottom. */
   const arrangement = useMemo(
-    () => chart && placeCards(chart, stored),
+    () => chart && shownPlaces(chart, stored),
     [chart, stored],
   );
   const places = useMemo(
     () => arrangement && turned(arrangement, direction),
     [arrangement, direction],
   );
-  // A tree that nobody arranged is tidy.
-  const tidy = useMemo(
-    () =>
-      chart && arrangement && stored.length > 0 && !readOnly
-        ? movedCards(arrangement, tidyPlaces(chart, arrangement))
-        : NO_PLACES,
-    [chart, arrangement, stored, readOnly],
-  );
+  // A tree that nobody arranged is tidy, and one request can't place more
+  // cards than the limit. Whether an arranged tree is tidy is only worked out
+  // when someone asks for it, because that takes a while in a large tree.
+  const canTidy =
+    stored.length > 0 &&
+    Math.max(stored.length, chart?.cards.length ?? 0) <= TREE_LIMITS.cards;
 
   const circles = useMemo(
     () =>
@@ -412,8 +409,12 @@ export default function RelationshipChartPage() {
   ) => {
     const others = allPlaces(moved);
     const body: ArrangeTreeRequest = { ...treeView, moved, others, ...more };
+    // The server also keeps the places of records that left the tree.
+    const places = new Map(
+      [...others, ...stored, ...moved].map((place) => [place.entityId, place]),
+    );
     changeLayout(
-      { direction: layout!.direction, places: [...others, ...moved] },
+      { direction: layout!.direction, places: [...places.values()] },
       `/projects/${slug}/relationships/tree/places`,
       { method: "PUT", body: JSON.stringify(body) },
       says,
@@ -441,12 +442,23 @@ export default function RelationshipChartPage() {
 
   // The result depends on every card, so it isn't saved over someone else's
   // move that this page hasn't shown yet.
-  const tidyUp = () =>
+  const tidyUp = () => {
+    const moved = movedCards(arrangement, tidyPlaces(chart, arrangement));
+    if (moved.length === 0) {
+      setNotice({
+        kind: "done",
+        text: "The tree is tidy.",
+        historyEntryId: null,
+        brief: true,
+      });
+      return;
+    }
     savePlaces(
-      tidy,
+      moved,
       { seen: stored },
       { done: "Tidied up.", action: "tidy up" },
     );
+  };
 
   const chooseDirection = (next: TreeDirection) => {
     const body: TreeDirectionRequest = { ...treeView, direction: next };
@@ -691,7 +703,7 @@ export default function RelationshipChartPage() {
             readOnly={readOnly}
             onOpenLine={setEditing}
             onMoveCards={moveCards}
-            canTidy={tidy.length > 0}
+            canTidy={canTidy}
             onTidyUp={tidyUp}
             onDirectionChange={chooseDirection}
             onAddLine={(line) => void addLine(line)}

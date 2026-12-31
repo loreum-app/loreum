@@ -8,7 +8,7 @@ import {
   type Places,
 } from "./relationship-chart";
 import { treeLines } from "./tree-lines";
-import { tidyPlaces } from "./tree-tidy";
+import { shownPlaces, tidyPlaces } from "./tree-tidy";
 
 /*
  * Places are those of a tree that reads from top to bottom: a larger y is
@@ -257,6 +257,100 @@ describe("tidying up a skill tree", () => {
     expect(after.d![0]).toBeLessThan(after.c![0]);
   });
 
+  it.each<[string, string[], string[], Spots]>([
+    [
+      "rows of cards without a line",
+      Array.from(
+        { length: 22 },
+        (_, i) => `c${String(i + 1).padStart(2, "0")}`,
+      ),
+      [],
+      Object.fromEntries(
+        [0, 228, 456, 684, 912].flatMap((y, row) =>
+          [0, 184, 368, 552, 736]
+            .slice(0, row === 4 ? 2 : 5)
+            .map((x, i) => [
+              `c${String(row * 5 + i + 1).padStart(2, "0")}`,
+              [x, y] as [number, number],
+            ]),
+        ),
+      ),
+    ],
+    [
+      "separate trees with loose cards after them",
+      ["a", "b", "c", "loose", "x", "y"],
+      ["b needs a", "c needs a", "y needs x"],
+      {
+        a: [92, 0],
+        b: [0, 228],
+        c: [184, 228],
+        x: [460, 0],
+        y: [460, 228],
+        loose: [92, 456],
+      },
+    ],
+  ])("shows %s where Tidy up leaves them", (_what, names, lines, expected) => {
+    const chart = chartOf(
+      Object.fromEntries(names.map((id) => [id, [0, 0]])),
+      lines,
+    );
+    const shown = shownPlaces(chart, []);
+    expect(spotsOf(shown)).toEqual(expected);
+    expect(spotsOf(tidyPlaces(chart, shown))).toEqual(expected);
+  });
+
+  it("keeps five loose cards in each row when an author moves one of them", () => {
+    const names = Array.from({ length: 25 }, (_, i) => `c${i + 10}`);
+    const chart = chartOf(
+      Object.fromEntries(names.map((id) => [id, [0, 0]])),
+      [],
+    );
+    const places = new Map(shownPlaces(chart, [])).set("c34", {
+      x: 760,
+      y: 930,
+    });
+    const rows = new Map<number, number>();
+    for (const { y } of tidyPlaces(chart, places).values()) {
+      rows.set(y, (rows.get(y) ?? 0) + 1);
+    }
+    expect([...rows]).toEqual([
+      [0, 5],
+      [228, 5],
+      [456, 5],
+      [684, 5],
+      [912, 5],
+    ]);
+  });
+
+  it("puts trees that stand on each other beside each other", () => {
+    expect(
+      tidy(
+        {
+          a: [0, 0],
+          b: [0, 228],
+          c: [0, 0],
+          d: [0, 228],
+          e: [10, 10],
+          f: [10, 238],
+        },
+        ["b needs a", "d needs c", "f needs e"],
+      ),
+    ).toEqual({
+      a: [0, 0],
+      b: [0, 228],
+      c: [184, 0],
+      d: [184, 228],
+      e: [368, 0],
+      f: [368, 228],
+    });
+  });
+
+  it("brings a tree back that would reach further than a card can be", () => {
+    expect(tidy({ a: [0, 999_800], b: [0, 1_000_000] }, ["b needs a"])).toEqual(
+      { a: [0, -114], b: [0, 114] },
+    );
+  });
+
   it("tidies thousands of cards", () => {
     const names = Array.from({ length: 4000 }, (_, i) => `n${i}`);
     const spots: Spots = Object.fromEntries(
@@ -266,6 +360,15 @@ describe("tidying up a skill tree", () => {
       .slice(1, 2000)
       .map((id, i) => `${id} needs n${Math.floor(i / 3)}`);
     const after = tidy(spots, lines);
+    expect(new Set(Object.values(after).map(String)).size).toBe(4000);
+  });
+
+  it("tidies thousands of small trees that stand on one spot", () => {
+    const names = Array.from({ length: 4000 }, (_, i) => `n${i}`);
+    const after = tidy(
+      Object.fromEntries(names.map((id, i) => [id, [0, (i % 2) * 228]])),
+      Array.from({ length: 2000 }, (_, i) => `n${2 * i + 1} needs n${2 * i}`),
+    );
     expect(new Set(Object.values(after).map(String)).size).toBe(4000);
   });
 });

@@ -20,8 +20,7 @@ import { flowLayout } from "@/lib/quests/layout";
 export const CHART_CARD = { width: 144, height: 144 } as const;
 /** Between a card and the next one that needs it, where the lines are. */
 export const STEP_GAP = 84;
-/** Between the tree and the records without a line, and how many share a row. */
-const LOOSE_GAP = 80;
+/** Records without a line stand in rows of their own, this many in each. */
 const LOOSE_PER_ROW = 5;
 
 export const TREE_DIRECTION_LABELS: Record<TreeDirection, string> = {
@@ -263,10 +262,8 @@ export function chartLayout(chart: RelationshipChart): Places {
   const places: Places = new Map(
     Array.from(flow, ([id, { x, y }]) => [id, { x: y, y: x }]),
   );
-  const bottom = Math.max(
-    -LOOSE_GAP,
-    ...Array.from(places.values(), ({ y }) => y + height),
-  );
+  let bottom = -STEP_GAP;
+  for (const { y } of places.values()) bottom = Math.max(bottom, y + height);
   ids
     .filter((id) => !lined.has(id))
     .forEach((id, index) =>
@@ -274,16 +271,17 @@ export function chartLayout(chart: RelationshipChart): Places {
         x: (index % LOOSE_PER_ROW) * (width + CARD_GAP),
         y:
           bottom +
-          LOOSE_GAP +
-          Math.floor(index / LOOSE_PER_ROW) * (height + CARD_GAP),
+          STEP_GAP +
+          Math.floor(index / LOOSE_PER_ROW) * (height + STEP_GAP),
       }),
     );
   return places;
 }
 
+/** From one card to the next in a row, and from one row to the next. */
 const SPACED = {
   width: CHART_CARD.width + CARD_GAP,
-  height: CHART_CARD.height + CARD_GAP,
+  height: CHART_CARD.height + STEP_GAP,
 };
 
 /**
@@ -339,8 +337,10 @@ function* spotsBelow(left: number, top: number) {
 
 /**
  * Where each card is in the tree that reads down, in whole pixels: where an
- * author put it, or where the app puts it. In a tree that an author has arranged, a card without a
- * place goes beside a card it is joined to, and moves none of the others.
+ * author put it, or where the app puts it. In a tree that an author has
+ * arranged, a card without a place goes beside a card it is joined to, and
+ * moves none of the others. See shownPlaces, which also tidies up a tree that
+ * nobody has arranged.
  */
 export function placeCards(
   chart: RelationshipChart,
@@ -389,7 +389,6 @@ export function placeCards(
     join(to, from, -1);
   }
 
-  const step = CHART_CARD.height + STEP_GAP;
   /** Places the cards joined to placed ones, one after another. */
   const follow = (start: Iterable<string>) => {
     const waiting = [...start];
@@ -399,7 +398,7 @@ export function placeCards(
       for (const { id, onward } of joined.get(waiting[i]!) ?? []) {
         if (places.has(id)) continue;
         if (!spots.has(onward)) {
-          const next = { x: at.x, y: at.y + onward * step };
+          const next = { x: at.x, y: at.y + onward * SPACED.height };
           spots.set(onward, spotsBeside(next, onward));
         }
         put(id, nextFree(spots.get(onward)!, grid));
@@ -409,7 +408,7 @@ export function placeCards(
   };
   follow([...places.keys()]);
   // The rest is joined to no card that has a place.
-  const below = spotsBelow(left, bottom + LOOSE_GAP);
+  const below = spotsBelow(left, bottom + STEP_GAP);
   const rest = readingOrder(chart)
     .map((card) => card.entity.id)
     .sort((a, b) => Number(joined.has(b)) - Number(joined.has(a)));

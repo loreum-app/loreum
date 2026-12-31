@@ -403,7 +403,7 @@ describe("the skill tree page", () => {
     await vi.waitFor(async () => expect(await shownPlaces()).toEqual(before));
   });
 
-  it("tidies up an arranged tree as one change, and offers nothing for a tidy one", async () => {
+  it("tidies up an arranged tree as one change, and says so when it is tidy", async () => {
     address.query = "type=spells";
     relationships = [
       line("Blaze", "needs", "Ember"),
@@ -444,7 +444,8 @@ describe("the skill tree page", () => {
       "Spark 228,-228",
     ]);
     expect(await screen.findByRole("status")).toHaveTextContent("Tidied up.");
-    expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    expect(screen.getByRole("status")).toHaveTextContent("The tree is tidy.");
     expect(
       vi
         .mocked(apiWithHistoryEntry)
@@ -466,6 +467,65 @@ describe("the skill tree page", () => {
         },
       ],
     ]);
+  });
+
+  it("tidies up while a move is still being saved, also when a card has left the tree", async () => {
+    address.query = "type=spells";
+    const gone = at("gone", 700, 700);
+    layouts["?type=spells"] = {
+      direction: null,
+      places: [
+        at("ember", 0, 0),
+        at("blaze", 20, 250),
+        at("spark", 270, 230),
+        gone,
+      ],
+    };
+    let answer!: (
+      saved: Awaited<ReturnType<typeof apiWithHistoryEntry>>,
+    ) => void;
+    vi.mocked(apiWithHistoryEntry)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue({
+        data: { direction: null, places: [] },
+        historyEntryId: null,
+      });
+    open();
+    await shownPlaces();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the first card" }),
+    );
+    expect(await shownPlaces()).toContain("Blaze 900,70");
+    fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    const moved = [at("ember", 0, 0), at("spark", 270, 230), gone];
+    await act(async () =>
+      answer({
+        data: { direction: null, places: [...moved, at("blaze", 900, 70)] },
+        historyEntryId: null,
+      }),
+    );
+    const { seen } = JSON.parse(
+      vi.mocked(apiWithHistoryEntry).mock.calls[1]![1]!.body as string,
+    ) as { seen: { entityId: string }[] };
+    expect(seen.sort((a, b) => a.entityId.localeCompare(b.entityId))).toEqual([
+      at("blaze", 900, 70),
+      at("ember", 0, 0),
+      gone,
+      at("spark", 270, 230),
+    ]);
+  });
+
+  it("offers no tidying up of more cards than one change can place", async () => {
+    address.query = "type=spells";
+    layouts["?type=spells"] = {
+      direction: null,
+      places: Array.from({ length: 5001 }, (_, i) =>
+        at(i === 0 ? "ember" : `gone${i}`, 0, i),
+      ),
+    };
+    open();
+    await shownPlaces();
+    expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
   });
 
   it("turns the same tree when the direction changes, and back", async () => {

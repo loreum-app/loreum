@@ -106,7 +106,7 @@ export function registerRelationshipTools(
   reg.operation(
     "arrange_tree",
     {
-      description: `Lay out one skill tree or tech tree: choose its direction, move cards, or let the app arrange them from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
+      description: `Lay out one skill tree or tech tree: choose its direction, place cards, or let the app arrange them from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
       input: z.object({
         ...treeArgs,
         direction: z
@@ -133,7 +133,9 @@ export function registerRelationshipTools(
           )
           .max(TREE_LIMITS.cards)
           .optional()
-          .describe("Cards to place; the others stay as they are"),
+          .describe(
+            "Cards to place. The others keep the places authors gave them, and the app puts those without one around them. In a tree without places, place every card that has to stay where it is",
+          ),
       }),
     },
     async ({ direction, startOver, cards = [], ...tree }) => {

@@ -117,6 +117,7 @@ export class ArrangeTreeDto extends TreeViewDto implements ArrangeTreeRequest {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(TREE_LIMITS.cards)
   @ValidateNested({ each: true })
   @Type(() => TreePlaceDto)
   seen?: TreePlaceDto[];

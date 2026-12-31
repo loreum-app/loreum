@@ -1,9 +1,11 @@
 import { CardGrid } from "@/lib/card-grid";
 import { CARD_GAP } from "@/lib/quests/flow";
 import { connectedParts, withoutLoops } from "@/lib/quests/layout";
+import { TREE_LIMITS, type TreePlace } from "@loreum/types";
 import {
   CHART_CARD,
   drawnEnds,
+  placeCards,
   STEP_GAP,
   type Places,
   type RelationshipChart,
@@ -369,19 +371,47 @@ function tidyOnce(chart: RelationshipChart, places: Places): Places {
       grid.add(card.id, at);
     }
   };
-  const isFree = (part: typeof main, x: number, y: number) =>
-    part.cards.every((card) => {
-      const box = grid.boxAt({ x: x + card.x, y: y + card.y });
-      const gap = CARD_GAP - 1;
-      return (
-        grid.within({
-          left: box.left - gap,
-          top: box.top - gap,
-          right: box.right + gap,
-          bottom: box.bottom + gap,
-        }).length === 0
-      );
-    });
+  const isFree = (at: { x: number; y: number }) => {
+    const box = grid.boxAt(at);
+    const gap = CARD_GAP - 1;
+    return (
+      grid.within({
+        left: box.left - gap,
+        top: box.top - gap,
+        right: box.right + gap,
+        bottom: box.bottom + gap,
+      }).length === 0
+    );
+  };
+  /**
+   * For cards in one row and as far from the grid's columns, the column to
+   * try after one that was taken. Taken columns stay taken, so placing many
+   * parts at one spot stays quick.
+   */
+  const afterTaken = new Map<string, Map<number, number>>();
+  /** The first column from `from` on where a card of a part is free. */
+  const freeColumn = (from: number, dx: number, y: number): number => {
+    const whole = Math.floor(dx / step);
+    const beside = dx - whole * step;
+    const key = `${y} ${beside}`;
+    const after = afterTaken.get(key) ?? new Map<number, number>();
+    afterTaken.set(key, after);
+    const passed: number[] = [];
+    let column = from + whole;
+    for (;;) {
+      const next = after.get(column);
+      if (
+        next === undefined &&
+        isFree({ x: main.x + column * step + beside, y })
+      ) {
+        break;
+      }
+      passed.push(column);
+      column = next ?? column + 1;
+    }
+    for (const taken of passed) after.set(taken, column);
+    return column - whole;
+  };
   put(main, main.x, main.y);
   const snapped = others
     .map((part) => ({
@@ -390,22 +420,16 @@ function tidyOnce(chart: RelationshipChart, places: Places): Places {
       row: Math.round((part.y - main.y) / ROW),
     }))
     .sort((a, b) => a.row - b.row || a.part.x - b.part.x);
-  /** For single cards, the column to try after one that was taken. */
-  const after = new Map<string, number>();
   for (const { part, row, column: wanted } of snapped) {
-    let column = wanted;
     const y = main.y + row * ROW;
-    for (;;) {
-      const key = `${row} ${column}`;
-      const next = part.cards.length === 1 ? after.get(key) : undefined;
-      if (next !== undefined) {
-        column = next;
-        continue;
-      }
-      const free = isFree(part, main.x + column * step, y);
-      if (free || part.cards.length === 1) after.set(key, column + 1);
-      if (free) break;
-      column++;
+    let column = wanted;
+    // A card that has to go further takes the others along, so all are asked
+    // again until none has to.
+    for (let settled = 0, i = 0; settled < part.cards.length; i++) {
+      const card = part.cards[i % part.cards.length]!;
+      const free = freeColumn(column, card.x, y + card.y);
+      settled = free === column ? settled + 1 : 1;
+      column = free;
     }
     put(part, main.x + column * step, y);
   }
@@ -430,5 +454,41 @@ export function tidyPlaces(chart: RelationshipChart, places: Places): Places {
     if (samePlaces(next, tidy)) break;
     tidy = next;
   }
-  return tidy;
+  return withinLimits(tidy);
+}
+
+/** Moves the whole tree back when it reaches further than a card can be. */
+function withinLimits(places: Places): Places {
+  const shift = (values: number[]) => {
+    let [least, most] = [Infinity, -Infinity];
+    for (const value of values) {
+      least = Math.min(least, value);
+      most = Math.max(most, value);
+    }
+    return least < -TREE_LIMITS.position || most > TREE_LIMITS.position
+      ? -Math.round((least + most) / 2)
+      : 0;
+  };
+  const all = [...places.values()];
+  const [dx, dy] = [shift(all.map(({ x }) => x)), shift(all.map(({ y }) => y))];
+  if (dx === 0 && dy === 0) return places;
+  return new Map(
+    Array.from(places, ([id, { x, y }]) => [id, { x: x + dx, y: y + dy }]),
+  );
+}
+
+/**
+ * Where each card of the tree is shown, as it reads from top to bottom. A tree
+ * that nobody has arranged is shown tidied up, so that Tidy up never moves a
+ * card that no author moved.
+ */
+export function shownPlaces(
+  chart: RelationshipChart,
+  stored: readonly TreePlace[],
+): Places {
+  const places = placeCards(chart, stored);
+  const shown = new Set(chart.cards.map((card) => card.entity.id));
+  return stored.some(({ entityId }) => shown.has(entityId))
+    ? places
+    : tidyPlaces(chart, places);
 }

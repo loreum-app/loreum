@@ -240,6 +240,24 @@ describe("How a skill tree is laid out (integration)", () => {
       ]);
     });
 
+    it("refuses places that name a card twice, or more cards than a tree can place", async () => {
+      await move(shown()).expect(200);
+      const [ember, spark] = shown();
+      await tidy([ember!, spark!, spark!]).expect(400);
+      await tidy(
+        Array.from({ length: 5001 }, (_, i) => ({
+          entityId: `gone${i}`,
+          forward: 0,
+          side: i,
+        })),
+      ).expect(400);
+      expect(placed(await layout())).toEqual([
+        "Ember 0,0",
+        "Frost 250,210",
+        "Spark 14,240",
+      ]);
+    });
+
     it("never takes back a move that another author made meanwhile", async () => {
       const other = await world.join("AUTHOR", "Ada");
       await move(shown()).expect(200);

@@ -3148,7 +3148,7 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
     (row) => hasType(row.itemTypeId) && hasEntity(row.linkEntityId),
   );
   const returning = new Set(layouts.map((row) => row.id));
-  const arranged = new Set<unknown>(
+  const arranged = new Set(
     (
       await tx.treePlace.findMany({
         where: {
@@ -3167,7 +3167,7 @@ async function withStandingTrees(tx: Tx, rows: TableRows): Promise<TableRows> {
     treePlace: treePlace.filter(
       (row) =>
         hasEntity(row.entityId) &&
-        (returning.has(row.layoutId) || arranged.has(row.layoutId)),
+        (returning.has(row.layoutId) || arranged.has(String(row.layoutId))),
     ),
   };
 }

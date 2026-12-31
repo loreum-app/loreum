@@ -283,7 +283,7 @@ export interface ChartCanvasProps {
   direction: TreeDirection;
   /** Where each card is, in whole pixels. */
   places: Places;
-  /** Whether Tidy up would move a card. */
+  /** Whether an author has arranged the tree, so that it can be tidied up. */
   canTidy: boolean;
   readOnly: boolean;
   onOpenLine: (relationship: Relationship) => void;
