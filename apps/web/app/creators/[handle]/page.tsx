@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { markdownPlainText } from "@/lib/article-outline";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
-import { EmptyList } from "@/components/empty-list";
+import { EmptyBox } from "@/components/empty-box";
 import { wikiGet } from "@/lib/wiki-api";
 import { PageHeader } from "@/components/page-header";
 import { ProfileAvatar } from "@/components/world-byline";
@@ -89,7 +89,7 @@ export default async function CreatorPage({ params }: Params) {
         </p>
         {profile.worlds.length === 0 ? (
           <div className="mt-6">
-            <EmptyList icon={Globe} title="No public worlds yet" />
+            <EmptyBox icon={Globe} title="No public worlds yet" />
           </div>
         ) : (
           <ul

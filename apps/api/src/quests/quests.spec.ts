@@ -903,6 +903,28 @@ describe("Quests (integration)", () => {
         });
       });
 
+      it("refuses one that reuses a saved line's id, and changes nothing", async () => {
+        const conversation = await emptyConversation();
+        const quest = await questWithPath(conversation.id);
+        await changeFlow(quest.slug, {
+          newOutcomes: [outcome("agrees")],
+        }).expect(200);
+        const saved = await linesOf(conversation.slug);
+        const history = await historyCount();
+
+        for (const reused of [
+          { replyId: clientId("replyagrees") },
+          { id: clientId("endagrees") },
+        ]) {
+          await changeFlow(quest.slug, {
+            newOutcomes: [{ ...outcome("refuses"), ...reused }],
+          }).expect(400);
+        }
+
+        expect(await linesOf(conversation.slug)).toEqual(saved);
+        expect(await historyCount()).toBe(history);
+      });
+
       it("refuses one for a card without a conversation", async () => {
         const quest = await questWithPath((await emptyConversation()).id);
         await changeFlow(quest.slug, {

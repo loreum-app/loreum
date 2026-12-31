@@ -115,6 +115,14 @@ export function outcomeLines(
       "This conversation has other lines now. Open it to choose where the outcome goes.",
     );
   }
+  const taken = lines.find((line) =>
+    outcomes.some(({ id, replyId }) => line.id === id || line.id === replyId),
+  );
+  if (taken) {
+    throw new BadRequestException(
+      `The id "${taken.id}" is already used by a line in this conversation. A new outcome needs new ids.`,
+    );
+  }
   const first = lines.find((line) => line.parentId === null);
   const parentId = first?.id ?? outcomes[0]!.firstLineId;
   return {
