@@ -495,6 +495,19 @@ export default function RelationshipChartPage() {
     return result;
   };
 
+  /**
+   * Shows how a change went. What failed since the last click stays visible,
+   * also when a change after it is saved.
+   */
+  const report = (outcome: Notice) =>
+    setNotice((shown) => {
+      if (shown?.kind !== "failed") return outcome;
+      if (outcome.kind === "done" || shown.text.includes(outcome.text)) {
+        return shown;
+      }
+      return { kind: "failed", text: `${shown.text} ${outcome.text}` };
+    });
+
   /** The shown tree's layout as the server has it. For use in a turn. */
   const savedLayout = async (): Promise<TreeLayout> => {
     const saved = savedTree.current;
@@ -517,14 +530,16 @@ export default function RelationshipChartPage() {
           `/projects/${slug}/relationships`,
           { method: "POST", body: JSON.stringify(body) },
         );
-        setNotice({ kind: "done", text: `${text}.`, historyEntryId });
-        reload();
+        report({ kind: "done", text: `${text}.`, historyEntryId });
       } catch (error) {
-        setNotice({
+        report({
           kind: "failed",
           text: failureMessage(error, "save the relationship"),
         });
       }
+      // Also after a failure: an earlier change may have failed too, and its
+      // reload gives way to this one.
+      reload();
     });
   };
 
@@ -559,7 +574,7 @@ export default function RelationshipChartPage() {
         const change = plan(from);
         if (!change.next) {
           show(from);
-          if (isLast()) setNotice(change.notice);
+          if (isLast() && change.notice) report(change.notice);
           return;
         }
         const { data, historyEntryId } = await apiWithHistoryEntry<TreeLayout>(
@@ -573,14 +588,14 @@ export default function RelationshipChartPage() {
           data.requirements,
           (id) => world!.entities.find((entity) => entity.id === id)?.name,
         );
-        setNotice({
+        report({
           kind: "done",
           text: news ?? change.done,
           historyEntryId,
           brief: change.brief && news === null,
         });
       } catch (error) {
-        setNotice({ kind: "failed", text: failureMessage(error, action) });
+        report({ kind: "failed", text: failureMessage(error, action) });
         reload();
       }
     });
@@ -827,6 +842,7 @@ export default function RelationshipChartPage() {
       { entityId: card.entity.id, x, y },
       direction,
     );
+    setNotice(null);
     return inTurn(async () => {
       const others = allPlaces(arrangementOf(chart, await savedLayout()));
       const body: CreateLinkedEntityRequest = {
@@ -842,12 +858,16 @@ export default function RelationshipChartPage() {
         await apiWithHistoryEntry<Entity>(
           `/projects/${slug}/relationships/new-entity`,
           { method: "POST", body: JSON.stringify(body) },
-        );
+        ).catch((error: unknown) => {
+          // The dialog says what went wrong.
+          reload();
+          throw error;
+        });
       // The answer doesn't have the layout, which now has the new card.
       savedTree.current = null;
       const [needing, needed] =
         newIs === "needing" ? [created, card.entity] : [card.entity, created];
-      setNotice({
+      report({
         kind: "done",
         text: `${meaningText("needs", needing.name, needed.name)}.`,
         historyEntryId,
@@ -883,13 +903,13 @@ export default function RelationshipChartPage() {
     void inTurn(async () => {
       try {
         await undoHistoryEntry(slug, historyEntryId);
-        reload();
       } catch (error) {
-        setNotice({
+        report({
           kind: "failed",
           text: undoFailureText(error, "Couldn't undo it. "),
         });
       }
+      reload();
     });
   };
 
@@ -910,7 +930,7 @@ export default function RelationshipChartPage() {
   // A new record belongs to the choice it is added to.
   const linkValue = link ? { [link.field]: link.entityId } : undefined;
   const typeItems = {
-    [ALL]: "Everything with a line",
+    [ALL]: "Everything connected",
     ...Object.fromEntries(types.map((t) => [t.slug, t.name])),
   };
   const linkItems = {
@@ -1027,12 +1047,14 @@ export default function RelationshipChartPage() {
         {chart.cards.length === 0 ? (
           <div className="flex flex-col items-center px-4 py-24 text-center">
             <p className="text-lg font-medium">
-              {type ? `No ${type.name.toLowerCase()} yet` : "No lines yet"}
+              {type
+                ? `No ${type.name.toLowerCase()} yet`
+                : "Nothing connected yet"}
             </p>
             {!readOnly && (
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
                 {type
-                  ? "Create a few, then draw lines between them to make a skill tree or tech tree."
+                  ? "Create a few, then connect them to make a skill tree or tech tree."
                   : "Draw a skill tree or tech tree here. Choose a type above, or add a relationship."}
               </p>
             )}

@@ -580,6 +580,105 @@ describe("the skill tree page", () => {
     expect(screen.getByRole("button", { name: "Tidy up" })).toBeDisabled();
   });
 
+  describe("when a save fails", () => {
+    const saved: TreeLayout = {
+      ...NO_LAYOUT,
+      places: [at("ember", 0, 0), at("blaze", 20, 250), at("spark", 270, 230)],
+    };
+    const click = (name: string | RegExp) =>
+      fireEvent.click(screen.getByRole("button", { name }));
+
+    beforeEach(() => {
+      address.query = "type=spells";
+      layouts["?type=spells"] = saved;
+    });
+
+    it("keeps saying so when the change after it is saved, until the next click", async () => {
+      vi.mocked(apiWithHistoryEntry)
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockImplementation(async (_path, options) => {
+          const { direction } = JSON.parse(
+            options!.body as string,
+          ) as TreeLayout;
+          const data = { ...saved, direction };
+          layouts["?type=spells"] = data;
+          return { data, historyEntryId: "entry-1" };
+        });
+      open();
+      await shownPlaces();
+      click("Add level line");
+      fireEvent.change(await screen.findByLabelText("Level or name"), {
+        target: { value: "10" },
+      });
+      click("Add");
+      click("Reads down");
+      await vi.waitFor(() =>
+        expect(apiWithHistoryEntry).toHaveBeenCalledTimes(2),
+      );
+      await act(async () => undefined);
+      expect(screen.getByRole("alert")).toHaveTextContent(/add the line/);
+      expect(screen.queryByRole("status")).toBeNull();
+
+      click("Reads across");
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "The tree now reads top to bottom.",
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("names both changes when two fail", async () => {
+      vi.mocked(apiWithHistoryEntry).mockRejectedValue(new Error("offline"));
+      open();
+      await shownPlaces();
+      click("Move the first card");
+      click("Reads down");
+      await vi.waitFor(() =>
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          /save the move.*change the direction/,
+        ),
+      );
+    });
+
+    it.each([
+      ["a relationship", () => click(/^Draw between/)],
+      [
+        "a new record",
+        () => {
+          click("Drag to empty space");
+          click("Create Inferno");
+        },
+      ],
+    ])(
+      "puts a card back when %s fails right after its move",
+      async (_what, change) => {
+        open();
+        const before = await shownPlaces();
+        // The page reads the tree again after the first failure, and the
+        // second change begins before the answer.
+        let answer!: () => void;
+        const read = vi.mocked(api).getMockImplementation()!;
+        const isTree = (path: string) => path.includes("/relationships/tree");
+        let reads = 0;
+        vi.mocked(api).mockImplementation((path, ...rest) =>
+          isTree(path) && reads++ === 0
+            ? new Promise((resolve) => {
+                answer = () => resolve(saved as never);
+              })
+            : read(path, ...rest),
+        );
+        vi.mocked(apiWithHistoryEntry).mockRejectedValue(new Error("offline"));
+        click("Move the first card");
+        await vi.waitFor(() => expect(reads).toBe(1));
+        expect(await shownPlaces()).not.toEqual(before);
+        change();
+        await act(async () => answer());
+        await vi.waitFor(async () =>
+          expect(await shownPlaces()).toEqual(before),
+        );
+      },
+    );
+  });
+
   it("works out a change from what the ones before it saved", async () => {
     address.query = "type=spells";
     layouts["?type=spells"] = {
@@ -848,7 +947,9 @@ describe("the skill tree page", () => {
 
   it("explains an empty tree", async () => {
     open();
-    expect(await screen.findByText("No lines yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Nothing connected yet"),
+    ).toBeInTheDocument();
   });
 
   it("saves a drawn line and offers to undo it", async () => {
@@ -1357,7 +1458,9 @@ describe("the skill tree page", () => {
   it("shows a line that someone else adds", async () => {
     address.mobile = true;
     open();
-    expect(await screen.findByText("No lines yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Nothing connected yet"),
+    ).toBeInTheDocument();
     // The page hears of changes once it has loaded.
     await vi.waitFor(() =>
       expect(api).toHaveBeenCalledWith("/projects/reach/relationships/tree"),
