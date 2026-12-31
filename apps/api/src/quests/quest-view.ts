@@ -3,6 +3,7 @@ import type {
   Quest,
   QuestNode,
   QuestPath,
+  QuestPoint,
   QuestSummary,
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
@@ -118,6 +119,7 @@ export const questSelect = {
       factUses: factUsesSelect,
       sortOrder: true,
       endingLineId: true,
+      points: true,
     },
   },
 } satisfies Prisma.QuestSelect;
@@ -165,6 +167,12 @@ function questNode(
   };
 }
 
+/** The points of a path as the API and the database keep them. */
+export function pathPoints(stored: Prisma.JsonValue): QuestPoint[] {
+  // Only written from checked points (see QuestPointDto).
+  return (stored as unknown as QuestPoint[] | null) ?? [];
+}
+
 /**
  * What leaves a card. A conversation card has one path per ending of its
  * conversation, in the order the endings are read, with the text and
@@ -180,7 +188,11 @@ export function pathsFrom(
 ): QuestPath[] {
   const stored = rows
     .filter((path) => path.fromNodeId === node.id)
-    .map(({ factUses, ...path }) => ({ ...path, ...usesView(factUses) }));
+    .map(({ factUses, points, ...path }) => ({
+      ...path,
+      ...usesView(factUses),
+      points: pathPoints(points),
+    }));
   if (!node.conversation) return stored;
   const endings = (
     outlines.get(node.conversation.id)?.paths?.endings ?? []
@@ -197,6 +209,7 @@ export function pathsFrom(
       makesTrue: ending.makesTrue,
       sortOrder: index,
       endingLineId: ending.id,
+      points: row?.points ?? [],
     };
   });
   const otherwise = stored.find((path) => path.endingLineId === null);
@@ -214,6 +227,7 @@ export function pathsFrom(
       makesTrue: [],
       sortOrder: endings.length,
       endingLineId: null,
+      points: otherwise?.points ?? [],
     },
   ];
 }

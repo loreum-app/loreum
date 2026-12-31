@@ -344,6 +344,7 @@ describe("Quests (integration)", () => {
           makesTrue: [],
           sortOrder: 0,
           endingLineId: null,
+          points: [],
         },
         {
           id: SPARE,
@@ -356,6 +357,7 @@ describe("Quests (integration)", () => {
           makesTrue: [],
           sortOrder: 0,
           endingLineId: null,
+          points: [],
         },
         {
           id: FIGHT,
@@ -368,8 +370,81 @@ describe("Quests (integration)", () => {
           makesTrue: [],
           sortOrder: 1,
           endingLineId: null,
+          points: [],
         },
       ]);
+    });
+
+    describe("the points a line passes through", () => {
+      const BEND = [
+        { x: 300, y: 90 },
+        { x: -40, y: 160 },
+      ];
+      const pointsOf = (body: { paths: { id: string; points: object[] }[] }) =>
+        body.paths.find((path) => path.id === SPARE)!.points;
+      const readPoints = async (slug: string) =>
+        pointsOf((await world.call("get", `/quests/${slug}`).expect(200)).body);
+
+      it("are saved in order, kept when the line leads to another card, and undone", async () => {
+        const quest = await createQuest("Relay");
+        await changeFlow(quest.slug, FLOW).expect(200);
+        const bent = await changeFlow(quest.slug, {
+          paths: [{ id: SPARE, points: BEND }],
+        }).expect(200);
+        expect(pointsOf(bent.body)).toEqual(BEND);
+
+        const led = await changeFlow(quest.slug, {
+          paths: [{ id: SPARE, toNodeId: WAR }],
+        }).expect(200);
+        expect(pointsOf(led.body)).toEqual(BEND);
+
+        const straight = await changeFlow(quest.slug, {
+          paths: [{ id: SPARE, points: [] }],
+        }).expect(200);
+        expect(pointsOf(straight.body)).toEqual([]);
+        await world.undo(straight).expect(200);
+        expect(await readPoints(quest.slug)).toEqual(BEND);
+        await world.undo(led).expect(200);
+        await world.undo(bent).expect(200);
+        expect(await readPoints(quest.slug)).toEqual([]);
+      });
+
+      it("go with the line, and come back when that is undone", async () => {
+        const quest = await createQuest("Relay");
+        await changeFlow(quest.slug, FLOW).expect(200);
+        await changeFlow(quest.slug, {
+          paths: [{ id: SPARE, points: BEND }],
+        }).expect(200);
+        for (const change of [
+          { paths: [{ id: SPARE, toNodeId: null }] },
+          { deleteNodeIds: [PEACE] },
+        ]) {
+          const gone = await changeFlow(quest.slug, change).expect(200);
+          expect(pointsOf(gone.body)).toEqual([]);
+          await world.undo(gone).expect(200);
+          expect(await readPoints(quest.slug)).toEqual(BEND);
+        }
+        const deleted = await changeFlow(quest.slug, {
+          deletePathIds: [SPARE],
+        }).expect(200);
+        await world.undo(deleted).expect(200);
+        expect(await readPoints(quest.slug)).toEqual(BEND);
+      });
+
+      it.each<[string, unknown]>([
+        ["text that is not a number", [{ x: "left", y: 2 }]],
+        ["a missing coordinate", [{ x: 1 }]],
+        ["a fraction", [{ x: 1.5, y: 2 }]],
+        ["a place too far away", [{ x: 1e9, y: 2 }]],
+        ["nothing", null],
+        ["too many points", Array.from({ length: 51 }, () => ({ x: 1, y: 2 }))],
+      ])("refuses %s", async (_, points) => {
+        const quest = await createQuest("Relay");
+        await changeFlow(quest.slug, FLOW).expect(200);
+        await changeFlow(quest.slug, {
+          paths: [{ id: SPARE, points }],
+        }).expect(400);
+      });
     });
 
     it("links a card to a place, an event, and characters", async () => {
@@ -597,6 +672,7 @@ describe("Quests (integration)", () => {
           makesTrue: ["Has the lamp"],
           sortOrder: 0,
           endingLineId: AGREES,
+          points: [],
         },
         {
           id: ON,
@@ -609,6 +685,7 @@ describe("Quests (integration)", () => {
           makesTrue: [],
           sortOrder: 1,
           endingLineId: REFUSES,
+          points: [],
         },
       ]);
     });
@@ -639,6 +716,7 @@ describe("Quests (integration)", () => {
         makesTrue: [],
         sortOrder: 0,
         endingLineId: null,
+        points: [],
       };
       expect(added.body.paths).toEqual([otherwise]);
 

@@ -1189,6 +1189,7 @@ describe("Project export (integration)", () => {
               questId: quest.id,
               fromNodeId: "cardlaunch0000000000",
               toNodeId: "cardbriefing00000000",
+              points: [{ x: 120, y: 40 }],
             },
           });
         });
@@ -1205,7 +1206,9 @@ describe("Project export (integration)", () => {
                 { kind: "CONVERSATION" },
                 { title: "Launch", characters: [{ entityId: leia.id }] },
               ],
-              paths: [{ id: "pathlaunch0000000000" }],
+              paths: [
+                { id: "pathlaunch0000000000", points: [{ x: 120, y: 40 }] },
+              ],
             },
           ]);
           expect(res.body.conversations).toMatchObject([

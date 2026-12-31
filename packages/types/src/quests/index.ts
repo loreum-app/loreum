@@ -21,6 +21,8 @@ export type CheckOutcome = "PASS" | "FAIL";
 export const QUEST_LIMITS = {
   nodes: 300,
   paths: 1000,
+  /** Points that one path's line passes through. */
+  points: 50,
   lines: 1000,
   /** Conditions, or outcomes, of one card, path, or line. */
   phrases: 20,
@@ -106,6 +108,12 @@ export interface QuestNode {
   makesTrue?: string[];
 }
 
+/** A place on the flowchart, in whole pixels at 100% zoom. */
+export interface QuestPoint {
+  x: number;
+  y: number;
+}
+
 export interface QuestPath {
   /**
    * Null for an ending of a conversation that has never been connected.
@@ -125,6 +133,8 @@ export interface QuestPath {
   makesTrue?: string[];
   sortOrder: number;
   endingLineId: string | null;
+  /** What its line on the flowchart passes through, from its start. */
+  points: QuestPoint[];
 }
 
 export interface Quest extends QuestSummary {
@@ -184,6 +194,8 @@ export interface QuestPathInput {
   onlyIf?: string[];
   makesTrue?: string[];
   sortOrder?: number;
+  /** Replaces all the points. A path that leads nowhere has none. */
+  points?: QuestPoint[];
   /**
    * The ending a new path from a CONVERSATION card continues. Without one, the
    * path is where the conversation leads when it ends any other way.

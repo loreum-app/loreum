@@ -159,6 +159,14 @@ export function pastQuestLimit(before: Quest, after: Quest): string | null {
   if (stored(after) > QUEST_LIMITS.paths && stored(after) > stored(before)) {
     return `A quest holds at most ${QUEST_LIMITS.paths.toLocaleString("en-US")} paths.`;
   }
+  const mostPoints = (quest: Quest) =>
+    Math.max(0, ...quest.paths.map((path) => path.points.length));
+  if (
+    mostPoints(after) > QUEST_LIMITS.points &&
+    mostPoints(after) > mostPoints(before)
+  ) {
+    return `A line holds at most ${QUEST_LIMITS.points} points.`;
+  }
   return null;
 }
 

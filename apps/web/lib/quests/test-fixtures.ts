@@ -97,6 +97,7 @@ export function path(
     outcomes: [],
     sortOrder: 0,
     endingLineId: null,
+    points: [],
     ...more,
   };
 }

@@ -539,6 +539,8 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     cardLinks: other("Card links", "Changed what a card links to", ["cards"]),
     cardLayout: other("Layout", "Moved cards", ["cards"]),
     pathOrder: other("Option order", "Reordered options", ["cards", "paths"]),
+    // Moving two cards also moves the points between them.
+    pathLines: other("Lines", "Bent a line", ["cards", "paths", "cardLayout"]),
     conditions: other("Conditions", "Changed conditions", ["cards", "paths"]),
   },
   Conversation: {

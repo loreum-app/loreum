@@ -14,7 +14,7 @@ import type {
   UpdateQuestRequest,
 } from "@loreum/types";
 import { omit } from "../common/utils/omit";
-import type { Prisma } from "../../generated/prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import {
   AuditLedgerService,
   type LedgerWriter,
@@ -50,6 +50,7 @@ import {
   assertWorldHasQuests,
 } from "./linked-records";
 import {
+  pathPoints,
   playerQuest,
   playerQuestSelect,
   questSelect,
@@ -481,8 +482,9 @@ async function flowOf(tx: Tx, questId: string): Promise<Flow> {
       outcomes: storedUses(factUses).outcomes,
       characterIds: characters.map(({ entityId }) => entityId).sort(),
     })),
-    paths: paths.map(({ factUses, ...path }) => ({
+    paths: paths.map(({ factUses, points, ...path }) => ({
       ...path,
+      points: points === null ? null : pathPoints(points),
       ...storedUses(factUses),
     })),
   };
@@ -491,8 +493,9 @@ async function flowOf(tx: Tx, questId: string): Promise<Flow> {
 /**
  * Locks the conversations a change gives cards or adds outcomes to, and
  * returns their ids. One that is being deleted is then gone before the change
- * looks for it, and one that a card is about to use is not deleted. Taken before the quest's lock and by id, the order in which
- * every write that locks several records takes them (see compareLockOrder).
+ * looks for it, and one that a card is about to use is not deleted. Taken
+ * before the quest's lock and by id, the order in which every write that locks
+ * several records takes them (see compareLockOrder).
  */
 async function lockConversations(
   tx: Tx,
@@ -582,6 +585,15 @@ async function endingsUsed(
   return endings;
 }
 
+/** A path as Prisma writes it. */
+function pathRow(path: FlowPath) {
+  const { points, ...row } = withoutUses(path);
+  return {
+    ...row,
+    points: points?.map(({ x, y }) => ({ x, y })) ?? Prisma.DbNull,
+  };
+}
+
 /**
  * Writes a flowchart's changes. Paths are deleted or led elsewhere before the
  * cards they led to are deleted, because the database refuses to delete a
@@ -649,10 +661,10 @@ async function writeFlow(
   });
 
   await tx.questPath.createMany({
-    data: paths.created.map((path) => ({ ...withoutUses(path), ...owner })),
+    data: paths.created.map((path) => ({ ...pathRow(path), ...owner })),
   });
   for (const path of paths.updated) {
-    const { id, ...data } = withoutUses(path);
+    const { id, ...data } = pathRow(path);
     await tx.questPath.update({ where: { id, ...owner }, data });
   }
 

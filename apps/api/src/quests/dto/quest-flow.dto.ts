@@ -21,6 +21,7 @@ import {
   type QuestNodeKind,
   type QuestOutcomeInput,
   type QuestPathInput,
+  type QuestPoint,
 } from "@loreum/types";
 import { QuestNodeKind as QuestNodeKinds } from "../../../generated/prisma/client";
 import { PROSE_MAX } from "../../common/prose-limits";
@@ -126,6 +127,20 @@ export class QuestNodeInputDto implements QuestNodeInput {
   makesTrue?: string[];
 }
 
+export class QuestPointDto implements QuestPoint {
+  @ApiProperty()
+  @IsInt()
+  @Min(-QUEST_POSITION_LIMIT)
+  @Max(QUEST_POSITION_LIMIT)
+  x!: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(-QUEST_POSITION_LIMIT)
+  @Max(QUEST_POSITION_LIMIT)
+  y!: number;
+}
+
 export class QuestPathInputDto implements QuestPathInput {
   @ApiProperty({ description: CLIENT_ID_NOTE })
   @IsString()
@@ -176,6 +191,18 @@ export class QuestPathInputDto implements QuestPathInput {
   @Min(-QUEST_POSITION_LIMIT)
   @Max(QUEST_POSITION_LIMIT)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    type: [QuestPointDto],
+    description:
+      "Points its line on the flowchart passes through, in order; replaces the whole list",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(QUEST_LIMITS.points)
+  @ValidateNested({ each: true })
+  @Type(() => QuestPointDto)
+  points?: QuestPointDto[];
 
   @ApiPropertyOptional({
     nullable: true,

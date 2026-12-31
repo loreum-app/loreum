@@ -153,6 +153,7 @@ const path = (
   outcomes: [],
   sortOrder: 0,
   endingLineId: null,
+  points: [],
   ...fields,
 });
 
