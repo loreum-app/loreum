@@ -142,6 +142,51 @@ export function placeForLine(
   };
 }
 
+/**
+ * The next place where a line can rest, on (1) or back (-1) along the tree,
+ * however far away it is. Outside the tree that is a row further. Null
+ * `forward` means that another line is in the way, and `problem` says which.
+ */
+export function nextPlaceForLine(
+  line: TreeLevel,
+  way: 1 | -1,
+  cards: readonly number[],
+  others: readonly TreeLevel[],
+): { forward: number | null; problem: string | null } {
+  const isAhead = (place: number) => (place - line.forward) * way > 0;
+  /** The middle of a stretch, or the first place of one without an end. */
+  const placeIn = ({ from, to }: { from: number; to: number }) =>
+    from === -Infinity
+      ? to - MARGIN
+      : to === Infinity
+        ? from + MARGIN
+        : (from + to) / 2;
+  const places = openStretches(
+    cards,
+    others.map(({ forward }) => forward),
+  ).map(placeIn);
+  // Where cards stand too close for a gap, a line goes between two middles.
+  const gaps = openStretches(cards, []).map(placeIn);
+  const middles = [
+    ...new Set(cards.map((from) => from + CHART_CARD.height / 2)),
+  ].sort((a, b) => a - b);
+  for (let i = 1; i < middles.length; i++) {
+    const between = (middles[i - 1]! + middles[i]!) / 2;
+    if (gaps.every((gap) => Math.abs(gap - between) > NEAR)) {
+      places.push(between);
+    }
+  }
+  const next = places.map(Math.ceil).filter(isAhead);
+  if (next.length === 0) next.push(line.forward + NEAR * way);
+  let problem: string | null = null;
+  for (const forward of next.sort((a, b) => (a - b) * way)) {
+    const found = levelLinesProblem([...others, { ...line, forward }]);
+    if (found === null) return { forward, problem: null };
+    problem ??= found;
+  }
+  return { forward: null, problem };
+}
+
 /** What someone typed for a line: a whole number is a level. */
 export function readLevelLine(
   text: string,

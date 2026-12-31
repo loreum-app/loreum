@@ -571,6 +571,14 @@ export function tidyTree(
   return withinLimits(tidy);
 }
 
+/** Whether every card and line is where the server can store it. */
+export function fitsLimits({ places, lines }: Arrangement): boolean {
+  const fits = (at: number) => Math.abs(at) <= TREE_LIMITS.position;
+  for (const { x, y } of places.values())
+    if (!fits(x) || !fits(y)) return false;
+  return lines.every(fits);
+}
+
 /** Moves the whole tree back when it reaches further than a card can be. */
 function withinLimits({ places, lines }: Arrangement): Arrangement {
   const shift = (values: number[]) => {

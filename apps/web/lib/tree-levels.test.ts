@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TreeLevel } from "@loreum/types";
 import {
   linesOutside,
+  nextPlaceForLine,
   placeForLine,
   readLevelLine,
   requirementNews,
@@ -68,6 +69,37 @@ describe("where a level line goes", () => {
       forward: 414,
       problem: null,
     });
+  });
+
+  it.each<[string, number, 1 | -1, number[], number]>([
+    ["to the next gap", 186, 1, ROWS, 414],
+    ["to the gap before", 414, -1, ROWS, 186],
+    ["across a gap many rows wide", 186, 1, [0, 228, 5000], 2686],
+    ["back out of a gap many rows wide", 2686, -1, [0, 228, 5000], 186],
+    ["out of the tree", 414, 1, ROWS, 642],
+    ["a row further outside it", 642, 1, ROWS, 870],
+    [
+      "past one card at a time where they leave no gap",
+      272,
+      1,
+      [0, 100, 200, 300, 400, 500],
+      322,
+    ],
+  ])("goes %s with an arrow key", (_where, from, way, cards, forward) => {
+    expect(nextPlaceForLine(line(10, from), way, cards, [])).toEqual({
+      forward,
+      problem: null,
+    });
+  });
+
+  it("doesn't go past a line that has to come after it", () => {
+    expect(nextPlaceForLine(line(10, 186), 1, ROWS, [line(20, 414)])).toEqual({
+      forward: null,
+      problem: "Level 10 has to come before level 20.",
+    });
+    expect(
+      nextPlaceForLine(line("Iron Age", 186), 1, ROWS, [line(20, 414)]),
+    ).toEqual({ forward: 642, problem: null });
   });
 
   it("tells how far lines reach out of the tree in every direction", () => {

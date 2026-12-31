@@ -66,6 +66,7 @@ const callbacks = {
   onAddLevel: vi.fn(),
   onOpenLevel: vi.fn(),
   onMoveLevel: vi.fn(),
+  onStepLevel: vi.fn(),
   onDirectionChange: vi.fn(),
   onAddLine: vi.fn(),
   onAddCard: vi.fn(),
@@ -406,16 +407,19 @@ describe("a level line across a skill tree", () => {
     },
   );
 
-  it("moves by a row with the arrow keys along the tree", () => {
+  it("is moved on and back with the arrow keys along the tree, and says so", () => {
     show({ direction: "up", levels: [ten] });
     const label = screen.getByRole("button", { name: "Level 10, edit" });
     for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft"]) {
       fireEvent.keyDown(label, { key });
     }
-    expect(callbacks.onMoveLevel.mock.calls).toEqual([
-      [ten, 414],
-      [ten, -42],
+    expect(callbacks.onStepLevel.mock.calls).toEqual([
+      [ten, 1],
+      [ten, -1],
     ]);
+    expect(label).toHaveAccessibleDescription(
+      "The up and down arrow keys move it.",
+    );
   });
 
   it("is shown to a reader, who can't change it", () => {

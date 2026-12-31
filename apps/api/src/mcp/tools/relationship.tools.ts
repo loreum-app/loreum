@@ -6,10 +6,7 @@ import {
   TREE_LIMITS,
   type TreeView,
 } from "@loreum/types";
-import {
-  TreeLayoutsService,
-  type SavedLayout,
-} from "../../relationships/tree-layouts.service";
+import { TreeLayoutsService } from "../../relationships/tree-layouts.service";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -119,7 +116,7 @@ export function registerRelationshipTools(
           .boolean()
           .optional()
           .describe(
-            "Removes every card's place first, and with it the shape that authors gave the tree. Refused in a tree with level lines",
+            "Removes every card's place first, and with it the shape that authors gave the tree. In a tree that keeps level lines, place its cards again in the same call",
           ),
         cards: z
           .array(
@@ -166,60 +163,21 @@ export function registerRelationshipTools(
           .max(TREE_LIMITS.levels)
           .optional()
           .describe(
-            "Level lines to add, change, or remove, in this order. Levels rise in the direction the tree reads. In a tree without places, place all its cards too",
+            "Level lines to add, change, or remove. In the end, levels rise in the direction the tree reads. In a tree without places, place all its cards too",
           ),
       }),
     },
     async ({ direction, startOver, cards = [], levels = [], ...tree }) => {
-      const { projectId } = ctx;
-      const view = treeOf(tree);
-      const audit = auditContextFromMcp(ctx);
-      let saved: SavedLayout | undefined;
-      if (startOver) {
-        saved = await treeLayouts.clearPlaces(projectId, view, audit);
-      }
-      if (cards.length) {
-        saved = await treeLayouts.arrange(
-          projectId,
-          { ...view, moved: cards, others: [] },
-          audit,
-        );
-      }
-      for (const { id, remove, forward, level, name } of levels) {
-        if (!id) {
-          if (remove || forward === undefined) {
-            throw new BadRequestException(
-              "A new level line needs forward, and a level or a name.",
-            );
-          }
-          saved = await treeLayouts.addLevel(
-            projectId,
-            { ...view, level, name, forward, others: [] },
-            audit,
-          );
-        } else if (remove) {
-          saved = await treeLayouts.removeLevel(projectId, id, view, audit);
-        } else {
-          saved = await treeLayouts.updateLevel(
-            projectId,
-            id,
-            { ...view, level, name, forward },
-            audit,
-          );
-        }
-      }
-      if (direction) {
-        saved = await treeLayouts.chooseDirection(
-          projectId,
-          { ...view, direction },
-          audit,
-        );
-      }
-      if (!saved) {
+      if (!direction && !startOver && !cards.length && !levels.length) {
         throw new BadRequestException(
           "Send direction, cards, levels, or startOver: true.",
         );
       }
+      const saved = await treeLayouts.layOut(
+        ctx.projectId,
+        { ...treeOf(tree), direction, startOver, cards, levels },
+        auditContextFromMcp(ctx),
+      );
       return saved.layout;
     },
   );

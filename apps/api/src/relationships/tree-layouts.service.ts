@@ -8,6 +8,7 @@ import { levelLinesProblem } from "@loreum/references";
 import {
   type AddTreeLevelRequest,
   type ArrangeTreeRequest,
+  type TreeDirection,
   type TreeDirectionRequest,
   TREE_LIMITS,
   type TreeLayout,
@@ -25,6 +26,24 @@ import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
 import { loadRequirements } from "./tree-requirements";
+
+/** A level line to add (without `id`), change, or remove. */
+export interface TreeLevelChange {
+  id?: string;
+  level?: number;
+  name?: string;
+  forward?: number;
+  remove?: boolean;
+}
+
+/** Changes to one tree that are saved together. */
+export type TreeChanges = TreeView & {
+  direction?: TreeDirection;
+  /** Forgets where the cards were first. */
+  startOver?: boolean;
+  cards: readonly TreePlace[];
+  levels: readonly TreeLevelChange[];
+};
 
 /** The columns of tree_layouts that say which tree a row is of. */
 interface TreeKey {
@@ -80,7 +99,7 @@ export class TreeLayoutsService {
       direction: null,
       places: [],
       levels: [],
-      requirements: await this.requirements(projectId, visibility, db),
+      requirements: [],
     };
     const key = await findKey(db, projectId, view, visibility);
     if (!key) return layout;
@@ -97,6 +116,7 @@ export class TreeLayoutsService {
         levels: LEVELS,
       },
     });
+    layout.requirements = await this.requirements(projectId, visibility, db);
     layout.levels = row?.levels ?? [];
     layout.places = row?.places ?? [];
     layout.direction = row?.direction ?? null;
@@ -212,7 +232,7 @@ export class TreeLayoutsService {
       const changed = [...wanted.values()].filter(
         (place) => !samePlace(place, stored.get(place.entityId)),
       );
-      if (!changed.length) return linesMoved;
+      if (!changed.length && !linesMoved) return false;
       const kept = unplaced(others, stored).filter(
         ({ entityId }) => !wanted.has(entityId),
       );
@@ -246,9 +266,7 @@ export class TreeLayoutsService {
         ...LEVELS,
       });
       if (lines.length >= TREE_LIMITS.levels) {
-        throw new BadRequestException(
-          `A tree can have ${TREE_LIMITS.levels} level lines.`,
-        );
+        throw new BadRequestException(TOO_MANY_LINES);
       }
       assertLines([...lines, { ...asked, forward }]);
       const stored = await storedPlaces(tx, layoutId);
@@ -335,9 +353,7 @@ export class TreeLayoutsService {
   ): Promise<SavedLayout> {
     return this.change(projectId, view, audit, async (tx, layoutId) => {
       if (await tx.treeLevel.count({ where: { layoutId } })) {
-        throw new BadRequestException(
-          "Remove the level lines first. They need the places of the cards.",
-        );
+        throw new BadRequestException(LINES_NEED_PLACES);
       }
       const { count } = await tx.treePlace.deleteMany({
         where: { layoutId },
@@ -351,15 +367,59 @@ export class TreeLayoutsService {
     { direction, ...view }: TreeDirectionRequest,
     audit: AuditContext | undefined,
   ): Promise<SavedLayout> {
-    return this.change(projectId, view, audit, async (tx, id) => {
-      const { count } = await tx.treeLayout.updateMany({
-        where: {
-          id,
-          OR: [{ direction: null }, { direction: { not: direction } }],
-        },
-        data: { direction },
+    return this.change(projectId, view, audit, (tx, layoutId) =>
+      turn(tx, layoutId, direction),
+    );
+  }
+
+  /**
+   * Makes several changes to a tree as one: all of them are saved, or none.
+   * Only the lines that are there in the end have to rise.
+   */
+  layOut(
+    projectId: string,
+    { direction, startOver, cards, levels, ...view }: TreeChanges,
+    audit: AuditContext | undefined,
+  ): Promise<SavedLayout> {
+    const wanted = new Map(cards.map((place) => [place.entityId, place]));
+    if (wanted.size !== cards.length) {
+      throw new BadRequestException("Send each card once.");
+    }
+    return this.change(projectId, view, audit, async (tx, layoutId) => {
+      const lines = await tx.treeLevel.findMany({
+        where: { layoutId },
+        ...LEVELS,
       });
-      return count > 0;
+      const next = editedLines(lines, levels);
+      if (startOver && next.length && !cards.length) {
+        throw new BadRequestException(LINES_NEED_PLACES);
+      }
+      let changed = false;
+      if (startOver) {
+        const { count } = await tx.treePlace.deleteMany({
+          where: { layoutId },
+        });
+        changed = count > 0;
+      }
+      const stored = await storedPlaces(tx, layoutId);
+      const moved = cards.filter(
+        (place) => !samePlace(place, stored.get(place.entityId)),
+      );
+      const present = await writePlaces(tx, projectId, layoutId, moved);
+      if (moved.some(({ entityId }) => !present.has(entityId))) {
+        throw new NotFoundException("A card you placed is gone.");
+      }
+      if (next.length && !stored.size && !present.size) {
+        throw new BadRequestException("Place the tree's cards first.");
+      }
+      const linesChanged = await writeLines(
+        tx,
+        { projectId, layoutId },
+        lines,
+        next,
+      );
+      const turned = direction && (await turn(tx, layoutId, direction));
+      return changed || moved.length > 0 || linesChanged || Boolean(turned);
     });
   }
 
@@ -437,7 +497,10 @@ async function lockLayout(
   );
 }
 
+const LINES_NEED_PLACES =
+  "Remove the level lines first. They need the places of the cards.";
 const LINE_GONE = "That level line is gone. Reload the page.";
+const TOO_MANY_LINES = `A tree can have ${TREE_LIMITS.levels} level lines.`;
 const LEVEL_OR_NAME = "Send a level or a name.";
 
 /** The level or name that a line is given, or null when neither was sent. */
@@ -456,6 +519,103 @@ function levelOrName(
 function assertLines(lines: Parameters<typeof levelLinesProblem>[0]): void {
   const problem = levelLinesProblem(lines);
   if (problem) throw new BadRequestException(problem);
+}
+
+/** Turns a tree. Says whether it read another way before. */
+async function turn(
+  tx: Tx,
+  layoutId: string,
+  direction: TreeDirection,
+): Promise<boolean> {
+  const { count } = await tx.treeLayout.updateMany({
+    where: {
+      id: layoutId,
+      OR: [{ direction: null }, { direction: { not: direction } }],
+    },
+    data: { direction },
+  });
+  return count > 0;
+}
+
+/** A line of a tree. A new one has no id yet. */
+type EditedLine = Omit<TreeLevel, "id"> & { id: string | null };
+
+/** The lines of a tree after these changes, which have to go together. */
+function editedLines(
+  lines: readonly TreeLevel[],
+  changes: readonly TreeLevelChange[],
+): EditedLine[] {
+  const next = new Map(
+    lines.map((line): [string, EditedLine] => [line.id, line]),
+  );
+  const added: EditedLine[] = [];
+  for (const { id, remove, forward, level, name } of changes) {
+    const asked = levelOrName(level, name);
+    if (!id) {
+      if (remove || forward === undefined || !asked) {
+        throw new BadRequestException(
+          "A new level line needs forward, and a level or a name.",
+        );
+      }
+      added.push({ id: null, forward, ...asked });
+      continue;
+    }
+    const line = next.get(id);
+    if (!line) throw new NotFoundException(LINE_GONE);
+    if (remove) next.delete(id);
+    else {
+      next.set(id, {
+        ...line,
+        ...asked,
+        ...(forward !== undefined && { forward }),
+      });
+    }
+  }
+  const all = [...next.values(), ...added];
+  if (all.length > TREE_LIMITS.levels) {
+    throw new BadRequestException(TOO_MANY_LINES);
+  }
+  assertLines(all);
+  return all;
+}
+
+/** Stores what differs between two lists of lines. Says whether any did. */
+async function writeLines(
+  tx: Tx,
+  tree: { projectId: string; layoutId: string },
+  before: readonly TreeLevel[],
+  after: readonly EditedLine[],
+): Promise<boolean> {
+  const kept = new Map(after.map((line) => [line.id, line]));
+  const removed = before.filter(({ id }) => !kept.has(id));
+  if (removed.length) {
+    await tx.treeLevel.deleteMany({
+      where: { id: { in: removed.map(({ id }) => id) } },
+    });
+  }
+  let changed = removed.length > 0;
+  const stored = new Map(before.map((line) => [line.id, line]));
+  for (const { id, forward, level, name } of after) {
+    const line = id === null ? undefined : stored.get(id);
+    if (!line) {
+      await tx.treeLevel.create({
+        data: { ...tree, forward, level, name },
+        select: { id: true },
+      });
+    } else if (
+      line.forward !== forward ||
+      line.level !== level ||
+      line.name !== name
+    ) {
+      await tx.treeLevel.update({
+        where: { id: line.id },
+        data: { forward, level, name },
+        select: { id: true },
+      });
+    } else continue;
+    changed = true;
+  }
+  return changed;
 }
 
 const sameLines = (

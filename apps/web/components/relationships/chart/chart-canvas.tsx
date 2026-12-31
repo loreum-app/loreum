@@ -6,6 +6,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -75,7 +76,6 @@ import { entityPath } from "@/lib/references";
 import {
   CHART_CARD,
   drawnEnds,
-  STEP_GAP,
   TREE_DIRECTION_LABELS,
   type ChartCard,
   type Places,
@@ -369,6 +369,7 @@ function LevelLine({
   direction,
   placeFor,
   onMove,
+  onStep,
   onOpen,
 }: {
   line: TreeLevel;
@@ -376,6 +377,7 @@ function LevelLine({
   placeFor: (line: TreeLevel, wanted: number) => number;
   /** Null when nobody may change the line here. */
   onMove: ((line: TreeLevel, wanted: number) => void) | null;
+  onStep: (line: TreeLevel, way: 1 | -1) => void;
   onOpen: (line: TreeLevel) => void;
 }) {
   const flow = useReactFlow();
@@ -396,6 +398,7 @@ function LevelLine({
     return shownLine(across ? point.x : point.y, direction);
   };
   const canMove = onMove !== null;
+  const keysHelp = useId();
   const drag = onMove && {
     onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
@@ -465,11 +468,18 @@ function LevelLine({
           )}
         />
       </div>
+      {canMove && (
+        <span id={keysHelp} hidden>
+          The {across ? "left and right" : "up and down"} arrow keys move it.
+        </span>
+      )}
       {canMove ? (
         <button
           type="button"
           {...drag}
           aria-label={`${text}, edit`}
+          aria-describedby={keysHelp}
+          aria-keyshortcuts={Object.keys(LINE_KEYS[direction]).join(" ")}
           title={text}
           className={cn(
             labelClass,
@@ -482,13 +492,10 @@ function LevelLine({
             press.current = null;
           }}
           onKeyDown={(event) => {
-            const step = LINE_KEYS[direction][event.key];
-            if (!step) return;
+            const way = LINE_KEYS[direction][event.key];
+            if (!way) return;
             event.preventDefault();
-            onMove?.(
-              line,
-              line.forward + step * (CHART_CARD.height + STEP_GAP),
-            );
+            onStep(line, way);
           }}
         >
           {label}
@@ -513,6 +520,8 @@ export interface ChartCanvasProps {
   levels: readonly TreeLevel[];
   /** Where a level line goes that someone puts at `wanted`. */
   linePlaceFor: (line: TreeLevel, wanted: number) => number;
+  /** An arrow key moves a line on (1) or back (-1) along the tree. */
+  onStepLevel: (line: TreeLevel, way: 1 | -1) => void;
   /**
    * What cards need beyond the level lines they are past, by id, such as
    * "level 10". Must keep its identity between renders.
@@ -555,6 +564,7 @@ function Canvas({
   onAddLevel,
   onOpenLevel,
   onMoveLevel,
+  onStepLevel,
   onDirectionChange,
   onAddLine,
   onAddCard,
@@ -852,6 +862,7 @@ function Canvas({
             direction={direction}
             placeFor={linePlaceFor}
             onMove={readOnly ? null : onMoveLevel}
+            onStep={onStepLevel}
             onOpen={onOpenLevel}
           />
         ))}

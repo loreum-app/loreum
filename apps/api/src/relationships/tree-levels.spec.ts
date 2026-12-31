@@ -12,6 +12,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { TestMcpClient } from "../test/mcp-client";
 import { questWorld, type QuestWorld } from "../test/quest-world";
+import { loadRequirements, requirementOf } from "./tree-requirements";
 import type { Session } from "../test/world-members";
 
 type Who = Pick<Session, "cookie" | "csrfToken">;
@@ -433,4 +434,209 @@ describe("Level lines across a skill tree (integration)", () => {
       }),
     ).toEqual([true, ["12 at 186"]]);
   });
+
+  it("saves a call over MCP that changes cards, lines, and the direction whole or not at all, as one history entry", async () => {
+    await add(10, 186).expect(200);
+    const second = await add(20, 414).expect(200);
+    const [ten, twenty] = (second.body as TreeLayout).levels;
+    const before = await layout();
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(world.projectId, world.owner.userId, {
+        name: "rw",
+        permissions: "READ_WRITE",
+      });
+    const mcp = new TestMcpClient(app, `/v1/mcp/${world.slug}`, key);
+    const arrange = (input: object) =>
+      mcp.run("relationships", {
+        arrange_tree: { typeSlug: "spells", ...input },
+      });
+    const entries = () =>
+      prisma.ledgerEntry.count({ where: { targetModel: "TreeLayout" } });
+    const written = await entries();
+
+    // The last line is refused, after cards, a removal, and a new start.
+    for (const refused of [
+      {
+        direction: "up",
+        cards: [at("Fireball", 5, 5)],
+        levels: [
+          { id: ten!.id, remove: true },
+          { id: "gone", level: 3 },
+        ],
+      },
+      {
+        startOver: true,
+        cards: [at("Fireball", 5, 5)],
+        levels: [{ level: 5, forward: 600 }],
+      },
+      { startOver: true },
+    ]) {
+      expect((await arrange(refused)).ok).toBe(false);
+      expect(await layout()).toEqual(before);
+    }
+    expect(await entries()).toBe(written);
+
+    // Both lines move past where the other was, which only works together.
+    const moved = shown().map((place) => ({
+      ...place,
+      forward: place.forward + 300,
+    }));
+    const saved = await arrange({
+      startOver: true,
+      direction: "up",
+      cards: moved,
+      levels: [
+        { id: ten!.id, forward: 486 },
+        { id: twenty!.id, forward: 714 },
+        { name: "Bronze Age", forward: 900 },
+      ],
+    });
+    expect(saved.ok, saved.text).toBe(true);
+    const after = await layout();
+    expect([after.direction, lines(after)]).toEqual([
+      "up",
+      ["10 at 486", "20 at 714", "Bronze Age at 900"],
+    ]);
+    expect(after.places).toEqual(
+      [...moved].sort((a, b) => (a.entityId < b.entityId ? -1 : 1)),
+    );
+    expect(await entries()).toBe(written + 1);
+
+    const entry = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetModel: "TreeLayout" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+    await world
+      .call("post", `/history/${entry.operationId ?? entry.id}/undo`)
+      .expect(200);
+    expect(await layout()).toEqual(before);
+  });
+
+  it("keeps a new card where it is shown when only a line moves along", async () => {
+    await add(10, 186).expect(200);
+    await spell("Ice");
+    const ice = at("Ice", 456, 228);
+    const [line] = (await layout()).levels;
+    const saved = await world
+      .call("put", "/relationships/tree/places", {
+        ...view,
+        moved: [at("Fireball", 0, 0)],
+        others: [...shown().slice(1), ice],
+        levels: [{ id: line!.id, forward: 190 }],
+      })
+      .expect(200);
+    expect((saved.body as TreeLayout).places).toContainEqual(ice);
+    expect(lines(await layout())).toEqual(["10 at 190"]);
+  });
+
+  it("finds for one record alone what it finds for it among all, in worlds of every shape", async () => {
+    await cleanDatabase(prisma);
+    world = await questWorld(app, prisma, module);
+    const { projectId } = world;
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % below;
+    };
+    let needing = 0;
+    for (let round = 0; round < 25; round++) {
+      await prisma.itemType.deleteMany({ where: { projectId } });
+      await prisma.entity.deleteMany({ where: { projectId } });
+      await prisma.treeLayout.deleteMany({ where: { projectId } });
+      const types = await prisma.itemType.createManyAndReturn({
+        data: ["Spells", "Techs"].map((name) => ({
+          projectId,
+          name,
+          slug: name.toLowerCase(),
+        })),
+      });
+      const records = await prisma.entity.createManyAndReturn({
+        data: Array.from({ length: 14 }, (_, i) => ({
+          projectId,
+          type: i < 12 ? ("ITEM" as const) : ("CHARACTER" as const),
+          name: `R${i}`,
+          slug: `r${i}`,
+        })),
+      });
+      const recordIds = records.map(({ id }) => id);
+      const any = () => recordIds[random(recordIds.length)]!;
+      const [school, hiddenSchool] = [recordIds[12]!, recordIds[13]!];
+      const isHidden = (id: string) => id === hiddenSchool;
+      await prisma.item.createMany({
+        data: recordIds.slice(0, 12).map((entityId) => ({
+          entityId,
+          itemTypeId: types[random(2)]!.id,
+          fields: { school: [school, hiddenSchool, null][random(3)] },
+        })),
+      });
+      // Some of these are rings, and some lead out of a type.
+      await prisma.relationship.createMany({
+        data: Array.from({ length: random(18) }, () => ({
+          projectId,
+          sourceEntityId: any(),
+          targetEntityId: any(),
+          label: "Needs",
+          meaning: (
+            [null, "strong_against", "needs", "needs", "needs"] as const
+          )[random(5)],
+        })).filter((rel) => rel.sourceEntityId !== rel.targetEntityId),
+      });
+      const views = [
+        {},
+        { itemTypeId: types[0]!.id },
+        { itemTypeId: types[1]!.id },
+        { itemTypeId: types[0]!.id, linkField: "school", linkEntityId: school },
+        {
+          itemTypeId: types[1]!.id,
+          linkField: "school",
+          linkEntityId: hiddenSchool,
+        },
+      ].filter(() => random(3) > 0);
+      for (const tree of views) {
+        const names = ["Stone", "Bronze", "Iron"];
+        await prisma.treeLayout.create({
+          data: {
+            projectId,
+            ...tree,
+            levels: {
+              create: [100, 300, 500, 700]
+                .slice(random(5))
+                .map((forward, i) =>
+                  random(2)
+                    ? { forward, level: (i + 1) * 5 + random(5) }
+                    : { forward, name: names[random(3)]! },
+                ),
+            },
+            places: {
+              // Also of records that aren't in the tree.
+              create: recordIds
+                .filter(() => random(4) > 0)
+                .map((entityId) => ({
+                  entityId,
+                  forward: random(800),
+                  side: 0,
+                })),
+            },
+          },
+        });
+      }
+
+      const all = await loadRequirements(prisma, projectId, isHidden);
+      needing += all.size;
+      const alone = await Promise.all(
+        recordIds.map(async (id) => [
+          id,
+          await requirementOf(prisma, { projectId, id }, isHidden),
+        ]),
+      );
+      expect(alone, `round ${round}`).toEqual(
+        recordIds.map((id) => {
+          const found = all.get(id);
+          return [id, found ? { level: found.level, name: found.name } : null];
+        }),
+      );
+    }
+    expect(needing).toBeGreaterThan(50);
+  }, 60_000);
 });

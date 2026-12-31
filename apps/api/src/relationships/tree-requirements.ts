@@ -2,6 +2,9 @@ import { recordRequirements, type RankedRequirement } from "@loreum/references";
 import type { LevelRequirement } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
 
+/** A record that needs more than this is worked out with the whole world. */
+const MOST_ASKED = 5_000;
+
 const inOrder = { orderBy: { forward: "asc" } } as const;
 
 /**
@@ -11,10 +14,30 @@ const inOrder = { orderBy: { forward: "asc" } } as const;
  * a hidden record, such as a secret school's, don't. The caller leaves out
  * the hidden records themselves.
  */
-export async function loadRequirements(
+export function loadRequirements(
   db: Tx,
   projectId: string,
   isHidden: (entityId: string) => boolean,
+): Promise<ReadonlyMap<string, RankedRequirement>> {
+  return requirementsOf(db, projectId, isHidden, null);
+}
+
+/** What one record needs, or null for nothing. Reads only what it depends on. */
+export async function requirementOf(
+  db: Tx,
+  { projectId, id }: { projectId: string; id: string },
+  isHidden: (entityId: string) => boolean,
+): Promise<LevelRequirement | null> {
+  const found = (await requirementsOf(db, projectId, isHidden, id)).get(id);
+  return found ? { level: found.level, name: found.name } : null;
+}
+
+/** `only` is the one record that is asked about, or null for all of them. */
+async function requirementsOf(
+  db: Tx,
+  projectId: string,
+  isHidden: (entityId: string) => boolean,
+  only: string | null,
 ): Promise<ReadonlyMap<string, RankedRequirement>> {
   const layouts = (
     await db.treeLayout.findMany({
@@ -26,6 +49,7 @@ export async function loadRequirements(
         { id: "asc" },
       ],
       select: {
+        id: true,
         itemTypeId: true,
         linkField: true,
         linkEntityId: true,
@@ -33,19 +57,58 @@ export async function loadRequirements(
           ...inOrder,
           select: { forward: true, level: true, name: true },
         },
-        places: { select: { entityId: true, forward: true } },
       },
     })
   ).filter(({ linkEntityId }) => !linkEntityId || !isHidden(linkEntityId));
   if (!layouts.length) return new Map();
 
+  // One record depends on its own cards, and on those of all it needs.
+  let asked = only === null ? null : await withAllItNeeds(db, projectId, only);
+  if (asked && asked.length > MOST_ASKED) asked = null;
+  const places = await db.treePlace.findMany({
+    where: {
+      layoutId: { in: layouts.map(({ id }) => id) },
+      ...(asked && { entityId: { in: asked } }),
+    },
+    select: { layoutId: true, entityId: true, forward: true },
+  });
+  if (!places.length) return new Map();
+  const cardsOf = new Map(
+    layouts.map(({ id }): [string, typeof places] => [id, []]),
+  );
+  for (const place of places) cardsOf.get(place.layoutId)!.push(place);
+
   const relationships = await db.relationship.findMany({
-    where: { projectId, meaning: { not: null } },
+    where: {
+      projectId,
+      meaning: { not: null },
+      ...(asked && {
+        OR: [
+          { sourceEntityId: { in: asked } },
+          { targetEntityId: { in: asked } },
+        ],
+      }),
+    },
     select: { sourceEntityId: true, targetEntityId: true, meaning: true },
   });
   const typeIds = layouts.flatMap(({ itemTypeId }) => itemTypeId ?? []);
   const items = await db.item.findMany({
-    where: { itemTypeId: { in: typeIds } },
+    where: {
+      itemTypeId: { in: typeIds },
+      ...(asked && {
+        entityId: {
+          in: [
+            ...new Set([
+              ...asked,
+              ...relationships.flatMap((rel) => [
+                rel.sourceEntityId,
+                rel.targetEntityId,
+              ]),
+            ]),
+          ],
+        },
+      }),
+    },
     select: {
       entityId: true,
       itemTypeId: true,
@@ -79,7 +142,9 @@ export async function loadRequirements(
     }
     return {
       lines: layout.levels,
-      cards: layout.places.filter(({ entityId }) => shown.has(entityId)),
+      cards: cardsOf
+        .get(layout.id)!
+        .filter(({ entityId }) => shown.has(entityId)),
     };
   });
   return recordRequirements(
@@ -93,12 +158,21 @@ export async function loadRequirements(
   );
 }
 
-/** What one record needs, or null for nothing. */
-export async function requirementOf(
+/** A record and all it needs, however far back. A ring ends the search. */
+async function withAllItNeeds(
   db: Tx,
-  { projectId, id }: { projectId: string; id: string },
-  isHidden: (entityId: string) => boolean,
-): Promise<LevelRequirement | null> {
-  const found = (await loadRequirements(db, projectId, isHidden)).get(id);
-  return found ? { level: found.level, name: found.name } : null;
+  projectId: string,
+  id: string,
+): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE "needed"("id") AS (
+      SELECT ${id}::text
+      UNION
+      SELECT "rel"."targetEntityId"
+      FROM "needed"
+      JOIN "relationships" "rel" ON "rel"."sourceEntityId" = "needed"."id"
+      WHERE "rel"."projectId" = ${projectId} AND "rel"."meaning" = 'needs'
+    )
+    SELECT "id" FROM "needed"`;
+  return rows.map((row) => row.id);
 }
