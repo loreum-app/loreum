@@ -151,6 +151,8 @@ export interface CreateEntityRequest {
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
   imageUrl?: string;
+  /** An icon name from the web app's icon picker. */
+  icon?: string;
   /** One of the kinds the world defines for the type. */
   kind?: string;
   tags?: string[];
@@ -184,6 +186,8 @@ export interface UpdateEntityRequest extends ExpectsValues {
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
   imageUrl?: string;
+  /** An icon name from the web app's icon picker; null shows the type's icon. */
+  icon?: string | null;
   /** One of the kinds the world defines for the type; null clears it. */
   kind?: string | null;
   tags?: string[];

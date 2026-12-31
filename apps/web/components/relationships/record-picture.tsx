@@ -16,7 +16,7 @@ export function useTypeLook(entity: Entity) {
   return { itemType, builtInColor, color: itemType?.color ?? builtInColor };
 }
 
-/** A record's profile image, or its type's icon when it has none. */
+/** A record's profile image, or without one its own icon or its type's. */
 export function RecordPicture({
   entity,
   size,
@@ -32,6 +32,7 @@ export function RecordPicture({
       type={entity.type}
       itemType={itemType}
       builtInColor={builtInColor}
+      ownIcon={entity.icon}
       size={size}
     />
   );

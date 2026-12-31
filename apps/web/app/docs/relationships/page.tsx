@@ -119,6 +119,7 @@ export default function RelationshipsDocsPage() {
           "Point at a card to see its dots, and drag from a dot to another card to draw a line",
           "Drag from a dot to an empty space to add a new record with its line: the dot where the tree starts adds something the card needs, and the others add something that needs the card",
           "Click a line to change or delete its relationship",
+          "Point at a card and use the button in its corner to choose its icon or image",
           "Narrow the tree to one type, and then to one link, such as the spells of one school",
         ]}
       />

@@ -136,6 +136,16 @@ export class CreateEntityDto implements CreateEntityRequest {
   imageUrl?: string;
 
   @ApiPropertyOptional({
+    example: "flame",
+    description:
+      "Icon name from the web app's icon picker (lucide), shown when the record has no image.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  icon?: string;
+
+  @ApiPropertyOptional({
     description:
       "One of the kinds the world defines for the type (characters, locations, organizations). Fields of that kind apply to the entity.",
     example: "Droid",

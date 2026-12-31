@@ -937,6 +937,7 @@ export class EntitiesService {
         secrets: dto.secrets,
         notes: dto.notes,
         imageUrl: dto.imageUrl,
+        icon: dto.icon || null,
         secret: secretFlag(this.config, dto.secret),
       },
     });
@@ -1330,6 +1331,24 @@ export class EntitiesService {
     audit: AuditContext | undefined,
     writer: Visibility,
   ) {
+    const { entity } = await this.updateWithEntry(
+      projectId,
+      slug,
+      dto,
+      audit,
+      writer,
+    );
+    return entity;
+  }
+
+  /** Like `update`, and also names the history entry it recorded, if any. */
+  async updateWithEntry(
+    projectId: string,
+    slug: string,
+    dto: EntityChanges,
+    audit: AuditContext | undefined,
+    writer: Visibility,
+  ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const { id } = await this.applyUpdate(
         tx,
@@ -1340,7 +1359,7 @@ export class EntitiesService {
         writer,
         audit,
       );
-      return this.hubView(
+      const entity = await this.hubView(
         tx,
         await tx.entity.findUniqueOrThrow({
           where: { id },
@@ -1351,6 +1370,10 @@ export class EntitiesService {
         // name the character goes by.
         namesTheCharacter(dto) ? await writer.refreshed(tx) : writer,
       );
+      return {
+        entity,
+        historyEntryId: ledger.entryIdFor("Entity", id) ?? null,
+      };
     });
   }
 
@@ -1492,6 +1515,7 @@ export class EntitiesService {
         ? await this.checkedKind(tx, projectId, entity.type, dto.kind)
         : entity.kind;
     if (dto.kind !== undefined) data.kind = kind;
+    if (dto.icon !== undefined) data.icon = dto.icon || null;
     if (dto.summary !== undefined) data.summary = dto.summary;
     if (writer.restricted) await assertTextsAsShown(tx, id, dto, writer);
     const { texts, sectionsChanged } = await saveSections(tx, this.config, {

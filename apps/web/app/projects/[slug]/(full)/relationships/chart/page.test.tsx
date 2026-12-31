@@ -51,6 +51,7 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
     onDirectionChange,
     onAddLine,
     onAddCard,
+    onChoosePicture,
   }: ChartCanvasProps) => (
     <>
       <button
@@ -84,6 +85,22 @@ vi.mock("@/components/relationships/chart/chart-canvas", () => ({
         }
       >
         Reads {direction}
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onChoosePicture({ entity: chart.cards[0]!.entity, choosing: "icon" })
+        }
+      >
+        Choose icon
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onChoosePicture({ entity: chart.cards[0]!.entity, choosing: "image" })
+        }
+      >
+        Choose image
       </button>
     </>
   ),
@@ -359,6 +376,49 @@ describe("the skill tree page", () => {
       }),
     );
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("saves the icon chosen for a card and offers to undo it", async () => {
+    address.query = "type=spells";
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: {},
+      historyEntryId: "entry-2",
+    });
+    open();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Choose icon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "flame" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Blaze has a new icon.",
+    );
+    expect(vi.mocked(apiWithHistoryEntry).mock.calls).toEqual([
+      [
+        "/projects/reach/entities/blaze",
+        { method: "PATCH", body: JSON.stringify({ icon: "flame" }) },
+      ],
+    ]);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens a card's gallery to choose its image", async () => {
+    address.query = "type=spells";
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/images") ? [] : answer(path),
+    );
+    open();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose image" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Images of Blaze",
+    });
+    expect(await within(dialog).findByTestId("entity-gallery")).toBeVisible();
+    expect(api).toHaveBeenCalledWith("/projects/reach/entities/blaze/images");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("names records that need each other in a circle", async () => {

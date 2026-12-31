@@ -29,7 +29,12 @@ import { LoadFailure } from "@/components/load-failure";
 import type {
   NewCard,
   NewLine,
+  PictureChoice,
 } from "@/components/relationships/chart/chart-canvas";
+import {
+  RecordIconDialog,
+  RecordImageDialog,
+} from "@/components/relationships/picture-dialogs";
 import { ChartList } from "@/components/relationships/chart-list";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, apiWithHistoryEntry } from "@/lib/api";
@@ -110,6 +115,7 @@ export default function RelationshipChartPage() {
   const [adding, setAdding] = useState<"record" | "line" | null>(null);
   /** The card a new record was drawn from, while its dialog is open. */
   const [addingTo, setAddingTo] = useState<NewCard | null>(null);
+  const [picturing, setPicturing] = useState<PictureChoice | null>(null);
   const [reveal, setReveal] = useState<readonly string[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const { project } = useProject();
@@ -248,6 +254,28 @@ export default function RelationshipChartPage() {
     });
     setReveal([card.entity.id, created.id]);
     return created;
+  };
+
+  const saveIcon = async ({ name, slug: entitySlug }: Entity, icon: string) => {
+    setPicturing(null);
+    setNotice(null);
+    try {
+      const { historyEntryId } = await apiWithHistoryEntry<Entity>(
+        `/projects/${slug}/entities/${entitySlug}`,
+        { method: "PATCH", body: JSON.stringify({ icon: icon || null }) },
+      );
+      setNotice({
+        kind: "done",
+        text: icon ? `${name} has a new icon.` : `${name} has its type's icon.`,
+        historyEntryId,
+      });
+      reload();
+    } catch (error) {
+      setNotice({
+        kind: "failed",
+        text: failureMessage(error, "save the icon"),
+      });
+    }
   };
 
   const undo = async (historyEntryId: string) => {
@@ -416,6 +444,7 @@ export default function RelationshipChartPage() {
             onDirectionChange={setDirection}
             onAddLine={(line) => void addLine(line)}
             onAddCard={setAddingTo}
+            onChoosePicture={setPicturing}
           />
         )}
         {notice && (
@@ -480,6 +509,21 @@ export default function RelationshipChartPage() {
             setAddingTo(null);
             reload();
           }}
+        />
+      )}
+      {picturing?.choosing === "icon" && (
+        <RecordIconDialog
+          entity={picturing.entity}
+          onChoose={(icon) => void saveIcon(picturing.entity, icon)}
+          onClose={() => setPicturing(null)}
+        />
+      )}
+      {picturing?.choosing === "image" && (
+        <RecordImageDialog
+          projectSlug={slug}
+          entity={picturing.entity}
+          onChanged={reload}
+          onClose={() => setPicturing(null)}
         />
       )}
       <CreateRelationshipDialog

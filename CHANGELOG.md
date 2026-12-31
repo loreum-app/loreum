@@ -15,7 +15,8 @@ Bring your notes into Loreum, link the names in them, and see how your story and
 - A character's species can link to a species record, and the species' page lists its characters.
 - Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree, from top to bottom or side to side.
 - Drag from a card in a skill tree or tech tree to an empty space to add what comes next.
-- Cards in a skill tree or tech tree show the record's profile image.
+- Cards in a skill tree or tech tree show the record's profile image or icon.
+- Any record can have its own icon, for when it has no image.
 - The game data export includes what needs what and what is strong against what.
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 - Bring in notes in other formats with your own AI app or a blank spreadsheet that you can download.

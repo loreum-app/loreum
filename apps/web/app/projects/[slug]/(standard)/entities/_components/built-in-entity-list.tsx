@@ -264,6 +264,7 @@ export function BuiltInEntityList({
                   summary: entity.summary ?? null,
                   imageUrl: entity.imageUrl ?? null,
                   imageCrop: entity.imageCrop ?? null,
+                  icon: entity.icon,
                   facts: [entity.kind, ...facts(entity)].filter(
                     (fact): fact is string => Boolean(fact),
                   ),

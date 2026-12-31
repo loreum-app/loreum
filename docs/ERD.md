@@ -302,6 +302,7 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 | `secrets`      | String? (Text)  | Never shown in public wiki                                                      |
 | `notes`        | String? (Text)  | Author's private notes                                                          |
 | `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
+| `icon`         | String?         | The record's own icon, shown when it has no image; null shows its type's        |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
 | `searchVector` | tsvector?       | Unused; see SearchEntry                                                         |
 | `createdAt`    | DateTime        |                                                                                 |

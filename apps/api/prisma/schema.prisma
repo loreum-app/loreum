@@ -489,6 +489,9 @@ model Entity {
   secrets        String?            @db.Text
   notes          String?            @db.Text
   imageUrl       String?
+  /// The record's own icon, by its name in the web app's icon picker. Shown
+  /// when it has no image; null shows its type's icon.
+  icon           String?
   /// A kind the world defines for this built-in type (EntityFieldSchema.kinds),
   /// such as "Droid". Fields of that kind apply to the entity.
   kind           String?

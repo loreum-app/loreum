@@ -331,6 +331,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       summary: "Changed the profile image",
       hiddenWith: ["images"],
     },
+    icon: short("Icon"),
     customFields: { type: "customFields" },
     fields: { type: "customFields" },
   },

@@ -4,7 +4,7 @@ import "@xyflow/react/dist/base.css";
 import "@/components/quests/canvas/quest-flow.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Lock } from "lucide-react";
+import { ImagePlus, Lock, Shapes } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
@@ -25,6 +25,7 @@ import {
 } from "@xyflow/react";
 import {
   RELATIONSHIP_MEANINGS,
+  type Entity,
   type Relationship,
   type RelationshipMeaning,
 } from "@loreum/types";
@@ -33,7 +34,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { Button } from "@loreum/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { anchorAt, type ScreenPoint } from "@/components/quests/add-card-menu";
 import {
@@ -81,19 +84,26 @@ const DOTS: { side: Side; position: Position }[] = [
 /** The side where a tree starts. Its dot adds what a card needs. */
 const START_SIDE: Record<TreeDirection, Side> = { down: "top", across: "left" };
 
+/** A record whose icon or image someone is about to choose. */
+export interface PictureChoice {
+  entity: Entity;
+  choosing: "icon" | "image";
+}
+
 type RecordNodeType = Node<
   {
     card: ChartCard;
     /** Says the record's type, in a tree that has several. */
     showType: boolean;
     projectSlug: string;
-    readOnly: boolean;
+    /** Null when nobody may change the record here. */
+    onChoosePicture: ((choice: PictureChoice) => void) | null;
   },
   "record"
 >;
 
 const RecordNode = memo(function RecordNode({
-  data: { card, showType, projectSlug, readOnly },
+  data: { card, showType, projectSlug, onChoosePicture },
 }: NodeProps<RecordNodeType>) {
   const { entity, outside } = card;
   const { color } = useTypeLook(entity);
@@ -144,13 +154,43 @@ const RecordNode = memo(function RecordNode({
           <span className="sr-only">Secret</span>
         </span>
       )}
+      {onChoosePicture && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Picture of ${entity.name}`}
+                className="tree-picture nodrag nopan absolute right-1.5 top-1.5 text-muted-foreground"
+              />
+            }
+          >
+            <ImagePlus />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-40">
+            <DropdownMenuItem
+              onClick={() => onChoosePicture({ entity, choosing: "icon" })}
+            >
+              <Shapes />
+              Choose icon
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => onChoosePicture({ entity, choosing: "image" })}
+            >
+              <ImagePlus />
+              Choose image
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {DOTS.map(({ side, position }) => (
         <Handle
           key={side}
           id={side}
           type="source"
           position={position}
-          isConnectable={!readOnly}
+          isConnectable={onChoosePicture !== null}
           className="quest-path-start tree-dot"
         />
       ))}
@@ -211,6 +251,8 @@ export interface ChartCanvasProps {
   onDirectionChange: (direction: TreeDirection) => void;
   onAddLine: (line: NewLine) => void;
   onAddCard: (card: NewCard) => void;
+  /** Must keep its identity between renders, or every card draws again. */
+  onChoosePicture: (choice: PictureChoice) => void;
 }
 
 function Canvas({
@@ -224,6 +266,7 @@ function Canvas({
   onDirectionChange,
   onAddLine,
   onAddCard,
+  onChoosePicture,
 }: ChartCanvasProps) {
   const flow = useReactFlow();
   /** The two cards a line was drawn between, in tree order, and where it ended. */
@@ -256,11 +299,11 @@ function Canvas({
           card,
           showType,
           projectSlug,
-          readOnly,
+          onChoosePicture: readOnly ? null : onChoosePicture,
         },
         ...CHART_CARD,
       })),
-    [chart, places, showType, projectSlug, readOnly],
+    [chart, places, showType, projectSlug, readOnly, onChoosePicture],
   );
   const edges = useMemo(() => {
     const lines = treeLines(chart, places, direction);
