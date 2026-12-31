@@ -384,6 +384,16 @@ note and needs a maintenance window.
   quest's path that this release saved, and a path that it deletes and brings
   back itself loses its points.
 
+- **0.19.0, icons of records:** Expand only, and no maintenance window.
+  `20270414000000_entity_icon` adds the empty column `icon` to `entities`. It
+  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
+  fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000000_entity_icon`
+  and then the migrations again. While the previous release still serves
+  requests, and after a rollback to it, it can't undo a delete or a change of
+  any entity that this release saved: the undo fails and changes nothing. An
+  entity that it deletes and brings back itself loses its icon.
+
 - **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with
   `CREATE INDEX CONCURRENTLY`. If it fails, run

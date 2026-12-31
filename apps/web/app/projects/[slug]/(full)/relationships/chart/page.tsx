@@ -291,6 +291,8 @@ export default function RelationshipChartPage() {
     }
   };
 
+  // A new record belongs to the choice it is added to.
+  const linkValue = link ? { [link.field]: link.entityId } : undefined;
   const typeItems = {
     [ALL]: "Everything with a line",
     ...Object.fromEntries(types.map((t) => [t.slug, t.name])),
@@ -481,11 +483,13 @@ export default function RelationshipChartPage() {
       </div>
       {type && (
         <CreateEntityDialog
+          key={`${type.id} ${link?.entityId}`}
           open={adding === "record"}
           onOpenChange={(open) => !open && setAdding(null)}
           projectSlug={slug}
           defaultType="ITEM"
           itemTypeId={type.id}
+          initialFields={linkValue}
           onCreated={() => {
             setAdding(null);
             reload();
@@ -504,6 +508,7 @@ export default function RelationshipChartPage() {
           }
           defaultType={type ? "ITEM" : addingTo.card.entity.type}
           itemTypeId={type?.id ?? addingTo.card.entity.item?.itemType?.id}
+          initialFields={linkValue}
           create={(entity) => addCard(addingTo, entity)}
           onCreated={() => {
             setAddingTo(null);

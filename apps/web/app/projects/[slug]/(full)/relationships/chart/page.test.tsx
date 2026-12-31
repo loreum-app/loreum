@@ -110,6 +110,7 @@ vi.mock("@/components/dialogs/create-entity-dialog", () => ({
     open,
     defaultType,
     itemTypeId,
+    initialFields,
     description,
     create,
     onCreated,
@@ -124,7 +125,12 @@ vi.mock("@/components/dialogs/create-entity-dialog", () => ({
             void create!({
               type: defaultType!,
               name: "Inferno",
-              ...(itemTypeId && { item: { itemTypeId } }),
+              ...(itemTypeId && {
+                item: {
+                  itemTypeId,
+                  ...(initialFields && { fields: initialFields }),
+                },
+              }),
             }).then(onCreated)
           }
         >
@@ -203,13 +209,13 @@ beforeEach(() => {
   );
 });
 
-function open() {
+function open(types = [SPELLS, TECHNOLOGIES]) {
   const nothing = () => undefined;
   return render(
     <WorldProvider liveUpdates>
       <CustomTypesValueProvider
         value={{
-          types: [SPELLS, TECHNOLOGIES],
+          types,
           error: null,
           reload: nothing,
           upsert: nothing,
@@ -306,6 +312,46 @@ describe("the skill tree page", () => {
       ]);
     },
   );
+
+  it("gives a record dragged into a tree of one school that school", async () => {
+    const types = [
+      {
+        ...SPELLS,
+        fieldSchema: [
+          {
+            key: "school",
+            label: "School",
+            type: "entity_ref",
+            entityTypeId: "t3",
+          },
+        ],
+      } as ItemTypeWithCount,
+    ];
+    const fire = { ...spell("Fire"), item: null } as Entity;
+    const blaze = spell("Blaze");
+    blaze.item!.fields = { school: "fire" };
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.endsWith("/entities") ? [fire, blaze] : [],
+    );
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: spell("Inferno"),
+      historyEntryId: null,
+    });
+    address.query = "type=spells&link=school:fire";
+    open(types);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Drag to empty space" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create Inferno" }));
+
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+    const [, options] = vi.mocked(apiWithHistoryEntry).mock.calls[0]!;
+    expect(JSON.parse(options!.body as string).entity).toEqual({
+      type: "ITEM",
+      name: "Inferno",
+      item: { itemTypeId: "t1", fields: { school: "fire" } },
+    });
+  });
 
   it("uses the dragged card's type when no type is chosen, and saves nothing on cancel", async () => {
     vi.mocked(api).mockImplementation(async (path) =>

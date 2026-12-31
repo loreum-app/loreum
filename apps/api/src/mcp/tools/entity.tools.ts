@@ -534,7 +534,7 @@ const contentFields = {
     .nullable()
     .optional()
     .describe(
-      "The record's own icon, shown when it has no image: a Lucide icon name in kebab case, e.g. flame, swords, crown. null shows its type's icon.",
+      "The record's own icon, shown when it has no image: a Lucide icon name in kebab case, e.g. flame, swords, crown. Names outside the web app's icon set show a box. null shows its type's icon.",
     ),
   tags: z
     .array(z.string().min(1).max(50))

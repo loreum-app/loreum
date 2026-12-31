@@ -9,7 +9,11 @@ import {
 } from "@testing-library/react";
 import { draftKey, writeDraft } from "@/lib/drafts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MyWorldMembership, Project } from "@loreum/types";
+import type {
+  ItemTypeWithCount,
+  MyWorldMembership,
+  Project,
+} from "@loreum/types";
 import { MembershipProvider } from "@/lib/membership-context";
 
 const OWNER_MEMBERSHIP: MyWorldMembership = {
@@ -320,6 +324,56 @@ describe("creating from a dialog", () => {
     });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("creating a record of a type", () => {
+  it("starts with the field values it is given, saves them, and closes without asking", async () => {
+    const type = {
+      id: "t1",
+      name: "Spells",
+      slug: "spells",
+      fieldSchema: [{ key: "school", label: "School", type: "text" }],
+    } as unknown as ItemTypeWithCount;
+    vi.mocked(api).mockResolvedValue([]);
+    const create = vi.fn().mockResolvedValue({ id: "e1" });
+    const onOpenChange = vi.fn();
+    const nothing = () => undefined;
+    render(
+      <CustomTypesValueProvider
+        value={{
+          types: [type],
+          error: null,
+          reload: nothing,
+          upsert: nothing,
+          remove: nothing,
+        }}
+      >
+        <CreateEntityDialog
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          defaultType="ITEM"
+          itemTypeId="t1"
+          initialFields={{ school: "Fire" }}
+          create={create}
+          onCreated={nothing}
+        />
+      </CustomTypesValueProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Blaze" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    });
+    expect(create.mock.calls[0]![0]).toMatchObject({
+      name: "Blaze",
+      item: { itemTypeId: "t1", fields: { school: "Fire" } },
+    });
   });
 });
 
