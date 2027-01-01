@@ -359,7 +359,7 @@ describe("The storyboard of a player or reader", () => {
     open("/works/tides/scenes/sail", { workSlug: "tides", sceneId: "sail" });
 
     await screen.findByText("Kael leaves the harbor.");
-    expect(scrolledTo).toEqual(["scene-sail"]);
+    await waitFor(() => expect(scrolledTo).toEqual(["scene-sail"]));
   });
 
   it("opens the manuscript's address at a published text", async () => {
@@ -372,7 +372,7 @@ describe("The storyboard of a player or reader", () => {
     expect(
       within(manuscript).getByText("The rope went slack."),
     ).toBeInTheDocument();
-    expect(scrolledTo).toEqual(["manuscript"]);
+    await waitFor(() => expect(scrolledTo).toEqual(["manuscript"]));
   });
 
   it("shows the storyboard at an address that only authors use", async () => {
