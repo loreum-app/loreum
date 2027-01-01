@@ -59,10 +59,7 @@ export default function RestorePage() {
           "Loreum is restoring the world. Nobody can change it until this is done."}
         {status === "done" && (
           <>
-            The records of the world were restored to {moment}. Sharing,
-            comments, notes, members and settings stayed as they were, and what
-            was secret stayed secret. You can see what was restored, and undo
-            it, in {history}.
+            Your world is back to {moment}. You can undo this in {history}.
           </>
         )}
         {status === "canceled" && (

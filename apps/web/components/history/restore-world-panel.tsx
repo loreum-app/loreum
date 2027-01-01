@@ -61,11 +61,8 @@ export function RestoreWorldPanel({
       ) : (
         <>
           <p className="mt-1 text-sm text-muted-foreground">
-            You can take the whole world back to any time since{" "}
-            {formatHistoryDate(reach.since)}. You see everything that would
-            change before you confirm.
-            {reach.limitedBy === "incomplete" &&
-              " Earlier changes were recorded without all that a restore needs."}
+            Take the whole world back to any time since{" "}
+            {formatHistoryDate(reach.since)}. You see what would change first.
           </p>
           <form
             className="mt-3 flex flex-wrap items-end gap-3"

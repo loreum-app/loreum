@@ -20,6 +20,8 @@ import {
   DialogTitle,
 } from "@loreum/ui/dialog";
 import { formatHistoryDate } from "@/components/history/history-entry";
+import { audienceLabel } from "@/lib/members";
+import { useWorldKind } from "@/lib/project-context";
 import {
   formatMoment,
   HEADINGS,
@@ -271,7 +273,7 @@ function CountTable({
       <table className="w-full max-w-xl text-left text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr>
-            <th className="py-1 font-medium">Kind</th>
+            <th className="py-1 font-medium">Type</th>
             {headings.map((heading) => (
               <th key={heading} className="py-1 text-right font-medium">
                 {HEADINGS[heading]}
@@ -319,6 +321,8 @@ function Warnings({
   onShow: (flag: RestoreFlag) => void;
 }) {
   const { flagged, readers, people, writing, losesPlayer } = preview;
+  const kind = useWorldKind();
+  const audience = kind ? audienceLabel(kind) : "readers";
   const show = (flag: RestoreFlag, words: string) => (
     <li key={flag}>
       {words}{" "}
@@ -335,7 +339,7 @@ function Warnings({
             "readable",
             readers === "public"
               ? `${records(flagged.readable)} will be on your public wiki again, as far as your story cutoff allows.`
-              : `Your players can find ${records(flagged.readable)} again.`,
+              : `Your ${audience} can find ${records(flagged.readable)} again.`,
           )}
         {preview.alsoReadable.length > 0 && (
           <li>
@@ -346,7 +350,7 @@ function Warnings({
         {flagged.unshared > 0 &&
           show(
             "unshared",
-            `Secrets of ${records(flagged.unshared)} get earlier words back or return. They will be shared with nobody until you share them again.`,
+            `Secrets of ${records(flagged.unshared)} will be shared with nobody until you share them again.`,
           )}
         {preview.becomesPrivate && (
           <li>
@@ -392,8 +396,7 @@ function Warnings({
           </li>
         )}
         <li>
-          Sharing with players, comments, notes, members and the world&apos;s
-          settings stay as they are now.
+          Sharing, comments, notes, members and settings stay as they are.
         </li>
       </ul>
     </Section>

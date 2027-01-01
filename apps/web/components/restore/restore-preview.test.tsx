@@ -98,9 +98,7 @@ it("confirms the preview that the author saw", async () => {
   await waitFor(() =>
     expect(requests).toHaveBeenCalledWith("POST /apply", { seen: "12/0" }),
   );
-  expect(
-    await screen.findByText(/^The records of the world were restored to/),
-  ).toBeVisible();
+  expect(await screen.findByText(/^Your world is back to/)).toBeVisible();
 });
 
 it("says that nothing would change, and has nothing to confirm", async () => {
@@ -203,14 +201,14 @@ it("warns about readers, players, shared secrets and other authors", async () =>
   ).toEqual([
     "2 records will be on your public wiki again, as far as your story cutoff allows. Show what readers can find",
     "Your readers can't open these now, and could afterwards: Plans.",
-    "Secrets of 1 record get earlier words back or return. They will be shared with nobody until you share them again. Show whose secrets",
+    "Secrets of 1 record will be shared with nobody until you share them again. Show whose secrets",
     "The world becomes private, because your story cutoff can mean another day in the earlier calendar. Set the cutoff again before you publish the world.",
     "Kael goes away, and Vela and Ravi lose this character.",
     "Words that couldn't be saved are lost in Tides (lore article).",
     "Pictures of 1 record don't come back, because their files are gone. Show whose pictures",
     "This takes back changes by Dana (4 records).",
     "Ravi has changed something in the last minutes.",
-    "Sharing with players, comments, notes, members and the world's settings stay as they are now.",
+    "Sharing, comments, notes, members and settings stay as they are.",
   ]);
 
   fireEvent.click(within(section).getAllByRole("button")[0]!);
