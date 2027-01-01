@@ -26,6 +26,8 @@ Restore a whole world to an earlier moment, and find your way around the relatio
 - Maps no longer say "Between eras" in a world without eras.
 - Lines and symbols on the relationship map are easier to see in the light theme.
 - Screen readers say what the relationship map shows.
+- Loreum refuses texts of more than 100,000 characters in every form.
+- API change: lists of records no longer include their long texts; read one record to get them.
 
 ## [0.20.0] - 2027-01-01
 

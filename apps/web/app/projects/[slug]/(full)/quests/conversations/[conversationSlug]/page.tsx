@@ -2,7 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import type { Conversation, Entity, Quest, StoryFact } from "@loreum/types";
+import type {
+  Conversation,
+  EntityListItem,
+  Quest,
+  StoryFact,
+} from "@loreum/types";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { LoadFailure } from "@/components/load-failure";
 import { ConversationEditor } from "@/components/quests/conversation/conversation-editor";
@@ -16,7 +21,7 @@ import { useRecordAddress } from "@/lib/use-record-address";
 import { useRouteParams } from "@/lib/use-route-params";
 
 /** The API sends a character's voice notes to authors only. */
-type CharacterEntity = Entity & {
+type CharacterEntity = EntityListItem & {
   character?: { voiceNotes?: string | null } | null;
 };
 

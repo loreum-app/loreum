@@ -7,6 +7,7 @@ import type {
 import { z } from "zod";
 import { SECTION_LIMITS } from "@loreum/types";
 import { MAX_WRITTEN_DATE } from "../timeline/requested-date";
+import { assertTextLengths } from "../common/text-limits";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { WorldAccessService } from "../world-access/world-access.service";
 import { readerNotFound, Visibility } from "../world-access/visibility";
@@ -247,6 +248,8 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   idempotent?: boolean;
   /** The tool reaches outside this world, such as fetching a URL. */
   openWorld?: boolean;
+  /** Arguments can be whole files, which the text limit doesn't count. */
+  takesFiles?: boolean;
   /**
    * Read tools: registered for authors only, such as the storyboard, which
    * is the GM's preparation. Write tools: registered for players too; the
@@ -528,6 +531,7 @@ export class ToolRegistrar {
         const started = Date.now();
         const who = `${this.ctx.kind}:${this.ctx.credentialId}`;
         try {
+          if (!opts.takesFiles) assertTextLengths(args);
           const data = await this.visible(
             await this.reportOrNote(opts, await run(args), name),
           );

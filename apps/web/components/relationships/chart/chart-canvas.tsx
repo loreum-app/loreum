@@ -44,7 +44,7 @@ import {
 import {
   TREE_DIRECTIONS,
   TREE_LIMITS,
-  type Entity,
+  type EntityListItem,
   type Relationship,
   type RelationshipMeaning,
   type TreeDirection,
@@ -136,7 +136,7 @@ export interface MovedCard {
 
 /** A record whose icon or image someone is about to choose. */
 export interface PictureChoice {
-  entity: Entity;
+  entity: EntityListItem;
   choosing: "icon" | "image";
 }
 

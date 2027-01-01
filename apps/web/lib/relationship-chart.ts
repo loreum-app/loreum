@@ -1,6 +1,6 @@
 import {
   QUEST_REF_TARGET,
-  type Entity,
+  type EntityListItem,
   type ItemType,
   type Relationship,
   type TreeDirection,
@@ -66,7 +66,7 @@ export interface ChartChoice {
 }
 
 export interface ChartCard {
-  entity: Entity;
+  entity: EntityListItem;
   /** Shown because a line leads to it, and not because it was chosen. */
   outside: boolean;
 }
@@ -84,12 +84,13 @@ export interface LinkChoice {
   name: string;
 }
 
-const typeSlugOf = (entity: Entity) => entity.item?.itemType?.slug ?? null;
+const typeSlugOf = (entity: EntityListItem) =>
+  entity.item?.itemType?.slug ?? null;
 
 /** The records the type's link fields lead to, by field and then by name. */
 export function linkChoices(
   type: Pick<ItemType, "slug" | "fieldSchema">,
-  entities: readonly Entity[],
+  entities: readonly EntityListItem[],
 ): LinkChoice[] {
   const byId = new Map(entities.map((entity) => [entity.id, entity]));
   const ofType = entities.filter((entity) => typeSlugOf(entity) === type.slug);
@@ -122,7 +123,7 @@ export function linkChoices(
  * line joins it to one inside, so no requirement is left out unnoticed.
  */
 export function relationshipChart(
-  entities: readonly Entity[],
+  entities: readonly EntityListItem[],
   relationships: readonly Relationship[],
   choice: ChartChoice,
 ): RelationshipChart {
@@ -497,10 +498,10 @@ export function readingOrder(chart: RelationshipChart): ChartCard[] {
  * circle can be outside it, so every relationship the reader has is followed.
  */
 export function needCircles(
-  entities: readonly Entity[],
+  entities: readonly EntityListItem[],
   relationships: readonly Relationship[],
   chart: RelationshipChart,
-): Entity[][] {
+): EntityListItem[][] {
   const known = new Set(entities.map((entity) => entity.id));
   const next = new Map<string, Set<string>>();
   const previous = new Map<string, Set<string>>();

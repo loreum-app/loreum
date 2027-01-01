@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Entity } from "@loreum/types";
+import type { EntityListItem } from "@loreum/types";
 import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { api } from "@/lib/api";
@@ -26,11 +26,13 @@ export function EventLocationField({
   value: string;
   onChange: (slug: string) => void;
 }) {
-  const [locations, setLocations] = useState<Entity[] | null>(null);
+  const [locations, setLocations] = useState<EntityListItem[] | null>(null);
 
   useEffect(() => {
     let current = true;
-    api<Entity[]>(`/projects/${projectSlug}/entities?type=LOCATION`).then(
+    api<EntityListItem[]>(
+      `/projects/${projectSlug}/entities?type=LOCATION`,
+    ).then(
       (found) => current && setLocations(found),
       () => current && setLocations([]),
     );

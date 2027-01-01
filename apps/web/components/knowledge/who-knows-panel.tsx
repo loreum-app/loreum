@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import {
   KNOWLEDGE_NOTE_MAX,
-  type Entity,
+  type EntityListItem,
   type TimelineEvent,
   type WorldMembersResponse,
 } from "@loreum/types";
@@ -149,7 +149,7 @@ function Problem({
 }
 
 interface Choices {
-  characters: Entity[];
+  characters: EntityListItem[];
   events: TimelineEvent[];
   players: WorldMembers;
 }
@@ -164,7 +164,7 @@ function useChoices(projectSlug: string, hasPlayers: boolean) {
     let current = true;
     const base = `/projects/${projectSlug}`;
     Promise.all([
-      api<Entity[]>(`${base}/entities?type=CHARACTER`),
+      api<EntityListItem[]>(`${base}/entities?type=CHARACTER`),
       api<TimelineEvent[]>(`${base}/timeline`),
       hasPlayers ? api<WorldMembersResponse>(`${base}/members`) : null,
     ]).then(

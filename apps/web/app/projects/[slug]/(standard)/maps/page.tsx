@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Map as MapIcon, Plus } from "lucide-react";
-import type { Entity, MapSummary } from "@loreum/types";
+import type { EntityListItem, MapSummary } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { LoadFailure } from "@/components/load-failure";
 import { EmptyList } from "@/components/empty-list";
@@ -16,7 +16,7 @@ import { useRouteParams } from "@/lib/use-route-params";
 type Load =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | { status: "ready"; maps: MapSummary[]; locations: Entity[] };
+  | { status: "ready"; maps: MapSummary[]; locations: EntityListItem[] };
 
 /** The world's maps, with a dialog to create one from an uploaded image. */
 export default function MapsPage() {
@@ -29,7 +29,7 @@ export default function MapsPage() {
   const reload = useCallback(() => {
     Promise.all([
       api<MapSummary[]>(`/projects/${slug}/maps`),
-      api<Entity[]>(`/projects/${slug}/entities?type=LOCATION`),
+      api<EntityListItem[]>(`/projects/${slug}/entities?type=LOCATION`),
     ]).then(
       ([maps, locations]) => setLoad({ status: "ready", maps, locations }),
       (error: unknown) =>

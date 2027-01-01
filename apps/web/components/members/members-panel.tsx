@@ -5,7 +5,7 @@ import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
   CreatedInvite,
-  Entity,
+  EntityListItem,
   MemberAllowance,
   WorldInviteView,
   WorldKind,
@@ -68,7 +68,7 @@ export function MembersPanel({
 }) {
   const { project } = useProject();
   const [data, setData] = useState<WorldMembersResponse | null>(null);
-  const [characters, setCharacters] = useState<Entity[]>([]);
+  const [characters, setCharacters] = useState<EntityListItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(startInviting);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
@@ -1165,10 +1165,10 @@ function planName(plan: MemberAllowance["plan"]): string {
 /** The members list, and the world's characters when the viewer assigns them. */
 async function fetchMembers(
   slug: string,
-): Promise<{ data: WorldMembersResponse; characters: Entity[] }> {
+): Promise<{ data: WorldMembersResponse; characters: EntityListItem[] }> {
   const data = await api<WorldMembersResponse>(`/projects/${slug}/members`);
   const characters = data.viewer.isAdmin
-    ? await api<Entity[]>(`/projects/${slug}/entities?type=CHARACTER`)
+    ? await api<EntityListItem[]>(`/projects/${slug}/entities?type=CHARACTER`)
     : [];
   return { data, characters };
 }

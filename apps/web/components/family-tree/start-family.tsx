@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Entity } from "@loreum/types";
+import type { EntityListItem } from "@loreum/types";
 import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
@@ -10,13 +10,13 @@ import { writeFamilyAddress } from "@/lib/family-tree/address";
 
 /** Starts a tree with a character who has no family yet. */
 export function StartFamily({ projectSlug }: { projectSlug: string }) {
-  const [characters, setCharacters] = useState<Entity[]>([]);
+  const [characters, setCharacters] = useState<EntityListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const { openCreate, dialog } = usePickerCreate(projectSlug);
 
   useEffect(() => {
     let stale = false;
-    api<Entity[]>(`/projects/${projectSlug}/entities`).then(
+    api<EntityListItem[]>(`/projects/${projectSlug}/entities`).then(
       (entities) => {
         if (stale) return;
         setCharacters(entities.filter(({ type }) => type === "CHARACTER"));

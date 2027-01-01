@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
-import type { BuiltInEntityType, Entity } from "@loreum/types";
+import type { BuiltInEntityType, EntityListItem } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
@@ -52,19 +52,19 @@ export function BuiltInEntityList({
   emptyHint: string;
   icon: LucideIcon;
   /** Short facts shown as chips on each row, e.g. role and species. */
-  facts: (entity: Entity) => (string | null | undefined)[];
+  facts: (entity: EntityListItem) => (string | null | undefined)[];
   /**
    * Entities the list leaves out until the reader turns on the toggle, such
    * as waypoints among locations.
    */
   hiddenByDefault?: {
-    matches: (entity: Entity) => boolean;
+    matches: (entity: EntityListItem) => boolean;
     /** The toggle's label, e.g. "Show waypoints". */
     toggleLabel: string;
   };
 }) {
   const params = useRouteParams<{ slug: string }>();
-  const [entities, setEntities] = useState<Entity[]>([]);
+  const [entities, setEntities] = useState<EntityListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -86,7 +86,7 @@ export function BuiltInEntityList({
 
   useEffect(() => {
     let stale = false;
-    api<Entity[]>(`/projects/${params.slug}/entities?type=${type}`)
+    api<EntityListItem[]>(`/projects/${params.slug}/entities?type=${type}`)
       .then((data) => {
         if (stale) return;
         setEntities(data);
@@ -106,7 +106,7 @@ export function BuiltInEntityList({
     };
   }, [params.slug, type, noun, attempt]);
 
-  const handleCreated = (entity: Entity) => {
+  const handleCreated = (entity: EntityListItem) => {
     setEntities((prev) =>
       [...prev, entity].sort((a, b) => a.name.localeCompare(b.name)),
     );
@@ -142,7 +142,7 @@ export function BuiltInEntityList({
   const shown = entities.filter(
     (e) =>
       (showHidden || !hiddenByDefault?.matches(e)) &&
-      (!undescribedOnly || !e.description) &&
+      (!undescribedOnly || e.hasDescription === false) &&
       (kindFilter === ""
         ? true
         : kindFilter === NO_KIND

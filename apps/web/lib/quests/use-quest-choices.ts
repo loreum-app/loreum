@@ -5,7 +5,7 @@ import {
   WORK_FORMAT_RULES,
   type Conversation,
   type ConversationSummary,
-  type Entity,
+  type EntityListItem,
   type QuestEntityRef,
   type QuestNode,
   type StoryFact,
@@ -37,7 +37,7 @@ interface StoryboardOverview {
 }
 
 interface Loaded {
-  entities: Entity[];
+  entities: EntityListItem[];
   events: TimelineEvent[];
   conversations: ConversationRef[];
   facts: StoryFact[] | null;
@@ -77,7 +77,7 @@ export interface QuestChoices {
   addFact: (fact: StoryFact) => void;
 }
 
-const entityRef = (entity: Entity): QuestEntityRef => ({
+const entityRef = (entity: EntityListItem): QuestEntityRef => ({
   id: entity.id,
   name: entity.name,
   slug: entity.slug,
@@ -101,12 +101,15 @@ const conversationRef = ({
   openLineId: null,
 });
 
-const choicesOf = (entities: Entity[], ...types: Entity["type"][]): Choice[] =>
+const choicesOf = (
+  entities: EntityListItem[],
+  ...types: EntityListItem["type"][]
+): Choice[] =>
   entities
     .filter((entity) => types.includes(entity.type))
     .map(({ id, name }) => ({ value: id, label: name }));
 
-const peopleChoices = (entities: Entity[]): Choice[] =>
+const peopleChoices = (entities: EntityListItem[]): Choice[] =>
   charactersFirst(entities).map((entity) => ({
     value: entity.id,
     label: entity.name,
@@ -126,7 +129,7 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
     let current = true;
     const base = `/projects/${projectSlug}`;
     void Promise.allSettled([
-      api<Entity[]>(`${base}/entities`),
+      api<EntityListItem[]>(`${base}/entities`),
       api<TimelineEvent[]>(`${base}/timeline`),
       listConversations(projectSlug),
       listStoryFacts(projectSlug),

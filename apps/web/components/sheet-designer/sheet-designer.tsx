@@ -22,7 +22,7 @@ import {
   WORLD_KIND_RULES,
   type BuiltInEntityType,
   type CalculatedValues,
-  type Entity,
+  type EntityListItem,
   type EntityHub,
   type FieldDefinition,
   type FieldPlacement,
@@ -295,7 +295,7 @@ export function SheetDesigner({
   const [builtInSchemas, setBuiltInSchemas] = useState<
     Partial<Record<BuiltInEntityType, FieldDefinition[]>>
   >({});
-  const [entities, setEntities] = useState<Entity[]>([]);
+  const [entities, setEntities] = useState<EntityListItem[]>([]);
   // Null until they load, and in a world without quests.
   const [quests, setQuests] = useState<EntityOption[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -373,7 +373,7 @@ export function SheetDesigner({
           ),
         ),
       ),
-      api<Entity[]>(`/projects/${projectSlug}/entities`),
+      api<EntityListItem[]>(`/projects/${projectSlug}/entities`),
     ])
       .then(([[schema, storedKinds, storedShowSheet], builtIns, rows]) => {
         if (stale) return;
