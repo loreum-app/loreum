@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { hundredDaysConfig } from "./calendar-test-fixtures";
 import type { TimelineEvent } from "@loreum/types";
 import {
+  formatEraBound,
   compareEventsChronologically,
   customDateLabel,
   eraYearToValue,
@@ -219,4 +221,17 @@ describe("customDateLabel", () => {
       [402.5, 402.25, 402.04].map((v) => customDateLabel(v, custom)),
     ).toEqual(["Year 402.5 AR", "Year 402.3 AR", "Year 402 AR"]);
   });
+});
+
+describe("formatEraBound", () => {
+  it.each([
+    { bound: 1182.3, written: null, label: "1 Highsun 1182 AR" },
+    { bound: 1182.3, written: "1182/m2", label: "Highsun 1182 AR" },
+    { bound: 1182, written: null, label: "1182 AR" },
+  ])(
+    "shows $bound written as $written as $label in a calendar with its own months",
+    ({ bound, written, label }) => {
+      expect(formatEraBound(bound, hundredDaysConfig, written)).toBe(label);
+    },
+  );
 });

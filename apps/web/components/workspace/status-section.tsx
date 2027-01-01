@@ -17,6 +17,7 @@ import type {
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import { WhoKnows } from "@/components/knowledge/who-knows";
+import { eventDateText } from "@/lib/timeline-dates";
 import { api, ApiError } from "@/lib/api";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import { SignalPanel } from "@/components/signal-panel";
@@ -53,7 +54,7 @@ export function statusDrafts(statuses: EntityStatusChange[]): StatusDraft[] {
     secret: change.secret,
     grants: null,
     keepId: change.needsEvent ? change.id : null,
-    keptDate: change.needsEvent ? change.eventDate : null,
+    keptDate: change.needsEvent ? eventDateText(change) : null,
   }));
 }
 
@@ -209,7 +210,7 @@ export function StatusSection({
                         <span className="inline-flex items-center gap-1 text-warning">
                           <CircleAlert aria-hidden className="size-3" />
                           {change.eventDate
-                            ? `${change.eventDate}. Its event was deleted; choose a new one.`
+                            ? `${eventDateText(change)}. Its event was deleted; choose a new one.`
                             : "Its event was deleted; choose a new one."}
                         </span>
                       ) : (
@@ -218,7 +219,7 @@ export function StatusSection({
                           {change.eventDate && (
                             <span className="font-mono">
                               {" "}
-                              {change.eventDate}
+                              {eventDateText(change)}
                             </span>
                           )}
                         </>

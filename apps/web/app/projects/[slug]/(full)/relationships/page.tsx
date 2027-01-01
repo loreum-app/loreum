@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import Link from "next/link";
-import { Network, Plus, Workflow } from "lucide-react";
+import { Network, Plus, Users, Workflow } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
@@ -28,6 +28,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { PageContainer } from "@/components/page-container";
 import { RelationshipList } from "@/components/relationships/relationship-list";
 import { api, ApiError } from "@/lib/api";
+import { familyTreePath } from "@/lib/family-tree/graph";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { useLivePage } from "@/lib/live/live-page";
 import { entityPath } from "@/lib/references";
@@ -284,6 +285,16 @@ export default function RelationshipsPage() {
   );
   const toolbar = (
     <>
+      <Link
+        href={familyTreePath(`/projects/${slug}`)}
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "pointer-coarse:h-11",
+        )}
+      >
+        <Users />
+        <span className="max-sm:sr-only">Family tree</span>
+      </Link>
       <GalaxyViewToggle view={view} onChange={writeAddressView} />
       {treeLink}
       {newRelationship}

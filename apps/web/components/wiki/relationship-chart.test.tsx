@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type { RelationshipBound } from "@loreum/types";
 import type { SideRow } from "@/components/relationships/relationship-text";
+import { hundredDays } from "@/lib/calendar-test-fixtures";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { RelationshipChart } from "./relationship-chart";
 
@@ -10,8 +11,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -304,6 +307,43 @@ describe("RelationshipChart", () => {
       ),
     ).toEqual(["2040-01-01, under a year old", "2042-01-01, age 19"]);
   });
+
+  it.each([
+    {
+      period: "seven tenths of a year",
+      end: 1085.7,
+      labels: ["Thaw 1085", "Highsun 1085", "Starday 1085"],
+    },
+    {
+      period: "eight years",
+      end: 1093,
+      labels: ["1086", "1088", "1090", "1092"],
+    },
+  ])(
+    "names months or whole years along $period of a calendar with its own months",
+    ({ end, labels }) => {
+      const { container } = render(
+        <RelationshipChart
+          worldSlug="star-wars"
+          rows={[
+            {
+              ...membership,
+              start: dateBound("1085", 1085),
+              end: dateBound("later", end),
+              period: { start: 1085, end },
+            },
+          ]}
+          config={{
+            ...starWars(),
+            timelineLabelSuffix: null,
+            timelineCalendar: hundredDays,
+          }}
+        />,
+      );
+
+      expect(tickLabels(container)).toEqual(labels);
+    },
+  );
 
   it("renders nothing when no relationship has a period", () => {
     const { container } = render(

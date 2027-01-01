@@ -1,10 +1,11 @@
 import type { EntityNameBound } from "@loreum/types";
+import { exactDateText } from "./timeline-dates";
 
 /** How one end of a name's period reads: the event's name, or the date. */
 export function boundLabel(bound: EntityNameBound): string {
   return (
     bound.eventName ??
-    bound.date ??
+    (bound.date && exactDateText(bound.date, bound.dateWritten)) ??
     (bound.dateValue !== null ? String(bound.dateValue) : "")
   );
 }

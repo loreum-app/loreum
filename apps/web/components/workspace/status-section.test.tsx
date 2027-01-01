@@ -38,6 +38,7 @@ const alive: EntityStatusChange = {
   eventId: "birth",
   eventName: "Birth of Anakin",
   eventDate: "41 BBY",
+  eventDateWritten: null,
   needsEvent: false,
 };
 
@@ -48,6 +49,7 @@ const orphaned: EntityStatusChange = {
   eventId: null,
   eventName: null,
   eventDate: "4 ABY",
+  eventDateWritten: null,
   needsEvent: true,
 };
 
@@ -189,6 +191,7 @@ describe("StatusSection", () => {
       eventId: "order66",
       eventName: "Order 66",
       eventDate: "19 BBY",
+      eventDateWritten: null,
       secret: false,
       needsEvent: false,
     };

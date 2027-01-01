@@ -10,9 +10,13 @@ import type {
   WikiTimelineLore,
 } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { customDateLabel } from "@/lib/timeline-dates";
+import { wikiEraRange, wikiEventDates } from "@/lib/wiki-dates";
 import { wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
+import {
+  TimelineViews,
+  type DatedWikiEvent,
+} from "@/components/wiki/timeline-views";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { decodeRouteParams } from "@/lib/route-params";
 
@@ -44,39 +48,11 @@ export default async function TimelinePage({ params }: Props) {
   ]);
   if (!world || !events || !eras) notFound();
 
-  // Custom-calendar dates are labeled from their values, so they follow the
-  // world's current labels (such as "19 BBY"); other dates show as stored.
-  const custom = world.calendar.mode === "custom";
-  const labels = {
-    timelineLabelPrefix: world.calendar.prefix,
-    timelineLabelSuffix: world.calendar.suffix,
-    timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
-    timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
-    timelineZeroSide: world.calendar.zeroSide,
-  };
-  const eventDates = (event: WikiTimelineEvent) => {
-    const start =
-      custom && event.dateValue != null
-        ? customDateLabel(event.dateValue, labels)
-        : event.date;
-    const end =
-      custom && event.endDateValue != null
-        ? customDateLabel(event.endDateValue, labels)
-        : event.endDate;
-    return end && end !== start ? `${start} to ${end}` : start;
-  };
-  const eraRange = (era: WikiEra) =>
-    custom
-      ? era.endDate === null
-        ? `From ${customDateLabel(era.startDate, labels)} · `
-        : `${customDateLabel(era.startDate, labels)} to ${customDateLabel(era.endDate, labels)} · `
-      : "";
-
   const sections = [
     ...eras.map((era) => ({
       id: `era-${era.slug}`,
       title: era.name,
-      range: eraRange(era),
+      range: wikiEraRange(world.calendar, era),
       description: era.description,
       loreArticles: era.loreArticles,
       color: era.color,
@@ -106,121 +82,146 @@ export default async function TimelinePage({ params }: Props) {
       {sections.length === 0 ? (
         <p className="py-10 text-muted-foreground">No events yet.</p>
       ) : (
-        sections.map((section) => (
-          <WikiSection
-            key={section.id}
-            id={section.id}
-            title={section.title}
-            meta={`${section.range}${section.events.length}`}
-          >
-            {section.description && (
-              <RichText
-                worldSlug={slug}
-                className="-mt-2 mb-5 max-w-3xl text-sm text-muted-foreground"
-              >
-                {section.description}
-              </RichText>
-            )}
-            <LoreLinks
-              slug={slug}
-              articles={section.loreArticles}
-              className="-mt-2 mb-5"
-            />
-            <ol
-              className="relative space-y-6 border-l pl-6"
-              style={
-                section.color
-                  ? {
-                      borderColor: `color-mix(in oklch, ${section.color} 55%, transparent)`,
-                    }
-                  : undefined
-              }
+        <TimelineViews
+          events={events.map(datesOf)}
+          world={{
+            calendar: world.calendar,
+            publicUntilAt: world.publicUntilAt,
+          }}
+        >
+          {sections.map((section) => (
+            <WikiSection
+              key={section.id}
+              id={section.id}
+              title={section.title}
+              meta={[section.range, section.events.length]
+                .filter(Boolean)
+                .join(" · ")}
             >
-              {section.events.map((event) => {
-                const important =
-                  event.significance === "major" ||
-                  event.significance === "critical";
-                return (
-                  <li
-                    key={event.id}
-                    id={`event-${event.id}`}
-                    className="relative scroll-mt-28"
-                  >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "absolute -left-[1.85rem] top-1.5 size-2.5 rounded-full border-2 border-background",
-                        important
-                          ? "bg-signal shadow-[0_0_10px_var(--signal)]"
-                          : "bg-muted-foreground/60",
-                      )}
-                    />
-                    <p className="font-mono text-xs text-muted-foreground">
-                      {eventDates(event)}
-                      {" · "}
-                      {SIGNIFICANCE[event.significance] ?? event.significance}
-                    </p>
-                    <h3 className="mt-1 text-base tracking-[-0.015em]">
-                      {event.name}
-                    </h3>
-                    {event.description && (
-                      <RichText
-                        worldSlug={slug}
-                        className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground"
-                      >
-                        {event.description}
-                      </RichText>
-                    )}
-                    {event.entities.length > 0 && (
-                      <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                        {event.entities.map(({ entity }) => (
-                          <span key={entity.id}>
-                            <EntityLink
-                              slug={entity.slug}
-                              className="underline decoration-signal/60 underline-offset-[3px]"
-                            >
-                              {entity.displayName ?? entity.name}
-                            </EntityLink>
-                            {entity.age && (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                ({ageText(entity.age)})
-                              </span>
-                            )}
-                          </span>
-                        ))}
+              {section.description && (
+                <RichText
+                  worldSlug={slug}
+                  className="-mt-2 mb-5 max-w-3xl text-sm text-muted-foreground"
+                >
+                  {section.description}
+                </RichText>
+              )}
+              <LoreLinks
+                slug={slug}
+                articles={section.loreArticles}
+                className="-mt-2 mb-5"
+              />
+              <ol
+                className="relative space-y-6 border-l pl-6"
+                style={
+                  section.color
+                    ? {
+                        borderColor: `color-mix(in oklch, ${section.color} 55%, transparent)`,
+                      }
+                    : undefined
+                }
+              >
+                {section.events.map((event) => {
+                  const important =
+                    event.significance === "major" ||
+                    event.significance === "critical";
+                  return (
+                    <li
+                      key={event.id}
+                      id={`event-${event.id}`}
+                      className="relative scroll-mt-28"
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "absolute -left-[1.85rem] top-1.5 size-2.5 rounded-full border-2 border-background",
+                          important
+                            ? "bg-signal shadow-[0_0_10px_var(--signal)]"
+                            : "bg-muted-foreground/60",
+                        )}
+                      />
+                      <p className="font-mono text-xs text-muted-foreground">
+                        {wikiEventDates(world.calendar, event)}
+                        {" · "}
+                        {SIGNIFICANCE[event.significance] ?? event.significance}
                       </p>
-                    )}
-                    <LoreLinks
-                      slug={slug}
-                      articles={event.loreArticles}
-                      className="mt-2"
-                    />
-                    {event.statusChanges.length > 0 && (
-                      <ul className="mt-2 space-y-0.5 text-sm">
-                        {event.statusChanges.map((change) => (
-                          <li key={change.id}>
-                            <EntityLink
-                              slug={change.entity.slug}
-                              className="underline decoration-signal/60 underline-offset-[3px]"
-                            >
-                              {change.entity.name}
-                            </EntityLink>
-                            <span className="text-muted-foreground">: </span>
-                            {change.status}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </WikiSection>
-        ))
+                      <h3 className="mt-1 text-base tracking-[-0.015em]">
+                        {event.name}
+                      </h3>
+                      {event.description && (
+                        <RichText
+                          worldSlug={slug}
+                          className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground"
+                        >
+                          {event.description}
+                        </RichText>
+                      )}
+                      {event.entities.length > 0 && (
+                        <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                          {event.entities.map(({ entity }) => (
+                            <span key={entity.id}>
+                              <EntityLink
+                                slug={entity.slug}
+                                className="underline decoration-signal/60 underline-offset-[3px]"
+                              >
+                                {entity.displayName ?? entity.name}
+                              </EntityLink>
+                              {entity.age && (
+                                <span className="text-muted-foreground">
+                                  {" "}
+                                  ({ageText(entity.age)})
+                                </span>
+                              )}
+                            </span>
+                          ))}
+                        </p>
+                      )}
+                      <LoreLinks
+                        slug={slug}
+                        articles={event.loreArticles}
+                        className="mt-2"
+                      />
+                      {event.statusChanges.length > 0 && (
+                        <ul className="mt-2 space-y-0.5 text-sm">
+                          {event.statusChanges.map((change) => (
+                            <li key={change.id}>
+                              <EntityLink
+                                slug={change.entity.slug}
+                                className="underline decoration-signal/60 underline-offset-[3px]"
+                              >
+                                {change.entity.name}
+                              </EntityLink>
+                              <span className="text-muted-foreground">: </span>
+                              {change.status}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </WikiSection>
+          ))}
+        </TimelineViews>
       )}
     </>
   );
+}
+
+/** What the month view needs of an event, so that its text isn't sent twice. */
+function datesOf(event: WikiTimelineEvent): DatedWikiEvent {
+  return {
+    id: event.id,
+    name: event.name,
+    date: event.date,
+    dateValue: event.dateValue,
+    dateWritten: event.dateWritten,
+    endDate: event.endDate,
+    endDateValue: event.endDateValue,
+    endDateWritten: event.endDateWritten,
+    significance: event.significance,
+  };
 }
 
 /** Lore articles about an event or era, as a line of links. */

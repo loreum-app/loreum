@@ -343,6 +343,45 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+A release can't undo a change that a newer release recorded in a table the
+newer one added a column to. While the older release is live after a rollback,
+such an undo fails and changes nothing. It works again once the newer release
+is live.
+
+- **0.20.0, invented calendars:** An expand-only migration and no maintenance
+  window. `20270420000000_invented_calendars` adds nullable columns to
+  `projects`, `eras`, `timeline_events`, `entity_names`, `entity_statuses`,
+  `relationships`, `map_region_shapes`, and `knowledge_grants`, without
+  rewriting a table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270420000000_invented_calendars`
+  and then the migrations again.
+
+  The release before it ignores the columns. After a rollback, its timeline
+  chart, maps, and wiki timeline place and show a date of an invented calendar
+  as a number, such as 1182.9, while lists of events keep the words. It reads a
+  date of the standard calendar that was written as a month or a year as the
+  first day of it. A date that is moved there stays a number until an author
+  writes it again. It can't undo a change to a calendar, nor any change to a
+  record that has a date in the new columns, such as a new name for an event in
+  "Frostfall 1182"; this release can.
+
+  While the release before it serves the same database, it can show readers a
+  record dated only by year, season, or month that the story cutoff hides in
+  this one. The blue/green switch moves all traffic at once, so this can happen
+  only after a rollback. Before one, move the cutoff of each such world to
+  before that date.
+
+- **0.20.0, family tree:** Expand only, and no maintenance window.
+  `20270415000000_relationship_family` adds `family` to `relationships`, empty
+  in every row. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270415000000_relationship_family`
+  and then the migrations again. The previous release ignores the column. A
+  relationship that it deletes and brings back itself loses its place in the
+  family tree when only an author's choice put it there.
+
 - **0.19.0, imports:** Two expand-only migrations, no environment variables
   or backfills, and no maintenance window. `20270411000000_imports` adds the
   `imports` table, and `20270411000100_import_history` the nullable `importId`

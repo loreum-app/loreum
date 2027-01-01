@@ -28,6 +28,7 @@ import {
 import { batchSizes } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertWorldHasQuests } from "../quests/linked-records";
+import { lockCalendar } from "../timeline/calendar-lock";
 import { readsRightToLeft } from "./languages";
 import { compareMarks } from "./marks";
 import {
@@ -497,6 +498,7 @@ export class ScriptSheetsService {
     const run = () =>
       this.auditLedger.transact(audit, async (tx, ledger) => {
         await assertWorldHasQuests(tx, projectId);
+        await lockCalendar(tx, projectId, "shared");
         const key = `script-sheets:${projectId}:${language}`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
         if (language) await assertRoomForLanguage(tx, projectId, language);

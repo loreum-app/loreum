@@ -1,3 +1,4 @@
+import { hundredDays } from "@/lib/calendar-test-fixtures";
 import { describe, expect, it } from "vitest";
 import { buildGalaxyModel } from "./model";
 import { galaxyFixture } from "./test-fixtures";
@@ -120,16 +121,18 @@ describe("eraAt", () => {
 });
 
 describe("eventsAt", () => {
-  it("lists the events within the tolerance of the slider position", () => {
-    expect(eventsAt(fx.events, 0, 0.5).map((e) => e.id)).toEqual(["yavin"]);
-    expect(eventsAt(fx.events, 2, 2).map((e) => e.id)).toEqual([
+  it("lists the events within half a step of the slider", () => {
+    expect(eventsAt(fx.events, 0, 1, fx.calendar).map((e) => e.id)).toEqual([
+      "yavin",
+    ]);
+    expect(eventsAt(fx.events, 2, 4, fx.calendar).map((e) => e.id)).toEqual([
       "yavin",
       "endor",
     ]);
-    expect(eventsAt(fx.events, -5, 1)).toEqual([]);
+    expect(eventsAt(fx.events, -5, 2, fx.calendar)).toEqual([]);
   });
 
-  it("matches a multi-year event across its whole span and the tolerance beyond it", () => {
+  it("matches a multi-year event across its whole span and half a step beyond it", () => {
     const war = {
       ...fx.events[0]!,
       id: "war",
@@ -137,7 +140,9 @@ describe("eventsAt", () => {
       end: 20,
     };
     expect(
-      [8.9, 9, 15, 21, 21.1].map((y) => eventsAt([war], y, 1).length),
+      [8.9, 9, 15, 21, 21.1].map(
+        (y) => eventsAt([war], y, 2, fx.calendar).length,
+      ),
     ).toEqual([0, 1, 1, 1, 0]);
   });
 });
@@ -153,6 +158,15 @@ describe("sliderSteps", () => {
       small: 100,
       large: 500,
     });
+  });
+
+  it("steps by years, months, or days in a world with months", () => {
+    const steps = (start: number, end: number) =>
+      sliderSteps({ start, end }, hundredDays);
+    // The year has three months and 100 days.
+    expect(steps(1100, 1200)).toEqual({ small: 2, large: 10 });
+    expect(steps(1180, 1200)).toEqual({ small: 1 / 3, large: 1 });
+    expect(steps(1182, 1183)).toEqual({ small: 1 / 100, large: 1 / 3 });
   });
 
   it("falls back to whole years for an empty range", () => {

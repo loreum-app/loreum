@@ -4,6 +4,14 @@
  * UTC) in standard calendars and the world's own values in custom ones.
  */
 
+import {
+  plainYears,
+  STANDARD_CALENDAR,
+  yearsBetween,
+  type Moment,
+  type WorldCalendar,
+  type YearCount,
+} from "./calendar";
 import { referenceKey } from "./reference-key";
 
 export type CalendarMode = "standard" | "custom";
@@ -80,7 +88,7 @@ export function ageBetween(
   at: number,
   mode: CalendarMode,
 ): number {
-  if (mode === "custom") return Math.floor(Number((at - start).toFixed(6)));
+  if (mode === "custom") return plainYears(start, at);
   const from = eraYearToDate(start);
   const to = eraYearToDate(at);
   const beforeAnniversary =
@@ -105,6 +113,10 @@ export interface AgeValue {
   ended: boolean;
   /** The end's date as displayed, set when `ended`. */
   endDate: string | null;
+  /** The end's date names a day, so it reads "on" that day. */
+  endsOnDay?: true;
+  /** The dates don't tell whether the last birthday has passed. */
+  approximate?: true;
 }
 
 /**
@@ -118,7 +130,12 @@ export function ageAtPosition(
     start: number | null;
     end: number | null;
     endDate: string | null;
-    deaths?: { at: number; date: string | null; until: number | null }[];
+    deaths?: {
+      at: number;
+      date: string | null;
+      onDay?: true;
+      until: number | null;
+    }[];
   },
   kind: "character" | "organization" | null,
   at: number,
@@ -129,7 +146,7 @@ export function ageAtPosition(
     life.deaths ??
     (life.end === null
       ? []
-      : [{ at: life.end, date: life.endDate, until: null }]);
+      : [{ at: life.end, date: life.endDate, onDay: undefined, until: null }]);
   // Dead at `at`: after an end and before the return that undid it, if any.
   const death = deaths.find(
     (d) => at > d.at && (d.until === null || at < d.until),
@@ -140,6 +157,7 @@ export function ageAtPosition(
       years: ageBetween(life.start, death.at, mode),
       ended: true,
       endDate: death.date,
+      ...(death.onDay && { endsOnDay: true }),
     };
   }
   return {
@@ -150,26 +168,83 @@ export function ageAtPosition(
   };
 }
 
+/** A life by when things happened, which can be less exact than a day. */
+export interface LifeInTime {
+  start: Moment | null;
+  /** Each death, until a return undid it (null for none). */
+  deaths: readonly { at: Moment; date: string | null; until: Moment | null }[];
+}
+
+/**
+ * The age at a moment, by the rules of ageAtPosition. A life goes on until the
+ * last day its end can be, and is counted from the first day its start can be.
+ * `months` are those of a custom calendar, null when it has none.
+ */
+export function ageAtMoment(
+  life: LifeInTime,
+  kind: "character" | "organization" | null,
+  at: Moment,
+  { mode, months }: { mode: CalendarMode; months: WorldCalendar | null },
+): AgeValue | null {
+  const { start } = life;
+  if (kind === null || start === null || at.last < start.first) return null;
+  const death = life.deaths.find(
+    (d) => at.first > d.at.last && (!d.until || at.first < d.until.first),
+  );
+  const counted = yearsLived(start, death?.at ?? at, mode, months);
+  return {
+    kind,
+    years: Math.max(0, counted.years),
+    ended: death !== undefined,
+    endDate: death?.date ?? null,
+    ...(death && namesADay(death.at) && { endsOnDay: true }),
+    ...(counted.approximate && { approximate: true }),
+  };
+}
+
+/** Whether a moment was written as a day, such as "14 February 2031". */
+export function namesADay(at: Moment): boolean {
+  return at.written?.precision === "day";
+}
+
+/** The end of an age in a sentence: "in 4 ABY", or "on 14 February 2031". */
+export function ageEndText(age: AgeValue): string {
+  return `${age.endsOnDay ? "on" : "in"} ${age.endDate}`;
+}
+
+function yearsLived(
+  from: Moment,
+  to: Moment,
+  mode: CalendarMode,
+  months: WorldCalendar | null,
+): YearCount {
+  const calendar = mode === "standard" ? STANDARD_CALENDAR : months;
+  return calendar
+    ? yearsBetween(calendar, from, to)
+    : { years: plainYears(from.first, to.first), approximate: false };
+}
+
 function years(count: number): string {
   return `${count} ${count === 1 ? "year" : "years"}`;
 }
 
 export function ageText(age: AgeValue): string {
+  const about = age.approximate ? "about " : "";
   if (age.kind === "organization") {
     if (age.ended) {
       return age.years === 0
         ? "dissolved within a year"
-        : `dissolved after ${years(age.years)}`;
+        : `dissolved after ${about}${years(age.years)}`;
     }
     return age.years === 0
       ? "founded less than a year earlier"
-      : `founded ${years(age.years)} earlier`;
+      : `founded ${about}${years(age.years)} earlier`;
   }
   if (age.ended) {
-    const at = age.years === 0 ? "under a year old" : `at ${age.years}`;
-    return `died ${at}${age.endDate ? `, in ${age.endDate}` : ""}`;
+    const at = age.years === 0 ? "under a year old" : `at ${about}${age.years}`;
+    return `died ${at}${age.endDate ? `, ${ageEndText(age)}` : ""}`;
   }
-  return age.years === 0 ? "under a year old" : `age ${age.years}`;
+  return age.years === 0 ? "under a year old" : `age ${about}${age.years}`;
 }
 
 /**

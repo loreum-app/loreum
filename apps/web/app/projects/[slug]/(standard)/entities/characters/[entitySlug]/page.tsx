@@ -447,6 +447,7 @@ export default function CharacterDetailPage() {
                     targetRelationships={entity.targetRelationships}
                     projectSlug={params.slug}
                     onChanged={() => setReloadKey((k) => k + 1)}
+                    familyOf={entity.slug}
                   />
                   <SpeciesCharactersSection
                     characters={entity.speciesCharacters}

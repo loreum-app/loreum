@@ -16,6 +16,7 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { TEST_CALENDAR } from "../test/invented-calendar";
 
 /*
  * A world whose wiki shows the story up to 0020-01-01. Every record after
@@ -447,8 +448,10 @@ describe("Public wiki story cutoff (integration)", () => {
       description: null,
       date: "0010-01-01",
       dateValue: null,
+      dateWritten: null,
       endDate: null,
       endDateValue: null,
+      endDateWritten: null,
       periodStart: "Early days",
       periodEnd: null,
       significance: "moderate",
@@ -1027,5 +1030,103 @@ describe("Public wiki story cutoff (integration)", () => {
       ],
     });
     expect(JSON.stringify(res.body)).not.toContain(kylo.body.id);
+  });
+
+  it("tells no end that is a plain number inside the month of the cutoff", async () => {
+    const world = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrf)
+      .send({ name: "Saltmere", visibility: "PUBLIC" })
+      .expect(201);
+    const own = (method: "post" | "put", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${world.body.slug}${path}`)
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send(body);
+    // Dates and settings from before the world had months.
+    await own("put", "/timeline-config", {
+      timelineMode: "custom",
+      timelineStart: 1100,
+      timelineEnd: 1182.9,
+      mapRange: { start: 1150, end: 1182.9 },
+    }).expect(200);
+    await own("post", "/entities", {
+      type: "LOCATION",
+      name: "Harbor",
+    }).expect(201);
+    await own("post", "/timeline/eras", {
+      name: "The Long Peace",
+      startDate: 1100,
+      endDate: 1182.9,
+    }).expect(201);
+    await own("post", "/timeline", {
+      name: "Siege",
+      date: "1180",
+      dateValue: 1180,
+      endDate: "1182.9",
+      endDateValue: 1182.9,
+      locationSlug: "harbor",
+    }).expect(201);
+    await prisma.map.create({
+      data: {
+        projectId: world.body.id,
+        name: "Coast",
+        slug: "coast",
+        width: 3,
+        height: 2,
+      },
+    });
+    await own("put", "/maps/coast/pins/harbor", { x: 0.5, y: 0.5 });
+    await own("put", "/timeline-config", {
+      timelineCalendar: TEST_CALENDAR,
+    }).expect(200);
+    await own("put", "/timeline-config", {
+      publicUntil: { dateWritten: "Frostfall 1182" },
+    }).expect(200);
+    const read = async (path: string) =>
+      (
+        await request(app.getHttpServer())
+          .get(`/v1/worlds/${world.body.slug}${path}`)
+          .expect(200)
+      ).body;
+
+    const [overview, galaxy, coast] = await Promise.all([
+      read(""),
+      read("/galaxy"),
+      read("/maps/coast"),
+    ]);
+
+    // The last day of Frostfall 1182.
+    const end = 1182.99;
+    const told = (view: typeof galaxy) => ({
+      event: [view.events[0].start, view.events[0].end],
+      era: [view.eras[0].start, view.eras[0].end],
+      timelineEnd: view.calendar.timelineEnd,
+      mapRange: view.calendar.mapRange,
+      range: view.range,
+    });
+    const upToCutoff = {
+      event: [1180, end],
+      era: [1100, end],
+      timelineEnd: end,
+      mapRange: { start: 1150, end },
+      range: { start: 1100, end },
+    };
+    expect({
+      publicUntilAt: overview.publicUntilAt,
+      overviewEnd: overview.calendar.end,
+      galaxy: told(galaxy),
+      coast: told(coast),
+    }).toEqual({
+      publicUntilAt: end,
+      overviewEnd: end,
+      galaxy: upToCutoff,
+      coast: upToCutoff,
+    });
+    for (const path of ["/timeline", "/eras", "/entities/harbor"]) {
+      expect(JSON.stringify(await read(path))).not.toContain("1182.9,");
+    }
   });
 });

@@ -10,6 +10,7 @@ import {
   usePeriodTimeline,
   type BoundDraft,
 } from "@/components/workspace/period-bound-field";
+import { sameValues } from "@/lib/drafts";
 import { api, ApiError } from "@/lib/api";
 import type { Project, PlayersNow, SetPlayersNowRequest } from "@loreum/types";
 import { useProject } from "@/lib/project-context";
@@ -26,6 +27,7 @@ function savedPoint(project: Project & PlayersNow): BoundDraft {
     date: project.playersNowDate ?? "",
     dateValue:
       project.playersNowValue == null ? "" : String(project.playersNowValue),
+    ...(project.playersNowWritten && { written: project.playersNowWritten }),
   };
 }
 
@@ -42,12 +44,14 @@ function pointFields(point: BoundDraft): Required<PlayersNow> {
     playersNowEventId: point.kind === "event" ? point.eventId : null,
     playersNowDate: (isDate && point.date) || null,
     playersNowValue: isDate && point.dateValue ? Number(point.dateValue) : null,
+    playersNowWritten: (isDate && point.written) || null,
   };
 }
 
 /**
  * The point as PATCH players-now takes it, or null while it isn't complete.
- * A custom calendar's date is its number, written as text.
+ * A custom calendar's date is its number, written as text, or in one with
+ * months what the author wrote.
  */
 function pointRequest(
   point: BoundDraft,
@@ -60,7 +64,9 @@ function pointRequest(
       return point.eventId ? { eventId: point.eventId } : null;
     case "date": {
       const date = (customCalendar ? point.dateValue : point.date).trim();
-      return date && !point.problem ? { date } : null;
+      if (point.problem) return null;
+      if (point.written) return { dateWritten: point.written };
+      return date ? { date } : null;
     }
   }
 }
@@ -101,6 +107,8 @@ export function PlayersPresent({ canChange }: { canChange: boolean }) {
   };
 
   const request = pointRequest(point, customCalendar);
+  // An unchanged date is not sent, so a plain number stays a plain number.
+  const unchanged = sameValues(point, savedPoint(project));
   return (
     <SignalPanel label="Players' present">
       <div className="space-y-3 p-4">
@@ -130,7 +138,9 @@ export function PlayersPresent({ canChange }: { canChange: boolean }) {
               <Button
                 type="button"
                 variant="outline"
-                disabled={!request || boundsProblem([point]) !== null}
+                disabled={
+                  !request || unchanged || boundsProblem([point]) !== null
+                }
                 onClick={() => void save(point)}
               >
                 Set date

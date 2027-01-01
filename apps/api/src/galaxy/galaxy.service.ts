@@ -1,12 +1,13 @@
 import { Injectable } from "@nestjs/common";
 import {
   hides,
+  bandEndUpTo,
   mapRangeUpTo,
+  settingUpTo,
   showAsOf,
   shownRelationships,
 } from "../projects/story-cutoff";
 import type {
-  EntityLife,
   GalaxyEntity,
   GalaxyEvent,
   GalaxyPayload,
@@ -16,12 +17,11 @@ import type { Project } from "../../generated/prisma/client";
 import type { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
-import { lifeOf } from "../entities/entity-life";
+import { lifeOf, lifeView, type DatedLife } from "../entities/entity-life";
 import { entityNamesInclude } from "../entities/entity-names";
 import {
   entityStatusesInclude,
   inTimelineOrder,
-  statusCalendarOf,
   statusPosition,
 } from "../entities/entity-statuses";
 import { secretRowsWhere } from "../entities/shown-secrets";
@@ -32,9 +32,11 @@ import {
   relationshipCoreSelect,
 } from "../relationships/relationship-view";
 import {
+  eventDatesSelect,
   eventExtent,
+  extentWritten,
   sortChronologically,
-  timelineMode,
+  statusCalendarOf,
   zeroSide,
 } from "../timeline/era-calendar";
 
@@ -151,10 +153,7 @@ export class GalaxyService {
             select: {
               id: true,
               name: true,
-              date: true,
-              dateValue: true,
-              endDate: true,
-              endDateValue: true,
+              ...eventDatesSelect,
               sortOrder: true,
               significance: true,
               eraId: true,
@@ -191,7 +190,7 @@ export class GalaxyService {
     // The public map shows the story up to the wiki's cutoff, if any.
     const cutoff = reader.hidden;
 
-    const lives = new Map<string, EntityLife>();
+    const lives = new Map<string, DatedLife>();
     const entities: GalaxyEntity[] = entityRows
       // Entities whose life starts after the cutoff aren't published yet.
       .filter((row) => !hides(cutoff, "entities", row.id))
@@ -220,10 +219,10 @@ export class GalaxyService {
           pronouns: row.character
             ? visiblePronouns(project.usePronouns, row.character.pronouns)
             : null,
-          life,
-          statuses: inTimelineOrder(row.statuses, calendar.mode).flatMap(
+          life: lifeView(life),
+          statuses: inTimelineOrder(row.statuses, calendar).flatMap(
             (status) => {
-              const position = statusPosition(status, calendar.mode);
+              const position = statusPosition(status, calendar);
               return position === null
                 ? []
                 : [{ status: status.status, position }];
@@ -246,12 +245,15 @@ export class GalaxyService {
 
     const events: GalaxyEvent[] = sortChronologically(
       eventRows.filter((row) => !hides(cutoff, "events", row.id)),
-      calendar.mode,
+      calendar,
     ).flatMap((row) => {
-      const extent = eventExtent(row, calendar.mode);
+      const extent = eventExtent(row, calendar);
       if (!extent) return [];
       // An event running past the cutoff shows as running up to it.
-      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
+      const { startWritten, endWritten } = extentWritten(row, calendar);
+      const open = !!cutoff?.openEvents.has(row.id);
+      const running = !!cutoff && (open || extent.end > cutoff.at);
+      if (cutoff) extent.end = bandEndUpTo(extent.end, open, cutoff);
       const entityIds = new Set(
         [...row.entities, ...row.statusChanges]
           .map((link) => link.entityId)
@@ -263,6 +265,8 @@ export class GalaxyService {
           name: row.name,
           start: extent.start,
           end: extent.end,
+          ...(startWritten && { startWritten }),
+          ...(endWritten && !running && { endWritten }),
           significance: significanceOf(row.id, row.significance),
           eraId: row.eraId,
           entityIds: [...entityIds],
@@ -279,12 +283,15 @@ export class GalaxyService {
         color: row.color,
         start: row.startDate,
         // An era running past the cutoff shows as running up to it.
-        end: cutoff ? Math.min(row.endDate, cutoff.at) : row.endDate,
+        end: cutoff
+          ? bandEndUpTo(row.endDate, cutoff.openEras.has(row.id), cutoff)
+          : row.endDate,
       }));
 
+    const timelineEnd = settingUpTo(project.timelineEnd, cutoff);
     const positions: number[] = [];
     if (project.timelineStart !== null) positions.push(project.timelineStart);
-    if (project.timelineEnd !== null) positions.push(project.timelineEnd);
+    if (timelineEnd !== null) positions.push(timelineEnd);
     for (const era of eras) positions.push(era.start, era.end);
     for (const event of events) positions.push(event.start, event.end);
     for (const { period } of relationships) {
@@ -304,19 +311,17 @@ export class GalaxyService {
         description: project.description,
       },
       calendar: {
-        timelineMode: timelineMode(project.timelineMode),
+        timelineMode: calendar.mode,
         timelineStart: project.timelineStart,
         // Public maps stop at the wiki's cutoff, if any.
-        timelineEnd:
-          cutoff && project.timelineEnd !== null
-            ? Math.min(project.timelineEnd, cutoff.at)
-            : project.timelineEnd,
+        timelineEnd,
         timelineLabelPrefix: project.timelineLabelPrefix,
         timelineLabelSuffix: project.timelineLabelSuffix,
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
-        mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
+        timelineCalendar: calendar.months,
+        mapRange: mapRangeUpTo(storedMapRange(project), cutoff),
       },
       range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
       // By the name each entity goes by at the cutoff, on a public map.

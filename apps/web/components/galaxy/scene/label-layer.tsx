@@ -17,7 +17,8 @@ import {
 } from "@/lib/galaxy/labels";
 import { focusNeighbors, type FocusArrangement } from "@/lib/galaxy/layout";
 import { pairKey, type GalaxyModel } from "@/lib/galaxy/model";
-import { sliderSteps, yearStepFor } from "@/lib/galaxy/time";
+import { yearStepFor } from "@/lib/galaxy/time";
+import { galaxySteps } from "@/lib/galaxy/state";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { curvePoint } from "./frame-rules";
 import {
@@ -267,7 +268,7 @@ export function LabelLayer(props: LabelLayerProps): null {
   }, []);
 
   const yearStepSize = useMemo(
-    () => (props.model.range ? sliderSteps(props.model.range).small : 1),
+    () => galaxySteps(props.model).small,
     [props.model],
   );
 

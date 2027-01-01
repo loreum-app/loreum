@@ -2,8 +2,9 @@ import type { EntityType } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { inShownNameOrder } from "../projects/story-cutoff";
 import {
+  eventDatesSelect,
   sortChronologically,
-  type TimelineMode,
+  type StatusCalendar,
 } from "../timeline/era-calendar";
 import type { Visibility } from "../world-access/visibility";
 
@@ -33,7 +34,7 @@ export async function loadOutline(
   db: Tx,
   projectId: string,
   reader: Visibility,
-  { mode, hasQuests }: { mode: TimelineMode; hasQuests: boolean },
+  { calendar, hasQuests }: { calendar: StatusCalendar; hasQuests: boolean },
 ): Promise<OutlineChapter[]> {
   const readsStory = reader.readsStoryboard;
   const [entities, itemTypes, lore, eras, events, maps, lines, works, quests] =
@@ -76,10 +77,7 @@ export async function loadOutline(
         orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         select: {
           id: true,
-          date: true,
-          dateValue: true,
-          endDate: true,
-          endDateValue: true,
+          ...eventDatesSelect,
           sortOrder: true,
         },
       }),
@@ -151,7 +149,7 @@ export async function loadOutline(
       key: "timeline",
       title: "Timeline",
       kind: "event",
-      ids: ids(sortChronologically(events, mode)),
+      ids: ids(sortChronologically(events, calendar)),
     },
     {
       key: "maps",

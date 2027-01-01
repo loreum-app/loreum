@@ -171,6 +171,19 @@ describe("ageText extra wording", () => {
       "died under a year old, in 4 ABY",
     );
   });
+  it("says a character died on a date that names a day", () => {
+    assert.equal(
+      ageText({
+        kind: "character",
+        years: 70,
+        ended: true,
+        endDate: "14 Thaw 1182",
+        endsOnDay: true,
+        approximate: true,
+      }),
+      "died at about 70, on 14 Thaw 1182",
+    );
+  });
   it("omits the date for an ended character with no end date", () => {
     assert.equal(
       ageText({ kind: "character", years: 45, ended: true, endDate: null }),

@@ -310,15 +310,25 @@ export class NameFinder<N extends SearchedName = SearchedName> {
   }
 
   /** The places in `text`, in order. None overlap. */
-  find(text: string): FoundName<N>[] {
-    return atOnce(this.search(text));
+  find(text: string, options?: { isTitle?: boolean }): FoundName<N>[] {
+    return atOnce(this.search(text, options));
   }
 
-  /** What `find` does. It pauses often, so a caller can let other work run. */
-  *search(text: string): Generator<void, FoundName<N>[]> {
+  /**
+   * What `find` does. It pauses often, so a caller can let other work run. In
+   * a title, a name that is all of it doesn't count: that is the name of what
+   * has the title, and it would hide the shorter names in it.
+   */
+  *search(
+    text: string,
+    { isTitle = false }: { isTitle?: boolean } = {},
+  ): Generator<void, FoundName<N>[]> {
     const skipped = new Skipped(text);
-    const words = yield* this.matchesOfWords(text, skipped);
-    const runs = yield* this.matchesInRuns(text, skipped);
+    const counts = ({ start, end }: { start: number; end: number }) =>
+      !skipped.overlaps({ start, end }) &&
+      !(isTitle && start === 0 && end === text.length);
+    const words = yield* this.matchesOfWords(text, counts);
+    const runs = yield* this.matchesInRuns(text, counts);
     const matches = runs.length
       ? [...words, ...runs].sort((a, b) => a.start - b.start)
       : words;
@@ -335,7 +345,7 @@ export class NameFinder<N extends SearchedName = SearchedName> {
   /** The longest match from each word on, in order. */
   private *matchesOfWords(
     text: string,
-    skipped: Skipped,
+    counts: (at: { start: number; end: number }) => boolean,
   ): Generator<void, Match<N>[]> {
     const matches: Match<N>[] = [];
     if (!this.words.next.size) return matches;
@@ -361,11 +371,7 @@ export class NameFinder<N extends SearchedName = SearchedName> {
           const { ends } = from.next.get(stepKey(gap, folded)) ?? NOTHING;
           for (const ending of ends as Ending<N>[]) {
             const match = matchEnding(text, ending, words, i, folded);
-            if (
-              match &&
-              (!best || isCloser(match, best)) &&
-              !skipped.overlaps(match)
-            ) {
+            if (match && (!best || isCloser(match, best)) && counts(match)) {
               best = match;
             }
           }
@@ -382,7 +388,7 @@ export class NameFinder<N extends SearchedName = SearchedName> {
   /** The longest match from each character of a script without spaces on. */
   private *matchesInRuns(
     text: string,
-    skipped: Skipped,
+    counts: (at: { start: number; end: number }) => boolean,
   ): Generator<void, Match<N>[]> {
     const matches: Match<N>[] = [];
     if (!this.runs.next.size || !hasUnspaced(text)) return matches;
@@ -397,7 +403,7 @@ export class NameFinder<N extends SearchedName = SearchedName> {
         if (
           names &&
           isRunOfItsOwn(text, start, end) &&
-          !skipped.overlaps({ start, end })
+          counts({ start, end })
         ) {
           const literal = text.slice(start, end);
           const sure = KATAKANA.test(literal[0]!) || [...literal].length > 2;

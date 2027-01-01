@@ -24,6 +24,27 @@ import { refreshWords, writeUses } from "../story-facts/fact-uses";
 import type { LedgerWriter } from "./audit-ledger.service";
 import { digestOf, excerptOf, textDigest } from "./view-text";
 import { sameText } from "../common/utils/same-text";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  calendarSelect,
+  eventDatesSelect,
+  lastDateOf,
+  startOf,
+  statusCalendarOf,
+  type EventDates,
+} from "../timeline/era-calendar";
+import type { RewrittenDate } from "../timeline/calendar-dates";
+import { calendarKey, lockCalendar } from "../timeline/calendar-lock";
+import {
+  DATE_LABELS,
+  emptyDates,
+  fitDates,
+  holdDates,
+  withCountingDates,
+  withoutUnneededDates,
+  writtenDateLabel,
+  writtenDatesIn,
+} from "./written-dates";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -597,6 +618,7 @@ export function recordedTables(): {
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
   loreArticle: ["infobox"],
+  project: ["timelineCalendar"],
   questPath: ["points"],
 };
 
@@ -1074,6 +1096,16 @@ async function journeysArrivingAt(
   return [...journeys.values()];
 }
 
+/** What the players' present holds once this event is deleted. */
+function whenPlayersAreAt(event: Row): PointerRestore["when"] {
+  const { dateWritten: written } = PLAYERS_NOW_LINK;
+  const { [written]: text, ...when } = copiedDates(event, PLAYERS_NOW_LINK);
+  // Releases older than written dates can't look for one.
+  return { ...when, ...(text !== null && { [written]: text }) } as NonNullable<
+    PointerRestore["when"]
+  >;
+}
+
 /**
  * The world's players' present, when it is the event about to be deleted.
  * The delete copies the event's date in its place, so an undo links it to
@@ -1096,7 +1128,7 @@ async function playersNowAt(
       field: "playersNowEventId",
       value: eventId,
       expect: null,
-      when: copiedDates(event, PLAYERS_NOW_LINK) as PointerRestore["when"],
+      when: whenPlayersAreAt(event),
     },
   ];
 }
@@ -1716,6 +1748,7 @@ async function captureDependents(
  * WorldBusy, without waiting, while another transaction holds it.
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
     SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
   if (!row?.locked) throw new WorldBusy();
@@ -1757,8 +1790,11 @@ export async function lockRecords(
     return;
   }
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
-    WITH world AS MATERIALIZED (
+    WITH calendar AS MATERIALIZED (
+      SELECT pg_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)}))::text
+    ), world AS MATERIALIZED (
       SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+      FROM calendar
     )
     SELECT free,
       CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
@@ -1780,6 +1816,7 @@ export async function lockRecords(
  * stronger one. Postgres 16 refuses it then, which would be a false WorldBusy.
  */
 export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
 }
 
@@ -1951,12 +1988,38 @@ export async function captureRecord(
   const captured: Captured = options.dependents
     ? { rows, ...(await captureDependents(tx, ref, rows)) }
     : { rows, cascade: {}, pointers: [] };
-  return {
+  const snapshot: RecordSnapshot = {
     model: ref.model,
     targetId: ref.targetId,
     ...captured,
     labels: await collectLabels(tx, ref.projectId, captured),
   };
+  await readWrittenDates(tx, ref.projectId, [snapshot]);
+  return snapshot;
+}
+
+/**
+ * Leaves out the written dates in the snapshots that no longer count, and adds
+ * the words of the others to the labels.
+ */
+async function readWrittenDates(
+  tx: Tx,
+  projectId: string,
+  snapshots: readonly RecordSnapshot[],
+): Promise<void> {
+  const dated = snapshots.flatMap((snapshot) => {
+    const texts = writtenDatesIn(snapshot.rows, snapshot.cascade);
+    return texts.size ? [{ snapshot, texts }] : [];
+  });
+  if (!dated.length) return;
+  const calendar = await loadStatusCalendar(tx, projectId);
+  for (const { snapshot, texts } of dated) {
+    snapshot.rows = withCountingDates(snapshot.rows, calendar);
+    snapshot.cascade = withCountingDates(snapshot.cascade, calendar);
+    for (const text of texts) {
+      snapshot.labels[text] = writtenDateLabel(text, calendar);
+    }
+  }
 }
 
 /**
@@ -2000,8 +2063,10 @@ export async function captureRecords(
     ? await collectLabelsOfEach(tx, refs[0]!.projectId, together)
     : [];
   together.forEach((snapshot, index) => {
-    captured.set(keyOf(snapshot), { ...snapshot, labels: labels[index]! });
+    snapshot.labels = labels[index]!;
+    captured.set(keyOf(snapshot), snapshot);
   });
+  if (refs[0]) await readWrittenDates(tx, refs[0].projectId, together);
   return refs.map((ref) => captured.get(keyOf(ref)) ?? null);
 }
 
@@ -2035,6 +2100,7 @@ export async function captureEntitiesDeletedWith(
     into.labels,
     await collectLabels(tx, projectId, { rows: {}, cascade }),
   );
+  await readWrittenDates(tx, projectId, [into]);
 }
 
 // ── Display view ──────────────────────────────────────────────────────────
@@ -2192,10 +2258,12 @@ const PERIOD_COLUMNS = [
   "startEventId",
   "startDate",
   "startDateValue",
+  "startDateWritten",
   "startDetachedEventId",
   "endEventId",
   "endDate",
   "endDateValue",
+  "endDateWritten",
   "endDetachedEventId",
 ];
 
@@ -2205,16 +2273,16 @@ const PERIOD_COLUMNS = [
  * an event shows the event's name; its date columns then hold only a copy.
  */
 function periodPhrase(snapshot: RecordSnapshot, row: Row): string | null {
-  const end = (event: unknown, date: unknown, value: unknown) =>
-    event != null
-      ? labelOf(snapshot, event)
-      : date != null
-        ? String(date)
-        : value != null
-          ? String(value)
-          : null;
-  const from = end(row.startEventId, row.startDate, row.startDateValue);
-  const to = end(row.endEventId, row.endDate, row.endDateValue);
+  const end = (side: "start" | "end") => {
+    const event = row[`${side}EventId`];
+    const written = row[`${side}DateWritten`];
+    const date = row[`${side}Date`] ?? row[`${side}DateValue`];
+    if (event != null) return labelOf(snapshot, event);
+    if (written != null) return labelOf(snapshot, written);
+    return date == null ? null : String(date);
+  };
+  const from = end("start");
+  const to = end("end");
   if (from && to) return `from ${from} to ${to}`;
   if (from) return `from ${from}`;
   if (to) return `until ${to}`;
@@ -2243,7 +2311,9 @@ function grantEntryView(snapshot: RecordSnapshot, row: Row): string {
   const from =
     row.fromEventId != null
       ? labelOf(snapshot, row.fromEventId)
-      : (row.fromDate ??
+      : ((row.fromDateWritten != null
+          ? labelOf(snapshot, row.fromDateWritten)
+          : row.fromDate) ??
         row.fromDateValue ??
         (row.fromSet ? "a deleted event" : null));
   const since = from == null ? "" : ` from ${String(from)}`;
@@ -2260,7 +2330,7 @@ function statusEntryView(snapshot: RecordSnapshot, row: Row): string {
     row.eventId != null
       ? labelOf(snapshot, row.eventId)
       : row.date != null
-        ? `${String(row.date)}, needs an event`
+        ? `${row.dateWritten != null ? labelOf(snapshot, row.dateWritten) : String(row.date)}, needs an event`
         : "no event";
   const secret = row.secret ? " (secret)" : "";
   return `${String(row.status)} at ${at}${secret}`;
@@ -2392,6 +2462,13 @@ export function viewOf(
     }
   }
 
+  const written = writtenDatesIn(ownRows(snapshot, sets));
+  if (written.size) {
+    view[DATE_LABELS] = Object.fromEntries(
+      [...written].map((text) => [text, labelOf(snapshot, text)]),
+    );
+  }
+
   for (const [key, values] of lists) view[key] = [...values].sort();
 
   if (snapshot.model === "Map") Object.assign(view, mapView(snapshot));
@@ -2423,11 +2500,26 @@ export function viewOf(
   if (snapshot.model === "Relationship") {
     const row = snapshot.rows.relationship?.[0];
     if (row) view.period = periodPhrase(snapshot, row);
-    for (const field of [...PERIOD_COLUMNS, "startEvent", "endEvent"]) {
+    for (const field of [
+      ...PERIOD_COLUMNS,
+      "startEvent",
+      "endEvent",
+      DATE_LABELS,
+    ]) {
       delete view[field];
     }
   }
   return view;
+}
+
+/** A snapshot's rows without its owned sets. */
+function ownRows(
+  { rows }: RecordSnapshot,
+  sets: ReturnType<typeof ownedSets>,
+): TableRows {
+  return Object.fromEntries(
+    Object.entries(rows).filter(([table]) => !(table in sets)),
+  );
 }
 
 function byRowId(a: Row, b: Row): number {
@@ -3286,6 +3378,7 @@ interface EventLink {
   field: string;
   date: string;
   dateValue: string;
+  dateWritten: string;
   /**
    * The event the bound lost to a delete; see EntityStatus.detachedEventId.
    * Null where no column records it, and a pointer links the row again.
@@ -3300,6 +3393,7 @@ const PLAYERS_NOW_LINK: EventLink = {
   field: "playersNowEventId",
   date: "playersNowDate",
   dateValue: "playersNowValue",
+  dateWritten: "playersNowWritten",
   detached: null,
   end: false,
 };
@@ -3310,6 +3404,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "startEventId",
       date: "startDate",
       dateValue: "startDateValue",
+      dateWritten: "startDateWritten",
       detached: "startDetachedEventId",
       end: false,
     },
@@ -3320,6 +3415,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "fromEventId",
       date: "fromDate",
       dateValue: "fromDateValue",
+      dateWritten: "fromDateWritten",
       detached: "fromDetachedEventId",
       end: false,
     },
@@ -3329,6 +3425,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "eventId",
       date: "date",
       dateValue: "dateValue",
+      dateWritten: "dateWritten",
       detached: "detachedEventId",
       end: false,
     },
@@ -3338,6 +3435,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "startEventId",
       date: "startDate",
       dateValue: "startDateValue",
+      dateWritten: "startDateWritten",
       detached: "startDetachedEventId",
       end: false,
     },
@@ -3345,6 +3443,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "endEventId",
       date: "endDate",
       dateValue: "endDateValue",
+      dateWritten: "endDateWritten",
       detached: "endDetachedEventId",
       end: true,
     },
@@ -3354,6 +3453,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "startEventId",
       date: "startDate",
       dateValue: "startDateValue",
+      dateWritten: "startDateWritten",
       detached: "startDetachedEventId",
       end: false,
     },
@@ -3361,6 +3461,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       field: "endEventId",
       date: "endDate",
       dateValue: "endDateValue",
+      dateWritten: "endDateWritten",
       detached: "endDetachedEventId",
       end: true,
     },
@@ -3381,10 +3482,17 @@ const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
 
 /** The date columns an event delete copies into a row linked by `link`. */
 function copiedDates(event: Row, link: EventLink): Row {
+  const dates = Object.fromEntries(
+    Object.keys(eventDatesSelect).map((column) => [
+      column,
+      event[column] ?? null,
+    ]),
+  ) as unknown as EventDates;
+  const kept = link.end ? lastDateOf(dates) : startOf(dates);
   return {
-    [link.date]: (link.end ? event.endDate : null) ?? event.date ?? null,
-    [link.dateValue]:
-      (link.end ? event.endDateValue : null) ?? event.dateValue ?? null,
+    [link.date]: kept.date,
+    [link.dateValue]: kept.dateValue,
+    [link.dateWritten]: kept.dateWritten,
   };
 }
 
@@ -3399,7 +3507,12 @@ async function eventLinksOf(
     const link = EVENT_LINKS[table]?.find((each) => each.field === field);
     if (!link) continue;
     const key = singleKey(table);
-    const columns = [link.date, link.dateValue, link.detached];
+    const columns = [
+      link.date,
+      link.dateValue,
+      link.dateWritten,
+      link.detached,
+    ];
     const rows = await db(tx, table).findMany({
       where: { ...ofWorld(table, projectId), [key]: { in: keys } },
       select: Object.fromEntries(
@@ -3437,6 +3550,27 @@ async function removedEvent(
   return event && typeof event === "object" && !Array.isArray(event)
     ? (event as Row)
     : null;
+}
+
+/**
+ * Rows from the history as they can be written now: linked to the events that
+ * exist (see reconcileEventLinks) and placed by today's calendar (see
+ * fitDates).
+ */
+async function rowsToRestore(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<TableRows> {
+  const linked = await reconcileEventLinks(tx, projectId, rows);
+  if (!holdDates(linked)) return linked;
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: calendarSelect,
+  });
+  // The restore can bring back the world's earlier calendar.
+  const restored = { ...project, ...linked.project?.[0] };
+  return fitDates(linked, statusCalendarOf(restored));
 }
 
 /**
@@ -4067,7 +4201,7 @@ export async function restoreDeleted(
     );
   }
 
-  const toWrite = await reconcileEventLinks(
+  const toWrite = await rowsToRestore(
     tx,
     projectId,
     await withStandingTrees(tx, mergeRows(snapshot.rows, snapshot.cascade)),
@@ -4287,7 +4421,7 @@ export async function restoreUpdated(
   const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
-  const toWrite = await reconcileEventLinks(
+  const toWrite = await rowsToRestore(
     tx,
     projectId,
     snapshot.model === "Map"
@@ -4831,6 +4965,11 @@ export async function deleteCreated(
 export interface StoredRestore extends RecordSnapshot {
   fromView?: Partial<Record<Table, string[]>>;
   /**
+   * Of a change to the world's calendar: the dates it changed for good. Older
+   * releases ignore them.
+   */
+  calendarDates?: RewrittenDate[];
+  /**
    * What a delete took from quests and conversations. Kept apart from
    * `cascade` and `pointers` because 0.13, which can run on this database
    * after a rollback, has no such tables: it ignores this and restores the
@@ -4987,9 +5126,12 @@ function withoutUnmovedPlayersNow(
   const world = snapshot.rows.project?.[0];
   const now = after?.rows.project?.[0];
   if (snapshot.model !== "Project" || !world || !now) return snapshot;
-  const { field, date, dateValue } = PLAYERS_NOW_LINK;
-  const columns = ["playersNowSet", field, date, dateValue];
-  if (columns.some((column) => world[column] !== now[column])) return snapshot;
+  const { field, date, dateValue, dateWritten } = PLAYERS_NOW_LINK;
+  const columns = ["playersNowSet", field, date, dateValue, dateWritten];
+  const moved = columns.some(
+    (column) => (world[column] ?? null) !== (now[column] ?? null),
+  );
+  if (moved) return snapshot;
   const row = Object.fromEntries(
     Object.entries(world).filter(([column]) => !columns.includes(column)),
   );
@@ -5094,11 +5236,16 @@ const DEFAULT_WORK_FORMAT: WorkFormat = "NOVEL";
 
 /**
  * Whole rows with the columns that storing a delete leaves out where they hold
- * their default (see withoutUnneededFormat and withoutUnneededStructure).
+ * their default (see withoutUnneededFormat, withoutUnneededStructure, and
+ * withoutUnneededDates).
  */
 export function withStoredDefaults(rows: TableRows): TableRows {
   const out: TableRows = { ...rows };
-  const defaults: TableRows = { work: [{ format: DEFAULT_WORK_FORMAT }] };
+  const defaults: TableRows = {
+    work: [{ format: DEFAULT_WORK_FORMAT }],
+    ...emptyDates(),
+  };
+  defaults.relationship = [{ family: null, ...defaults.relationship?.[0] }];
   for (const [name, columns] of Object.entries(STRUCTURE_COLUMNS)) {
     defaults[name as Table] = [
       Object.fromEntries(columns.map((column) => [column, null])),
@@ -5176,7 +5323,10 @@ export function compactForStorage(
       separateKnowledge(
         separateQuestLinks(
           withoutUnneededStructure(
-            withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+            withoutUnmovedPlayersNow(
+              withoutUnneededDates(withoutUnneededFormat(full, after), after),
+              after,
+            ),
             after,
           ),
         ),

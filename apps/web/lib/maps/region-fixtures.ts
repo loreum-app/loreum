@@ -30,8 +30,10 @@ export const atEvent = (id: string, name: string): RelationshipBound => ({
   eventId: id,
   eventName: name,
   eventDate: null,
+  eventDateWritten: null,
   date: null,
   dateValue: null,
+  dateWritten: null,
   needsEvent: false,
 });
 
@@ -39,8 +41,10 @@ export const onDate = (value: number): RelationshipBound => ({
   eventId: null,
   eventName: null,
   eventDate: null,
+  eventDateWritten: null,
   date: String(value),
   dateValue: value,
+  dateWritten: null,
   needsEvent: false,
 });
 

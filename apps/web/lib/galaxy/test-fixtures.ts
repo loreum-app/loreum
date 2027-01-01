@@ -15,6 +15,7 @@ const calendar: GalaxyPayload["calendar"] = {
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: " BBY",
   timelineZeroSide: "before",
+  timelineCalendar: null,
   mapRange: null,
 };
 
@@ -107,8 +108,10 @@ const birthBound: RelationshipBound = {
   eventId: "birth",
   eventName: "Birth of the twins",
   eventDate: "19 BBY",
+  eventDateWritten: null,
   date: null,
   dateValue: null,
+  dateWritten: null,
   needsEvent: false,
 };
 
@@ -117,8 +120,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -146,6 +151,7 @@ function relationship(
     secret: false,
     meaning: null,
     bidirectional: false,
+    family: null,
     description: null,
     sourceAge: null,
     targetAge: null,
@@ -186,6 +192,7 @@ const relationships: GalaxyRelationship[] = [
     label: "Twin of",
     targetLabel: "Twin of",
     bidirectional: true,
+    family: null,
     start: birthBound,
     end: null,
     period: { start: -19, end: null },
@@ -222,6 +229,7 @@ const relationships: GalaxyRelationship[] = [
     label: "Married to",
     targetLabel: "Married to",
     bidirectional: true,
+    family: null,
     start: dateBound("22 BBY", -22),
     end: dateBound("19 BBY", -19),
     period: { start: -22, end: -19 },

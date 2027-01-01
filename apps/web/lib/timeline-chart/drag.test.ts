@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { chartCalendar, placementPatch } from "./calendar";
-import { dragPlacement } from "./drag";
+import {
+  chartCalendar,
+  placementPatch,
+  type Placement,
+  type SnapUnit,
+} from "./calendar";
+import { dragPlacement, type DragHandle } from "./drag";
 
 const starWars = chartCalendar({
   timelineMode: "custom",
@@ -31,11 +36,16 @@ function day(year: number, month: number, date: number): number {
 
 /** A drag's result as the API update the chart sends on release. */
 function savedAfterDrag(
-  ...args: Parameters<typeof dragPlacement>
+  placement: Placement,
+  handle: DragHandle,
+  distance: number,
+  unit: SnapUnit,
 ): ReturnType<typeof placementPatch> {
-  const calendar =
-    args[3] === "whole" || args[3] === "tenth" ? starWars : standard;
-  return placementPatch(dragPlacement(...args), calendar);
+  const calendar = unit === "whole" || unit === "tenth" ? starWars : standard;
+  return placementPatch(
+    dragPlacement(placement, handle, distance, unit, calendar),
+    calendar,
+  );
 }
 
 describe("dragging an event", () => {
@@ -138,12 +148,14 @@ describe("resizing an event", () => {
 
   it("makes a span into a point at its end when its start is dragged past the end", () => {
     expect(
-      dragPlacement({ start: -22, end: -19 }, "start", 6, "whole"),
+      dragPlacement({ start: -22, end: -19 }, "start", 6, "whole", starWars),
     ).toEqual({ start: -19, end: null });
   });
 
   it("keeps a point a point when its end handle is dragged left", () => {
-    expect(dragPlacement({ start: 0, end: null }, "end", -3, "whole")).toEqual({
+    expect(
+      dragPlacement({ start: 0, end: null }, "end", -3, "whole", starWars),
+    ).toEqual({
       start: 0,
       end: null,
     });

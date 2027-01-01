@@ -58,6 +58,32 @@ test("gives every record with the name when several have it", () => {
   );
 });
 
+test("reads past a name that is the whole of a title", () => {
+  const finder = new NameFinder(
+    names(
+      "The Fall of Vane Manor",
+      "Fall",
+      "Vane",
+      "Vane Manor",
+      "落日之城",
+      "落日",
+    ),
+  );
+  const found = (text: string, isTitle: boolean) =>
+    finder
+      .find(text, { isTitle })
+      .map(({ start, end }) => text.slice(start, end));
+
+  assert.deepEqual(found("The Fall of Vane Manor", true), [
+    "Fall",
+    "Vane Manor",
+  ]);
+  assert.deepEqual(found("The Fall of Vane Manor", false), [
+    "The Fall of Vane Manor",
+  ]);
+  assert.deepEqual(found("落日之城", true), ["落日"]);
+});
+
 test("leaves a possessive ending out of the place", () => {
   assert.deepEqual(
     places("Ilsa's boat, Ilsa’s oar, James' hat.", "Ilsa", "James"),

@@ -25,15 +25,23 @@ import { assertAsExpected } from "../audit/expected-values";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
 import {
+  endOf,
   EraRange,
   EventDates,
   eventExtent,
   expandEraToContain,
-  roundCustomValue,
+  calendarSelect,
+  lastDateOf,
   sortChronologically,
-  timelineMode,
-  type TimelineMode,
+  startOf,
+  statusCalendarOf,
+  type StatusCalendar,
 } from "./era-calendar";
+import { requestedEventDate, type RequestedDate } from "./requested-date";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+} from "../entities/entity-statuses";
 import { withNamesAndAges } from "../entities/entity-moments";
 import { eventDeletionImpact } from "./event-deletion-impact";
 import { assertJourneyTravelers } from "./journey-travelers";
@@ -88,13 +96,46 @@ export const timelineEventInclude = {
   },
 } satisfies Prisma.TimelineEventInclude;
 
-/**
- * A custom-calendar value as stored: clients compute moved values with
- * floating-point arithmetic, so a value sent as 4.699999999999999 is stored
- * as 4.7 (see roundCustomValue).
- */
-function roundOptionalValue<T extends number | null | undefined>(value: T): T {
-  return (typeof value === "number" ? roundCustomValue(value) : value) as T;
+/** What a request can say about an event's dates; see requested-date.ts. */
+interface RequestedEventDates extends RequestedDate {
+  endDate?: string | null;
+  endDateValue?: number | null;
+  endDateWritten?: string | null;
+}
+
+/** The date columns a request sets; those of an end it leaves out are absent. */
+function eventDates(
+  sent: RequestedEventDates,
+  stored: EventDates | null,
+  calendar: StatusCalendar,
+): { date: string } & Partial<EventDates> {
+  const start = requestedEventDate(
+    sent,
+    stored && startOf(stored),
+    calendar,
+    "The event's date",
+  );
+  const end = requestedEventDate(
+    {
+      date: sent.endDate,
+      dateValue: sent.endDateValue,
+      dateWritten: sent.endDateWritten,
+    },
+    stored && endOf(stored),
+    calendar,
+    "The event's end date",
+  );
+  const date = start?.date ?? stored?.date;
+  if (!date) throw new BadRequestException("An event needs a date.");
+  return {
+    ...start,
+    date,
+    ...(end && {
+      endDate: end.date,
+      endDateValue: end.dateValue,
+      endDateWritten: end.dateWritten,
+    }),
+  };
 }
 
 /** The id of the location entity an event is set at. */
@@ -140,15 +181,6 @@ function assertJourney(event: {
   }
 }
 
-/** The calendar mode a world's dates are placed in. */
-async function worldTimelineMode(db: Tx, projectId: string) {
-  const { timelineMode: mode } = await db.project.findUniqueOrThrow({
-    where: { id: projectId },
-    select: { timelineMode: true },
-  });
-  return timelineMode(mode);
-}
-
 /** An event row as travelersToCheck reads it. */
 type JourneyRow = EventDates & {
   travelledFromId: string | null;
@@ -166,13 +198,14 @@ type JourneyRow = EventDates & {
 function travelersToCheck(
   before: JourneyRow,
   after: JourneyRow,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
 ): string[] {
   if (after.travelledFromId === null) return [];
   const travelers = after.entities.map((link) => link.entityId);
   const departureMoved =
     before.travelledFromId !== after.travelledFromId ||
-    eventExtent(before, mode)?.start !== eventExtent(after, mode)?.start;
+    eventExtent(before, calendar)?.start !==
+      eventExtent(after, calendar)?.start;
   if (departureMoved) return travelers;
   const already = new Set(before.entities.map((link) => link.entityId));
   return travelers.filter((id) => !already.has(id));
@@ -233,15 +266,13 @@ export class TimelineService {
           })
         )._max.sortOrder ?? 0) + 1;
 
+      const calendar = await calendarForWrite(tx, projectId);
       const row = await tx.timelineEvent.create({
         data: {
           projectId,
           name: dto.name,
           description: dto.description,
-          date: dto.date,
-          dateValue: roundOptionalValue(dto.dateValue),
-          endDate: dto.endDate,
-          endDateValue: roundOptionalValue(dto.endDateValue),
+          ...eventDates(dto, null, calendar),
           sortOrder,
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
@@ -270,17 +301,13 @@ export class TimelineService {
       await writeKnowledge(tx, projectId, "event", created.id, dto.knowledge);
       assertJourney(created);
       if (created.travelledFromId !== null) {
-        await assertJourneyTravelers(
-          tx,
-          await worldTimelineMode(tx, projectId),
-          {
-            id: created.id,
-            projectId,
-            travelledFromId: created.travelledFromId,
-            dates: created,
-            travelerIds: created.entities.map((link) => link.entityId),
-          },
-        );
+        await assertJourneyTravelers(tx, calendar, {
+          id: created.id,
+          projectId,
+          travelledFromId: created.travelledFromId,
+          dates: created,
+          travelerIds: created.entities.map((link) => link.entityId),
+        });
       }
 
       const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
@@ -346,7 +373,7 @@ export class TimelineService {
     const [project, events] = await Promise.all([
       this.prisma.project.findUniqueOrThrow({
         where: { id: projectId },
-        select: { timelineMode: true },
+        select: calendarSelect,
       }),
       this.prisma.timelineEvent.findMany({
         where,
@@ -362,7 +389,7 @@ export class TimelineService {
       await withNamesAndAges(
         this.prisma,
         projectId,
-        sortChronologically(events, timelineMode(project.timelineMode)),
+        sortChronologically(events, statusCalendarOf(project)),
         visibility.momentOptions(),
       ),
     );
@@ -428,7 +455,8 @@ export class TimelineService {
         writer: Visibility.all(),
       });
       Object.assign(data, texts);
-      if (dto.date !== undefined) data.date = dto.date;
+      const calendar = await calendarForWrite(tx, projectId);
+      Object.assign(data, eventDates(dto, event, calendar));
       if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
@@ -436,11 +464,6 @@ export class TimelineService {
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
       }
-      if (dto.dateValue !== undefined)
-        data.dateValue = roundOptionalValue(dto.dateValue);
-      if (dto.endDate !== undefined) data.endDate = dto.endDate;
-      if (dto.endDateValue !== undefined)
-        data.endDateValue = roundOptionalValue(dto.endDateValue);
       if (dto.locationSlug !== undefined) {
         data.locationId =
           dto.locationSlug === null
@@ -468,6 +491,8 @@ export class TimelineService {
         dto.endDate !== undefined ||
         dto.dateValue !== undefined ||
         dto.endDateValue !== undefined ||
+        dto.dateWritten !== undefined ||
+        dto.endDateWritten !== undefined ||
         dto.eraSlug !== undefined;
       const targetEraId =
         dto.eraSlug === undefined
@@ -514,13 +539,12 @@ export class TimelineService {
       await writeKnowledge(tx, projectId, "event", updated.id, dto.knowledge);
       assertJourney(updated);
       if (updated.travelledFromId !== null) {
-        const mode = await worldTimelineMode(tx, projectId);
-        await assertJourneyTravelers(tx, mode, {
+        await assertJourneyTravelers(tx, calendar, {
           id: updated.id,
           projectId,
           travelledFromId: updated.travelledFromId,
           dates: updated,
-          travelerIds: travelersToCheck(event, updated, mode),
+          travelerIds: travelersToCheck(event, updated, calendar),
         });
       }
       const mapsChanged =
@@ -591,14 +615,18 @@ export class TimelineService {
       // marked with this event again, and the copied dates are ignored once
       // more; a bound the author moved or linked elsewhere has lost the
       // marker and stays.
+      const start = startOf(event);
+      const end = lastDateOf(event);
       const keptStart = {
-        startDate: event.date,
-        startDateValue: event.dateValue,
+        startDate: start.date,
+        startDateValue: start.dateValue,
+        startDateWritten: start.dateWritten,
         startDetachedEventId: event.id,
       };
       const keptEnd = {
-        endDate: event.endDate ?? event.date,
-        endDateValue: event.endDateValue ?? event.dateValue,
+        endDate: end.date,
+        endDateValue: end.dateValue,
+        endDateWritten: end.dateWritten,
         endDetachedEventId: event.id,
       };
       await tx.entityName.updateMany({
@@ -627,8 +655,7 @@ export class TimelineService {
       await tx.entityStatus.updateMany({
         where: { eventId: event.id },
         data: {
-          date: event.date,
-          dateValue: event.dateValue,
+          ...start,
           detachedEventId: event.id,
         },
       });
@@ -638,16 +665,18 @@ export class TimelineService {
       await tx.knowledgeGrant.updateMany({
         where: { fromEventId: event.id },
         data: {
-          fromDate: event.date,
-          fromDateValue: event.dateValue,
+          fromDate: start.date,
+          fromDateValue: start.dateValue,
+          fromDateWritten: start.dateWritten,
           fromDetachedEventId: event.id,
         },
       });
       await tx.project.updateMany({
         where: { id: projectId, playersNowEventId: event.id },
         data: {
-          playersNowDate: event.date,
-          playersNowValue: event.dateValue,
+          playersNowDate: start.date,
+          playersNowValue: start.dateValue,
+          playersNowWritten: start.dateWritten,
         },
       });
 
@@ -715,17 +744,22 @@ export class TimelineService {
     const { event, era } = write;
     let expanded: EraRange | null = null;
     if (era) {
-      const project = await tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        select: { timelineMode: true },
-      });
       expanded = expandEraToContain(
         era.range,
         event,
-        timelineMode(project.timelineMode),
+        await loadStatusCalendar(tx, projectId),
       );
       if (expanded) {
-        await tx.era.update({ where: { id: era.id }, data: expanded });
+        await tx.era.update({
+          where: { id: era.id },
+          data: {
+            ...expanded,
+            ...(expanded.startDate !== era.range.startDate && {
+              startWritten: null,
+            }),
+            ...(expanded.endDate !== era.range.endDate && { endWritten: null }),
+          },
+        });
       }
     }
 

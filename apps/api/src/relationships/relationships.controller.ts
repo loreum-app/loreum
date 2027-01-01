@@ -22,15 +22,16 @@ import {
 } from "@nestjs/swagger";
 import { RELATIONSHIP_MEANINGS, type RelationshipMeaning } from "@loreum/types";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
-import type { Response } from "express";
-import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { User } from "../auth/decorators/user.decorator";
+import type { Response } from "express";
 import { AuthUser } from "../auth/types/jwt.types";
 import { RelationshipsService } from "./relationships.service";
 import { TreeLayoutsService, type SavedLayout } from "./tree-layouts.service";
 import { auditContextFromUser } from "../audit/audit.types";
+import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
+import { SetRelationshipFamiliesDto } from "./dto/set-relationship-families.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   AddTreeLevelDto,
@@ -279,6 +280,28 @@ export class RelationshipsController {
     );
   }
 
+  // Before ":id", which would match it.
+  @WorldAccess("author")
+  @Patch("family")
+  @ApiOperation({
+    summary: "Set what several relationships mean for the family tree",
+  })
+  async setFamilies(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: SetRelationshipFamiliesDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { relationships, historyEntryId } =
+      await this.relationshipsService.setFamilies(
+        viewer.project.id,
+        dto.changes,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return relationships;
+  }
+
   @WorldAccess("author")
   @Patch(":id")
   @ApiOperation({ summary: "Update a relationship" })
@@ -305,12 +328,14 @@ export class RelationshipsController {
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.relationshipsService.delete(
+    const historyEntryId = await this.relationshipsService.delete(
       project.id,
       id,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
   }
 }

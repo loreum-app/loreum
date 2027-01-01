@@ -46,7 +46,7 @@ export function CreateEraDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const request = eraRequest(form.values);
+    const request = eraRequest(form.values, config, form.unreadable);
     if ("error" in request) {
       setError(request.error);
       return;
@@ -89,6 +89,9 @@ export function CreateEraDialog({
               eraId={null}
               values={form.values}
               onChange={form.set}
+              onUnreadableChange={(bounds) =>
+                form.setUnreadable((current) => ({ ...current, ...bounds }))
+              }
               config={config}
             />
             {error && (

@@ -1,3 +1,4 @@
+import { exactDateText } from "../timeline/era-calendar";
 import type { SearchKind, SearchResult } from "@loreum/types";
 import { mapsShownTo } from "../maps/map-contents";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -81,16 +82,17 @@ export async function loadSummaries(
           id: true,
           name: true,
           date: true,
+          dateWritten: true,
           significance: true,
           secret: true,
         },
       });
       return (await reader.redact(rows)).map(
-        ({ id, name, date, significance }) => ({
+        ({ id, name, date, dateWritten, significance }) => ({
           kind,
           id,
           name,
-          detail: `${date} · ${significance}`,
+          detail: `${exactDateText(date, dateWritten)} · ${significance}`,
         }),
       );
     }

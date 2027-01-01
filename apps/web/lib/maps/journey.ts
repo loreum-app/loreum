@@ -1,24 +1,26 @@
 import type { GalaxyCalendar, RecordJourneyRequest } from "@loreum/types";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { formatIsoDate, roundCustomValue } from "@/lib/timeline-dates";
 import {
-  customDateLabel,
-  formatIsoDate,
-  roundCustomValue,
-  shiftLocalDate,
-} from "@/lib/timeline-dates";
+  dateAt,
+  dateLabel,
+  daysBetween,
+  monthsOf,
+  shiftedDate,
+  writtenDate,
+  type DateCalendar,
+  type WorldDate,
+} from "@/lib/world-dates";
 import { departureAt, whereaboutsAt } from "@loreum/references";
 import type { MapModel } from "./model";
 
 /*
  * The rules of the journey form. Dates are chart values (see
- * lib/timeline-chart/calendar): local midnight in epoch milliseconds in a
- * standard calendar, where lengths are whole days, and the world's own
- * values in a custom one, where lengths are in those values. ./time converts
- * them to and from map positions.
+ * lib/world-dates): local midnight in epoch milliseconds in a standard
+ * calendar and years in a custom one. Lengths are whole days in a calendar
+ * with months, and otherwise in the world's own values. ./time converts dates
+ * to and from map positions.
  */
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-type Mode = GalaxyCalendar["timelineMode"];
 
 /** Where the travelers set out from, or why the form can't tell. */
 export interface JourneyStart {
@@ -85,62 +87,88 @@ export function travelersAt(
   return { here, unplaced };
 }
 
-/** When a journey of `length` that leaves at `leaves` arrives. */
+/**
+ * When a journey of `length` that leaves on `leaves` arrives, as exact as the
+ * day it leaves: ten days after "Frostfall 1182" is a month.
+ */
 export function arrivalAfter(
-  leaves: number,
+  leaves: WorldDate,
   length: number,
-  mode: Mode,
-): number {
-  return mode === "custom"
-    ? roundCustomValue(leaves + length)
-    : shiftLocalDate(leaves, Math.round(length), "day");
+  calendar: DateCalendar,
+): WorldDate {
+  if (!monthsOf(calendar)) {
+    return { value: roundCustomValue(leaves.value + length), written: null };
+  }
+  const written = writtenDate(leaves, calendar);
+  const days = Math.round(length);
+  const firstDay = dateAt(leaves.value, "day", calendar);
+  const arrival = shiftedDate(firstDay, days, "day", calendar) ?? firstDay;
+  if (written?.precision === "day") return arrival;
+  if (written?.precision === "part") {
+    return dateAt(arrival.value, "month", calendar);
+  }
+  // A plain number between whole years is where a day is.
+  if (!written && !Number.isInteger(leaves.value)) return arrival;
+  return dateAt(arrival.value, "year", calendar);
 }
 
-/** How long a journey from `leaves` to `arrives` takes. */
+/** How long a journey between two chart values takes. */
 export function lengthBetween(
   leaves: number,
   arrives: number,
-  mode: Mode,
+  calendar: DateCalendar,
 ): number {
-  return mode === "custom"
-    ? roundCustomValue(arrives - leaves)
-    : Math.round((arrives - leaves) / DAY_MS);
+  return (
+    daysBetween(leaves, arrives, calendar) ?? roundCustomValue(arrives - leaves)
+  );
 }
 
 /**
  * The length a journey of `distance` takes at `pace` (distance per day, or
- * per calendar unit): whole days, at least one, in a standard calendar, and
- * two decimal places in a custom one. Null without a positive pace.
+ * per calendar unit): whole days, at least one, in a calendar with months, and
+ * two decimal places in a world that counts in plain numbers. Null without a positive pace.
  */
 export function suggestedLength(
   distance: number,
   pace: number,
-  mode: Mode,
+  calendar: DateCalendar,
 ): number | null {
   if (!(pace > 0) || !Number.isFinite(distance)) return null;
   const length = distance / pace;
-  return mode === "custom"
-    ? Math.round(length * 100) / 100
-    : Math.max(1, Math.ceil(length));
+  return monthsOf(calendar)
+    ? Math.max(1, Math.ceil(length))
+    : Math.round(length * 100) / 100;
 }
 
 /** A journey's dates as the API takes them, in the world's calendar. */
 export function journeyDates(
-  leaves: number,
-  arrives: number,
+  leaves: WorldDate,
+  arrives: WorldDate,
   calendar: GalaxyCalendar,
 ): Pick<
   RecordJourneyRequest,
-  "date" | "endDate" | "dateValue" | "endDateValue"
+  | "date"
+  | "endDate"
+  | "dateValue"
+  | "endDateValue"
+  | "dateWritten"
+  | "endDateWritten"
 > {
-  if (calendar.timelineMode === "custom") {
-    return {
-      date: customDateLabel(leaves, calendar),
-      dateValue: leaves,
-      endDateValue: arrives,
-    };
-  }
-  return { date: formatIsoDate(leaves), endDate: formatIsoDate(arrives) };
+  const dates = chartCalendar(calendar);
+  return {
+    ...(dates.mode === "standard"
+      ? {
+          date: formatIsoDate(leaves.value),
+          endDate: formatIsoDate(arrives.value),
+        }
+      : {
+          date: dateLabel(leaves, dates),
+          dateValue: leaves.value,
+          endDateValue: arrives.value,
+        }),
+    ...(leaves.written && { dateWritten: leaves.written }),
+    ...(arrives.written && { endDateWritten: arrives.written }),
+  };
 }
 
 const PACE_KEY = (mapId: string) => `loreum.map-pace.${mapId}`;

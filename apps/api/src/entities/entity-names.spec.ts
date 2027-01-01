@@ -1,5 +1,30 @@
 import { describe, it, expect } from "vitest";
-import { nameAt, periodOf, type EntityNameRow } from "./entity-names";
+import { periodPositions } from "../timeline/period-bounds";
+import type { StatusCalendar, TimelineMode } from "../timeline/era-calendar";
+import {
+  nameAt,
+  periodOf as momentsOf,
+  type EntityNameRow,
+} from "./entity-names";
+
+/** A world's calendar without months. */
+const calendar = (mode: TimelineMode): StatusCalendar => ({
+  mode,
+  labels: {
+    prefix: null,
+    suffix: null,
+    beforeZeroPrefix: null,
+    beforeZeroSuffix: null,
+    zeroSide: "after",
+  },
+  months: null,
+});
+
+/** A name's period in positions. */
+function periodOf(row: EntityNameRow, mode: TimelineMode) {
+  const period = momentsOf(row, calendar(mode));
+  return period && periodPositions(period);
+}
 
 /** A stored name with no period; tests add the ends they need. */
 function row(name: string, ends: Partial<EntityNameRow> = {}): EntityNameRow {
@@ -13,9 +38,11 @@ function row(name: string, ends: Partial<EntityNameRow> = {}): EntityNameRow {
     startEventId: null,
     startDate: null,
     startDateValue: null,
+    startDateWritten: null,
     endEventId: null,
     endDate: null,
     endDateValue: null,
+    endDateWritten: null,
     startDetachedEventId: null,
     endDetachedEventId: null,
     startEvent: null,
@@ -25,7 +52,16 @@ function row(name: string, ends: Partial<EntityNameRow> = {}): EntityNameRow {
 }
 
 function event(id: string, date: string, endDate: string | null = null) {
-  return { id, name: id, date, dateValue: null, endDate, endDateValue: null };
+  return {
+    id,
+    name: id,
+    date,
+    dateValue: null,
+    dateWritten: null,
+    endDate,
+    endDateValue: null,
+    endDateWritten: null,
+  };
 }
 
 /** The name that applies on an ISO date in a standard-calendar world. */

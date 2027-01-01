@@ -1,3 +1,4 @@
+import { withDatesInWords } from "./written-dates";
 import { formatFieldValue, isTableRows } from "@loreum/references";
 import {
   partNouns,
@@ -8,6 +9,7 @@ import {
   type HistoryChange,
   type HistoryOperation,
   type HistoryRecord,
+  type RelationshipFamily,
   type WorkFormat,
 } from "@loreum/types";
 
@@ -97,7 +99,12 @@ type FieldSpec =
       hiddenWith?: string[];
     }
   /** A change fully described by `summary`, with no values worth showing. */
-  | { type: "other"; label: string; summary: string; hiddenWith?: string[] }
+  | {
+      type: "other";
+      label: string;
+      summary: string | ((after: View) => string);
+      hiddenWith?: string[];
+    }
   | { type: "hidden" }
   | { type: "gallery" }
   | { type: "customFields" }
@@ -209,6 +216,21 @@ const RELATIONSHIP_MEANING: Options = {
 const RELATIONSHIP_KIND: Options = {
   general: "General",
   membership: "Membership",
+};
+export const RELATIONSHIP_FAMILY: Record<RelationshipFamily, string> = {
+  parent: "Parent",
+  adoptive_parent: "Adoptive parent",
+  step_parent: "Stepparent",
+  foster_parent: "Foster parent",
+  other_parent: "Other parent",
+  child: "Child",
+  adoptive_child: "Adopted child",
+  step_child: "Stepchild",
+  foster_child: "Foster child",
+  other_child: "Other child",
+  partner: "Partner",
+  sibling: "Sibling",
+  none: "Not family",
 };
 const QUEST_STATUS: Options = {
   PLANNED: "Planned",
@@ -344,6 +366,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     kind: short("Kind", RELATIONSHIP_KIND),
     meaning: short("In a skill or tech tree", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
+    family: short("Family tree", RELATIONSHIP_FAMILY),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },
@@ -608,6 +631,15 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       before: "Before zero",
       after: "After zero",
     }),
+    timelineCalendar: {
+      type: "other",
+      label: "Calendar",
+      summary: ({ timelineDatesShortened: dates }) =>
+        typeof dates === "number"
+          ? `Changed the calendar; ${dates === 1 ? "1 date was" : `${dates} dates were`} changed to fit it`
+          : "Changed the calendar",
+    },
+    timelineDatesShortened: hidden,
     playersNowEvent: ref("Players' present", "event"),
     playersNowDate: short("Players' present", undefined, ["playersNowEventId"]),
     playersNowValue: short("Players' present", undefined, [
@@ -812,8 +844,8 @@ export function describeEntry(
   entry: DescribableEntry,
   context: DescribeContext,
 ): EntryDescription {
-  const before = asView(entry.beforeData);
-  const after = asView(entry.afterData);
+  const before = withDatesInWords(entry.targetModel, asView(entry.beforeData));
+  const after = withDatesInWords(entry.targetModel, asView(entry.afterData));
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }
@@ -1302,7 +1334,10 @@ function diffField(
             kind: "other",
             field: key,
             label: spec.label,
-            summary: spec.summary,
+            summary:
+              typeof spec.summary === "string"
+                ? spec.summary
+                : spec.summary(after),
           },
         },
       ];

@@ -21,6 +21,7 @@ import {
   sideRows,
 } from "@/components/relationships/relationship-text";
 import { namePeriod } from "@/lib/entity-names";
+import { eventDateText } from "@/lib/timeline-dates";
 import { imageSrc, sizedImageUrl } from "@/lib/images";
 import { QUEST_STATUS_LABELS } from "@/lib/quests/list";
 import { cn } from "@/lib/utils";
@@ -347,7 +348,7 @@ function factsOf(record: WorldBibleRecord): WorldBibleFact[] {
     return `${name.name}${period ? `, ${period}` : ""}${secret(name)}`;
   });
   const statuses = record.statuses?.map((change) => {
-    const when = change.eventName ?? change.eventDate;
+    const when = change.eventName ?? eventDateText(change);
     return `${change.status}${when ? `, ${when}` : ""}${secret(change)}`;
   });
   return [

@@ -7,6 +7,18 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.20.0",
+    date: "January 2027",
+    title: "Your own calendar and family trees",
+    highlights: [
+      "Give your world its own months, festivals, leap years, weekdays, seasons, and moons",
+      "Date anything to a day, a month, a season, or a year, by typing it or choosing it from a month",
+      "Read the timeline month by month, in your workspace and on the public wiki",
+      "See a character's parents, children, and partners as a family tree",
+      "Find events that readers can see but that name something hidden from them",
+    ],
+  },
+  {
     version: "0.19.0",
     date: "December 2026",
     title: "Bring your notes with you",

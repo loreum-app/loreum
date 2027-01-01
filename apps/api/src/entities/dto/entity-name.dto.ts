@@ -18,6 +18,7 @@ import type {
   EntityNamesPatch,
 } from "@loreum/types";
 import { MAX_ENTITY_NAMES } from "../entity-names";
+import { MAX_WRITTEN_DATE } from "../../timeline/requested-date";
 import { IsReferenceSafeName } from "../../references/name-rules";
 import {
   RecordKnowledge,
@@ -51,6 +52,18 @@ export class EntityNameBoundDto implements EntityNameBoundInput {
   @IsOptional()
   @IsNumber()
   dateValue?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    example: "2040-03",
+    description:
+      'A date less exact than a day, or one in the world\'s own months, as written: "2040-03", "Frostfall 1182", or "1182". Decides over the other date fields.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string | null;
 }
 
 export class EntityNameDto implements EntityNameInput {

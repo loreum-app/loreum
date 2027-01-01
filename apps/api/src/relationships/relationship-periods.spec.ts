@@ -11,7 +11,13 @@ import {
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 
-const noEvent = { eventId: null, eventName: null, eventDate: null };
+const noEvent = {
+  eventId: null,
+  eventName: null,
+  eventDate: null,
+  eventDateWritten: null,
+  dateWritten: null,
+};
 
 function dateBound(date: string, needsEvent = false) {
   return { ...noEvent, date, dateValue: null, needsEvent };
@@ -22,8 +28,10 @@ function yavinBound(id: string) {
     eventId: id,
     eventName: "Battle of Yavin",
     eventDate: "0000-05-25",
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
     needsEvent: false,
   };
 }

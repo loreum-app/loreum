@@ -11,7 +11,7 @@ import type {
   SecretSectionInput,
   SpeciesCharacters,
 } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { RelationshipFlags } from "@/components/relationships/relationship-list";
 import {
@@ -24,6 +24,7 @@ import {
 } from "@/components/relationships/relationship-text";
 import { OnlyAuthorsReadContext } from "@/components/rich-text/secret-section";
 import { WorkspaceSection } from "@/components/workspace/section";
+import { familyTreePath, isFamilyTie } from "@/lib/family-tree/graph";
 import { cn } from "@/lib/utils";
 import {
   sectionedText,
@@ -149,6 +150,7 @@ export function RelationshipsSection({
   targetRelationships,
   projectSlug,
   onChanged,
+  familyOf,
 }: {
   /** The name of the entity whose page this is. */
   entityName: string;
@@ -157,6 +159,8 @@ export function RelationshipsSection({
   projectSlug: string;
   /** Called after an edit or delete so the page can refetch the entity. */
   onChanged?: () => void;
+  /** The slug of the character whose family tree the section links to. */
+  familyOf?: string;
 }) {
   const editor = useRelationshipEditor(projectSlug, onChanged);
   const readOnly = useWorldReadOnly();
@@ -165,7 +169,31 @@ export function RelationshipsSection({
     sourceRelationships,
     targetRelationships,
   });
-  if (!rows.length) return null;
+  // Authors can start a family from the link. Readers get it with a family.
+  const hasFamily =
+    sourceRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: "CHARACTER",
+        targetType: rel.targetEntity.type,
+      }),
+    ) ||
+    targetRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: rel.sourceEntity.type,
+        targetType: "CHARACTER",
+      }),
+    );
+  const familyLink = familyOf !== undefined && (hasFamily || !readOnly) && (
+    <Link
+      href={familyTreePath(`/projects/${projectSlug}`, familyOf)}
+      className={buttonVariants({ variant: "outline", size: "sm" })}
+    >
+      Family tree
+    </Link>
+  );
+  if (!rows.length && !familyLink) return null;
 
   const records = new Map<string, EntityHubRelationship>(
     [...sourceRelationships, ...targetRelationships].map((rel) => [
@@ -229,7 +257,15 @@ export function RelationshipsSection({
   );
 
   return (
-    <WorkspaceSection title="Relationships" icon={Network} count={rows.length}>
+    <WorkspaceSection
+      title="Relationships"
+      icon={Network}
+      count={rows.length}
+      action={familyLink}
+    >
+      {rows.length === 0 && (
+        <p className="text-sm text-muted-foreground">No relationships yet.</p>
+      )}
       {editor.loadError && (
         <p role="alert" className="mb-3 text-sm text-destructive">
           {editor.loadError}

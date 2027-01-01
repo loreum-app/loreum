@@ -500,7 +500,7 @@ describe("EditTimelineEventSheet", () => {
       ).toBe(false);
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "The end date isn't a date. Type a date like 2 March 1492.",
+        "The end date isn't a date. Type a date like 2 March 1492, March 1492, or 1492.",
       );
       expect(end).toHaveFocus();
       expect(unload()).toBe(true);

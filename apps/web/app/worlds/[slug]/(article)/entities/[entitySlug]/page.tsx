@@ -17,6 +17,7 @@ import {
   wikiGet,
   workPath,
 } from "@/lib/wiki-api";
+import { familyTreePath, isFamilyTie } from "@/lib/family-tree/graph";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiComments } from "@/components/comments/wiki-comments";
 import { EntityThumb } from "@/components/wiki/entity-image";
@@ -54,7 +55,7 @@ import {
 import { decodeRouteParams } from "@/lib/route-params";
 import { showsSpeciesText } from "@/lib/species";
 import { namePeriod } from "@/lib/entity-names";
-import type { TimelineConfig } from "@/lib/timeline-dates";
+import { wikiTimelineConfig } from "@/lib/wiki-dates";
 
 type Props = { params: Promise<{ slug: string; entitySlug: string }> };
 
@@ -269,6 +270,21 @@ export default async function EntityArticlePage({ params }: Props) {
   // under Other connections.
   const relationships = sideRows(entity);
   const general = relationships.filter((row) => row.kind === "general");
+  const hasFamily =
+    entity.sourceRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: entity.type,
+        targetType: rel.targetEntity.type,
+      }),
+    ) ||
+    entity.targetRelationships.some((rel) =>
+      isFamilyTie({
+        ...rel,
+        sourceType: rel.sourceEntity.type,
+        targetType: entity.type,
+      }),
+    );
   const ownGeneral = general.filter((row) => !row.oneWay);
   const otherConnections = general.filter((row) => row.oneWay);
   const timedRelationships = ownGeneral.filter(hasPeriod).sort(compareByStart);
@@ -282,16 +298,6 @@ export default async function EntityArticlePage({ params }: Props) {
   // "Throughout the story" only means something next to relationships that
   // have a period; without any, the list needs no heading.
   const anyPeriod = relationships.some(hasPeriod);
-  const timelineConfig: TimelineConfig = {
-    timelineMode: world.calendar.mode,
-    timelineStart: world.calendar.start,
-    timelineEnd: world.calendar.end,
-    timelineLabelPrefix: world.calendar.prefix,
-    timelineLabelSuffix: world.calendar.suffix,
-    timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
-    timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
-    timelineZeroSide: world.calendar.zeroSide,
-  };
   const charted = relationships.filter(
     (row) => row.period.start !== null || row.period.end !== null,
   );
@@ -403,7 +409,20 @@ export default async function EntityArticlePage({ params }: Props) {
         )}
 
         {(general.length > 0 || charted.length > 0) && (
-          <WikiSection id="relationships" title="Relationships">
+          <WikiSection
+            id="relationships"
+            title="Relationships"
+            meta={
+              hasFamily && (
+                <Link
+                  href={familyTreePath(`/worlds/${slug}`, entity.slug)}
+                  className="underline decoration-border underline-offset-4 hover:decoration-signal"
+                >
+                  Family tree
+                </Link>
+              )
+            }
+          >
             {timedRelationships.length > 0 && (
               <ul className="divide-y">
                 {timedRelationships.map((row) => (
@@ -444,7 +463,7 @@ export default async function EntityArticlePage({ params }: Props) {
                 </h3>
                 <RelationshipChart
                   rows={charted}
-                  config={timelineConfig}
+                  config={wikiTimelineConfig(world.calendar)}
                   worldSlug={slug}
                 />
               </>

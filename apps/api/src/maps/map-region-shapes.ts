@@ -11,10 +11,10 @@ import {
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import type { StatusCalendar } from "../entities/entity-statuses";
+import type { StatusCalendar } from "../timeline/era-calendar";
 import {
   boundEventSelect,
-  boundPosition,
+  boundMoment,
   boundView,
   checkBound,
   keptDetachment,
@@ -39,6 +39,7 @@ export const regionShapeSelect = {
   startEventId: true,
   startDate: true,
   startDateValue: true,
+  startDateWritten: true,
   startDetachedEventId: true,
   startEvent: { select: boundEventSelect },
 } as const satisfies Prisma.MapRegionShapeSelect;
@@ -51,15 +52,16 @@ const startOf = (row: RegionShapeRow): StoredBound => ({
   event: row.startEvent,
   date: row.startDate,
   dateValue: row.startDateValue,
+  dateWritten: row.startDateWritten,
   detachedEventId: row.startDetachedEventId,
 });
 
 /** Where a stored shape starts, null when the calendar can't place it. */
 function positionOf(
   row: RegionShapeRow,
-  mode: StatusCalendar["mode"],
+  calendar: StatusCalendar,
 ): number | null {
-  return boundPosition(startOf(row), "start", mode) ?? null;
+  return boundMoment(startOf(row), "start", calendar)?.first ?? null;
 }
 
 /** A region's shapes in timeline order (see MapRegion.shapes). */
@@ -68,7 +70,7 @@ export function regionShapeViews(
   calendar: StatusCalendar,
 ): MapRegionShape[] {
   const placed = rows.map((row) => {
-    const at = row.fromTimelineStart ? null : positionOf(row, calendar.mode);
+    const at = row.fromTimelineStart ? null : positionOf(row, calendar);
     const order = row.fromTimelineStart
       ? Number.NEGATIVE_INFINITY
       : (at ?? Number.POSITIVE_INFINITY);
@@ -97,7 +99,11 @@ export function shapesVersion(rows: readonly RegionShapeRow[]): string {
       ]),
       row.fromTimelineStart,
       // The date columns are ignored while the event is set.
-      row.startEventId ?? [row.startDate, row.startDateValue],
+      row.startEventId ?? [
+        row.startDate,
+        row.startDateValue,
+        ...(row.startDateWritten === null ? [] : [row.startDateWritten]),
+      ],
     ])
     .sort(([a], [b]) => (a! < b! ? -1 : 1));
   return createHash("sha256")
@@ -113,8 +119,10 @@ function startView(
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
   };
   return {
     ...start,
@@ -136,11 +144,23 @@ export function shapesShownTo(
   reader: Visibility,
   shapes: readonly MapRegionShape[],
 ): MapRegionShape[] {
-  const cutoffAt = reader.hidden!.at;
+  const hidden = reader.hidden!;
   return shapes.filter(
     ({ start, at }) =>
       start === null ||
-      (at !== null && at <= cutoffAt && !reader.hides(start.eventId)),
+      (at !== null &&
+        !reader.hides(start.eventId) &&
+        // An event's own date counts too: a preview of the world without the
+        // event no longer lists it as hidden (see loadReadingsWithoutEvent).
+        !hidden.hidesDate(
+          start.eventId === null
+            ? start
+            : {
+                date: start.eventDate,
+                dateValue: at,
+                dateWritten: start.eventDateWritten,
+              },
+        )),
   );
 }
 
@@ -169,7 +189,7 @@ export async function saveRegionShapes(
   tx: Tx,
   region: { projectId: string; mapId: string; id: string; name: string },
   inputs: readonly MapRegionShapeInput[],
-  { mode, labels }: StatusCalendar,
+  calendar: StatusCalendar,
   loadedVersion?: string,
 ): Promise<void> {
   const { projectId, mapId, id: regionId } = region;
@@ -219,7 +239,7 @@ export async function saveRegionShapes(
         : cornersOf(input.points, subject);
 
     if (before && input.start === undefined) {
-      const at = before.fromTimelineStart ? null : positionOf(before, mode);
+      const at = before.fromTimelineStart ? null : positionOf(before, calendar);
       // One the timeline can't place stays as it is, and starts with no other.
       if (before.fromTimelineStart || at !== null) claimStart(at, false);
       return { before, data: { position, points } };
@@ -228,9 +248,15 @@ export async function saveRegionShapes(
       input.start,
       "start",
       `a shape of ${subject}`,
-      mode,
-      labels,
+      calendar,
       eventsById,
+      before
+        ? {
+            date: before.startDate,
+            dateValue: before.startDateValue,
+            dateWritten: before.startDateWritten,
+          }
+        : null,
     );
     // An empty start could be one the writer still has to place, which must
     // not turn into the start of the timeline.
@@ -239,11 +265,12 @@ export async function saveRegionShapes(
         `The start of a shape of ${subject} needs an event or a date; send null for the start of the timeline.`,
       );
     }
-    claimStart(start?.position ?? null, true);
+    claimStart(start?.at.first ?? null, true);
     const columns = {
       eventId: start?.eventId ?? null,
       date: start?.date ?? null,
       dateValue: start?.dateValue ?? null,
+      dateWritten: start?.dateWritten ?? null,
     };
     return {
       before,
@@ -254,8 +281,9 @@ export async function saveRegionShapes(
         startEventId: columns.eventId,
         startDate: columns.date,
         startDateValue: columns.dateValue,
+        startDateWritten: columns.dateWritten,
         startDetachedEventId: keptDetachment(
-          mode,
+          calendar,
           before && {
             marker: before.startDetachedEventId,
             eventId: before.startEventId,

@@ -150,7 +150,7 @@ export class TemplatesService {
           );
         }
       },
-      { lockRenames: false },
+      { lockRenames: false, setsCalendar: template.timeline !== null },
     );
     return { historyEntryId };
   }

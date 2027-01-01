@@ -4,6 +4,7 @@ import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { relationshipInclude } from "./relationship-view";
+import { periodPositions } from "../timeline/period-bounds";
 import { prepareBounds } from "./relationship-writes";
 import {
   createTestApp,
@@ -217,6 +218,7 @@ describe("Memberships (integration)", () => {
       label: "Leader",
       targetLabel: "Has member",
       meaning: null,
+      family: null,
       bidirectional: false,
       secret: false,
       description: null,
@@ -396,6 +398,7 @@ describe("Memberships (integration)", () => {
         endEventId: null,
         endDate: null,
         endDateValue: null,
+        endDateWritten: null,
         endDetachedEventId: null,
       });
     });
@@ -411,7 +414,7 @@ describe("Memberships (integration)", () => {
         stored,
       );
 
-      expect(bounds.period).toEqual(period);
+      expect(periodPositions(bounds.period)).toEqual(period);
     });
   });
 });

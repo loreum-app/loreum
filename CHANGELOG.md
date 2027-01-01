@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2027-01-01
+
+Give your world its own calendar, and see who belongs to whom in a family tree.
+
+### Features
+
+- A family tree draws a character's parents, children, and partners from the world's relationships.
+- You can remove a relative from the family tree in one click, and undo it.
+- A relationship can say what it means in the family tree, for labels of your own.
+- The Consistency page lists events that readers can see but that name something hidden from them.
+- The game data export includes who is a parent, child, partner, or sibling of whom.
+
+### Your world's own calendar
+
+- A world can have its own months, festivals, leap years, weekdays, seasons, and moons.
+- You can date anything to a day, a month, a season, or a year, and Loreum shows it only that exactly.
+- You choose whether dragging an event on the timeline moves it by years, months, or days.
+- The timeline has a month view, in your workspace and on the public wiki.
+- Before a changed calendar is saved, Loreum shows which dates change and who would see something new.
+- Date fields take words, such as a month and a year, and open a month to choose from.
+- The time sliders on maps move by days or months when the story covers a short time.
+- Dates known only to the month no longer show as the first of the month on maps and the wiki.
+
 ## [0.19.0] - 2026-12-31
 
 Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.

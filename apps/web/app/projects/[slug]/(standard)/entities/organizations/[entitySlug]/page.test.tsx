@@ -30,10 +30,17 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects/reach/entities/organizations/rebel-alliance",
 }));
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const api = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api,
+    apiWithHistoryEntry: async (...args: unknown[]) => ({
+      data: await api(...args),
+      historyEntryId: "entry-1",
+    }),
+  };
+});
 
 const ENTITY_URL = "/projects/reach/entities/rebel-alliance";
 
@@ -42,8 +49,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -82,6 +91,7 @@ function membership(
     label: "Member of",
     targetLabel: "Has member",
     bidirectional: false,
+    family: null,
     description: null,
     metadata: null,
     createdAt: "2026-01-01T00:00:00.000Z",

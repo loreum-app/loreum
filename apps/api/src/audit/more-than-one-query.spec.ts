@@ -177,7 +177,7 @@ describe("Changes to more records than one query names (integration)", () => {
       return (await answer).status;
     }
 
-    it("takes one lock for many records, so it can't fill the table that all sessions share", async () => {
+    it("takes one lock of the calendar and one of the world for many records, so it can't fill the table that all sessions share", async () => {
       const locks = await prisma.$transaction(async (tx) => {
         await lockRecords(tx, refs(1_000));
         const [row] = await tx.$queryRaw<{ count: bigint }[]>`
@@ -186,7 +186,7 @@ describe("Changes to more records than one query names (integration)", () => {
         return Number(row!.count);
       });
 
-      expect(locks).toBe(1);
+      expect(locks).toBe(2);
     });
 
     it("makes a rename that many texts link to wait for an edit in flight to one of them", async () => {

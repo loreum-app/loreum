@@ -1,16 +1,22 @@
-import { ageAtPosition, ageKind, lifeLabelKind } from "@loreum/references";
+import {
+  ageAtMoment,
+  namesADay,
+  ageKind,
+  lifeLabelKind,
+  type LifeInTime,
+  type Moment,
+} from "@loreum/references";
 import type { EntityAge, EntityLife } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import type { TimelineMode } from "../timeline/era-calendar";
+import { dateText, type StatusCalendar } from "../timeline/era-calendar";
 import {
-  dateLabel,
   entityStatusesInclude,
   inTimelineOrder,
   loadStatusCalendar,
-  statusPosition,
+  statusDate,
+  statusMoment,
   type EntityStatusRow,
-  type StatusCalendar,
 } from "./entity-statuses";
 import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
 
@@ -20,34 +26,39 @@ import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
  * that resolve to a timeline position count.
  */
 
+/** An entity's life by when things happened; see lifeOf. */
+export type DatedLife = LifeInTime;
+
 /**
  * An entity's life from its status changes, in timeline order: it starts at
  * the earliest change with a life-start label. A life-end change while the
  * entity is alive is a death, and a later life-start change undoes it (a
- * return, such as "Alive" after "Deceased"). `end` is the death no return
- * undid, if any. At one position a start counts before an end, whichever
- * order the two were listed in; end changes before the start are ignored.
+ * return, such as "Alive" after "Deceased"). At one position a start counts
+ * before an end, whichever order the two were listed in; end changes before
+ * the start are ignored.
  */
 export function lifeOf(
   rows: readonly EntityStatusRow[],
   calendar: StatusCalendar,
-): EntityLife {
-  const placed = inTimelineOrder(rows, calendar.mode)
+): DatedLife {
+  const placed = inTimelineOrder(rows, calendar)
     .flatMap((row) => {
-      const at = statusPosition(row, calendar.mode);
+      const at = statusMoment(row, calendar);
       return at === null ? [] : [{ row, at, kind: lifeLabelKind(row.status) }];
     })
     // Stable: changes at one position keep their order, starts first.
     .sort(
       (a, b) =>
-        a.at - b.at || Number(a.kind === "end") - Number(b.kind === "end"),
+        a.at.first - b.at.first ||
+        Number(a.kind === "end") - Number(b.kind === "end"),
     );
-  let start: number | null = null;
+  let start: Moment | null = null;
   let alive = false;
-  const deaths: NonNullable<EntityLife["deaths"]> = [];
+  const deaths: { at: Moment; date: string | null; until: Moment | null }[] =
+    [];
   for (const change of placed) {
     if (change.kind === "start") {
-      if (start === null) start = change.at;
+      start ??= change.at;
       if (!alive) {
         alive = true;
         const last = deaths.at(-1);
@@ -55,22 +66,33 @@ export function lifeOf(
       }
     } else if (change.kind === "end" && alive) {
       alive = false;
-      const { row } = change;
       deaths.push({
         at: change.at,
-        date: row.event
-          ? dateLabel(row.event.date, row.event.dateValue, calendar)
-          : dateLabel(row.date, row.dateValue, calendar),
+        date: dateText(statusDate(change.row), calendar),
         until: null,
       });
     }
   }
-  const final = alive ? undefined : deaths.at(-1);
+  return { start, deaths };
+}
+
+/**
+ * A life as responses give it, in positions: from the first day it can start
+ * on to the last day it can end on. `end` is the death no return undid.
+ */
+export function lifeView({ start, deaths }: DatedLife): EntityLife {
+  const final = deaths.at(-1);
+  const holds = final && final.until === null ? final : undefined;
   return {
-    start,
-    end: final?.at ?? null,
-    endDate: final?.date ?? null,
-    deaths,
+    start: start?.first ?? null,
+    end: holds?.at.last ?? null,
+    endDate: holds?.date ?? null,
+    deaths: deaths.map(({ at, date, until }) => ({
+      at: at.last,
+      date,
+      ...(namesADay(at) && { onDay: true as const }),
+      until: until?.first ?? null,
+    })),
   };
 }
 
@@ -91,8 +113,8 @@ export async function loadEntityLives(
     /** Status changes to leave out, by id (see story-cutoff.ts). */
     hiddenStatuses?: ReadonlySet<string>;
   },
-): Promise<Map<string, EntityLife>> {
-  const lives = new Map<string, EntityLife>();
+): Promise<Map<string, DatedLife>> {
+  const lives = new Map<string, DatedLife>();
   if (entityIds !== "all" && entityIds.length === 0) return lives;
   const [rows, calendar] = await Promise.all([
     db.entityStatus.findMany({
@@ -119,16 +141,16 @@ export async function loadEntityLives(
 }
 
 /**
- * An entity's age at position `at`, or null when none applies: the entity is
+ * An entity's age at a moment, or null when none applies: the entity is
  * not a character or organization, it has no life start, `at` is open or
  * before the start. After the life's end the age stops at the end.
  */
 export function ageAt(
-  life: EntityLife | undefined,
+  life: DatedLife | undefined,
   entityType: EntityType,
-  at: number | null,
-  mode: TimelineMode,
+  at: Moment | null,
+  calendar: StatusCalendar,
 ): EntityAge | null {
   if (!life || at === null) return null;
-  return ageAtPosition(life, ageKind(entityType), at, mode);
+  return ageAtMoment(life, ageKind(entityType), at, calendar);
 }

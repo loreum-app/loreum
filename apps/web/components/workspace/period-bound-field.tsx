@@ -23,11 +23,17 @@ import {
   zeroSideLabel,
   type ChartCalendar,
 } from "@/lib/timeline-chart/calendar";
-import type { TimelineConfig, TimelineMode } from "@/lib/timeline-dates";
+import {
+  formatIsoDate,
+  parseIsoDate,
+  type TimelineConfig,
+  type TimelineMode,
+} from "@/lib/timeline-dates";
+import { dateLabel, monthsOf, type WorldDate } from "@/lib/world-dates";
 import {
   CalendarDateField,
   dateDraftOf,
-  dateDraftValue,
+  draftDate,
   unreadableDateMessage,
   type DateDraft,
 } from "@/components/calendar-date-field";
@@ -46,6 +52,12 @@ export type BoundDraft =
       kind: "date";
       date: string;
       dateValue: string;
+      /**
+       * What the author wrote, when it is less exact than a day or in the
+       * world's own months. Null once a full ISO date replaces one, so that
+       * the request says the date is now exact.
+       */
+      written?: string | null;
       /** Set while the typed text isn't a date; the form can't be saved. */
       problem?: string;
     };
@@ -67,12 +79,13 @@ export function boundDraft(
     kind: "date",
     date: bound.date ?? "",
     dateValue: bound.dateValue !== null ? String(bound.dateValue) : "",
+    ...(bound.dateWritten && { written: bound.dateWritten }),
   };
 }
 
 /**
- * A bound as the API takes it. A custom-calendar date sends its value only;
- * the API writes the label from the world's prefix and suffix.
+ * A bound as the API takes it. A custom-calendar date sends its value or what
+ * the author wrote; the API writes the label.
  */
 export function boundInput(
   bound: BoundDraft,
@@ -84,12 +97,31 @@ export function boundInput(
     case "event":
       return bound.eventId ? { eventId: bound.eventId } : null;
     case "date":
+      if (bound.written) return { dateWritten: bound.written };
       if (mode === "custom") {
         const value = bound.dateValue.trim();
         return value ? { dateValue: Number(value) } : null;
       }
+      // The API keeps a stored "2040-03" when it is sent 2040-03-01 as the
+      // date, so that older clients don't lose the month.
+      if (bound.written === null && bound.date) {
+        return { dateWritten: bound.date };
+      }
       return bound.date.trim() ? { date: bound.date.trim() } : null;
   }
+}
+
+/** A date bound where the calendar puts it, or null when it has no date. */
+export function boundDate(
+  bound: Extract<BoundDraft, { kind: "date" }>,
+  mode: TimelineMode,
+): WorldDate | null {
+  const text = (mode === "custom" ? bound.dateValue : bound.date).trim();
+  if (!text) return null;
+  const value = mode === "custom" ? Number(text) : parseIsoDate(text);
+  return value === null || !Number.isFinite(value)
+    ? null
+    : { value, written: bound.written ?? null };
 }
 
 /** A bound in words; `eventName` gives an event's name while it is known. */
@@ -103,6 +135,10 @@ export function boundDraftText(
     case "event":
       return eventName(bound.eventId) ?? "An event";
     case "date":
+      // A standard date less exact than a day has its first day as the date.
+      if (bound.written && parseIsoDate(bound.date) !== null) {
+        return bound.written;
+      }
       return bound.date || bound.dateValue || "No date";
   }
 }
@@ -275,20 +311,28 @@ function BoundDate({
   );
   const change = (next: DateDraft) => {
     setDraft(next);
-    if (calendar.mode === "standard") {
+    if (monthsOf(calendar)) {
       // An unreadable date keeps the last date the field read, with the
       // problem that keeps the form from saving.
+      const read = draftDate({ ...next, unreadable: undefined }, calendar);
+      const written = read?.written ?? null;
+      const standard = calendar.mode === "standard";
+      const shownLabel = read && !standard ? dateLabel(read, calendar) : null;
       onChange({
         kind: "date",
-        date: next.text,
-        dateValue: bound.dateValue,
+        date: shownLabel ?? (read ? formatIsoDate(read.value) : ""),
+        dateValue: read && !standard ? String(read.value) : "",
+        ...((written || bound.written !== undefined) && { written }),
         ...(next.unreadable && {
-          problem: unreadableDateMessage(`${label.toLowerCase()} date`),
+          problem: unreadableDateMessage(
+            `${label.toLowerCase()} date`,
+            calendar,
+          ),
         }),
       });
       return;
     }
-    const value = dateDraftValue(next, calendar);
+    const value = draftDate(next, calendar)?.value ?? null;
     const text = next.text.trim();
     if (value === null && text !== "") {
       // Kept as typed, with the problem that keeps the form from saving: a
@@ -333,10 +377,11 @@ function boundDateDraft(
   bound: Extract<BoundDraft, { kind: "date" }>,
   calendar: ChartCalendar,
 ): DateDraft {
-  if (calendar.mode === "standard") {
+  if (monthsOf(calendar)) {
     return {
-      text: bound.date,
+      text: calendar.mode === "standard" ? bound.date : bound.dateValue,
       side: "after",
+      ...(bound.written && { written: bound.written }),
       ...(bound.problem && { unreadable: true }),
     };
   }
@@ -348,5 +393,5 @@ function boundDateDraft(
   ) {
     return { text: bound.dateValue, side: "after" };
   }
-  return dateDraftOf(value, calendar);
+  return dateDraftOf({ value, written: null }, calendar);
 }

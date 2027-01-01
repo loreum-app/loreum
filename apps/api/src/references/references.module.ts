@@ -17,6 +17,6 @@ import { UnlinkedNamesService } from "./unlinked-names.service";
     PublicReferencesController,
   ],
   providers: [ReferencesService, UnlinkedNamesService],
-  exports: [ReferencesService],
+  exports: [ReferencesService, UnlinkedNamesService],
 })
 export class ReferencesModule {}

@@ -26,7 +26,11 @@ import {
   useWorldReadOnly,
 } from "@/lib/project-context";
 import { entityPath } from "@/lib/references";
-import { eventStart } from "@/lib/timeline-dates";
+import {
+  chartCalendar,
+  eventPlacement,
+  startDateOf,
+} from "@/lib/timeline-chart/calendar";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -207,7 +211,7 @@ export default function MapPage() {
 
   const { view, entities, events } = load;
   const locations = entities.filter((entity) => entity.type === "LOCATION");
-  const mode = view.calendar.timelineMode;
+  const calendar = chartCalendar(view.calendar);
   const pinPath = (locationSlug: string) =>
     `${base}/pins/${encodeURIComponent(locationSlug)}`;
   const placeAt =
@@ -333,10 +337,16 @@ export default function MapPage() {
             name,
           })),
         events: events.flatMap((event) => {
-          const start = eventStart(event, mode);
-          return start === null
-            ? []
-            : [{ id: event.id, name: event.name, start }];
+          const placement = eventPlacement(event, calendar);
+          return placement
+            ? [
+                {
+                  id: event.id,
+                  name: event.name,
+                  start: startDateOf(placement),
+                },
+              ]
+            : [];
         }),
         onRecordJourney: (request: RecordJourneyRequest) =>
           changeMap(

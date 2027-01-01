@@ -1,6 +1,7 @@
 import type { GalaxyCalendar } from "@loreum/types";
 import {
-  customDateLabel,
+  customPositionLabel,
+  formatEraBound,
   roundCustomValue,
   timelineMode,
   type TimelineConfig,
@@ -65,15 +66,18 @@ export function positionOf(value: number, mode: Mode): number {
 }
 
 /**
- * A map position as text: a year ("2040"), or the date its day starts on
+ * A map position as text: as its author wrote it when that is given, or else
+ * a year ("2040"), or the date its day starts on
  * ("Jun 10, 2024"), in a standard calendar, and a label in a custom one.
  */
 export function formatMapTime(
   position: number,
   calendar: TimelineConfig,
+  written: string | null = null,
 ): string {
+  if (written) return formatEraBound(position, calendar, written);
   if (timelineMode(calendar) === "custom") {
-    return customDateLabel(position, calendar);
+    return customPositionLabel(position, calendar);
   }
   if (Number.isInteger(position)) return String(position);
   return new Date(eraYearToUtc(position)).toLocaleDateString("en-US", {

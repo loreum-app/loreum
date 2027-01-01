@@ -6,6 +6,8 @@ import {
   type CheckedRelationship,
   type CheckedWorld,
 } from "./world-rules";
+import type { EventDates } from "../timeline/era-calendar";
+import { TEST_CALENDAR } from "../test/invented-calendar";
 
 /* Custom calendars write whole years here, and standard ones ISO dates. */
 
@@ -17,22 +19,22 @@ const NO_LABELS = {
   zeroSide: "after" as const,
 };
 
-function dates(
-  from: number | string,
-  to?: number | string,
-): Pick<CheckedEvent, "date" | "dateValue" | "endDate" | "endDateValue"> {
+function dates(from: number | string, to?: number | string): EventDates {
+  const written = { dateWritten: null, endDateWritten: null };
   return typeof from === "number"
     ? {
         date: String(from),
         dateValue: from,
         endDate: to === undefined ? null : String(to),
         endDateValue: to === undefined ? null : Number(to),
+        ...written,
       }
     : {
         date: from,
         dateValue: null,
         endDate: to === undefined ? null : String(to),
         endDateValue: null,
+        ...written,
       };
 }
 
@@ -79,6 +81,7 @@ function person(
       secret,
       date: null,
       dateValue: null,
+      dateWritten: null,
       event: at,
     })),
     ...more,
@@ -92,13 +95,14 @@ function relation(
   targetEntityId: string,
   more: Partial<CheckedRelationship> = {},
 ): CheckedRelationship {
-  const open = { event: null, date: null, dateValue: null };
+  const open = { event: null, date: null, dateValue: null, dateWritten: null };
   return {
     id,
     sourceEntityId,
     targetEntityId,
     label,
     targetLabel: null,
+    family: null,
     start: open,
     end: open,
     ...more,
@@ -107,7 +111,7 @@ function relation(
 
 function world(parts: Partial<CheckedWorld>): CheckedWorld {
   return {
-    calendar: { mode: "custom", labels: NO_LABELS },
+    calendar: { mode: "custom", labels: NO_LABELS, months: null },
     isEnglish: true,
     entities: [],
     events: [],
@@ -214,7 +218,11 @@ describe("Taking part before birth or after death", () => {
   });
 
   it("reads 1 January as a year when nothing more precise is known", () => {
-    const calendar = { mode: "standard" as const, labels: NO_LABELS };
+    const calendar = {
+      mode: "standard" as const,
+      labels: NO_LABELS,
+      months: null,
+    };
     const end = event("end", dates("1900-01-01"));
     const summer = event("summer", dates("1900-06-12"), {
       entities: [attends("vela")],
@@ -261,6 +269,7 @@ describe("Taking part before birth or after death", () => {
     const sometime = event("sometime", {
       ...dates("long ago"),
       dateValue: null,
+      dateWritten: null,
     });
     const early = event("early", dates(1190), { entities: [attends("vela")] });
     const late = event("late", dates(1240), { entities: [attends("vela")] });
@@ -367,8 +376,13 @@ describe("Taking part before birth or after death", () => {
 
 describe("Dates in the wrong order", () => {
   it("reports events, eras, names, and relationships that end before they start", () => {
-    const end = { event: null, date: null, dateValue: 1200 };
-    const start = { event: null, date: null, dateValue: 1210 };
+    const end = { event: null, date: null, dateValue: 1200, dateWritten: null };
+    const start = {
+      event: null,
+      date: null,
+      dateValue: 1210,
+      dateWritten: null,
+    };
 
     expect(
       found({
@@ -379,7 +393,16 @@ describe("Dates in the wrong order", () => {
           person("kael"),
         ],
         events: [event("feast", dates(1210, 1200))],
-        eras: [{ id: "era", name: "Tides", startDate: 1300, endDate: 1200 }],
+        eras: [
+          {
+            id: "era",
+            name: "Tides",
+            startDate: 1300,
+            startWritten: null,
+            endDate: 1200,
+            endWritten: null,
+          },
+        ],
         relationships: [
           relation("r", "vela", "Rival of", "kael", { start, end }),
         ],
@@ -397,7 +420,16 @@ describe("Dates in the wrong order", () => {
   });
 
   it("reports an event entirely outside its era", () => {
-    const eras = [{ id: "era", name: "Tides", startDate: 1200, endDate: 1300 }];
+    const eras = [
+      {
+        id: "era",
+        name: "Tides",
+        startDate: 1200,
+        startWritten: null,
+        endDate: 1300,
+        endWritten: null,
+      },
+    ];
     const at = (id: string, from: number, to?: number) =>
       event(id, dates(from, to), { eraId: "era" });
 
@@ -463,6 +495,39 @@ describe("Ages", () => {
       // The two labels also disagree with each other.
       "likely relationships: kael, vela",
     ]);
+  });
+
+  it("reads a parent from the meaning an author chose for their own label", () => {
+    const later = event("later", dates(1220));
+    const entities = [
+      person("vela", [{ status: "Born", at: birth }]),
+      person("kael", [{ status: "Born", at: later }]),
+    ];
+    const bore = (family: CheckedRelationship["family"]) =>
+      found({
+        entities,
+        relationships: [relation("r", "kael", "Bore", "vela", { family })],
+      });
+
+    expect(bore("parent")).toEqual(["likely age: kael, vela"]);
+    expect(bore("child")).toEqual([]);
+    expect(bore(null)).toEqual([]);
+  });
+
+  it("accepts a younger father whom the author marked as no family", () => {
+    const later = event("later", dates(1220));
+
+    expect(
+      found({
+        entities: [
+          person("vela", [{ status: "Born", at: birth }]),
+          person("kael", [{ status: "Born", at: later }]),
+        ],
+        relationships: [
+          relation("r", "kael", "Father of", "vela", { family: "none" }),
+        ],
+      }),
+    ).toEqual([]);
   });
 
   it("accepts a parent and child whose births share a year without a day", () => {
@@ -537,7 +602,11 @@ describe("Being in two places at once", () => {
     ).toEqual([]);
   });
 
-  const calendar = { mode: "standard" as const, labels: NO_LABELS };
+  const calendar = {
+    mode: "standard" as const,
+    labels: NO_LABELS,
+    months: null,
+  };
   const at = (id: string, date: string, locationId: string) =>
     event(id, dates(date), { locationId, entities: [attends("vela")] });
 
@@ -618,8 +687,18 @@ describe("Relationships", () => {
   });
 
   it("accepts the same bond told from both sides, and roles that change", () => {
-    const until = { event: null, date: null, dateValue: 1200 };
-    const since = { event: null, date: null, dateValue: 1201 };
+    const until = {
+      event: null,
+      date: null,
+      dateValue: 1200,
+      dateWritten: null,
+    };
+    const since = {
+      event: null,
+      date: null,
+      dateValue: 1201,
+      dateWritten: null,
+    };
 
     expect(
       found({
@@ -638,7 +717,12 @@ describe("Relationships", () => {
 
   it("reports a bond that begins after one of the two died", () => {
     const death = event("death", dates(1200));
-    const start = { event: null, date: null, dateValue: 1210 };
+    const start = {
+      event: null,
+      date: null,
+      dateValue: 1210,
+      dateWritten: null,
+    };
     const dead = [
       person("vela", [{ status: "Deceased", at: death }]),
       person("kael"),
@@ -663,10 +747,15 @@ describe("Names used twice", () => {
   const named = (id: string, name: string, more: Partial<CheckedEntity> = {}) =>
     person(id, [], { name, ...more });
   const always = {
-    start: { event: null, date: null, dateValue: null },
-    end: { event: null, date: null, dateValue: null },
+    start: { event: null, date: null, dateValue: null, dateWritten: null },
+    end: { event: null, date: null, dateValue: null, dateWritten: null },
   };
-  const from = (dateValue: number) => ({ event: null, date: null, dateValue });
+  const from = (dateValue: number) => ({
+    event: null,
+    date: null,
+    dateValue,
+    dateWritten: null,
+  });
 
   it("reports two records of one type with the same name", () => {
     expect(
@@ -714,7 +803,7 @@ describe("Names used twice", () => {
 
 describe("A name that passes on", () => {
   const siege = event("siege", dates(1200, 1204));
-  const open = { event: null, date: null, dateValue: null };
+  const open = { event: null, date: null, dateValue: null, dateWritten: null };
   const during = (dateValue: number) => ({ ...open, dateValue });
   const at = { ...open, event: siege };
   const warden = (id: string, name: string, start: object, end: object) =>
@@ -776,5 +865,156 @@ describe("The key of a problem", () => {
   it("stays while the dates stay, and changes with them", () => {
     expect(problem(1240)).toBe(problem(1240, "The late feast"));
     expect(problem(1240)).not.toBe(problem(1241));
+  });
+});
+
+describe("Dates in a world's own months", () => {
+  const calendar = {
+    mode: "custom" as const,
+    labels: { ...NO_LABELS, suffix: " AR" },
+    months: TEST_CALENDAR,
+  };
+  /** The position of a date's first day, and what its author wrote. */
+  const written = (
+    [dateValue, dateWritten]: [number, string],
+    end?: [number, string],
+  ): EventDates => ({
+    date: dateWritten,
+    dateValue,
+    dateWritten,
+    endDate: end?.[1] ?? null,
+    endDateValue: end?.[0] ?? null,
+    endDateWritten: end?.[1] ?? null,
+  });
+  const harvest: [number, string] = [1182.4, "1182/m2"];
+  const harvestTenth: [number, string] = [1182.49, "1182/m2/10"];
+  const frostfall: [number, string] = [1182.7, "1182/m3"];
+  const messages = (parts: Partial<CheckedWorld>) =>
+    checkWorld(world({ calendar, ...parts })).map(({ message }) => message);
+
+  it("accepts an appearance on a day of the month that someone died in", () => {
+    const death = event("fall", written(harvest));
+    const feast = event("feast", written(harvestTenth), {
+      entities: [attends("vela")],
+    });
+
+    expect(
+      messages({
+        entities: [person("vela", [{ status: "Deceased", at: death }])],
+        events: [death, feast],
+      }),
+    ).toEqual([]);
+  });
+
+  it("reports an appearance in the month after a death, in the world's words", () => {
+    const death = event("fall", written(harvest));
+    const feast = event("feast", written(frostfall), {
+      entities: [attends("vela")],
+    });
+
+    expect(
+      messages({
+        entities: [person("vela", [{ status: "Deceased", at: death }])],
+        events: [death, feast],
+      }),
+    ).toEqual([
+      "vela takes part in “feast” (Frostfall 1182 AR), after “fall” (Harvest 1182 AR).",
+    ]);
+  });
+
+  it("reads a birth in the month of a death as the earlier of the two", () => {
+    const birth = event("birth", written(harvestTenth));
+    const death = event("fall", written(harvest));
+
+    expect(
+      messages({
+        entities: [
+          person("vela", [
+            { status: "Born", at: birth },
+            { status: "Deceased", at: death },
+          ]),
+        ],
+        events: [birth, death],
+      }),
+    ).toEqual([]);
+  });
+
+  it("accepts an event that ends in the month it starts in", () => {
+    expect(
+      messages({ events: [event("siege", written(harvestTenth, harvest))] }),
+    ).toEqual([]);
+  });
+
+  it("reports an event that ends in an earlier month", () => {
+    expect(
+      messages({ events: [event("siege", written(frostfall, harvest))] }),
+    ).toEqual([
+      "“siege” ends (Harvest 1182 AR) before it starts (Frostfall 1182 AR).",
+    ]);
+  });
+
+  it("accepts an event on a day of the month that its era ends in", () => {
+    const era = {
+      id: "era",
+      name: "Tides",
+      startDate: 1100,
+      startWritten: "1100",
+      endDate: 1182.4,
+      endWritten: "1182/m2",
+    };
+    const at = (id: string, when: [number, string]) =>
+      event(id, written(when), { eraId: "era" });
+
+    expect(
+      messages({
+        eras: [era],
+        events: [at("feast", harvestTenth), at("frost", frostfall)],
+      }),
+    ).toEqual(["“frost” (Frostfall 1182 AR) is outside its era, “Tides”."]);
+  });
+
+  it("counts an age by the days of the world's own year", () => {
+    const birth = event("birth", written([1150.49, "1150/m2/10"]));
+    const death = event("fall", written(harvestTenth));
+    const lived = (age: string) =>
+      messages({
+        entities: [
+          person(
+            "vela",
+            [
+              { status: "Born", at: birth },
+              { status: "Deceased", at: death },
+            ],
+            { age },
+          ),
+        ],
+        events: [birth, death],
+      });
+
+    expect(lived("33")).toEqual([]);
+    expect(lived("34")).toEqual([
+      "vela is given the age 34, but lived for 32 years, from “birth” (10 Harvest 1150 AR) to “fall” (10 Harvest 1182 AR).",
+    ]);
+  });
+
+  it("accepts two memberships of a rank that meet in one month", () => {
+    const bound = ([dateValue, dateWritten]: [number, string]) => ({
+      event: null,
+      date: null,
+      dateValue,
+      dateWritten,
+    });
+
+    expect(
+      messages({
+        entities: [person("vela"), person("kael")],
+        relationships: [
+          relation("r1", "vela", "Master of", "kael", { end: bound(harvest) }),
+          relation("r2", "kael", "Master of", "vela", {
+            start: bound(harvestTenth),
+          }),
+        ],
+      }),
+    ).toEqual([]);
   });
 });

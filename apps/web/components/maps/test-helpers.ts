@@ -42,7 +42,13 @@ export function editingHandlers(): MapEditing {
       { id: "luke", slug: "luke", name: "Luke" },
       { id: "obi-wan", slug: "obi-wan", name: "Obi-Wan" },
     ],
-    events: [{ id: "e-yavin", name: "Battle of Yavin", start: 0 }],
+    events: [
+      {
+        id: "e-yavin",
+        name: "Battle of Yavin",
+        start: { value: 0, written: null },
+      },
+    ],
     onRecordJourney: vi.fn(() => Promise.resolve(true)),
     onSetScale: vi.fn(),
     layers: {

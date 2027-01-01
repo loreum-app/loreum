@@ -16,10 +16,18 @@ import type {
 import {
   CalendarDateField,
   dateDraftOf,
-  dateDraftValue,
+  draftDate,
   type DateDraft,
 } from "@/components/calendar-date-field";
-import { chartCalendar, formatPosition } from "@/lib/timeline-chart/calendar";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { unitOfStep } from "@/lib/story-steps";
+import {
+  dateAt,
+  dateLabel,
+  monthsOf,
+  writtenDate,
+  type WorldDate,
+} from "@/lib/world-dates";
 import {
   arrivalAfter,
   journeyDates,
@@ -41,11 +49,11 @@ export interface JourneyTravelerChoice {
   name: string;
 }
 
-/** A timeline event a journey can arrive at; `start` is a chart value. */
+/** A timeline event a journey can arrive at. */
 export interface JourneyEventChoice {
   id: string;
   name: string;
-  start: number;
+  start: WorldDate;
 }
 
 /** Where the drawn way ends. */
@@ -69,6 +77,19 @@ export interface JourneyFormProps {
   /** Saves the journey; resolves to whether it was saved. */
   onSave: (request: RecordJourneyRequest) => Promise<boolean>;
   onClose: () => void;
+}
+
+/** The slider's time as a date, as exact as the slider's steps. */
+function sliderDate(at: number, model: MapModel): WorldDate {
+  const calendar = chartCalendar(model.view.calendar);
+  const value = chartValueAt(at, calendar.mode);
+  return calendar.months
+    ? dateAt(
+        value,
+        unitOfStep(model.steps.small, model.view.calendar) ?? "year",
+        calendar,
+      )
+    : { value, written: null };
 }
 
 /**
@@ -99,7 +120,7 @@ export function JourneyForm({
     typedLeave ??
     (at === null
       ? { text: "", side: "after" as const }
-      : dateDraftOf(chartValueAt(at, mode), calendar));
+      : dateDraftOf(sliderDate(at, model), calendar));
   const [chosenFromId, setFromId] = useState<string | null>(null);
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [destination, setDestination] = useState<Destination | null>(null);
@@ -121,17 +142,21 @@ export function JourneyForm({
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const isDay = (date: WorldDate) => {
+    const written = writtenDate(date, calendar);
+    return !written || written.precision === "day";
+  };
   const travelerName = (id: string) =>
     travelerChoices.find((choice) => choice.id === id)?.name ?? id;
-  const leaves = dateDraftValue(leaveDraft, calendar);
+  const leaves = draftDate(leaveDraft, calendar);
   const start =
     leaves === null
       ? null
-      : journeyStart(model, travelers, positionOf(leaves, mode));
+      : journeyStart(model, travelers, positionOf(leaves.value, mode));
   const fromPin = chosenFromId
     ? (model.pinsById.get(chosenFromId) ?? null)
     : null;
-  const leavesAt = leaves === null ? null : positionOf(leaves, mode);
+  const leavesAt = leaves === null ? null : positionOf(leaves.value, mode);
   // Only travelers at the place when they leave, or with no place yet, can go.
   const available =
     fromPin && leavesAt !== null
@@ -172,8 +197,8 @@ export function JourneyForm({
   const leavingLine = leaves !== null && (
     <p className="text-xs text-muted-foreground">
       {travelers.map(travelerName).join(", ")}{" "}
-      {travelers.length === 1 ? "leaves" : "leave"} on{" "}
-      {formatPosition(leaves, calendar)}.
+      {travelers.length === 1 ? "leaves" : "leave"}{" "}
+      {isDay(leaves) ? "on" : "in"} {dateLabel(leaves, calendar)}.
     </p>
   );
 
@@ -231,24 +256,30 @@ export function JourneyForm({
       ? mapLength(model, [fromPin, ...between, endPoint])
       : null;
   const unit = view.map.distanceUnit;
-  const per = mode === "custom" ? "per calendar unit" : "per day";
-  const lengthUnit = mode === "custom" ? "calendar units" : "days";
+  const inDays = monthsOf(calendar) !== null;
+  const per = inDays ? "per day" : "per calendar unit";
+  const lengthUnit = inDays ? "days" : "calendar units";
 
   const tiedEvent = events.find((event) => event.id === eventId) ?? null;
   const lengthValue = tiedEvent
     ? leaves === null
       ? null
-      : lengthBetween(leaves, tiedEvent.start, mode)
+      : lengthBetween(leaves.value, tiedEvent.start.value, calendar)
     : lengthText.trim() === ""
       ? null
       : Number(lengthText);
+  // A typed arrival is as exact as it was typed.
+  const typedArrival = arriveDraft && draftDate(arriveDraft, calendar);
   const arrives =
     tiedEvent?.start ??
+    typedArrival ??
     (leaves !== null && lengthValue !== null && Number.isFinite(lengthValue)
-      ? arrivalAfter(leaves, lengthValue, mode)
+      ? arrivalAfter(leaves, lengthValue, calendar)
       : null);
   const suggestion =
-    distance !== null ? suggestedLength(distance, Number(pace), mode) : null;
+    distance !== null
+      ? suggestedLength(distance, Number(pace), calendar)
+      : null;
 
   const destinationName =
     destination?.kind === "pin"
@@ -700,11 +731,13 @@ export function JourneyForm({
                 calendar={calendar}
                 onChange={(draft) => {
                   setArriveDraft(draft);
-                  const value = dateDraftValue(draft, calendar);
+                  const date = draftDate(draft, calendar);
                   setLengthText(
-                    value === null || leaves === null
+                    date === null || leaves === null
                       ? ""
-                      : String(lengthBetween(leaves, value, mode)),
+                      : String(
+                          lengthBetween(leaves.value, date.value, calendar),
+                        ),
                   );
                 }}
               />

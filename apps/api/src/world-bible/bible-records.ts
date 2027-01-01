@@ -18,12 +18,10 @@ import {
   type EntityNameRow,
 } from "../entities/entity-names";
 import {
-  dateLabel,
   entityStatusesInclude,
   loadStatusCalendar,
   statusChangeViews,
   type EntityStatusRow,
-  type StatusCalendar,
 } from "../entities/entity-statuses";
 import { EntitiesService } from "../entities/entities.service";
 import { visiblePronouns } from "../entities/pronouns";
@@ -47,7 +45,14 @@ import {
   relationshipViews,
 } from "../relationships/relationship-view";
 import { withSectionsFor } from "../sections/section-reads";
-import { customDateLabel } from "../timeline/era-calendar";
+import {
+  dateText,
+  endOf,
+  eraBoundText,
+  eventDatesSelect,
+  startOf,
+  type StatusCalendar,
+} from "../timeline/era-calendar";
 import type { Visibility } from "../world-access/visibility";
 import type { BibleRecordKind, OutlineChapter } from "./bible-outline";
 
@@ -437,7 +442,9 @@ export class BibleRecords {
         name: true,
         description: true,
         startDate: true,
+        startWritten: true,
         endDate: true,
+        endWritten: true,
       },
     });
     const rows = await reader.redact(
@@ -468,10 +475,7 @@ export class BibleRecords {
         secret: true,
         name: true,
         description: true,
-        date: true,
-        dateValue: true,
-        endDate: true,
-        endDateValue: true,
+        ...eventDatesSelect,
         era: linkSelect,
         location: linkSelect,
         travelledFrom: linkSelect,
@@ -490,8 +494,8 @@ export class BibleRecords {
       ),
     );
     return rows.map((row) => {
-      const start = dateLabel(row.date, row.dateValue, calendar);
-      const end = dateLabel(row.endDate, row.endDateValue, calendar);
+      const start = dateText(startOf(row), calendar);
+      const end = dateText(endOf(row), calendar);
       return {
         id: row.id,
         name: row.name,
@@ -833,15 +837,16 @@ function builtInFacts(
 
 /** When an era runs; without its end while it goes past the story cutoff. */
 function eraDates(
-  era: { startDate: number; endDate: number | null },
+  era: {
+    startDate: number;
+    startWritten: string | null;
+    endDate: number | null;
+    endWritten: string | null;
+  },
   calendar: StatusCalendar,
 ): string {
-  // A standard calendar's eras are years, with a fraction for the day.
-  const label = (value: number) =>
-    calendar.mode === "custom"
-      ? customDateLabel(value, calendar.labels)
-      : String(Math.floor(value));
+  const start = eraBoundText(era.startDate, era.startWritten, calendar);
   return era.endDate === null
-    ? `From ${label(era.startDate)}`
-    : `${label(era.startDate)} to ${label(era.endDate)}`;
+    ? `From ${start}`
+    : `${start} to ${eraBoundText(era.endDate, era.endWritten, calendar)}`;
 }

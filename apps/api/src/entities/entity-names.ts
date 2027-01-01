@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { referenceKey } from "@loreum/references";
+import { referenceKey, type Period } from "@loreum/references";
 import type {
   EntityName,
   EntityNameInput,
@@ -10,20 +10,20 @@ import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
 import { otherNameSlug } from "./entity-slugs";
-import { type StatusCalendar, writeOwnedRows } from "./entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+  writeOwnedRows,
+} from "./entity-statuses";
+import type { StatusCalendar, StoredDate } from "../timeline/era-calendar";
 import {
   isReferenceSafeName,
   referenceSafeNameMessage,
 } from "../references/name-rules";
 import {
-  calendarLabels,
-  timelineMode,
-  type TimelineMode,
-} from "../timeline/era-calendar";
-import {
   assertPeriodOrder,
   boundEventSelect,
-  boundPosition,
+  boundMoment,
   boundView,
   checkBound,
   keptDetachment,
@@ -31,6 +31,7 @@ import {
   type BoundSide,
   type StoredBound,
   type CheckedBound,
+  type PeriodMoments,
 } from "../timeline/period-bounds";
 
 /*
@@ -115,28 +116,20 @@ export function withNameViews<T extends { names: EntityNameRow[] }>(
 
 // ── Positions on the timeline ──────────────────────────────────────────────
 
-/**
- * Where a name's period starts and ends, in the units eventExtent uses (era
- * years in standard calendars, values in custom ones). Null for either end
- * means open on that side.
- */
-export interface Period {
-  start: number | null;
-  end: number | null;
-}
-
 function storedBound(row: EntityNameRow, side: BoundSide): StoredBound {
   return side === "start"
     ? {
         event: row.startEvent,
         date: row.startDate,
         dateValue: row.startDateValue,
+        dateWritten: row.startDateWritten,
         detachedEventId: row.startDetachedEventId,
       }
     : {
         event: row.endEvent,
         date: row.endDate,
         dateValue: row.endDateValue,
+        dateWritten: row.endDateWritten,
         detachedEventId: row.endDetachedEventId,
       };
 }
@@ -145,10 +138,13 @@ function storedBound(row: EntityNameRow, side: BoundSide): StoredBound {
  * Where a name starts and ends, each on its own: null when that end is open
  * or can't be placed in this calendar.
  */
-export function nameBounds(row: EntityNameRow, mode: TimelineMode): Period {
+export function nameBounds(
+  row: EntityNameRow,
+  calendar: StatusCalendar,
+): PeriodMoments {
   return {
-    start: boundPosition(storedBound(row, "start"), "start", mode) ?? null,
-    end: boundPosition(storedBound(row, "end"), "end", mode) ?? null,
+    start: boundMoment(storedBound(row, "start"), "start", calendar) ?? null,
+    end: boundMoment(storedBound(row, "end"), "end", calendar) ?? null,
   };
 }
 
@@ -158,10 +154,10 @@ export function nameBounds(row: EntityNameRow, mode: TimelineMode): Period {
  */
 export function periodOf(
   row: EntityNameRow,
-  mode: TimelineMode,
-): Period | null {
-  const start = boundPosition(storedBound(row, "start"), "start", mode);
-  const end = boundPosition(storedBound(row, "end"), "end", mode);
+  calendar: StatusCalendar,
+): PeriodMoments | null {
+  const start = boundMoment(storedBound(row, "start"), "start", calendar);
+  const end = boundMoment(storedBound(row, "end"), "end", calendar);
   if (start === undefined || end === undefined) return null;
   if (start === null && end === null) return null;
   return { start, end };
@@ -196,21 +192,26 @@ function checkedPeriod(
   end: CheckedBound | null,
   subject: string,
 ) {
-  assertPeriodOrder(start, end, subject);
+  assertPeriodOrder(start?.at ?? null, end?.at ?? null, subject);
   return { start, end };
 }
 
-/** A stored bound as it is, for a name a patch left alone. */
-function asStored(bound: EntityNameBoundInput | null | undefined): {
-  eventId: string | null;
-  date: string | null;
-  dateValue: number | null;
-} | null {
-  if (!bound) return null;
+/** The columns of a stored name that a write compares with. */
+type StoredName = Pick<
+  EntityNameRow,
+  | "id"
+  | "name"
+  | `${BoundSide}EventId`
+  | `${BoundSide}Date`
+  | `${BoundSide}DateValue`
+  | `${BoundSide}DateWritten`
+>;
+
+function storedDate(row: StoredName, side: BoundSide): StoredDate {
   return {
-    eventId: bound.eventId ?? null,
-    date: bound.date ?? null,
-    dateValue: bound.dateValue ?? null,
+    date: row[`${side}Date`],
+    dateValue: row[`${side}DateValue`],
+    dateWritten: row[`${side}DateWritten`],
   };
 }
 
@@ -228,9 +229,11 @@ export interface NameRowData {
   startEventId: string | null;
   startDate: string | null;
   startDateValue: number | null;
+  startDateWritten: string | null;
   endEventId: string | null;
   endDate: string | null;
   endDateValue: number | null;
+  endDateWritten: string | null;
 }
 
 function invalid(message: string): never {
@@ -241,7 +244,7 @@ function invalid(message: string): never {
  * Checks a list of names for an entity called `mainName` and returns the
  * rows to store, in order. Throws BadRequestException naming the first
  * problem. Names whose id is in `keepAsStored` (stored names a patch left
- * alone) keep their period as sent, unchecked; their text is still checked
+ * alone) keep their stored period, unchecked; their text is still checked
  * against the rest of the list.
  */
 export async function prepareNames(
@@ -249,24 +252,23 @@ export async function prepareNames(
   projectId: string,
   mainName: string,
   inputs: readonly EntityNameInput[],
-  { keepAsStored }: { keepAsStored?: ReadonlySet<string> } = {},
+  {
+    stored = [],
+    keepAsStored,
+  }: {
+    /** The entity's names before the write. */
+    stored?: readonly StoredName[];
+    keepAsStored?: ReadonlySet<string>;
+  } = {},
 ): Promise<NameRowData[]> {
   if (inputs.length > MAX_ENTITY_NAMES) {
     invalid(`An entity can have at most ${MAX_ENTITY_NAMES} other names.`);
   }
-  const project = await db.project.findUniqueOrThrow({
-    where: { id: projectId },
-    select: {
-      timelineMode: true,
-      timelineLabelPrefix: true,
-      timelineLabelSuffix: true,
-      timelineBeforeZeroPrefix: true,
-      timelineBeforeZeroSuffix: true,
-      timelineZeroSide: true,
-    },
-  });
-  const mode = timelineMode(project.timelineMode);
-  const labels = calendarLabels(project);
+  const calendar = await calendarForWrite(db, projectId);
+  const storedById = new Map(stored.map((row) => [row.id, row]));
+  const storedByKey = new Map(
+    stored.map((row) => [referenceKey(row.name), row]),
+  );
 
   const eventsById = await loadBoundEvents(
     db,
@@ -297,13 +299,31 @@ export async function prepareNames(
     seen.add(key);
 
     const subject = `"${name}"`;
-    const kept = typeof input.id === "string" && keepAsStored?.has(input.id);
+    const before =
+      (typeof input.id === "string" && storedById.get(input.id)) ||
+      storedByKey.get(key);
+    const kept =
+      typeof input.id === "string" && keepAsStored?.has(input.id) && before;
     const check = (
       bound: EntityNameBoundInput | null | undefined,
       side: BoundSide,
-    ) => checkBound(bound, side, subject, mode, labels, eventsById);
+    ) =>
+      checkBound(
+        bound,
+        side,
+        subject,
+        calendar,
+        eventsById,
+        before ? storedDate(before, side) : null,
+      );
     const { start, end } = kept
-      ? { start: asStored(input.start), end: asStored(input.end) }
+      ? {
+          start: {
+            eventId: before.startEventId,
+            ...storedDate(before, "start"),
+          },
+          end: { eventId: before.endEventId, ...storedDate(before, "end") },
+        }
       : checkedPeriod(
           check(input.start, "start"),
           check(input.end, "end"),
@@ -318,9 +338,11 @@ export async function prepareNames(
       startEventId: start?.eventId ?? null,
       startDate: start?.date ?? null,
       startDateValue: start?.dateValue ?? null,
+      startDateWritten: start?.dateWritten ?? null,
       endEventId: end?.eventId ?? null,
       endDate: end?.date ?? null,
       endDateValue: end?.dateValue ?? null,
+      endDateWritten: end?.dateWritten ?? null,
     };
   });
 }
@@ -394,18 +416,7 @@ export async function writeNames(
       await otherNameSlug(db, projectId, entityId, name.name, before[index]),
     );
   }
-  const mode = stored.some(
-    (row) => row.startDetachedEventId || row.endDetachedEventId,
-  )
-    ? timelineMode(
-        (
-          await db.entity.findUniqueOrThrow({
-            where: { id: entityId },
-            select: { project: { select: { timelineMode: true } } },
-          })
-        ).project.timelineMode,
-      )
-    : "standard";
+  const calendar = await loadStatusCalendar(db, projectId);
 
   await writeOwnedRows(
     db.entityName,
@@ -418,7 +429,7 @@ export async function writeNames(
         slug: slugs[index]!,
         id: row?.id,
         startDetachedEventId: keptDetachment(
-          mode,
+          calendar,
           row && {
             marker: row.startDetachedEventId,
             eventId: row.startEventId,
@@ -432,7 +443,7 @@ export async function writeNames(
           },
         ),
         endDetachedEventId: keptDetachment(
-          mode,
+          calendar,
           row && {
             marker: row.endDetachedEventId,
             eventId: row.endEventId,

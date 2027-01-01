@@ -74,6 +74,7 @@ const WORLD_COLLECTIONS = new Set([
   "timeline",
   "eras",
   "galaxy",
+  "family-tree",
   "relationships",
   "search-index",
   "maps",

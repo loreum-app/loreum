@@ -1,3 +1,13 @@
+import {
+  dayAtPosition,
+  readIso,
+  readWritten,
+  STANDARD_CALENDAR,
+  writtenLabel,
+  type WorldCalendar,
+  type WrittenDate,
+  type YearLabels,
+} from "@loreum/references";
 import type { Era, TimelineEvent } from "@loreum/types";
 
 /**
@@ -11,7 +21,9 @@ import type { Era, TimelineEvent } from "@loreum/types";
  *   time. Converting through UTC would put a date on the previous or next day
  *   for anyone not on UTC.
  * - Custom: events store numbers (`dateValue`, `endDateValue`) plus a display
- *   label; eras store numbers on the same line.
+ *   label; eras store numbers on the same line. One is a year. In a world
+ *   with months of its own, a date is written as text (`dateWritten`) and the
+ *   number is where the year, month, or day starts (see lib/world-dates).
  */
 
 export type TimelineMode = "standard" | "custom";
@@ -28,6 +40,7 @@ export interface TimelineConfig {
    */
   publicUntilDate?: string | null;
   publicUntilValue?: number | null;
+  publicUntilWritten?: string | null;
   /**
    * The range the relationship map's time slider opens at, in timeline
    * positions; both null or absent open it at the whole timeline.
@@ -49,6 +62,10 @@ export interface TimelineConfig {
    * writes "0 BBY", "after" writes "0 ABY".
    */
   timelineZeroSide: ZeroSide;
+  /** The months, weeks, seasons, and moons of a custom calendar. */
+  timelineCalendar?: WorldCalendar | null;
+  /** Names that calendar; a request that replaces it sends it back. */
+  calendarVersion?: string;
 }
 
 /**
@@ -95,6 +112,26 @@ export function parseIsoDate(text: string): number | null {
     return null;
   }
   return date.getTime();
+}
+
+/**
+ * A stored date's text, no more exact than its author wrote it: "2040-03" for
+ * a standard date that has the first of March as its day. The label of a
+ * custom date is as exact already.
+ */
+export function exactDateText(date: string, written?: string | null): string {
+  return written && parseIsoDate(date) !== null ? written : date;
+}
+
+/** The date of the event that a status or an end of a period names. */
+export function eventDateText({
+  eventDate,
+  eventDateWritten,
+}: {
+  eventDate: string | null;
+  eventDateWritten: string | null;
+}): string | null {
+  return eventDate && exactDateText(eventDate, eventDateWritten);
 }
 
 /** The local calendar day an instant falls on, as YYYY-MM-DD. */
@@ -157,6 +194,26 @@ export type CalendarLabelConfig = Pick<
   | "timelineBeforeZeroSuffix"
   | "timelineZeroSide"
 >;
+
+/** The labels of a world's years, as the calendar functions take them. */
+export function yearLabels(labels: CalendarLabelConfig): YearLabels {
+  return {
+    prefix: labels.timelineLabelPrefix,
+    suffix: labels.timelineLabelSuffix,
+    beforeZeroPrefix: labels.timelineBeforeZeroPrefix,
+    beforeZeroSuffix: labels.timelineBeforeZeroSuffix,
+    zeroSide: labels.timelineZeroSide,
+  };
+}
+
+/** The real-world calendar writes years without words around them. */
+export const NO_YEAR_LABELS: YearLabels = {
+  prefix: null,
+  suffix: null,
+  beforeZeroPrefix: null,
+  beforeZeroSuffix: null,
+  zeroSide: "after",
+};
 
 /**
  * A custom-calendar number as text: whole numbers as they are, others to at
@@ -236,11 +293,42 @@ export function compareEventsChronologically(mode: TimelineMode) {
 }
 
 /**
- * An era bound for display: a year ("2040"), or a date when the bound falls
- * inside a year ("Feb 1, 2040"), in standard mode; a label in custom mode.
+ * A position in a custom calendar for display: its number, or the day it
+ * falls on when it is inside a year of a calendar with months.
  */
-export function formatEraBound(value: number, config: TimelineConfig): string {
-  if (timelineMode(config) === "custom") return customDateLabel(value, config);
+export function customPositionLabel(
+  value: number,
+  config: CalendarLabelConfig & Pick<TimelineConfig, "timelineCalendar">,
+): string {
+  const months = config.timelineCalendar;
+  const day =
+    months && !Number.isInteger(value) ? dayAtPosition(months, value) : null;
+  return months && day
+    ? writtenLabel(months, { precision: "day", ...day }, yearLabels(config))
+    : customDateLabel(value, config);
+}
+
+/**
+ * An era bound for display: as its author wrote it when that is given, or else
+ * a year ("2040"), or a date when the bound falls inside a year
+ * ("Feb 1, 2040"). A custom calendar without months has only numbers.
+ */
+export function formatEraBound(
+  value: number,
+  config: TimelineConfig,
+  written: string | null = null,
+): string {
+  if (timelineMode(config) === "custom") {
+    const months = config.timelineCalendar;
+    const date = months && written ? readWritten(months, written) : null;
+    return months && date
+      ? writtenLabel(months, date, yearLabels(config))
+      : customPositionLabel(value, config);
+  }
+  const date: WrittenDate | null = written ? readIso(written) : null;
+  if (date && date.precision !== "day") {
+    return writtenLabel(STANDARD_CALENDAR, date, NO_YEAR_LABELS);
+  }
   if (Number.isInteger(value)) return String(value);
   return new Date(eraYearToValue(value)).toLocaleDateString("en-US", {
     year: "numeric",
@@ -250,11 +338,12 @@ export function formatEraBound(value: number, config: TimelineConfig): string {
 }
 
 export function formatEraRange(
-  era: Pick<Era, "startDate" | "endDate">,
+  era: Pick<Era, "startDate" | "endDate" | "startWritten" | "endWritten">,
   config: TimelineConfig,
 ): string {
-  return `${formatEraBound(era.startDate, config)} to ${formatEraBound(
+  return `${formatEraBound(era.startDate, config, era.startWritten)} to ${formatEraBound(
     era.endDate,
     config,
+    era.endWritten,
   )}`;
 }

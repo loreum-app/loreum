@@ -29,7 +29,7 @@ import {
   WORLD_KINDS,
 } from "@/lib/members";
 import { useProject } from "@/lib/project-context";
-import { customDateLabel, type TimelineConfig } from "@/lib/timeline-dates";
+import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
 import {
   usePlainProjectSetting,
   type PlainProjectSetting,
@@ -410,8 +410,12 @@ function HiddenThings({ players }: { players: string }) {
 
   const cutoff =
     config?.publicUntilValue != null
-      ? customDateLabel(config.publicUntilValue, config)
-      : (config?.publicUntilDate ?? null);
+      ? formatEraBound(
+          config.publicUntilValue,
+          config,
+          config.publicUntilWritten,
+        )
+      : (config?.publicUntilWritten ?? config?.publicUntilDate ?? null);
 
   return (
     <SignalPanel label="Secrets and the story so far">

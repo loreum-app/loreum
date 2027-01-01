@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hundredDaysChart } from "@/lib/calendar-test-fixtures";
 import { chartCalendar } from "./calendar";
 import {
   eraShiftFor,
@@ -75,8 +76,14 @@ describe("an era's bounds after a shift", () => {
       shiftedEraBounds(
         { startDate: -22, endDate: -19 },
         { amount: 2, unit: "whole" },
+        starWars,
       ),
-    ).toEqual({ startDate: -20, endDate: -17 });
+    ).toEqual({
+      startDate: -20,
+      endDate: -17,
+      startWritten: null,
+      endWritten: null,
+    });
   });
 
   it("gives clean custom bounds after a move by a tenth", () => {
@@ -84,8 +91,14 @@ describe("an era's bounds after a shift", () => {
       shiftedEraBounds(
         { startDate: 4.6, endDate: 5.6 },
         { amount: 0.1, unit: "tenth" },
+        starWars,
       ),
-    ).toEqual({ startDate: 4.7, endDate: 5.7 });
+    ).toEqual({
+      startDate: 4.7,
+      endDate: 5.7,
+      startWritten: null,
+      endWritten: null,
+    });
   });
 
   it("keeps whole standard years whole", () => {
@@ -93,8 +106,14 @@ describe("an era's bounds after a shift", () => {
       shiftedEraBounds(
         { startDate: 2040, endDate: 2071 },
         { amount: 3, unit: "year" },
+        standard,
       ),
-    ).toEqual({ startDate: 2043, endDate: 2074 });
+    ).toEqual({
+      startDate: 2043,
+      endDate: 2074,
+      startWritten: null,
+      endWritten: null,
+    });
   });
 
   it("moves standard bounds by calendar months, so the start of a year becomes the start of February", () => {
@@ -102,11 +121,33 @@ describe("an era's bounds after a shift", () => {
     const moved = shiftedEraBounds(
       { startDate: 2040, endDate: 2041 },
       { amount: 1, unit: "month" },
+      standard,
     );
     expect(moved.startDate).toBeCloseTo(2040 + 31 / 366, 9);
     expect(moved.endDate).toBeCloseTo(2041 + 31 / 365, 9);
   });
+
+  it("moves the written months of an invented calendar", () => {
+    expect(
+      shiftedEraBounds(
+        {
+          startDate: 1182.3,
+          startWritten: "1182/m2",
+          endDate: 1183,
+          endWritten: "1183",
+        },
+        { amount: 1, unit: "year" },
+        hundredDaysChart,
+      ),
+    ).toEqual({
+      startDate: 1183.3,
+      startWritten: "1183/m2",
+      endDate: 1184,
+      endWritten: "1184",
+    });
+  });
 });
+
 describe("an event's dates after its era moves", () => {
   it("moves a custom span and rewrites both labels across zero", () => {
     expect(
@@ -125,6 +166,8 @@ describe("an event's dates after its era moves", () => {
       dateValue: 1,
       endDate: "4 ABY",
       endDateValue: 4,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 
@@ -140,6 +183,8 @@ describe("an event's dates after its era moves", () => {
       dateValue: -19.5,
       endDate: null,
       endDateValue: null,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 
@@ -159,6 +204,8 @@ describe("an event's dates after its era moves", () => {
       dateValue: 4.9,
       endDate: "5.4 ABY",
       endDateValue: 5.4,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 
@@ -194,6 +241,8 @@ describe("an event's dates after its era moves", () => {
       endDate: "2040-04-30",
       dateValue: null,
       endDateValue: null,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 
@@ -214,6 +263,8 @@ describe("an event's dates after its era moves", () => {
       endDate: null,
       dateValue: null,
       endDateValue: null,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 
@@ -234,6 +285,8 @@ describe("an event's dates after its era moves", () => {
       endDate: "later that year",
       dateValue: null,
       endDateValue: null,
+      dateWritten: null,
+      endDateWritten: null,
     });
   });
 

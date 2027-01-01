@@ -31,8 +31,10 @@ function eventBound(event: Event) {
     eventId: event.id,
     eventName: event.name,
     eventDate: event.date,
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -316,6 +318,7 @@ describe("Ages at relationship starts (integration)", () => {
       label: "Father of",
       targetLabel: "Son of",
       meaning: null,
+      family: null,
       bidirectional: false,
       description: null,
       start: eventBound(lukeBirth),
@@ -375,6 +378,7 @@ describe("Ages at relationship starts (integration)", () => {
         label: "Father of",
         targetLabel: "Son of",
         meaning: null,
+        family: null,
         bidirectional: false,
         secret: false,
         description: null,

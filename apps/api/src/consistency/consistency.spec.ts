@@ -14,6 +14,7 @@ import {
 import type { WorldCheckResult } from "@loreum/types";
 import { reindexSource } from "../references/reference-index";
 import { ReferencesService } from "../references/references.service";
+import { UnlinkedNamesService } from "../references/unlinked-names.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cleanDatabase,
@@ -147,7 +148,12 @@ describe("Checking a world for mistakes (integration)", () => {
   it("lists each problem with the records to open", async () => {
     const { problems, ...counts } = await check();
 
-    expect(counts).toEqual({ entityCount: 1, eventCount: 2, cutShort: false });
+    expect(counts).toEqual({
+      entityCount: 1,
+      eventCount: 2,
+      cutShort: false,
+      unchecked: [],
+    });
     expect(
       problems.map(({ kind, likely, message, dismissed, records }) => ({
         kind,
@@ -238,6 +244,204 @@ describe("Checking a world for mistakes (integration)", () => {
     expect(await dismissed()).toEqual([false, false]);
   });
 
+  describe("events that name what readers can't see", () => {
+    const character = async (name: string, secret = true) =>
+      (
+        await prisma.entity.create({
+          data: {
+            projectId,
+            type: "CHARACTER",
+            name,
+            slug: name.toLowerCase().replaceAll(" ", "-"),
+            secret,
+          },
+        })
+      ).id;
+    const event = async (
+      name: string,
+      description: string,
+      { secret = false }: { secret?: boolean } = {},
+    ) => {
+      const { id } = await prisma.timelineEvent.create({
+        data: {
+          projectId,
+          name,
+          description,
+          secret,
+          date: "Year 1220",
+          dateValue: 1220,
+          sortOrder: 2 + (await prisma.timelineEvent.count()),
+        },
+      });
+      await reindexSource(prisma, projectId, "TimelineEvent", id);
+      return id;
+    };
+    const publish = () =>
+      prisma.project.update({
+        where: { id: projectId },
+        data: { visibility: "PUBLIC" },
+      });
+    const found = async () =>
+      (await check()).problems.filter(({ kind }) => kind === "names-hidden");
+    const messages = async () => (await found()).map(({ message }) => message);
+
+    it("lists each event and record once, with a link to both", async () => {
+      await character("Orrin Tal");
+      await character("Vane");
+      await character("Ilsa Marsh", false);
+      await event("Orrin Tal returns", "Ilsa Marsh hid Orrin Tal at home.");
+      await event("The long night", "Orrin Tal kept watch. Vane slept.");
+      await event("The toast", "To [[Vane|the lady in grey]]!");
+      await event("Vane's plan", "Orrin Tal agrees.", { secret: true });
+
+      expect(
+        (await found()).map(({ likely, message, records }) => ({
+          likely,
+          message,
+          records: records.map(({ model, title }) => [model, title]),
+        })),
+      ).toEqual([
+        {
+          likely: false,
+          message:
+            "The title and description of “Orrin Tal returns” name “Orrin Tal”, which is hidden from readers.",
+          records: [
+            ["TimelineEvent", "Orrin Tal returns"],
+            ["Entity", "Orrin Tal"],
+          ],
+        },
+        {
+          likely: false,
+          message:
+            "The description of “The long night” names “Orrin Tal”, which is hidden from readers.",
+          records: [
+            ["TimelineEvent", "The long night"],
+            ["Entity", "Orrin Tal"],
+          ],
+        },
+        {
+          likely: false,
+          message:
+            "The description of “The long night” names “Vane”, which is hidden from readers.",
+          records: [
+            ["TimelineEvent", "The long night"],
+            ["Entity", "Vane"],
+          ],
+        },
+        {
+          likely: false,
+          message:
+            "The description of “The toast” links to “Vane”, which is hidden from readers.",
+          records: [
+            ["TimelineEvent", "The toast"],
+            ["Entity", "Vane"],
+          ],
+        },
+      ]);
+    });
+
+    it("needs a link for a name that is also an everyday word", async () => {
+      await character("Hope");
+      await event("A new Hope", "They lost all hope. Hope came in spring.");
+      expect(await messages()).toEqual([]);
+
+      await event("The summer", "[[Hope]] came back.");
+
+      expect(await messages()).toEqual([
+        "The description of “The summer” links to “Hope”, which is hidden from readers.",
+      ]);
+    });
+
+    it("leaves out a name that a record in view has too, and one an author said isn't meant", async () => {
+      await character("Saltmere Light");
+      await prisma.loreArticle.create({
+        data: {
+          projectId,
+          title: "Saltmere Light",
+          slug: "saltmere-light",
+          content: "",
+        },
+      });
+      const wolf = await character("Grey Wolf");
+      await event("The storm", "Saltmere Light went dark. A Grey Wolf howled.");
+      expect(await messages()).toEqual([
+        "The description of “The storm” names “Grey Wolf”, which is hidden from readers.",
+      ]);
+
+      await request(app.getHttpServer())
+        .put("/v1/projects/saltmere/references/unlinked/dismissals")
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .send({
+          targets: [{ model: "Entity", id: wolf }],
+          name: "Grey Wolf",
+          dismissed: true,
+        })
+        .expect(200);
+
+      expect(await messages()).toEqual([]);
+    });
+
+    it("counts a record that all players were shown only once the public reads the world", async () => {
+      const id = await character("Orrin Tal");
+      await event("The storm", "Orrin Tal drowned.");
+      await prisma.knowledgeGrant.create({
+        data: { projectId, entityId: id, audience: "ALL_PLAYERS" },
+      });
+      expect(await messages()).toEqual([]);
+
+      await publish();
+
+      expect(await messages()).toEqual([
+        "The description of “The storm” names “Orrin Tal”, which is hidden from readers.",
+      ]);
+    });
+
+    it("reports none in a private world that no player reads", async () => {
+      await character("Orrin Tal");
+      await event("The storm", "Orrin Tal drowned.");
+      expect(await messages()).toHaveLength(1);
+
+      await prisma.worldMember.update({
+        where: { id: memberId },
+        data: { status: "REMOVED" },
+      });
+
+      expect(await messages()).toEqual([]);
+    });
+
+    it("gives the other results while the world's names are being searched", async () => {
+      await character("Orrin Tal");
+      await event("The storm", "Orrin Tal drowned.");
+      let endSearch!: () => void;
+      const search = module
+        .get(UnlinkedNamesService)
+        ["turns"].run(
+          { person: author.userId, world: projectId, wholeWorld: true },
+          () => new Promise<void>((resolve) => (endSearch = resolve)),
+        );
+
+      const [first, second] = [await check(), await check()];
+      endSearch();
+      await search;
+      const after = await check();
+
+      const kindsOf = ({ problems, unchecked }: WorldCheckResult) => ({
+        kinds: problems.map(({ kind }) => kind),
+        unchecked,
+      });
+      const meanwhile = {
+        kinds: ["after-death", "dead-link"],
+        unchecked: ["names-hidden"],
+      };
+      expect([first, second, after].map(kindsOf)).toEqual([
+        meanwhile,
+        meanwhile,
+        { kinds: ["after-death", "names-hidden", "dead-link"], unchecked: [] },
+      ]);
+    });
+  });
+
   it("is closed to players, and to an author viewing the world as one", async () => {
     await call(player, "get").expect(403);
     await call(owner, "get").set("Loreum-View-As", memberId).expect(403);
@@ -285,6 +489,51 @@ describe("Checking a world for mistakes (integration)", () => {
       expect(await second).toEqual({ status: 200, kinds: ["after-death"] });
     });
 
+    it("still searches for hidden names after a check that failed during its own search", async () => {
+      const names = module.get(UnlinkedNamesService);
+      const loadReaders = names["loadReaders"].bind(names);
+      let searching = () => {};
+      let endSearch = () => {};
+      const started = new Promise<void>((resolve) => (searching = resolve));
+      const ended = new Promise<void>((resolve) => (endSearch = resolve));
+      vi.spyOn(
+        names as unknown as { loadReaders: typeof loadReaders },
+        "loadReaders",
+      ).mockImplementationOnce(async (id) => {
+        searching();
+        await ended;
+        return loadReaders(id);
+      });
+      let fail = () => {};
+      vi.spyOn(
+        module.get(ReferencesService),
+        "unresolved",
+      ).mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = () => reject(new Error("database unavailable"));
+          }),
+      );
+      const check = vi.spyOn(module.get(WorldCheckService), "check");
+
+      const first = call(owner, "get").then(({ status }) => status);
+      await started;
+      const second = call(author, "get").then(
+        ({ body }: { body: WorldCheckResult }) => body.unchecked,
+      );
+      await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+      fail();
+      // Long enough for a check that doesn't wait for the search to answer.
+      await Promise.race([
+        second,
+        new Promise((resolve) => setTimeout(resolve, 500)),
+      ]);
+      endSearch();
+
+      expect(await first).toBe(500);
+      expect(await second).toEqual([]);
+    });
+
     it("ends the check of someone who has left", async () => {
       const { held, release } = holdNextCheck();
       const dismissals = vi.spyOn(module.get(DismissalsService), "among");
@@ -294,7 +543,7 @@ describe("Checking a world for mistakes (integration)", () => {
       await held;
       leaving.abort();
       await vi.waitFor(() =>
-        expect(check.mock.calls[0]![1]!.aborted).toBe(true),
+        expect(check.mock.calls[0]![1].signal!.aborted).toBe(true),
       );
       release();
       await call(author, "get").expect(200);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hundredDaysChart } from "@/lib/calendar-test-fixtures";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import {
   chartCalendar,
@@ -9,13 +10,15 @@ import {
   YEAR_ZERO_OFFSET,
   hasBeforeZeroLabels,
   placementPatch,
-  shiftPosition,
-  snapPosition,
+  placementFade,
+  shiftDate,
+  snapDate,
   snapUnit,
   stretchedEraRange,
   toSidedValue,
   withKind,
   zeroSideLabel,
+  type SnapUnit,
 } from "./calendar";
 
 const starWarsConfig: TimelineConfig = {
@@ -143,48 +146,119 @@ describe("snapUnit", () => {
       "day",
     ]);
   });
+
+  it("moves events by the chosen unit at every zoom, one unit finer with Alt", () => {
+    const spans = [YEAR_MS * 10, YEAR_MS / 12];
+    expect(
+      spans.map((span) => snapUnit(standard, span, false, "month")),
+    ).toEqual(["month", "month"]);
+    expect(
+      spans.map((span) => snapUnit(standard, span, true, "month")),
+    ).toEqual(["day", "day"]);
+    expect(snapUnit(starWars, 70, false, "tenth")).toBe("tenth");
+  });
+
+  it("follows the zoom when the calendar has no such unit", () => {
+    expect(snapUnit(starWars, 70, false, "day")).toBe("whole");
+    expect(snapUnit(standard, YEAR_MS, false, "tenth")).toBe("month");
+  });
 });
 
-describe("shiftPosition", () => {
+describe("shiftDate", () => {
+  const shifted = (
+    value: number,
+    ...drag: [number, SnapUnit, ReturnType<typeof chartCalendar>]
+  ) => shiftDate({ value, written: null }, ...drag).value;
+
+  it("moves a day of an invented calendar into the next month", () => {
+    expect(
+      shiftDate(
+        { value: 1182.29, written: "1182/m1/30" },
+        0.02,
+        "day",
+        hundredDaysChart,
+      ),
+    ).toEqual({ value: 1182.31, written: "1182/m2/2" });
+  });
+
+  it("moves a date known to the month by whole months, though days are finer", () => {
+    expect(
+      shiftDate(
+        { value: 1182.3, written: "1182/m2" },
+        0.3,
+        "day",
+        hundredDaysChart,
+      ),
+    ).toEqual({ value: 1182.61, written: "1182/m4" });
+  });
+
   it("rounds a custom drag to whole values", () => {
-    expect(shiftPosition(-19, 2.6, "whole")).toBe(-16);
+    expect(shifted(-19, 2.6, "whole", starWars)).toBe(-16);
   });
 
   it("rounds a finer custom drag to tenths", () => {
-    expect(shiftPosition(-19, 0.26, "tenth")).toBe(-18.7);
+    expect(shifted(-19, 0.26, "tenth", starWars)).toBe(-18.7);
   });
 
   it("moves a standard date by whole months and keeps the day of the month", () => {
-    expect(shiftPosition(day(2040, 3, 5), (YEAR_MS / 12) * 2.2, "month")).toBe(
-      day(2040, 5, 5),
-    );
+    expect(
+      shifted(day(2040, 3, 5), (YEAR_MS / 12) * 2.2, "month", standard),
+    ).toBe(day(2040, 5, 5));
   });
 
   it("moves 31 January by a month to the end of February", () => {
-    expect(shiftPosition(day(2041, 1, 31), YEAR_MS / 12, "month")).toBe(
+    expect(shifted(day(2041, 1, 31), YEAR_MS / 12, "month", standard)).toBe(
       day(2041, 2, 28),
     );
   });
 
   it("moves a standard date by whole years", () => {
-    expect(shiftPosition(day(2040, 3, 5), -YEAR_MS * 2.4, "year")).toBe(
+    expect(shifted(day(2040, 3, 5), -YEAR_MS * 2.4, "year", standard)).toBe(
       day(2038, 3, 5),
     );
   });
 });
 
-describe("snapPosition", () => {
+describe("snapDate", () => {
   it("snaps a click to the start of the year, month, or day under it", () => {
     const at = day(2040, 3, 5) + 15 * 3_600_000;
     expect([
-      snapPosition(at, "year"),
-      snapPosition(at, "month"),
-      snapPosition(at, "day"),
+      snapDate(at, "year", standard).value,
+      snapDate(at, "month", standard).value,
+      snapDate(at, "day", standard).value,
     ]).toEqual([day(2040, 1, 1), day(2040, 3, 1), day(2040, 3, 5)]);
   });
 
+  it("snaps a click to the month of an invented calendar", () => {
+    expect(snapDate(1182.75, "month", hundredDaysChart)).toEqual({
+      value: 1182.61,
+      written: "1182/m4",
+    });
+  });
+
   it("snaps a custom click to the nearest whole value", () => {
-    expect(snapPosition(-18.6, "whole")).toBe(-19);
+    expect(snapDate(-18.6, "whole", starWars).value).toBe(-19);
+  });
+});
+
+describe("placementFade", () => {
+  it("fades a date known to the month from its first to its last day", () => {
+    const fade = placementFade(
+      { start: 1182.61, end: null, startWritten: "1182/m4" },
+      hundredDaysChart,
+    )!;
+    expect(fade.startsBy).toBeCloseTo(1183, 6);
+    expect(fade.endsFrom).toBe(1182.61);
+    expect(fade.end).toBeCloseTo(1183, 6);
+  });
+
+  it("draws exact days and plain numbers without fading", () => {
+    expect(
+      placementFade(
+        { start: 1182.61, end: 1182.7, startWritten: "1182/m4/1" },
+        hundredDaysChart,
+      ),
+    ).toBeNull();
   });
 });
 

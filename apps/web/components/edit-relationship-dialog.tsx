@@ -67,6 +67,7 @@ function savedDraft(relationship: Relationship): EditDraft {
     targetLabel: relationship.targetLabel ?? "",
     kind: relationship.kind,
     meaning: relationship.meaning,
+    family: relationship.family,
     description: relationship.description ?? "",
     start: boundDraft(relationship.start),
     end: boundDraft(relationship.end),

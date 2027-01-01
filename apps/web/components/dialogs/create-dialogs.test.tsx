@@ -39,6 +39,7 @@ import {
   labelValue,
   typeLabel,
 } from "@/components/relationships/label-field-actions";
+import type { CreateRelationshipRequest } from "@loreum/types";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { CreateApiKeyDialog } from "./create-api-key-dialog";
@@ -51,10 +52,17 @@ import { CreateTagDialog } from "./create-tag-dialog";
 import { CreateTimelineEventDialog } from "./create-timeline-event-dialog";
 import { CreateWorkDialog } from "./create-work-dialog";
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const api = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api,
+    apiWithHistoryEntry: async (...args: unknown[]) => ({
+      data: await api(...args),
+      historyEntryId: "entry-1",
+    }),
+  };
+});
 
 const CONFIG: TimelineConfig = {
   timelineMode: "standard",
@@ -621,7 +629,7 @@ describe("creating a timeline event", () => {
       vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST"),
     ).toBe(false);
     expect(within(form).getByRole("alert")).toHaveTextContent(
-      "The end date isn't a date. Type a date like 2 March 1492.",
+      "The end date isn't a date. Type a date like 2 March 1492, March 1492, or 1492.",
     );
     expect(end).toHaveFocus();
   });
@@ -755,13 +763,14 @@ describe("creating a relationship", () => {
         targetLabel: "Has member",
         kind: "membership",
         meaning: null,
+        family: null,
         description: null,
         start: null,
         end: null,
         secret: false,
       },
     ]);
-    expect(onCreated.mock.calls).toEqual([[{ id: "rel-1" }]]);
+    expect(onCreated.mock.calls).toEqual([[{ id: "rel-1" }, "entry-1"]]);
   });
 
   it("opening as a membership pre-fills the membership labels and puts the character first", async () => {
@@ -839,6 +848,7 @@ describe("creating a relationship", () => {
         targetLabel: "Ally of",
         kind: "general",
         meaning: null,
+        family: null,
         description: null,
         start: null,
         end: null,
@@ -865,5 +875,168 @@ describe("creating a relationship", () => {
       ).getByRole("alert"),
     ).toHaveTextContent(refusal);
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  describe("for a relative of someone", () => {
+    const LUKE = {
+      id: "e-3",
+      name: "Luke",
+      slug: "luke",
+      type: "CHARACTER",
+      character: { gender: "Male" },
+    };
+    const PADME = {
+      id: "e-4",
+      name: "Padmé",
+      slug: "padme",
+      type: "CHARACTER",
+      character: { gender: "Female" },
+    };
+
+    function mockFamilyApi() {
+      vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          return Promise.resolve(
+            url.endsWith("/entities") ? PADME : { id: "rel-1" },
+          );
+        }
+        if (url.endsWith("/timeline-config")) return Promise.resolve(CONFIG);
+        if (url.endsWith("/entities")) {
+          return Promise.resolve([LEIA, REBELLION, LUKE]);
+        }
+        return Promise.resolve([]);
+      }) as typeof api);
+    }
+
+    function renderRelative(meaning: "parent" | "child" | "sibling") {
+      const relative = { person: { slug: "luke", name: "Luke" }, meaning };
+      const onCreated = vi.fn();
+      render(
+        <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
+          <CustomTypesValueProvider
+            value={{
+              types: [],
+              error: null,
+              reload: vi.fn(),
+              upsert: vi.fn(),
+              remove: vi.fn(),
+            }}
+          >
+            <CreateRelationshipDialog
+              open
+              onOpenChange={vi.fn()}
+              projectSlug="reach"
+              onCreated={onCreated}
+              relative={relative}
+            />
+          </CustomTypesValueProvider>
+          <UnsavedChangesDialog />
+        </ProjectProvider>,
+      );
+      return { onCreated };
+    }
+
+    it("offers only other characters, and words the labels for the one chosen", async () => {
+      mockFamilyApi();
+      renderRelative("sibling");
+      expect(
+        await screen.findByRole("dialog", { name: "Add a sibling of Luke" }),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sibling Choose a character" }),
+      );
+      const leia = await screen.findByRole("button", { name: "Leia" });
+      expect(
+        screen.queryByRole("button", { name: "Rebel Alliance" }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(leia);
+
+      expect(labelValue("Label")).toBe("Sister of");
+      expect(labelValue("Other side's label")).toBe("Brother of");
+      await create();
+
+      expect(postBodies()).toEqual([
+        {
+          sourceEntitySlug: "leia",
+          targetEntitySlug: "luke",
+          label: "Sister of",
+          targetLabel: "Brother of",
+          kind: "general",
+          meaning: null,
+          family: null,
+          description: null,
+          start: null,
+          end: null,
+          secret: false,
+        },
+      ]);
+    });
+
+    const addLeiaAsParent = async () => {
+      mockFamilyApi();
+      renderRelative("parent");
+      await screen.findByRole("dialog", { name: "Add a parent of Luke" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Parent Choose a character" }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Leia" }));
+    };
+    const saved = () =>
+      (postBodies() as CreateRelationshipRequest[]).map(
+        ({ label, targetLabel, family }) => [label, targetLabel, family],
+      );
+
+    it("stores the meaning asked for when the author's own labels don't say it", async () => {
+      await addLeiaAsParent();
+      typeLabel("Label", "Sire of");
+      typeLabel("Other side's label", "Get of");
+      expect(
+        screen.getByRole("combobox", { name: "In the family tree" }),
+      ).toHaveTextContent("Parent");
+      await create();
+
+      expect(saved()).toEqual([["Sire of", "Get of", "parent"]]);
+    });
+
+    it("leaves the meaning to labels that say what the relative is", async () => {
+      await addLeiaAsParent();
+      typeLabel("Label", "Sire of");
+      typeLabel("Other side's label", "Adopted son of");
+      typeLabel("Label", "Adoptive mother of");
+      await create();
+
+      expect(saved()).toEqual([["Adoptive mother of", "Adopted son of", null]]);
+    });
+
+    it("chooses a character created from the list, without saving the relationship yet", async () => {
+      mockFamilyApi();
+      const { onCreated } = renderRelative("parent");
+      await screen.findByRole("dialog", { name: "Add a parent of Luke" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Parent Choose a character" }),
+      );
+      const search = await screen.findByRole("textbox", {
+        name: "Search characters...",
+      });
+      fireEvent.change(search, { target: { value: "Padmé" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "New character “Padmé”" }),
+      );
+      const newCharacter = await screen.findByRole("dialog", {
+        name: /new character/i,
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(newCharacter).getByRole("button", { name: /create/i }),
+        );
+      });
+
+      expect(
+        await screen.findByText("How Padmé relates to Luke."),
+      ).toBeInTheDocument();
+      expect(labelValue("Label")).toBe("Mother of");
+      expect(labelValue("Other side's label")).toBe("Son of");
+      expect(onCreated).not.toHaveBeenCalled();
+    });
   });
 });

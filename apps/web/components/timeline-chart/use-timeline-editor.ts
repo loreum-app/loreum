@@ -36,6 +36,7 @@ import {
   shiftedEraBounds,
   shiftedEventDates,
   type EraShift,
+  type EraBounds,
   type EraShiftRequest,
 } from "@/lib/timeline-chart/era-shift";
 
@@ -111,7 +112,7 @@ interface EditorOptions {
   onDeleted: (eventId: string) => void;
   /** An era's new range and its moved events, as shown until the move saves and then as saved. */
   onEraShifted: (
-    era: Pick<Era, "id" | "startDate" | "endDate">,
+    era: Pick<Era, "id"> & EraBounds,
     events: TimelineEvent[],
   ) => void;
   /** Reloads events and eras, after an undo or a failure leaves them unknown. */
@@ -439,7 +440,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
       const { eras, events, calendar } = latest.current;
       const era = eras.find((e) => e.id === eraId);
       if (!era || shift.amount === 0) return;
-      const bounds = shiftedEraBounds(era, shift);
+      const bounds = shiftedEraBounds(era, shift, calendar);
       latest.current.onEraShifted(
         { id: era.id, ...bounds },
         events

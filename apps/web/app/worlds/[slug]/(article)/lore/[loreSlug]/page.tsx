@@ -102,6 +102,7 @@ export default async function LoreArticlePage({ params }: Props) {
                   world.calendar,
                   article.timelineEvent.date,
                   article.timelineEvent.dateValue,
+                  article.timelineEvent.dateWritten,
                 )}
                 )
               </span>

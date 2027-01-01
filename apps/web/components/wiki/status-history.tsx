@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { WikiEntityStatusChange } from "@loreum/types";
+import { eventDateText } from "@/lib/timeline-dates";
 
 /**
  * An entity's statuses over time for the infobox, such as "Alive 41 BBY →
@@ -22,7 +23,7 @@ export function StatusHistory({
               {" → "}
             </span>
           )}
-          <span className="whitespace-nowrap">
+          <span className="inline-block">
             {change.status}
             {change.eventDate &&
               (change.eventId ? (
@@ -33,13 +34,13 @@ export function StatusHistory({
                     title={change.eventName ?? undefined}
                     className="text-muted-foreground underline decoration-signal/60 underline-offset-2 hover:decoration-signal"
                   >
-                    {change.eventDate}
+                    {eventDateText(change)}
                   </Link>
                 </>
               ) : (
                 <span className="text-muted-foreground">
                   {" "}
-                  {change.eventDate}
+                  {eventDateText(change)}
                 </span>
               ))}
           </span>

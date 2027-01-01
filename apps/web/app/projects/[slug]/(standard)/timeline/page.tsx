@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import { useLivePage } from "@/lib/live/live-page";
 import type { Era, TimelineEvent } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-event-dialog";
 import { EmptyList } from "@/components/empty-list";
 import { CreateEraDialog } from "@/components/dialogs/create-era-dialog";
@@ -17,6 +18,7 @@ import {
   TimelineChart,
   type TimelineChartHandle,
 } from "@/components/timeline-chart/timeline-chart";
+import { MonthView } from "@/components/timeline-chart/month-view";
 import { useTimelineEditor } from "@/components/timeline-chart/use-timeline-editor";
 import { StatusChangeList } from "@/components/timeline-chart/status-changes";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
@@ -25,15 +27,27 @@ import { ListHeader } from "@/components/workspace/entity-list";
 import { SectionedReferencesPreview } from "@/components/references/sectioned-references";
 import { sectionsOf } from "@/lib/text-sections";
 import { DEFAULT_ERA_COLOR, SIGNIFICANCE_COLORS } from "@/lib/timeline-style";
-import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { chartCalendar, eventPlacement } from "@/lib/timeline-chart/calendar";
+import type { EraBounds } from "@/lib/timeline-chart/era-shift";
+import { monthsOf, type WorldDate } from "@/lib/world-dates";
 import { cn } from "@/lib/utils";
 import {
   compareEventsChronologically,
+  eraYearToValue,
+  exactDateText,
   formatEraRange,
   timelineMode,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
-import { Plus, Clock, List, BarChart3, Layers } from "lucide-react";
+import {
+  Plus,
+  Clock,
+  List,
+  BarChart3,
+  CalendarCog,
+  CalendarDays,
+  Layers,
+} from "lucide-react";
 
 interface TimelineData {
   events: TimelineEvent[];
@@ -41,7 +55,23 @@ interface TimelineData {
   config: TimelineConfig;
 }
 
-type View = "gantt" | "list";
+type View = "gantt" | "month" | "list";
+
+/**
+ * An era's bounds after the API grew it to fit an event. A bound that grew is
+ * where the event is, and no longer what the author wrote.
+ */
+function grownBounds(
+  era: Era,
+  range: Pick<Era, "startDate" | "endDate">,
+): EraBounds {
+  return {
+    startDate: range.startDate,
+    endDate: range.endDate,
+    startWritten: range.startDate === era.startDate ? era.startWritten : null,
+    endWritten: range.endDate === era.endDate ? era.endWritten : null,
+  };
+}
 
 /** A record that a link to the timeline asks for; a new object asks again. */
 type Asked = { kind: "event" | "era"; id: string };
@@ -96,6 +126,8 @@ export default function TimelinePage() {
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   // Every open remounts the dialogs with a new key and a fresh form.
   const [eventDialogKey, setEventDialogKey] = useState(0);
+  // The day of the month view that the new event was added on.
+  const [newEventDate, setNewEventDate] = useState<WorldDate | null>(null);
   const [editingEvent, setEditingEvent] = useState<TimelineEvent | null>(null);
   const [eraDialogOpen, setEraDialogOpen] = useState(false);
   const [eraDialogKey, setEraDialogKey] = useState(0);
@@ -162,9 +194,7 @@ export default function TimelinePage() {
     const range = event.era;
     if (!range) return prev.eras;
     return prev.eras.map((era) =>
-      era.id === range.id
-        ? { ...era, startDate: range.startDate, endDate: range.endDate }
-        : era,
+      era.id === range.id ? { ...era, ...grownBounds(era, range) } : era,
     );
   };
 
@@ -203,7 +233,7 @@ export default function TimelinePage() {
 
   /** Takes a moved era's range and its moved events. */
   const handleEraShifted = (
-    moved: Pick<Era, "id" | "startDate" | "endDate">,
+    moved: Pick<Era, "id"> & EraBounds,
     movedEvents: TimelineEvent[],
   ) => {
     const byId = new Map(movedEvents.map((event) => [event.id, event]));
@@ -211,7 +241,13 @@ export default function TimelinePage() {
       ...prev,
       eras: prev.eras.map((era) =>
         era.id === moved.id
-          ? { ...era, startDate: moved.startDate, endDate: moved.endDate }
+          ? {
+              ...era,
+              startDate: moved.startDate,
+              endDate: moved.endDate,
+              startWritten: moved.startWritten,
+              endWritten: moved.endWritten,
+            }
           : era,
       ),
       events: prev.events.map((event) => byId.get(event.id) ?? event),
@@ -232,11 +268,12 @@ export default function TimelinePage() {
 
   // In the Gantt view, New event adds the event on the chart and opens its
   // card there; the List view, and an empty timeline, use the dialog.
-  const openNewEvent = () => {
-    if (view === "gantt" && chartRef.current) {
+  const openNewEvent = (date?: WorldDate) => {
+    if (!date && view === "gantt" && chartRef.current) {
       chartRef.current.addEvent();
       return;
     }
+    setNewEventDate(date ?? null);
     setEventDialogKey((k) => k + 1);
     setEventDialogOpen(true);
   };
@@ -252,6 +289,7 @@ export default function TimelinePage() {
     setEraSheetOpen(true);
   };
 
+  const calendar = chartCalendar(config);
   const isEmpty = events.length === 0 && eras.length === 0;
 
   return (
@@ -266,6 +304,7 @@ export default function TimelinePage() {
             {!isEmpty && (
               <ViewToggle
                 view={view}
+                hasMonths={monthsOf(calendar) !== null}
                 onChange={(next) => {
                   forgetAsked();
                   setView(next);
@@ -274,6 +313,13 @@ export default function TimelinePage() {
             )}
             {!readOnly && (
               <>
+                <Link
+                  href={`/projects/${params.slug}/timeline/calendar`}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  <CalendarCog />
+                  Calendar
+                </Link>
                 <Button variant="outline" onClick={openNewEra}>
                   <Layers />
                   New era
@@ -340,6 +386,35 @@ export default function TimelinePage() {
               onBusyChange={setChartBusy}
             />
           </>
+        ) : view === "month" && monthsOf(calendar) ? (
+          <MonthView
+            items={events.flatMap((event) => {
+              const placement = eventPlacement(event, calendar);
+              return placement
+                ? [
+                    {
+                      id: event.id,
+                      name: event.name,
+                      placement,
+                      color: SIGNIFICANCE_COLORS[event.significance],
+                    },
+                  ]
+                : [];
+            })}
+            calendar={calendar}
+            openAt={
+              calendar.mode === "standard" && config.timelineStart !== null
+                ? eraYearToValue(config.timelineStart)
+                : config.timelineStart
+            }
+            onOpen={
+              readOnly
+                ? undefined
+                : (id) =>
+                    setEditingEvent(events.find((e) => e.id === id) ?? null)
+            }
+            onAddOn={readOnly ? undefined : (date) => openNewEvent(date)}
+          />
         ) : (
           <TimelineList
             events={events}
@@ -359,6 +434,9 @@ export default function TimelinePage() {
         onOpenChange={setEventDialogOpen}
         projectSlug={params.slug}
         onCreated={handleEventCreated}
+        initialDate={
+          newEventDate ? { date: newEventDate, calendar } : undefined
+        }
       />
 
       <EditTimelineEventSheet
@@ -428,7 +506,7 @@ function EditableTimelineChart({
   onCreated: (event: TimelineEvent) => void;
   onDeleted: (id: string) => void;
   onEraShifted: (
-    era: Pick<Era, "id" | "startDate" | "endDate">,
+    era: Pick<Era, "id"> & EraBounds,
     events: TimelineEvent[],
   ) => void;
   onReload: () => Promise<void>;
@@ -478,13 +556,17 @@ function EditableTimelineChart({
 
 function ViewToggle({
   view,
+  hasMonths,
   onChange,
 }: {
   view: View;
+  /** A world that counts in plain numbers has no month to show. */
+  hasMonths: boolean;
   onChange: (view: View) => void;
 }) {
   const options: { value: View; label: string; icon: typeof List }[] = [
     { value: "gantt", label: "Gantt", icon: BarChart3 },
+    { value: "month", label: "Month", icon: CalendarDays },
     { value: "list", label: "List", icon: List },
   ];
   return (
@@ -493,18 +575,20 @@ function ViewToggle({
       aria-label="Timeline view"
       className="flex rounded-lg border p-0.5"
     >
-      {options.map(({ value, label, icon: Icon }) => (
-        <Button
-          key={value}
-          size="sm"
-          variant={view === value ? "secondary" : "ghost"}
-          aria-pressed={view === value}
-          onClick={() => onChange(value)}
-        >
-          <Icon />
-          {label}
-        </Button>
-      ))}
+      {options
+        .filter(({ value }) => hasMonths || value !== "month")
+        .map(({ value, label, icon: Icon }) => (
+          <Button
+            key={value}
+            size="sm"
+            variant={view === value ? "secondary" : "ghost"}
+            aria-pressed={view === value}
+            onClick={() => onChange(value)}
+          >
+            <Icon />
+            {label}
+          </Button>
+        ))}
     </div>
   );
 }
@@ -682,9 +766,9 @@ function EventRows({
                 <span className="font-medium">{event.name}</span>
               )}
               <span className="font-mono text-xs text-muted-foreground">
-                {event.endDate
-                  ? `${event.date} to ${event.endDate}`
-                  : event.date}
+                {exactDateText(event.date, event.dateWritten)}
+                {event.endDate &&
+                  ` to ${exactDateText(event.endDate, event.endDateWritten)}`}
               </span>
             </div>
             {event.description && (

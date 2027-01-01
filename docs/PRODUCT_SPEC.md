@@ -112,6 +112,8 @@ All three support user-defined custom fields (like Items already do with `fieldS
 | Drag to move/resize events              | Built   | Free |
 | Standard calendar mode (ISO dates)      | Built   | Free |
 | Custom numeric mode (fantasy calendars) | Built   | Free |
+| Own months, weeks, seasons, and moons   | Built   | Free |
+| Month view, in the workspace and wiki   | Built   | Free |
 | Multiple timeline tracks                | Planned | Free |
 | Event-entity linking                    | Built   | Free |
 
@@ -121,14 +123,7 @@ A project can have multiple timelines (parallel dimensions, alternate histories,
 
 #### Custom Calendar Systems
 
-For fantasy/sci-fi worlds that don't use the Gregorian calendar, a `CalendarSystem` defines:
-
-- Name (e.g. "Reckoning of the Shire")
-- Months (JSON array: `[{name: "Afteryule", days: 30}, ...]`)
-- Days per week
-- Year zero label
-
-Dates within a custom calendar store as `{year, month, day}`. The Gantt converts these to a linear numeric value for positioning. Standard calendar mode (ISO dates) remains the default.
+A world that counts its own years can have a calendar of its own: months, days outside months, leap rules, a week, seasons, and moons. It is stored on the project (`timelineCalendar`). A date can be a day, a month, a season, or a year, and its position on the timeline is a number computed from the calendar. The standard calendar (ISO dates) remains the default. The design is in `docs/superpowers/specs/2026-12-24-invented-calendars.md`.
 
 ### 6. Lore (Wiki)
 

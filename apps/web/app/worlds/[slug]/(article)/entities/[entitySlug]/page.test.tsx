@@ -15,6 +15,7 @@ import type {
   WikiOverview,
 } from "@loreum/types";
 import { api } from "@/lib/api";
+import { hundredDays } from "@/lib/calendar-test-fixtures";
 import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import EntityArticlePage from "./page";
@@ -50,6 +51,36 @@ vi.mock("@/lib/wiki-api", async (importOriginal) => ({
 }));
 
 describe("Wiki entity article", () => {
+  it("charts relationships along the months of the world's own calendar", async () => {
+    await renderArticle(
+      article(leia, {
+        sourceRelationships: [
+          {
+            ...relationship({
+              id: "membership",
+              label: "Member of",
+              start: dateBound("4 ABY", 4),
+              end: dateBound("Frostfall 4 ABY", 4.7),
+              period: { start: 4, end: 4.7 },
+            }),
+            targetEntity: alliance,
+          },
+        ],
+      }),
+      {
+        ...starWars,
+        calendar: { ...starWars.calendar, timelineCalendar: hundredDays },
+      },
+    );
+
+    expect(
+      [...document.querySelectorAll("[data-axis-tick]")].map(
+        (tick) => tick.textContent,
+      ),
+    ).toEqual(["Thaw 4 ABY", "Highsun 4 ABY", "Starday 4 ABY"]);
+    cleanup();
+  });
+
   it("redirects another address of an entity to its current one temporarily, since the address can lead elsewhere later", async () => {
     // The API answers for an old slug with the entity, which has a new slug.
     vi.mocked(wikiGet).mockImplementation(async (path: string) => {
@@ -138,8 +169,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -153,6 +186,7 @@ function relationship(
     meaning: null,
     targetLabel: null,
     bidirectional: false,
+    family: null,
     description: null,
     start: null,
     end: null,
@@ -296,9 +330,9 @@ const allianceArticle = article(alliance, {
   ],
 });
 
-async function renderArticle(entity: WikiEntityArticle) {
+async function renderArticle(entity: WikiEntityArticle, world = starWars) {
   vi.mocked(wikiGet).mockImplementation(async (path: string) => {
-    if (path === "/worlds/star-wars") return starWars;
+    if (path === "/worlds/star-wars") return world;
     if (path === `/worlds/star-wars/entities/${entity.slug}`) return entity;
     throw new Error(`unexpected request ${path}`);
   });

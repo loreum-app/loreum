@@ -400,7 +400,7 @@ Images are listed, not embedded: no file's bytes are in the export. Each entry i
 
 The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see (with the latest save of an entry that automatic saves extended) and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
 
-**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again. When the world's calendar changed, every dated event, era, relationship, entity, and map is sent again, because its position may have moved. Applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
 A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one JSON export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
@@ -506,19 +506,98 @@ Delete a project and all nested resources. Deletion cannot be undone, so it need
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue, mapRangeStart, mapRangeEnd }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue, publicUntilWritten, timelineCalendar, calendarVersion, mapRangeStart, mapRangeEnd }`
+
+`calendarVersion` names the calendar that the world has now. Send it back with a calendar made from this one.
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration. Any Author/GM can change the calendar and the story cutoff.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, publicUntil?, mapRange? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, timelineCalendar?, calendarVersion?, dateChanges?, acceptedPreview?, publicUntil?, mapRange? }`
 
-`publicUntil` sets the [story cutoff](#story-cutoff): `{ date }` with an ISO date in a standard calendar, `{ dateValue }` in a custom one, or `null` to show everything. A cutoff that doesn't fit the calendar is refused with 400. The response gives it as `publicUntilDate` (the ISO date, or the value's label in a custom calendar) and `publicUntilValue`.
+`publicUntil` sets the [story cutoff](#story-cutoff): `{ date }` with an ISO date in a standard calendar, `{ dateValue }` in a custom one, `{ dateWritten }` with a [written date](#written-dates), or `null` to show everything. A cutoff that doesn't fit the calendar is refused with 400. The response gives it as `publicUntilDate` (the ISO date, or the value's label in a custom calendar) and `publicUntilValue`.
 
 In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. `timelineZeroSide` says which side of zero the value 0 is labeled on while before-zero labels are set: `"after"` (the default) writes `0 ABY`, and `"before"` writes `0 BBY`. Any other value is refused with 400. A value below 0 always takes the before-zero labels, even when it rounds to 0, and a value above 0 takes the regular ones, so year 0 has two sides: with the default zero side, `0` is `0 ABY` and `-0.01` is `0 BBY`; with `"before"`, `0` is `0 BBY` and `0.01` is `0 ABY`. Without before-zero labels, 0 always takes the regular labels. Events may lie outside `timelineStart` and `timelineEnd`; the chart widens to show them. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
 
 `mapRange` is `{ start, end }`, the timeline positions the relationship map's time slider opens at, or null to open at the whole timeline. The start must come before the end, and both must be numbers, or the request is refused with 400. Leaving the field out keeps the stored range. The response gives it as `mapRangeStart` and `mapRangeEnd`, both null when none is set. A reader's own choice in their browser takes precedence over it.
+
+`timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409.
+
+To replace or remove a calendar, send the `calendarVersion` that was read with it; without one the request is refused with 400. When someone else has changed the calendar since, the save and its preview answer 409 with `error: "calendar_changed"`, and nothing is saved. A world's first calendar needs no version, but one that is sent is checked.
+
+```json
+{
+  "version": 1,
+  "nextId": 5,
+  "parts": [
+    { "id": "m1", "kind": "month", "name": "Thaw", "days": 30, "inWeek": true },
+    {
+      "id": "x2",
+      "kind": "outside",
+      "name": "Lantern Night",
+      "days": 1,
+      "inWeek": false
+    },
+    {
+      "id": "m3",
+      "kind": "month",
+      "name": "Frostfall",
+      "days": 30,
+      "inWeek": true
+    }
+  ],
+  "leap": [
+    {
+      "partId": "x2",
+      "days": 1,
+      "every": 4,
+      "except": null,
+      "unless": null,
+      "from": 0
+    }
+  ],
+  "week": {
+    "days": ["First", "Second", "Third"],
+    "restarts": "never",
+    "anchor": { "date": "1182/m1/1", "weekday": 0 }
+  },
+  "seasons": [
+    { "id": "s4", "name": "Winter", "start": { "partId": "m3", "day": 1 } }
+  ],
+  "moons": []
+}
+```
+
+- `parts` is the year in order. A part's id is `m` or `x` and a number, a season's `s` and a number, and a moon's `o` and a number. Every number is below `nextId`, which can only go up, and an id is never used again for something else. In a world that uses the standard calendar, `m1` to `m12` are January to December: a calendar saved with those ids keeps the days of the world's dates, and other ids start at 13. To use any ids, save `timelineMode: "custom"` first.
+- A leap rule adds `days` to the end of a part every `every` years, except every `except`, unless every `unless`, counted from the year `from`.
+- `week.restarts` is `never`, `month`, or `year`. `anchor` names a day and the index of its weekday for a week that never restarts, and is null for the others.
+- A moon is `{ id, name, color, cycleDays, fullOn }`: `cycleDays` from one full moon to the next, and a day on which it was full.
+
+Changing the months changes the positions of the world's dates; each date keeps what its author wrote. A date whose day no longer exists keeps only its month. `dateChanges` lists `{ from, to }` for the months that the change removes: their dates move to the month `to`, or keep only their year when `to` is null or the month isn't listed.
+
+A save that shortens dates, moves them to another month, or changes what players or the public wiki see answers 409 with `error: "calendar_review_needed"` and the `review`. Send its `digest` as `acceptedPreview` to accept it. The digest no longer fits after an edit to the calendar or the dates. A save after which a period would end before it starts answers 409 with `error: "periods_end_before_start"`, and one after which two memberships of a character in the same organization would overlap answers 409 with `error: "memberships_overlap"`. Neither can be accepted. The whole change is one history entry, and undoing it restores the calendar and the dates.
+
+#### `POST /projects/:slug/timeline-config/calendar-preview` - Built
+
+`author`. Takes the body of `PUT /projects/:slug/timeline-config` and saves nothing. **Response:** 200, the review: `{ digest, dates, endsBeforeStart, overlaps, readers, plainDates }`. `digest` is null when there is nothing to accept. The others are `{ total, items }` with at most 100 items. `dates` lists the dates that lose their day, month, or season or move to another month, with `before` and `after`; `readers` lists what the `public` or the `players` would start (`shown`) or stop (`hidden`) seeing, where `part` is `record` for the whole record or `end` for the end of one they see already; and `plainDates` lists plain numbers when the world gets its first months, because each then counts as a year. Every item has `record: { kind, id, label }`, and those of `overlaps` have the `other` membership too.
+
+#### Written dates
+
+A date can be a day, a month, a season, or a year. Next to each date, responses have what its author wrote: `dateWritten` and `endDateWritten` for an event, `startWritten` and `endWritten` for an era, `dateWritten` and `eventDateWritten` for a period's end, `eventDateWritten` for a status change, `publicUntilWritten`, and `playersNowWritten`. They are null for a plain number and for a full ISO date. A short reference to an event, such as the event of a plot point or in search results, has no written form, and its `date` is as exact as the date was written: "2040-03" for March 2040.
+
+| Calendar           | Stored forms                                                      | `date`                            | `dateValue`                   |
+| ------------------ | ----------------------------------------------------------------- | --------------------------------- | ----------------------------- |
+| Custom with months | `1182`, `1182/m3` (month), `1182/s4` (season), `1182/m3/14` (day) | Its label, "14 Frostfall 1182 AR" | The position of its first day |
+| Standard           | `2040`, `2040-03`                                                 | Its first day, `2040-03-01`       | As before                     |
+
+A position is the year plus the part of the year that has passed, to six decimal places. Requests give a date in one of these ways, and the first that is sent decides:
+
+1. `dateWritten`: a stored form, or text such as "14 Frostfall 1182", "Frostfall 1182", or "March 2040".
+2. `dateValue`, in a custom calendar: a plain number. Sending the stored number back keeps what was written.
+3. `date`: an ISO date in a standard calendar, and text to read in a custom calendar with months.
+
+Text that can't be read answers 400 with the names of the world's months. A written date that may be later than the [story cutoff](#story-cutoff) or the players' present is hidden: "1182" is, while the cutoff is 14 Frostfall 1182. A plain number is compared by its position alone, so a world without months shows what it did before.
 
 ---
 
@@ -635,7 +714,7 @@ An entity keeps its main `name` and has an ordered list of other names: aliases,
 }
 ```
 
-Requests send `{ name, secret?, start?, end? }` per name, at most 50. Each end is `{ eventId }` or a date in the world's calendar: `{ date: "YYYY-MM-DD" }` in a standard-calendar world, or `{ dateValue }` (with an optional `date` label; the API writes one from the label prefix and suffix otherwise) in a custom-calendar world. `null` or a missing end leaves the period open on that side, and a name with neither end has no period. An event end uses the event's start for `start` and its end for `end`; `eventDate` is the date shown for it.
+Requests send `{ name, secret?, start?, end? }` per name, at most 50. Each end is `{ eventId }` or a date in the world's calendar: `{ date: "YYYY-MM-DD" }` in a standard-calendar world, or `{ dateValue }` (with an optional `date` label; the API writes one from the label prefix and suffix otherwise) in a custom-calendar world. Either kind of world also takes `{ dateWritten }`, a [written date](#written-dates). `null` or a missing end leaves the period open on that side, and a name with neither end has no period. An event end uses the event's start for `start` and its end for `end`; `eventDate` is the date shown for it.
 
 Rules, each rejected with 400 and a message naming the name:
 
@@ -970,6 +1049,7 @@ Every route returns relationships in this shape:
   "label": "Father of",
   "targetLabel": "Son of",
   "bidirectional": false,
+  "family": null,
   "description": null,
   "start": {
     "eventId": "cm...",
@@ -1017,28 +1097,30 @@ Every route returns relationships in this shape:
 - `period` gives each end as a position on the world's timeline: era years in a standard calendar, the world's own values in a custom one. An open end, or one that can't be placed in the calendar, is null.
 - `sourceAge` and `targetAge` are each entity's age at the start of the period, or null. An age needs the entity's life start (a status change such as Born or Founded; see [Status changes](#status-changes)) and a start at or after it, and only characters and organizations have one. `kind` is `character` or `organization`, `years` counts whole years, and `ended` is true when the start is after the entity's life end (Died, Dissolved, and similar), in which case `years` stops at that end and `endDate` is its date as the world writes dates. The public wiki counts only non-secret status changes.
 - `bidirectional` is deprecated and derived: it is true when both labels match, ignoring case.
+- `family` is what the source is to the target in the [family tree](#get-projectsprojectslugfamily-tree---built): `parent`, `adoptive_parent`, `step_parent`, `foster_parent`, `other_parent`, the same five for `child`, `partner`, `sibling`, or `none`, which keeps the relationship out of the tree. Null leaves it to the labels: a built-in pair such as "Father of" and "Son of" has a meaning, and any other pair has none. It only has an effect on a `general` relationship between two characters.
 
 #### `POST /projects/:projectSlug/relationships` - Built
 
 Create a relationship between two entities.
 
-| Field              | Type           | Required | Notes                                                                                  |
-| ------------------ | -------------- | -------- | -------------------------------------------------------------------------------------- |
-| `sourceEntitySlug` | string         | yes      |                                                                                        |
-| `targetEntitySlug` | string         | yes      |                                                                                        |
-| `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"                  |
-| `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways |
-| `kind`             | enum           | no       | `general` (default) or `membership`                                                    |
-| `meaning`          | enum or null   | no       | `needs` or `strong_against`; null (default) for none                                   |
-| `description`      | string or null | no       |                                                                                        |
-| `metadata`         | object         | no       | Arbitrary JSON                                                                         |
-| `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open          |
-| `end`              | object or null | no       | Same as `start`                                                                        |
-| `bidirectional`    | boolean        | no       | Deprecated; see below                                                                  |
-| `secret`           | boolean        | no       | See [Secret records](#secret-records)                                                  |
-| `knowledge`        | object         | no       | See [Who knows what](#who-knows-what)                                                  |
+| Field              | Type           | Required | Notes                                                                                            |
+| ------------------ | -------------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `sourceEntitySlug` | string         | yes      |                                                                                                  |
+| `targetEntitySlug` | string         | yes      |                                                                                                  |
+| `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"                            |
+| `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways           |
+| `kind`             | enum           | no       | `general` (default) or `membership`                                                              |
+| `meaning`          | enum or null   | no       | `needs` or `strong_against`; null (default) for none                                             |
+| `family`           | enum or null   | no       | The meaning in the family tree, as above; null or omitted leaves it to the labels                |
+| `description`      | string or null | no       |                                                                                                  |
+| `metadata`         | object         | no       | Arbitrary JSON                                                                                   |
+| `start`            | object or null | no       | `{ eventId }`, `{ date }`, `{ dateValue, date? }`, or `{ dateWritten }`; null or omitted is open |
+| `end`              | object or null | no       | Same as `start`                                                                                  |
+| `bidirectional`    | boolean        | no       | Deprecated; see below                                                                            |
+| `secret`           | boolean        | no       | See [Secret records](#secret-records)                                                            |
+| `knowledge`        | object         | no       | See [Who knows what](#who-knows-what)                                                            |
 
-**Response:** 201, the relationship.
+**Response:** 201, the relationship. The `Loreum-History-Entry` header names the history entry, which `POST /projects/:slug/history/:id/undo` reverts.
 
 #### `GET /projects/:projectSlug/relationships` - Built
 
@@ -1054,6 +1136,12 @@ Create a relationship between two entities.
 Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side. `swapEnds: true` makes the source the target and the target the source, and keeps the labels, the meaning, and everything else.
 
 **Response:** the relationship.
+
+#### `PATCH /projects/:projectSlug/relationships/family` - Built
+
+Set what several relationships mean in the family tree, all or nothing, as one history entry. The body is `{ changes: [{ id, family }] }` with 1 to 100 changes, and `family` takes the values above or null.
+
+**Response:** the relationships, with the `Loreum-History-Entry` header.
 
 #### `DELETE /projects/:projectSlug/relationships/:id` - Built
 
@@ -1115,6 +1203,15 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 
 Every write is recorded in the world's history, and undo restores the labels, kind, meaning, and period. The response of a create names its history entry in the `Loreum-History-Entry` header.
 
+#### `GET /projects/:projectSlug/family-tree` - Built
+
+**Response:** `{ people, ties }`, as the viewer may see them.
+
+- `ties` are the relationships with a family meaning: `id`, `sourceEntityId`, `targetEntityId`, `family` (the stored value, or the meaning of the labels), `label`, `targetLabel`, `start`, `end`, and `period`.
+- `people` are the characters those ties connect, by name: `id`, `slug`, `name`, `imageUrl`, `imageCrop`, `gender`, `born`, `died`, and `bornAt`, the birth's position on the timeline.
+- `unsettledLabels`, for authors only, counts the label pairs between characters that are left out until an author chooses a `family` for them: the author's own labels, and family labels that disagree.
+- `secret` is present for authors only. For anyone else the answer is that of a world in which the hidden records don't exist.
+
 #### `GET /projects/:projectSlug/galaxy` - Built
 
 Everything the relationship map shows for a world, read in one snapshot: `{ world, calendar, range, entities, relationships, events, eras }`.
@@ -1163,25 +1260,27 @@ Create, update, and delete responses carry a `Loreum-History-Entry` header with 
 
 Create a timeline event.
 
-| Field               | Type     | Required | Notes                                                    |
-| ------------------- | -------- | -------- | -------------------------------------------------------- |
-| `name`              | string   | yes      |                                                          |
-| `date`              | string   | yes      | Human-readable label, e.g. "19 BBY", "March 1945"        |
-| `sortOrder`         | number   | no       | Breaks date ties; defaults to after all events           |
-| `description`       | string   | no       |                                                          |
-| `dateValue`         | number   | no       | Numeric value for Gantt positioning                      |
-| `endDate`           | string   | no       | End date label (for duration events)                     |
-| `endDateValue`      | number   | no       | End numeric value                                        |
-| `periodStart`       | string   | no       |                                                          |
-| `periodEnd`         | string   | no       |                                                          |
-| `significance`      | enum     | no       | `minor`, `moderate` (default), `major`, `critical`       |
-| `eraSlug`           | string   | no       | Assign to an era                                         |
-| `entitySlugs`       | string[] | no       | Link entities to this event                              |
-| `locationSlug`      | string   | no       | The location entity where the event is set               |
-| `travelledFromSlug` | string   | no       | Makes the event a journey that leaves from this location |
-| `secret`            | boolean  | no       | See [Secret records](#secret-records)                    |
-| `sections`          | object[] | no       | See [Secret sections](#secret-sections)                  |
-| `knowledge`         | object   | no       | See [Who knows what](#who-knows-what)                    |
+| Field               | Type     | Required | Notes                                                                       |
+| ------------------- | -------- | -------- | --------------------------------------------------------------------------- |
+| `name`              | string   | yes      |                                                                             |
+| `date`              | string   | yes      | An ISO date, or a label in a custom calendar; not needed with `dateWritten` |
+| `sortOrder`         | number   | no       | Breaks date ties; defaults to after all events                              |
+| `description`       | string   | no       |                                                                             |
+| `dateValue`         | number   | no       | Numeric value for Gantt positioning                                         |
+| `endDate`           | string   | no       | End date label (for duration events)                                        |
+| `endDateValue`      | number   | no       | End numeric value                                                           |
+| `dateWritten`       | string   | no       | See [Written dates](#written-dates)                                         |
+| `endDateWritten`    | string   | no       | See [Written dates](#written-dates)                                         |
+| `periodStart`       | string   | no       |                                                                             |
+| `periodEnd`         | string   | no       |                                                                             |
+| `significance`      | enum     | no       | `minor`, `moderate` (default), `major`, `critical`                          |
+| `eraSlug`           | string   | no       | Assign to an era                                                            |
+| `entitySlugs`       | string[] | no       | Link entities to this event                                                 |
+| `locationSlug`      | string   | no       | The location entity where the event is set                                  |
+| `travelledFromSlug` | string   | no       | Makes the event a journey that leaves from this location                    |
+| `secret`            | boolean  | no       | See [Secret records](#secret-records)                                       |
+| `sections`          | object[] | no       | See [Secret sections](#secret-sections)                                     |
+| `knowledge`         | object   | no       | See [Who knows what](#who-knows-what)                                       |
 
 #### `GET /projects/:projectSlug/timeline` - Built
 
@@ -1317,7 +1416,7 @@ A map is an image uploaded to the world (`POST /projects/:projectSlug/images`) w
 
 A map's scale is `distanceAcross`, the distance across the image's full width, in `distanceUnit` (free text up to 40 characters, such as `miles`). Send both to set it and both `null` to clear it; a positive distance without a unit, or the reverse, answers 400.
 
-`POST /:mapSlug/journeys` takes `{ travelerSlugs, fromSlug, to, waypoints, name?, arrivalEvent?, date, endDate?, dateValue?, endDateValue?, layerId? }`. `layerId` is the layer of the journey's route and of a pin it adds. `travelerSlugs` are 1 to 100 entities other than locations, and `fromSlug` a location pinned on the map. `to` is `{ slug }` for a location pinned on the map, `{ slug, pin: { x, y } }` for a location without a pin here, which is pinned there, or `{ newPlace: { name, x, y, waypoint } }` for a new location. `waypoints` run from the from pin. Dates follow the world's calendar as for a timeline event, and the journey arrives no earlier than it leaves. When it leaves, each traveler must be at the from place or have no place yet, and none may be dead or on another journey; otherwise the response is 400 with a message that names who is where. `name` defaults to "Journey to" and the destination's name. `arrivalEvent: { name? }` also creates an ordinary event for the arrival: set at the destination, at the arrival date, with the travelers as participants, and named "Arrival at" and the destination's name by default. In a custom calendar the API writes its date label from the world's calendar. `arrivalEventId` is null without it. The new place, its pin, the journey's event, its route, and the arrival event are saved as one history entry, so undoing it removes them all.
+`POST /:mapSlug/journeys` takes `{ travelerSlugs, fromSlug, to, waypoints, name?, arrivalEvent?, date, endDate?, dateValue?, endDateValue?, dateWritten?, endDateWritten?, layerId? }`. `layerId` is the layer of the journey's route and of a pin it adds. `travelerSlugs` are 1 to 100 entities other than locations, and `fromSlug` a location pinned on the map. `to` is `{ slug }` for a location pinned on the map, `{ slug, pin: { x, y } }` for a location without a pin here, which is pinned there, or `{ newPlace: { name, x, y, waypoint } }` for a new location. `waypoints` run from the from pin. Dates follow the world's calendar as for a timeline event, and the journey arrives no earlier than it leaves. When it leaves, each traveler must be at the from place or have no place yet, and none may be dead or on another journey; otherwise the response is 400 with a message that names who is where. `name` defaults to "Journey to" and the destination's name. `arrivalEvent: { name? }` also creates an ordinary event for the arrival: set at the destination, at the arrival date, with the travelers as participants, and named "Arrival at" and the destination's name by default. In a custom calendar the API writes its date label from the world's calendar. `arrivalEventId` is null without it. The new place, its pin, the journey's event, its route, and the arrival event are saved as one history entry, so undoing it removes them all.
 
 A route is `{ id, fromEntityId, toEntityId, name, waypoints, eventId, layerId }`. Its ends are the two pins, and `waypoints` are up to 500 points `{ x, y }` between them (fractions of the image, 0 to 1), in order from the `fromEntityId` pin. A road (`eventId` null) is unique to its pair of places on a map, whichever way it was drawn, so a second one answers 409. A journey's route has its event's id and doesn't count against that; a journey has one route per map. The API stores the ends in id order, so `fromEntityId` may be the place a route was drawn to; its waypoints are then reversed to match. `POST` takes waypoints in order from `fromSlug`, and `PATCH` takes them in order from the route's `fromEntityId`. Both ends must be pinned on the map, and a name is at most 100 characters; otherwise the request answers 400. A travel path between two places follows the journey's own route when the leg is a journey with one, else the road between them, reversed when the traveler starts at the `toEntityId` end; without either it is a straight line.
 
@@ -1336,7 +1435,7 @@ A region is `{ id, name, color, layerId, entity, shapes, shapesVersion }`. `colo
 
 `PATCH /:mapSlug/regions` takes 1 to 200 regions and saves all of them or none, as one history entry. An item with an `id` changes that region, and fields left out keep their value. An item without one draws a region and needs `name`, `color`, and `shapes`. Regions of the map that aren't listed stay as they are. If any `id` is no longer a region of this map, the response is 404 and nothing is saved.
 
-`shapes` in a save lists all the region's shapes, and stored ones that are left out are removed. Send a stored shape's `id` to keep it: `points` or `start` left out then keep their value. A new shape needs `points`, and applies from the start of the timeline unless it has a `start` of `{ eventId }`, `{ date }`, or, in a custom calendar, `{ dateValue, date? }`. Giving a shape the same start as another answers 400. When a corner that two regions share moves, send both regions in one save, with shapes that start at the same event or date.
+`shapes` in a save lists all the region's shapes, and stored ones that are left out are removed. Send a stored shape's `id` to keep it: `points` or `start` left out then keep their value. A new shape needs `points`, and applies from the start of the timeline unless it has a `start` of `{ eventId }`, `{ date }`, `{ dateWritten }`, or, in a custom calendar, `{ dateValue, date? }`. Giving a shape the same start as another answers 400. When a corner that two regions share moves, send both regions in one save, with shapes that start at the same event or date.
 
 `shapesVersion` changes whenever a region's shapes do, and only authors receive it. Send the one you loaded along with `shapes`: if the shapes have changed since, the response is 409 and nothing is saved. Without it, `shapes` replaces whatever is stored.
 
@@ -1459,7 +1558,7 @@ What may be wrong in a world, for its authors: problems can tell secrets, so a p
 
 #### `GET /projects/:projectSlug/consistency` - Built
 
-Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. One check of a world runs at a time: a request that comes while one runs waits for the next, which reads the world after the request came and answers everyone who waits. Limited to a few checks a minute.
+Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort, unchecked }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, `names-hidden`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `names-hidden` is an event that readers see whose title or description names or links to a record they can't see; a name without a link counts only when it is surely that record's, and never for a quest. A private world without players has none, because only its authors read it. `cutShort` means there are more problems than the list holds. `unchecked` lists the kinds that this answer says nothing about: `names-hidden` while other searches for names are running, and otherwise nothing. One check of a world runs at a time: a request that comes while one runs waits for the next, which reads the world after the request came and answers everyone who waits. Limited to a few checks a minute.
 
 #### `POST /projects/:projectSlug/consistency/dismissals` and `DELETE /projects/:projectSlug/consistency/dismissals/:key` - Built
 
@@ -1518,7 +1617,7 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 
 #### `PATCH /projects/:projectSlug/players-now` - Built
 
-`author`. Moves the players' present with `{ "eventId": "..." }` or `{ "date": "1200-01-01" }`, and clears it with `{ "eventId": null }`. When its event is deleted, the event's date takes its place. **Response:** 200, `{ playersNowSet, playersNowEventId, playersNowDate, playersNowValue }`. `GET /projects/:slug` returns the same four fields to authors only. `playersNowSet` true with the other three null means that 0.14 deleted the event: no grant with a start is active until an author sets or clears the players' present.
+`author`. Moves the players' present with `{ "eventId": "..." }` `{ "date": "1200-01-01" }`, or `{ "dateWritten": "1200" }`, and clears it with `{ "eventId": null }`. When its event is deleted, the event's date takes its place. **Response:** 200, `{ playersNowSet, playersNowEventId, playersNowDate, playersNowValue, playersNowWritten }`. `GET /projects/:slug` returns the same five fields to authors only. `playersNowSet` true with the others null means that 0.14 deleted the event: no grant with a start is active until an author sets or clears the players' present.
 
 ### Eras
 
@@ -1526,16 +1625,18 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 
 #### `POST /projects/:projectSlug/timeline/eras` - Built
 
-| Field         | Type    | Required | Notes                                    |
-| ------------- | ------- | -------- | ---------------------------------------- |
-| `name`        | string  | yes      | 1-100 chars                              |
-| `description` | string  | no       |                                          |
-| `color`       | string  | no       | Hex color, used as Gantt band background |
-| `startDate`   | number  | yes      | Numeric boundary                         |
-| `endDate`     | number  | yes      | Numeric boundary                         |
-| `sortOrder`   | number  | no       |                                          |
-| `secret`      | boolean | no       | See [Secret records](#secret-records)    |
-| `knowledge`   | object  | no       | See [Who knows what](#who-knows-what)    |
+| Field          | Type    | Required | Notes                                    |
+| -------------- | ------- | -------- | ---------------------------------------- |
+| `name`         | string  | yes      | 1-100 chars                              |
+| `description`  | string  | no       |                                          |
+| `color`        | string  | no       | Hex color, used as Gantt band background |
+| `startDate`    | number  | yes      | Not needed with `startWritten`           |
+| `endDate`      | number  | yes      | Not needed with `endWritten`             |
+| `startWritten` | string  | no       | See [Written dates](#written-dates)      |
+| `endWritten`   | string  | no       | See [Written dates](#written-dates)      |
+| `sortOrder`    | number  | no       |                                          |
+| `secret`       | boolean | no       | See [Secret records](#secret-records)    |
+| `knowledge`    | object  | no       | See [Who knows what](#who-knows-what)    |
 
 #### `GET /projects/:projectSlug/timeline/eras` - Built
 
@@ -1547,12 +1648,12 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 
 Moves the era and every event in it by the same amount, as one change.
 
-| Field    | Type   | Required | Notes                                                                                    |
-| -------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `amount` | number | yes      | Negative moves earlier. A whole number for `year`, `month`, and `day`                    |
-| `unit`   | enum   | yes      | `year`, `month`, or `day` in standard-calendar worlds; `value` in custom-calendar worlds |
+| Field    | Type   | Required | Notes                                                                                                          |
+| -------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `amount` | number | yes      | Negative moves earlier. A whole number for `year`, `month`, and `day`                                          |
+| `unit`   | enum   | yes      | `year`, `month`, or `day` in standard-calendar worlds and those with months; `value` in custom-calendar worlds |
 
-In a standard calendar, event dates keep their day of the month, clamped to the last day of a shorter month, and era bounds move by the same calendar units. In a custom calendar, the amount is added to every value and the date labels are rewritten. Events with no position on the world's calendar keep their dates.
+In a standard calendar, event dates keep their day of the month, clamped to the last day of a shorter month, and era bounds move by the same calendar units. In a custom calendar with months, dates and bounds move the same way, and `value` counts years. A date is never moved by a unit smaller than it is known to. In a custom calendar without months, the amount is added to every value and the date labels are rewritten. Events with no position on the world's calendar keep their dates.
 
 **Response:** 200, `{ era, events }` with the moved era and the events in it. The `Loreum-History-Entry` header names the era's history entry; `POST /projects/:slug/history/:id/undo` with that id moves the era and all its events back.
 
@@ -2154,7 +2255,7 @@ Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `descri
 
 #### `GET /worlds/:slug` - Built
 
-Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, publicUntil, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
+Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, publicUntil, publicUntilAt, calendar }`. `publicUntilAt` is the cutoff's position on the timeline, or null without a cutoff. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, `zeroSide`, and `timelineCalendar`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
 
 #### `GET /worlds/:slug/entities` - Built
 
@@ -2175,6 +2276,10 @@ The same list, 50 characters from `?offset=`.
 #### `GET /worlds/:slug/relationships` - Built
 
 Every relationship of the world, each with the fields above and with `sourceEntity` and `targetEntity`.
+
+#### `GET /worlds/:slug/family-tree` - Built
+
+The family tree of a public world, in the shape of [`GET /projects/:projectSlug/family-tree`](#get-projectsprojectslugfamily-tree---built), without secrets and up to the story cutoff.
 
 #### `GET /worlds/:slug/galaxy` - Built
 

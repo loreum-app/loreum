@@ -138,6 +138,7 @@ describe("Lore articles anchored to the timeline (integration)", () => {
           name: "Battle of Yavin",
           date: "0010-01-01",
           dateValue: null,
+          dateWritten: null,
         },
         era: {
           id: expect.any(String),

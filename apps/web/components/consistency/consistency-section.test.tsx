@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type {
   MyWorldMembership,
   Project,
@@ -36,6 +42,7 @@ const checked: WorldCheckResult = {
   entityCount: 12,
   eventCount: 1,
   cutShort: false,
+  unchecked: [],
 };
 let routes: Record<string, (body: unknown) => Response>;
 let requests: { route: string; body: unknown }[];
@@ -120,6 +127,22 @@ describe("The consistency page", () => {
     const possible = within(await group("Possible problems"));
     expect(possible.getByText(sharedName.message)).toBeVisible();
     expect(screen.getByText(/12 entities and 1 event\./)).toBeVisible();
+  });
+
+  it("says what the check couldn't look at, next to what it found", async () => {
+    routes["GET /consistency"] = () =>
+      Response.json({ ...checked, unchecked: ["names-hidden"] });
+    renderPage();
+
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Loreum couldn't look for events that name something hidden, because other searches are running. Check again in a moment.",
+    );
+    expect(await group("Problems")).toBeInTheDocument();
+
+    routes["GET /consistency"] = () => Response.json(checked);
+    await press("Check again");
+
+    await waitFor(() => expect(screen.queryByRole("note")).toBeNull());
   });
 
   it("asks someone who checks too often to wait, until a check goes through", async () => {

@@ -12,12 +12,17 @@ import { targetsByKeys } from "../references/reference-index";
 import { SECTION_FIELDS } from "../sections/section-text";
 import { pickTexts, readerTexts } from "../sections/section-writes";
 import type { EntityNameRow } from "../entities/entity-names";
+import { loadStatusCalendar } from "../entities/entity-statuses";
 import {
-  msToEraYear,
-  parseIsoDate,
-  timelineMode,
-  type TimelineMode,
+  dateMoment,
+  dateText,
+  shownWritten,
+  startOf,
+  statusCalendarOf,
+  type StatusCalendar,
+  type StoredDate,
 } from "../timeline/era-calendar";
+import { requestedBoundDate } from "../timeline/requested-date";
 import { boundEventSelect, InvalidPeriod } from "../timeline/period-bounds";
 import type { Visibility } from "./visibility";
 import { readerUserId, type WorldViewer } from "./world-viewer";
@@ -148,17 +153,17 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     end !== undefined && isOpenBound(end) && readsAsOpen?.has(id)
       ? undefined
       : end;
-  const mode = timelineMode(viewer.project.timelineMode);
+  const calendar = statusCalendarOf(viewer.project);
   const assertPeriodShown = (name: { start?: unknown; end?: unknown }) => {
-    assertBoundShown(name.start, visibility, mode);
-    assertBoundShown(name.end, visibility, mode);
+    assertBoundShown(name.start, visibility, calendar);
+    assertBoundShown(name.end, visibility, calendar);
   };
   const sent = dto.namesPatch as NamesPatchInput | undefined;
   const endAsSeen = await endsAsSeen(
     db,
     viewer.project.id,
     visibility,
-    mode,
+    calendar,
     [
       ...((dto.names as NameInput[] | undefined) ?? []),
       ...(sent?.add ?? []),
@@ -259,17 +264,44 @@ interface BoundInput {
   eventId?: unknown;
   date?: unknown;
   dateValue?: unknown;
+  dateWritten?: unknown;
 }
 
 /** Whether a bound a request sent leaves that end of the period open. */
 function isOpenBound(bound: unknown): boolean {
   if (bound === null || typeof bound !== "object") return bound === null;
-  const { eventId, date, dateValue } = bound as BoundInput;
+  const { eventId, date, dateValue, dateWritten } = bound as BoundInput;
+  const isEmpty = (text: unknown) =>
+    typeof text !== "string" || text.trim() === "";
   return (
     eventId == null &&
     dateValue == null &&
-    (typeof date !== "string" || date.trim() === "")
+    isEmpty(date) &&
+    isEmpty(dateWritten)
   );
+}
+
+/** The date a bound a request sent stands for, or null when it has no place. */
+function dateOfBound(
+  bound: BoundInput,
+  calendar: StatusCalendar,
+): StoredDate | null {
+  const { date, dateValue, dateWritten } = bound;
+  try {
+    return requestedBoundDate(
+      {
+        date: typeof date === "string" ? date : null,
+        dateValue: typeof dateValue === "number" ? dateValue : null,
+        dateWritten: typeof dateWritten === "string" ? dateWritten : null,
+      },
+      null,
+      calendar,
+      "The date",
+    );
+  } catch (error) {
+    if (error instanceof BadRequestException) return null;
+    throw error;
+  }
 }
 
 /**
@@ -284,25 +316,17 @@ function isOpenBound(bound: unknown): boolean {
 function assertBoundShown(
   bound: unknown,
   visibility: Visibility,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
 ): void {
   const cutoff = visibility.hidden;
   if (!cutoff || bound === null || typeof bound !== "object") return;
-  const { eventId, date, dateValue } = bound as BoundInput;
+  const { eventId } = bound as BoundInput;
   if (typeof eventId === "string") {
     if (visibility.hides(eventId)) throw new PlayerPeriodRefused();
     return;
   }
-  const ms = typeof date === "string" ? parseIsoDate(date) : null;
-  const position =
-    mode === "custom"
-      ? typeof dateValue === "number"
-        ? dateValue
-        : null
-      : ms === null
-        ? null
-        : msToEraYear(ms);
-  if (position !== null && position > cutoff.at) {
+  const date = dateOfBound(bound as BoundInput, calendar);
+  if (date && cutoff.hidesDate(date)) {
     throw new BadRequestException(
       "A name's period can't start or end after the date this world's story is shown up to. Choose an earlier date.",
     );
@@ -323,7 +347,7 @@ async function endsAsSeen(
   db: Tx,
   projectId: string,
   visibility: Visibility,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
   ends: readonly unknown[],
 ): Promise<(end: unknown) => unknown> {
   const cutoff = visibility.hidden;
@@ -344,22 +368,26 @@ async function endsAsSeen(
     where: { projectId, id: { in: ids } },
     select: boundEventSelect,
   });
-  const startOf = new Map<string, BoundInput>();
+  const startDates = new Map<string, BoundInput>();
   for (const event of events) {
-    if (mode === "custom") {
-      const endless =
-        event.endDateValue === null || cutoff.openEvents.has(event.id);
-      if (endless && event.dateValue !== null) {
-        startOf.set(event.id, { dateValue: event.dateValue });
-      }
-    } else {
-      const endless = !event.endDate || cutoff.openEvents.has(event.id);
-      if (endless && parseIsoDate(event.date) !== null) {
-        startOf.set(event.id, { date: event.date });
-      }
-    }
+    const hasEnd =
+      calendar.mode === "custom"
+        ? event.endDateValue !== null
+        : !!event.endDate;
+    const isEndless = !hasEnd || cutoff.openEvents.has(event.id);
+    const start = startOf(event);
+    if (!isEndless || !dateMoment(start, calendar)) continue;
+    const dateWritten = shownWritten(start, calendar);
+    startDates.set(
+      event.id,
+      dateWritten !== null
+        ? { dateWritten }
+        : calendar.mode === "custom"
+          ? { dateValue: start.dateValue }
+          : { date: start.date },
+    );
   }
-  return (end) => startOf.get(eventIdOf(end) ?? "") ?? end;
+  return (end) => startDates.get(eventIdOf(end) ?? "") ?? end;
 }
 
 /**
@@ -395,21 +423,31 @@ export async function noteHiddenEndsLost(
           endEventId: true,
           endDate: true,
           endDateValue: true,
+          endDateWritten: true,
         },
       })
     ).map((row) => [row.id, row]),
   );
+  const calendar = await loadStatusCalendar(tx, change.projectId);
   const lost = held.flatMap((row) => {
     const now = after.get(row.id);
     const kept =
       now &&
       now.endEventId === row.endEventId &&
       now.endDate === row.endDate &&
-      now.endDateValue === row.endDateValue;
+      now.endDateValue === row.endDateValue &&
+      now.endDateWritten === row.endDateWritten;
     if (kept) return [];
     const ended = row.endEvent
       ? `at the event “${row.endEvent.name}”`
-      : (row.endDate ?? row.endDateValue);
+      : dateText(
+          {
+            date: row.endDate,
+            dateValue: row.endDateValue,
+            dateWritten: row.endDateWritten,
+          },
+          calendar,
+        );
     const how = !now
       ? "name removed"
       : now.endEventId === null &&

@@ -25,23 +25,24 @@ import { LiveRecordForm } from "@/components/live/live-record";
 import { EditConflicts } from "@/components/workspace/edit-conflicts";
 import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
 import { useRecordForm } from "@/lib/live/use-record-form";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { writtenWords } from "@/lib/world-dates";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /** The era's start and someone else's new end don't fit, or the reverse. */
 class InvalidEra extends Error {}
 
-const CONFLICT_WORDS = wordsOf(
-  {
-    name: "Name",
-    color: "Color",
-    start: "Start",
-    end: "End",
-    description: "Description",
-    secret: "Who knows this?",
-  },
-  { secret: secretText },
-);
+const CONFLICT_LABELS = {
+  name: "Name",
+  color: "Color",
+  start: "Start",
+  end: "End",
+  startWritten: "Start",
+  endWritten: "End",
+  description: "Description",
+  secret: "Who knows this?",
+};
 
 /**
  * Edits or deletes an era. The form reads the era on mount, so give the sheet
@@ -75,7 +76,11 @@ export function EditEraSheet({
     valuesOf: eraFormValues,
     values: form.values,
     setValues: form.set,
-    words: CONFLICT_WORDS,
+    words: wordsOf(CONFLICT_LABELS, {
+      secret: secretText,
+      startWritten: (value) => writtenWords(value, chartCalendar(config)),
+      endWritten: (value) => writtenWords(value, chartCalendar(config)),
+    }),
     // Grants merge by recipient on the server.
     names: { knowledge: null },
   });
@@ -94,7 +99,7 @@ export function EditEraSheet({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const request = eraRequest(form.values);
+    const request = eraRequest(form.values, config, form.unreadable);
     if ("error" in request) {
       setError(request.error);
       return;
@@ -103,7 +108,7 @@ export function EditEraSheet({
     setError(null);
     try {
       const saved = await edit.save(async ({ values, record, checked }) => {
-        const merged = eraRequest(values);
+        const merged = eraRequest(values, config);
         if ("error" in merged) throw new InvalidEra(merged.error);
         const updated = await api<Era>(
           `/projects/${projectSlug}/timeline/eras/${record.slug}`,
@@ -155,6 +160,9 @@ export function EditEraSheet({
                   eraId={era.id}
                   values={form.values}
                   onChange={form.set}
+                  onUnreadableChange={(bounds) =>
+                    form.setUnreadable((current) => ({ ...current, ...bounds }))
+                  }
                   config={config}
                 />
                 <EditConflicts conflicts={edit.conflicts} className="mt-4" />

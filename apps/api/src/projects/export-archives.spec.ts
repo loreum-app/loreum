@@ -669,6 +669,7 @@ describe("Markdown and game data exports (integration)", () => {
         FromId: ids.mira,
         ToId: ids.eel,
         Kind: "Needs",
+        Family: "",
         Label: "mira to eel",
         Note: "At dusk.",
         Secret: false,
@@ -679,6 +680,7 @@ describe("Markdown and game data exports (integration)", () => {
           FromId: ids.eel,
           ToId: ids.mira,
           Kind: "StrongAgainst",
+          Family: "",
           Label: "eel to mira",
           Note: "At dusk.",
           Secret: true,
@@ -687,6 +689,7 @@ describe("Markdown and game data exports (integration)", () => {
           FromId: ids.mira,
           ToId: ids["drowned-king"],
           Kind: "Needs",
+          Family: "",
           Label: "mira to drowned-king",
           Note: "At dusk.",
           Secret: false,
@@ -694,6 +697,100 @@ describe("Markdown and game data exports (integration)", () => {
         eelNeeded,
       ]);
       expect(await rows("game-data?secrets=omit")).toEqual([eelNeeded]);
+    });
+
+    it("writes who is family, by the author's choice or the labels, without secret relationships and people when asked", async () => {
+      for (const name of ["tam", "wren"]) {
+        ids[name] = (
+          await prisma.entity.create({
+            data: { projectId, type: "CHARACTER", name, slug: name },
+          })
+        ).id;
+      }
+      const relationship = (
+        source: string,
+        label: string,
+        targetLabel: string,
+        target: string,
+        rest: Partial<Prisma.RelationshipUncheckedCreateInput> = {},
+      ) =>
+        prisma.relationship.create({
+          data: {
+            projectId,
+            sourceEntityId: ids[source]!,
+            targetEntityId: ids[target]!,
+            label,
+            targetLabel,
+            ...rest,
+          },
+        });
+      await relationship("mira", "Mother of", "Son of", "tam");
+      await relationship("tam", "Raised by", "Raised", "wren", {
+        family: "foster_child",
+        meaning: "needs",
+      });
+      await relationship("mira", "Wife of", "Wife of", "wren", {
+        secret: true,
+      });
+      await relationship("drowned-king", "Father of", "Daughter of", "mira");
+      // Not in the family tree.
+      await relationship("wren", "Friend of", "Friend of", "mira");
+      await relationship("wren", "Sister of", "Brother of", "tam", {
+        family: "none",
+      });
+      await relationship("eel", "Mother of", "Son of", "tam");
+      const rows = async (path: string) =>
+        table(await files(path), "RecordLinks")
+          .map(({ FromId, ToId, Kind, Family, Label, Secret }) => ({
+            FromId,
+            ToId,
+            Kind,
+            Family,
+            Label,
+            Secret,
+          }))
+          .sort((a, b) => String(a.Label).localeCompare(String(b.Label)));
+      const motherOf = {
+        FromId: ids.mira,
+        ToId: ids.tam,
+        Kind: "Family",
+        Family: "Parent",
+        Label: "Mother of",
+        Secret: false,
+      };
+      const raisedBy = {
+        FromId: ids.tam,
+        ToId: ids.wren,
+        Kind: "Needs",
+        Family: "FosterChild",
+        Label: "Raised by",
+        Secret: false,
+      };
+
+      expect(await rows("game-data")).toEqual([
+        {
+          FromId: ids["drowned-king"],
+          ToId: ids.mira,
+          Kind: "Family",
+          Family: "Parent",
+          Label: "Father of",
+          Secret: false,
+        },
+        motherOf,
+        raisedBy,
+        {
+          FromId: ids.mira,
+          ToId: ids.wren,
+          Kind: "Family",
+          Family: "Partner",
+          Label: "Wife of",
+          Secret: true,
+        },
+      ]);
+      expect(await rows("game-data?secrets=omit")).toEqual([
+        motherOf,
+        raisedBy,
+      ]);
     });
 
     it("writes the level or era that each record needs, without naming a secret one it comes from", async () => {
@@ -1379,6 +1476,7 @@ Hoarse voice.
           label: "Learns from",
           targetLabel: "Teaches",
           meaning: "needs",
+          family: "foster_child",
         },
       });
       const work = await prisma.work.create({
@@ -1414,7 +1512,7 @@ Hoarse voice.
         "- **Mira** to **The Drowned King**: serves (secret)",
       );
       expect(archive["relationships.md"]).toContain(
-        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in a skill or tech tree: Mira needs The Drowned King)",
+        "- **Mira** to **The Drowned King**: Learns from (the other way: Teaches, in a skill or tech tree: Mira needs The Drowned King, in the family tree: foster child)",
       );
       expect(archive["works/low-water/01-the-pier.md"]).toBe(
         "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",

@@ -428,6 +428,28 @@ export async function createCanaryWorld() {
     meaning: "strong_against",
     description: `${CANARY} obsidian link to a secret entity`,
   });
+  // A family with a visible sibling known by an earlier name, a secret
+  // parent, and a secret parenthood between two visible characters.
+  const family = (source: string, target: string, body: object) =>
+    post("/relationships", {
+      sourceEntitySlug: source,
+      targetEntitySlug: target,
+      ...body,
+    });
+  await family(kael.slug, later.slug, {
+    label: "Brother of",
+    targetLabel: "Brother of",
+  });
+  await family(ally.slug, kael.slug, {
+    label: "Mother of",
+    targetLabel: "Son of",
+  });
+  await family(vela.slug, kael.slug, {
+    label: `${CANARY} raised`,
+    targetLabel: `${CANARY} raised by`,
+    family: "adoptive_parent",
+    secret: true,
+  });
 
   // Timeline: a secret era and event, and an event after the cutoff.
   const era = await prisma.era.create({
@@ -457,6 +479,17 @@ export async function createCanaryWorld() {
       description: `${CANARY} obsidian after the cutoff`,
       date: `${HIDDEN_YEAR}-01-01`,
       sortOrder: 3,
+    },
+  });
+  // Known only to the year of the cutoff, so it may be after it.
+  await prisma.timelineEvent.create({
+    data: {
+      projectId,
+      name: "Zqxcanary Dim Year",
+      description: `${CANARY} obsidian perhaps after the cutoff`,
+      date: "1500-01-01",
+      dateWritten: "1500",
+      sortOrder: 4,
     },
   });
   const elder = await entity({
@@ -539,6 +572,10 @@ export async function createCanaryWorld() {
   // the hidden year: as a date, at a hidden event, and at an event that
   // starts before the cutoff and ends after it.
   const hiddenDate = `${HIDDEN_YEAR}-03-05`;
+  const hiddenMonth = {
+    endDate: `${HIDDEN_YEAR}-03-01`,
+    endDateWritten: `${HIDDEN_YEAR}-03`,
+  };
   const reign = await prisma.era.create({
     data: {
       projectId,
@@ -546,6 +583,7 @@ export async function createCanaryWorld() {
       slug: "long-reign",
       startDate: 1000,
       endDate: HIDDEN_YEAR,
+      endWritten: String(HIDDEN_YEAR),
     },
   });
   const harbor = await entity({ type: "LOCATION", name: "Old Harbor" });
@@ -555,7 +593,7 @@ export async function createCanaryWorld() {
       projectId,
       name: "Voyage",
       date: "1400-01-01",
-      endDate: hiddenDate,
+      ...hiddenMonth,
       sortOrder: 2,
       eraId: reign.id,
       locationId: harbor.id,
@@ -597,7 +635,7 @@ export async function createCanaryWorld() {
     label: "Member of",
     targetLabel: "Has member",
     start: { date: "1200-01-01" },
-    end: { date: hiddenDate },
+    end: { dateWritten: hiddenMonth.endDateWritten },
   });
   // One goes by such a name at the cutoff; the other is the player's own.
   const regent = await entity({ name: "Regent" });
@@ -611,7 +649,7 @@ export async function createCanaryWorld() {
         { endEventId: battle.id },
         { endEventId: voyage.id },
         // A start the calendar can't place, and an end it can.
-        { startDate: "Long ago", endDate: hiddenDate },
+        { startDate: "Long ago", ...hiddenMonth },
       ].map((end, index) => ({
         entityId: id,
         name: `Salt Title ${person}${index}`,
@@ -625,7 +663,11 @@ export async function createCanaryWorld() {
   await prisma.entityStatus.createMany({
     data: [
       { status: "Born", date: `${BIRTH_YEAR}-01-01` },
-      { status: "Deceased", date: hiddenDate },
+      {
+        status: "Deceased",
+        date: hiddenMonth.endDate,
+        dateWritten: hiddenMonth.endDateWritten,
+      },
     ].map((status, index) => ({
       entityId: vela.id,
       position: index + 2,
@@ -797,6 +839,7 @@ export async function createCanaryWorld() {
       slug: "zqxcanary-vader",
       position: 0,
       startDate: `${HIDDEN_YEAR}-01-01`,
+      startDateWritten: String(HIDDEN_YEAR),
     },
   });
   // The storyboard, which players don't see.

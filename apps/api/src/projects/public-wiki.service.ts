@@ -5,8 +5,10 @@ import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
   openEventEnd,
+  settingUpTo,
   showAsOf,
   shownRelationships,
+  cutoffMoment,
   type StoryCutoff,
 } from "./story-cutoff";
 import { ageAt } from "../entities/entity-life";
@@ -47,7 +49,12 @@ import {
   relationshipCoreSelect,
   relationshipEntityIds,
 } from "../relationships/relationship-view";
-import { calendarLabels, timelineMode } from "../timeline/era-calendar";
+import {
+  eventDatesSelect,
+  eventReference,
+  statusCalendarOf,
+  withShownDate,
+} from "../timeline/era-calendar";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -196,6 +203,7 @@ const entityArticleSelect = {
           name: true,
           date: true,
           dateValue: true,
+          dateWritten: true,
           significance: true,
           era: { select: { name: true, color: true } },
         },
@@ -438,6 +446,7 @@ export class PublicWikiService {
     ];
 
     const [lore, events, eras, relationships, plotlines, works, maps] = counts;
+    const calendar = statusCalendarOf(project);
     return {
       id: project.id,
       name: project.name,
@@ -469,18 +478,17 @@ export class PublicWikiService {
       // The date up to which the wiki shows the story, as the world writes
       // dates, or null when it shows everything.
       publicUntil: cutoff.label || null,
+      publicUntilAt: cutoff.at,
       // The wiki labels custom-calendar dates from their values, so they
       // follow the calendar's current labels.
       calendar: {
-        mode: timelineMode(project.timelineMode),
-        ...calendarLabels(project),
+        mode: calendar.mode,
+        ...calendar.labels,
+        timelineCalendar: calendar.months,
         start: project.timelineStart,
         // The range stops at the cutoff, so it doesn't show how far the
         // story runs.
-        end:
-          cutoff && project.timelineEnd !== null
-            ? Math.min(project.timelineEnd, cutoff.at)
-            : project.timelineEnd,
+        end: settingUpTo(project.timelineEnd, cutoff),
       },
     };
   }
@@ -638,8 +646,8 @@ export class PublicWikiService {
             age: ageAt(
               lives.get(entity.id),
               entity.type,
-              cutoff.at,
-              calendar.mode,
+              cutoffMoment(project),
+              calendar,
             ),
           }
         : null,
@@ -671,6 +679,11 @@ export class PublicWikiService {
           sequenceNumber: pointNumbers.get(plotPoint.id)!,
         },
       })),
+      timelineEventEntities: shown.timelineEventEntities.map(
+        ({ timelineEvent }) => ({
+          timelineEvent: withShownDate(timelineEvent, calendar),
+        }),
+      ),
       loreArticleEntities: shown.loreArticleEntities.map((link) => ({
         loreArticle: {
           ...link.loreArticle,
@@ -889,7 +902,13 @@ export class PublicWikiService {
         parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
         timelineEvent: {
-          select: { id: true, name: true, date: true, dateValue: true },
+          select: {
+            id: true,
+            name: true,
+            date: true,
+            dateValue: true,
+            dateWritten: true,
+          },
         },
         era: { select: { id: true, name: true, slug: true } },
         childArticles: {
@@ -930,7 +949,11 @@ export class PublicWikiService {
         ? null
         : rest.parentArticle,
       timelineEvent:
-        rest.timelineEvent && openEventEnd(rest.timelineEvent, cutoff),
+        rest.timelineEvent &&
+        openEventEnd(
+          withShownDate(rest.timelineEvent, statusCalendarOf(project)),
+          cutoff,
+        ),
       category: category?.name ?? null,
       infobox: infoboxOf(infobox),
       ancestors: shownAncestors.map(({ title, slug }) => ({ title, slug })),
@@ -1077,7 +1100,9 @@ export class PublicWikiService {
             entities: { select: { entity: { select: entityRef } } },
             location: { select: entityRef },
             scene: { select: sceneRef },
-            timelineEvent: { select: { id: true, name: true, date: true } },
+            timelineEvent: {
+              select: { id: true, name: true, date: true, dateWritten: true },
+            },
           },
         },
       },
@@ -1092,7 +1117,7 @@ export class PublicWikiService {
       ...plotline,
       plotPoints: shownPlotPoints(plotline.plotPoints, cutoff).map((p) => ({
         ...p,
-        timelineEvent: p.timelineEvent && openEventEnd(p.timelineEvent, cutoff),
+        timelineEvent: p.timelineEvent && eventReference(p.timelineEvent),
       })),
     });
   }
@@ -1150,10 +1175,7 @@ export class PublicWikiService {
                   select: {
                     id: true,
                     name: true,
-                    date: true,
-                    dateValue: true,
-                    endDate: true,
-                    endDateValue: true,
+                    ...eventDatesSelect,
                   },
                 },
                 plotline: { select: { name: true, slug: true } },
@@ -1278,7 +1300,13 @@ export class PublicWikiService {
         this.prisma.timelineEvent.findMany({
           where: { projectId },
           orderBy: { sortOrder: "asc" },
-          select: { id: true, name: true, date: true, description: true },
+          select: {
+            id: true,
+            name: true,
+            date: true,
+            dateWritten: true,
+            description: true,
+          },
         }),
         this.prisma.plotline.findMany({
           where: { projectId },
@@ -1353,7 +1381,7 @@ export class PublicWikiService {
           kind: "event" as const,
           id: event.id,
           title: event.name,
-          label: event.date,
+          label: eventReference(event).date,
           summary: excerpt(event.description, 160),
         })),
       ...plotlines.map((plotline) => ({
@@ -1412,6 +1440,7 @@ function shownAsOfCutoff<
           endEventId: null,
           endDate: null,
           endDateValue: null,
+          endDateWritten: null,
           endDetachedEventId: null,
         }
       : row;

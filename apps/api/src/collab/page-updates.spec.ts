@@ -14,12 +14,14 @@ import {
   type CollabPageTicketRequest,
   type CollabTicketRequest,
 } from "@loreum/types";
+import type { WorldCalendar } from "@loreum/references";
 import { newSectionId } from "@loreum/rich-text";
 import { PrismaService } from "../prisma/prisma.service";
 import { sectionMarker } from "../sections/section-text";
 import { ProjectsService } from "../projects/projects.service";
 import { collabTabs, createCollabApp, eventually } from "../test/collab";
 import { cleanDatabase } from "../test/helpers";
+import { TEST_CALENDAR } from "../test/invented-calendar";
 import {
   worldMembersFixture,
   type Member,
@@ -263,6 +265,65 @@ describe("Telling open pages to load again", () => {
         const digest = () => views.digest(projectId, player.userId, page);
         expect(await digest()).toEqual(await digest());
       }
+    });
+
+    it("reads a new moon on the timeline, and a new birth date in the family tree", async () => {
+      const views = module.get(PageViews, { strict: false });
+      const digests = () =>
+        Promise.all(
+          (["Timeline", "Relationships"] as const).map((kind) =>
+            views.digest(projectId, player.userId, { kind, id: null }),
+          ),
+        );
+      const wren = await create("entities", {
+        type: "CHARACTER",
+        name: "Wren",
+      });
+      await create("relationships", {
+        sourceEntitySlug: kael.slug,
+        targetEntitySlug: wren.slug,
+        label: "Father of",
+        targetLabel: "Daughter of",
+      });
+      const born = await create("timeline", {
+        name: "The storm",
+        date: "1980-03-01",
+      });
+      await change(`entities/${wren.slug}`, {
+        statuses: [{ status: "Born", eventId: born.id }],
+      });
+      const setCalendar = (moons: WorldCalendar["moons"]) =>
+        prisma.project.update({
+          where: { id: projectId },
+          data: {
+            timelineMode: "custom",
+            timelineCalendar: { ...TEST_CALENDAR, moons } as object,
+          },
+        });
+      const setDate = (dateWritten: string) =>
+        prisma.timelineEvent.update({
+          where: { id: born.id },
+          data: { dateValue: 1980, dateWritten },
+        });
+      await setCalendar([]);
+      await setDate("1980/m1");
+      const [timeline] = await digests();
+
+      await setCalendar([
+        {
+          id: "o6",
+          name: "Pale",
+          color: "#cccccc",
+          cycleDays: 25,
+          fullOn: "1980/m1/5",
+        },
+      ]);
+      const [moonlit, relationships] = await digests();
+      await setDate("1980/m1/1");
+      const [, dated] = await digests();
+
+      expect(moonlit).not.toBe(timeline);
+      expect(dated).not.toBe(relationships);
     });
   });
 

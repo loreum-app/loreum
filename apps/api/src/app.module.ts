@@ -38,6 +38,7 @@ import { McpModule } from "./mcp/mcp.module";
 import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
 import { ImagesModule } from "./images/images.module";
+import { FamilyTreeModule } from "./family-tree/family-tree.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
@@ -96,6 +97,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     SearchModule,
     McpModule,
     AuditModule,
+    FamilyTreeModule,
     GalaxyModule,
     MapsModule,
     QuestsModule,

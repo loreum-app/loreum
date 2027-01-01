@@ -628,8 +628,10 @@ describe("Map layers and regions (integration)", () => {
         eventId,
         eventName,
         eventDate: date,
+        eventDateWritten: null,
         date: null,
         dateValue: null,
+        dateWritten: null,
         needsEvent: false,
       });
       expect(received.regions[0]!.shapes).toEqual([
@@ -699,8 +701,10 @@ describe("Map layers and regions (integration)", () => {
         eventId: null,
         eventName: null,
         eventDate: null,
+        eventDateWritten: null,
         date: "10",
         dateValue: 10,
+        dateWritten: null,
         needsEvent: true,
       });
 

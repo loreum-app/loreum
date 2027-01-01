@@ -1,4 +1,12 @@
 import { customDateLabel, shiftLocalDate } from "@/lib/timeline-dates";
+import {
+  dateAt,
+  dateLabel,
+  dayAt,
+  nextUnitStart,
+  unitsInYear,
+  type DateUnit,
+} from "@/lib/world-dates";
 import type { ChartCalendar, Range } from "./calendar";
 
 /**
@@ -14,7 +22,10 @@ const YEAR_MS = DAY_MS * 365.2425;
 
 /** The narrowest window: a year and a half of values, or two weeks of dates. */
 export function minimumSpan(calendar: ChartCalendar): number {
-  return calendar.mode === "custom" ? 1.5 : DAY_MS * 14;
+  if (calendar.mode === "standard") return DAY_MS * 14;
+  return calendar.months
+    ? Math.min(14 / unitsInYear("day", calendar.months), 1.5)
+    : 1.5;
 }
 
 /**
@@ -169,11 +180,63 @@ function calendarTickLabel(ms: number, step: CalendarStep): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** Room for the name of a month and its year, or of a day and its month. */
+const WORLD_TICK_SPACING = 132;
+
+/**
+ * Ticks inside the years of a world's own calendar: every day, a few days of
+ * each month, or every month. Null when the window is too wide for them, and
+ * years are the closest readable step.
+ */
+function worldTicks(
+  view: View,
+  width: number,
+  calendar: ChartCalendar,
+): Tick[] | null {
+  if (!calendar.months) return null;
+  const span = view.end - view.start;
+  const step = (span * WORLD_TICK_SPACING) / Math.max(width, 1);
+  const perDay = 1 / unitsInYear("day", calendar.months);
+  const perMonth = 1 / unitsInYear("month", calendar.months);
+  const days = niceStep(step / perDay);
+  // More than a third of a month apart, the first days of months are closer
+  // to even than days counted from each of them.
+  const unit: DateUnit | null =
+    days * perDay <= perMonth / 3 ? "day" : step <= perMonth ? "month" : null;
+  if (!unit || !dayAt(view.start, calendar) || !dayAt(view.end, calendar)) {
+    return null;
+  }
+  const ticks: Tick[] = [];
+  let value = dateAt(view.start, unit, calendar).value;
+  while (value <= view.end) {
+    const day = dayAt(value, calendar)!;
+    // Day 31 would crowd the first of the next month.
+    const shown =
+      unit === "month" || (day.day - 1) % days === 0 || day.day === 1;
+    if (value >= view.start && shown && !crowded(ticks, value, step)) {
+      ticks.push({
+        value,
+        label: dateLabel(dateAt(value, unit, calendar), calendar),
+        zero: value === 0,
+      });
+    }
+    value = nextUnitStart(value, 1, unit, calendar);
+  }
+  return ticks;
+}
+
+function crowded(ticks: Tick[], value: number, step: number): boolean {
+  const last = ticks.at(-1);
+  // A little under a step still leaves room for the label.
+  return !!last && value - last.value < step * 0.8;
+}
+
 /**
  * Axis ticks for a window `width` pixels wide, as far apart as the closest
- * readable step allows: 1, 2, 5, 10, ... values in custom calendars, and
- * days, weeks, months, quarters, half years, or 1, 2, 5, 10, ... years in
- * standard calendars, aligned to the calendar.
+ * readable step allows: 1, 2, 5, 10, ... values in custom calendars, with
+ * days and months below a year when the calendar has them, and days, weeks,
+ * months, quarters, half years, or 1, 2, 5, 10, ... years in standard
+ * calendars, aligned to the calendar.
  */
 export function axisTicks(
   view: View,
@@ -185,6 +248,8 @@ export function axisTicks(
   const ticks: Tick[] = [];
 
   if (calendar.mode === "custom") {
+    const inYears = worldTicks(view, width, calendar);
+    if (inYears) return inYears;
     const step = niceStep(minimumStep);
     for (
       let value = Math.ceil(view.start / step) * step;

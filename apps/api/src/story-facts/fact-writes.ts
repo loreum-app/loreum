@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import type { StoryFactType } from "@loreum/types";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
+import { lockCalendar } from "../timeline/calendar-lock";
 
 export interface NewFact {
   name: string;
@@ -24,6 +25,7 @@ const VALUED_NOUN = { NUMBER: "number", TEXT: "text" } as const;
  * facts (compareLockOrder), then this one, and then rows.
  */
 export async function lockFactNames(tx: Tx, projectId: string): Promise<void> {
+  await lockCalendar(tx, projectId, "shared");
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtextextended(${`story_facts:${projectId}`}, 0))`;
 }

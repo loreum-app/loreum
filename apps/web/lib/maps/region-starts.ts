@@ -1,3 +1,4 @@
+import { readIso, readWritten } from "@loreum/references";
 import type {
   EntityNameBoundInput,
   GalaxyCalendar,
@@ -10,6 +11,9 @@ import {
   formatIsoDate,
   parseIsoDate,
 } from "@/lib/timeline-dates";
+import { unitOfStep } from "@/lib/story-steps";
+import { chartCalendar, eventPlacement } from "@/lib/timeline-chart/calendar";
+import { dateAt, dateLabel, placedDate } from "@/lib/world-dates";
 import { shapePosition, type ShapeStart } from "./region-shapes";
 import { chartValueAt, formatMapTime, positionOf } from "./time";
 
@@ -20,10 +24,23 @@ import { chartValueAt, formatMapTime, positionOf } from "./time";
 
 type StartEvent = Pick<
   TimelineEvent,
-  "id" | "name" | "date" | "dateValue" | "endDate" | "endDateValue"
+  | "id"
+  | "name"
+  | "date"
+  | "dateValue"
+  | "endDate"
+  | "endDateValue"
+  | "dateWritten"
+  | "endDateWritten"
 >;
 
-const NO_DATE = { date: null, dateValue: null };
+const NO_DATE = { date: null, dateValue: null, dateWritten: null };
+const NO_EVENT = {
+  eventId: null,
+  eventName: null,
+  eventDate: null,
+  eventDateWritten: null,
+};
 
 /** A start at an event or a date, or null when the calendar can't place it. */
 export function placedStart(
@@ -34,29 +51,31 @@ export function placedStart(
   const mode = calendar.timelineMode;
   if (input.eventId) {
     const event = events.find(({ id }) => id === input.eventId);
-    const start = event ? eventStart(event, mode) : null;
-    if (!event || start === null) return null;
+    const placement = event && eventPlacement(event, chartCalendar(calendar));
+    if (!placement) return null;
     return {
-      at: positionOf(start, mode),
+      at: positionOf(placement.start, mode),
       start: {
         eventId: event.id,
         eventName: event.name,
         eventDate: event.date,
+        eventDateWritten: placement.startWritten ?? null,
         ...NO_DATE,
         needsEvent: false,
       },
     };
   }
-  const noEvent = { eventId: null, eventName: null, eventDate: null };
+  if (input.dateWritten) return writtenStart(input.dateWritten, calendar);
   if (mode === "custom") {
     const value = input.dateValue;
     if (value == null || !Number.isFinite(value)) return null;
     return {
       at: value,
       start: {
-        ...noEvent,
+        ...NO_EVENT,
         date: customDateLabel(value, calendar),
         dateValue: value,
+        dateWritten: null,
         needsEvent: false,
       },
     };
@@ -66,9 +85,35 @@ export function placedStart(
   return {
     at: positionOf(day, mode),
     start: {
-      ...noEvent,
+      ...NO_EVENT,
       date: formatIsoDate(day),
       dateValue: null,
+      dateWritten: null,
+      needsEvent: false,
+    },
+  };
+}
+
+/** A start on a date as its author wrote it: "1182/m11" or "2040-03". */
+function writtenStart(
+  text: string,
+  calendar: GalaxyCalendar,
+): ShapeStart | null {
+  const dates = chartCalendar(calendar);
+  const written =
+    dates.mode === "standard"
+      ? readIso(text)
+      : dates.months && readWritten(dates.months, text);
+  if (!written) return null;
+  const date = placedDate(written, dates);
+  const custom = dates.mode === "custom";
+  return {
+    at: positionOf(date.value, dates.mode),
+    start: {
+      ...NO_EVENT,
+      date: custom ? dateLabel(date, dates) : formatIsoDate(date.value),
+      dateValue: custom ? date.value : null,
+      dateWritten: date.written,
       needsEvent: false,
     },
   };
@@ -94,12 +139,16 @@ export function startAtSlider(
       nearest = { id: event.id, distance };
     }
   }
+  const dates = chartCalendar(calendar);
+  const unit = unitOfStep(step, calendar) ?? "year";
   const value = chartValueAt(at, mode);
   return placedStart(
     nearest
       ? { eventId: nearest.id }
       : mode === "custom"
-        ? { dateValue: value }
+        ? dates.months
+          ? { dateWritten: dateAt(value, unit, dates).written }
+          : { dateValue: value }
         : { date: formatIsoDate(value) },
     events,
     calendar,
@@ -122,7 +171,13 @@ export function startDate(
   { start, at }: Pick<MapRegionShape, "start" | "at">,
   calendar: GalaxyCalendar,
 ): string | null {
-  if (at !== null && start !== null) return formatMapTime(at, calendar);
+  if (at !== null && start !== null) {
+    return formatMapTime(
+      at,
+      calendar,
+      start.eventId ? start.eventDateWritten : start.dateWritten,
+    );
+  }
   return start?.eventDate ?? start?.date ?? null;
 }
 

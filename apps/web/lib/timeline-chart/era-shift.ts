@@ -1,12 +1,22 @@
+import { daysOf } from "@loreum/references";
 import type { Era, TimelineEvent } from "@loreum/types";
 import {
-  customDateLabel,
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
   roundCustomValue,
   shiftLocalDate,
 } from "@/lib/timeline-dates";
+import {
+  dateLabel,
+  dayAt,
+  monthsOf,
+  placedDate,
+  shiftedDate,
+  writtenDate,
+  type DateUnit,
+  type WorldDate,
+} from "@/lib/world-dates";
 import {
   snapAmount,
   valueToEraYear,
@@ -19,8 +29,9 @@ import {
  * operation (POST /timeline/eras/:slug/shift) saves the move; these functions
  * show the same result while the era is dragged, using the API's arithmetic
  * (era-calendar.ts): standard calendars move by whole years, months, or days,
- * with a day the target month lacks clamped to its last day, and custom
- * calendars add the amount to every value, rounded as the API stores it.
+ * with a day the target month lacks clamped to its last day, and so do custom
+ * calendars with months. Other custom calendars add the amount to every value,
+ * rounded as the API stores it.
  */
 
 /** How far an era is moved: an amount of `unit`s, as `snapAmount` measures it. */
@@ -36,11 +47,15 @@ export interface EraShiftRequest {
 }
 
 /** The shift a drag of `distance` chart units makes, snapped to whole `unit`s. */
-export function eraShiftFor(distance: number, unit: SnapUnit): EraShift {
-  return { amount: snapAmount(distance, unit), unit };
+export function eraShiftFor(
+  distance: number,
+  unit: SnapUnit,
+  calendar?: ChartCalendar,
+): EraShift {
+  return { amount: snapAmount(distance, unit, calendar), unit };
 }
 
-/** The API request for a shift. Custom calendars move by plain values. */
+/** The API request for a shift. Plain number lines move by values. */
 export function eraShiftRequest(shift: EraShift): EraShiftRequest {
   return {
     amount: shift.amount,
@@ -49,32 +64,100 @@ export function eraShiftRequest(shift: EraShift): EraShiftRequest {
   };
 }
 
-/** An era's bounds after the shift, as the API stores them. */
+export type EraBounds = Pick<
+  Era,
+  "startDate" | "endDate" | "startWritten" | "endWritten"
+>;
+
+/**
+ * An era's bounds after the shift, as the API stores them. A bound that can't
+ * move that far stays, and the API refuses the move.
+ */
 export function shiftedEraBounds(
-  era: Pick<Era, "startDate" | "endDate">,
+  era: EraBounds,
   shift: EraShift,
-): Pick<Era, "startDate" | "endDate"> {
-  const move = (bound: number): number => {
-    switch (shift.unit) {
-      case "whole":
-      case "tenth":
-        return roundCustomValue(bound + shift.amount);
-      case "year":
-        // A year is a whole era-year number, so 2040 moves to 2043.
-        return bound + shift.amount;
-      case "month":
-      case "day":
-        return valueToEraYear(
-          shiftLocalDate(eraYearToValue(bound), shift.amount, shift.unit),
-        );
-    }
+  calendar: ChartCalendar,
+): EraBounds {
+  const start = { value: era.startDate, written: era.startWritten ?? null };
+  const end = { value: era.endDate, written: era.endWritten ?? null };
+  const [newStart, newEnd] = [start, end].map(
+    (bound) => shiftedBound(bound, shift, calendar) ?? bound,
+  ) as [WorldDate, WorldDate];
+  return {
+    startDate: newStart.value,
+    endDate: newEnd.value,
+    startWritten: newStart.written,
+    endWritten: newEnd.written,
   };
-  return { startDate: move(era.startDate), endDate: move(era.endDate) };
+}
+
+/** A bound is one point, so an inexact one moves from its first day. */
+function shiftedBound(
+  bound: WorldDate,
+  { amount, unit }: EraShift,
+  calendar: ChartCalendar,
+): WorldDate | null {
+  if (unit === "whole" || unit === "tenth") {
+    return { value: roundCustomValue(bound.value + amount), written: null };
+  }
+  if (calendar.mode === "standard" && !bound.written) {
+    // A year is a whole era-year number, so 2040 moves to 2043.
+    if (unit === "year") return { ...bound, value: bound.value + amount };
+    const moved = shiftLocalDate(eraYearToValue(bound.value), amount, unit);
+    return { value: valueToEraYear(moved), written: null };
+  }
+  const onChart =
+    calendar.mode === "standard"
+      ? { ...bound, value: eraYearToValue(bound.value) }
+      : bound;
+  const moved = shiftedDate(
+    exactEnoughFor(unit, onChart, calendar),
+    amount,
+    unit,
+    calendar,
+  );
+  return calendar.mode === "standard"
+    ? moved && { ...moved, value: valueToEraYear(moved.value) }
+    : moved;
+}
+
+/** A bound by its first month or first day, when it is too inexact for a unit. */
+function exactEnoughFor(
+  unit: DateUnit,
+  bound: WorldDate,
+  calendar: ChartCalendar,
+): WorldDate {
+  const months = monthsOf(calendar);
+  if (unit === "year" || !months) return bound;
+  const written =
+    writtenDate(bound, calendar) ??
+    (Number.isInteger(bound.value)
+      ? ({ precision: "year", year: bound.value } as const)
+      : null);
+  // A plain number inside a year is a day, which moves by any unit. The API
+  // stores where it moved to as a day.
+  if (!written) {
+    const day = dayAt(bound.value, calendar);
+    return day ? placedDate({ precision: "day", ...day }, calendar) : bound;
+  }
+  if (written.precision === "day") return bound;
+  const { first } = daysOf(months, written);
+  return placedDate(
+    unit === "day"
+      ? { precision: "day", ...first }
+      : { precision: "part", year: first.year, partId: first.partId },
+    calendar,
+  );
 }
 
 export type ShiftedEventDates = Pick<
   TimelineEvent,
-  "date" | "endDate" | "dateValue" | "endDateValue"
+  | "date"
+  | "endDate"
+  | "dateValue"
+  | "endDateValue"
+  | "dateWritten"
+  | "endDateWritten"
 >;
 
 /** Moves an ISO date's day, keeping any time written after it. */
@@ -91,46 +174,70 @@ function shiftIsoText(
 }
 
 /**
- * An event's dates after its era moves, or null when the event has no
- * position on this calendar and keeps its dates. Custom calendars rewrite the
+ * An event's dates after its era moves, or null when the event keeps its
+ * dates: it has no position on this calendar, or one of them isn't exact
+ * enough for the unit, as a year isn't for months. Custom calendars rewrite the
  * date labels from the new values; an event without an end label keeps none.
  * Standard calendars keep an end date that is not an ISO date as it is.
  */
 export function shiftedEventDates(
-  event: Pick<TimelineEvent, "date" | "endDate" | "dateValue" | "endDateValue">,
+  event: ShiftedEventDates,
   shift: EraShift,
   calendar: ChartCalendar,
 ): ShiftedEventDates | null {
   const endDate = event.endDate ?? null;
   if (calendar.mode === "custom") {
     if (event.dateValue == null) return null;
-    const dateValue = roundCustomValue(event.dateValue + shift.amount);
-    const endDateValue =
+    const move = (value: number, written?: string | null) =>
+      shift.unit === "whole" || shift.unit === "tenth"
+        ? { value: roundCustomValue(value + shift.amount), written: null }
+        : shiftedDate(
+            { value, written: written ?? null },
+            shift.amount,
+            shift.unit,
+            calendar,
+          );
+    const start = move(event.dateValue, event.dateWritten);
+    const end =
       event.endDateValue == null
         ? null
-        : roundCustomValue(event.endDateValue + shift.amount);
+        : move(event.endDateValue, event.endDateWritten);
+    if (!start || (event.endDateValue != null && !end)) return null;
     return {
-      date: customDateLabel(dateValue, calendar.labels),
-      dateValue,
-      endDate:
-        endDate !== null && endDateValue !== null
-          ? customDateLabel(endDateValue, calendar.labels)
-          : endDate,
-      endDateValue,
+      date: dateLabel(start, calendar),
+      dateValue: start.value,
+      dateWritten: start.written,
+      endDate: endDate !== null && end ? dateLabel(end, calendar) : endDate,
+      endDateValue: end?.value ?? null,
+      endDateWritten: end?.written ?? null,
     };
   }
   if (shift.unit !== "year" && shift.unit !== "month" && shift.unit !== "day") {
     return null;
   }
-  const date = shiftIsoText(event.date, shift.amount, shift.unit);
-  if (date === null) return null;
+  const { amount, unit } = shift;
+  const move = (text: string, written?: string | null) => {
+    const value = parseIsoDate(text);
+    if (value === null) return null;
+    if (!written) return { date: shiftIsoText(text, amount, unit)!, written };
+    const moved = shiftedDate({ value, written }, amount, unit, calendar);
+    return (
+      moved && { date: formatIsoDate(moved.value), written: moved.written }
+    );
+  };
+  const start = move(event.date, event.dateWritten);
+  const end = endDate ? move(endDate, event.endDateWritten) : null;
+  if (!start || (endDate && !end && parseIsoDate(endDate) !== null))
+    return null;
   return {
-    date,
+    date: start.date,
     dateValue: event.dateValue ?? null,
-    endDate: endDate
-      ? (shiftIsoText(endDate, shift.amount, shift.unit) ?? endDate)
-      : endDate,
+    dateWritten: start.written ?? null,
+    endDate: end?.date ?? endDate,
     endDateValue: event.endDateValue ?? null,
+    endDateWritten: end
+      ? (end.written ?? null)
+      : (event.endDateWritten ?? null),
   };
 }
 

@@ -504,8 +504,10 @@ function dateBound(date: string, dateValue: number): RelationshipBound {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date,
     dateValue,
+    dateWritten: null,
     needsEvent: false,
   };
 }
@@ -537,6 +539,7 @@ function hubRelationship(
     meaning: null,
     targetLabel: null,
     bidirectional: false,
+    family: null,
     description: null,
     metadata: null,
     createdAt: "2026-01-01T00:00:00.000Z",

@@ -298,6 +298,32 @@ export class ReferencesService {
     return this.imageUrls.resolve([...grouped.values()]);
   }
 
+  /** The records that one text field of a world's records links to. */
+  async linkedFrom(
+    projectId: string,
+    sourceModel: SourceModel,
+    field: string,
+  ): Promise<{ sourceId: string; record: ReferenceTarget }[]> {
+    const links = await this.prisma.contentReference.findMany({
+      where: { projectId, sourceModel, field },
+      distinct: ["sourceId", "target"],
+      select: { sourceId: true, target: true },
+      orderBy: [{ sourceId: "asc" }, { target: "asc" }],
+    });
+    const resolved = await resolveTargets(
+      this.prisma,
+      projectId,
+      [...new Set(links.map(({ target }) => target))],
+      this.nameVisibility(true),
+    );
+    return links.flatMap(({ sourceId, target }) => {
+      const resolution = resolved.get(target);
+      return resolution?.status === "resolved"
+        ? [{ sourceId, record: resolution.target }]
+        : [];
+    });
+  }
+
   /**
    * The references a record's text holds now, sorted into what resolved and
    * what didn't. MCP write tools return this so an AI can fix its text.

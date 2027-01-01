@@ -12,9 +12,11 @@ import {
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
-import type { WorldCheckResult } from "@loreum/types";
 import type { Response } from "express";
+import type { WorldCheckResult } from "@loreum/types";
+import { User } from "../auth/decorators/user.decorator";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
+import type { AuthUser } from "../auth/types/jwt.types";
 import { untilClientLeaves } from "../common/utils/until-client-leaves";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -42,10 +44,14 @@ export class ConsistencyController {
     summary: "Look for mistakes in the world's dates, names, and links",
   })
   check(
+    @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
     @Res({ passthrough: true }) res: Response,
   ): Promise<WorldCheckResult> {
-    return this.worldCheck.check(project.id, untilClientLeaves(res));
+    return this.worldCheck.check(project.id, {
+      userId: user.id,
+      signal: untilClientLeaves(res),
+    });
   }
 
   @WorldAccess("author")

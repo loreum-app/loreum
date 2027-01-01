@@ -10,6 +10,11 @@ import {
 import { withSpeciesNames } from "../entities/species-link";
 import { PrismaService } from "../prisma/prisma.service";
 import { ReferencesService } from "../references/references.service";
+import {
+  UnlinkedNamesService,
+  type Asker,
+  type HiddenInEvent,
+} from "../references/unlinked-names.service";
 import { sortChronologically } from "../timeline/era-calendar";
 import { boundEventSelect } from "../timeline/period-bounds";
 import { Visibility } from "../world-access/visibility";
@@ -31,9 +36,11 @@ type RowBounds = Pick<
   | "startEvent"
   | "startDate"
   | "startDateValue"
+  | "startDateWritten"
   | "endEvent"
   | "endDate"
   | "endDateValue"
+  | "endDateWritten"
 >;
 
 /** Looks for mistakes in a world's data. Only reads. */
@@ -48,34 +55,47 @@ export class WorldCheckService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly references: ReferencesService,
+    private readonly names: UnlinkedNamesService,
     private readonly dismissals: DismissalsService,
   ) {}
 
   /**
    * Every author gets the same answer, so requests share a check. It ends
-   * early once each `signal` of theirs has fired.
+   * early once each `signal` of theirs has fired. The search for hidden names
+   * takes the turn of the author who asked first.
    */
-  check(projectId: string, signal?: AbortSignal): Promise<WorldCheckResult> {
+  check(
+    projectId: string,
+    { userId, signal }: Asker,
+  ): Promise<WorldCheckResult> {
     return this.checks.join(
       projectId,
-      (unwanted) => this.run(projectId, unwanted),
+      (unwanted) => this.run(projectId, { userId, signal: unwanted }),
       signal,
     );
   }
 
   private async run(
     projectId: string,
-    unwanted: AbortSignal,
+    asker: Asker & { signal: AbortSignal },
   ): Promise<WorldCheckResult> {
     const endIfUnwanted = () => {
-      if (unwanted.aborted) throw clientGone();
+      if (asker.signal.aborted) throw clientGone();
     };
-    const [world, deadLinks] = await Promise.all([
+    const reads = [
       this.load(projectId),
       this.deadLinks(projectId),
-    ]);
+      this.names.hiddenInEvents(projectId, asker),
+    ] as const;
+    // When one fails, the next check still has to wait for the search for
+    // names, whose turn it would otherwise find taken.
+    await Promise.allSettled(reads);
+    const [world, deadLinks, hiddenInEvents] = await Promise.all(reads);
     endIfUnwanted();
-    const found = checkWorld(world);
+    const found = [
+      ...checkWorld(world),
+      ...hiddenNameProblems(world.events, hiddenInEvents ?? []),
+    ];
     const dismissed = await this.dismissals.among(projectId, [
       ...found.map(({ key }) => key),
       ...deadLinks.map(({ key }) => key),
@@ -96,6 +116,7 @@ export class WorldCheckService {
       entityCount: world.entities.length,
       eventCount: world.events.length,
       cutShort: all.length > MAX_PROBLEMS,
+      unchecked: hiddenInEvents ? [] : ["names-hidden"],
     };
   }
 
@@ -185,7 +206,14 @@ export class WorldCheckService {
       this.prisma.era.findMany({
         where: { projectId },
         orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, startDate: true, endDate: true },
+        select: {
+          id: true,
+          name: true,
+          startDate: true,
+          startWritten: true,
+          endDate: true,
+          endWritten: true,
+        },
       }),
       this.prisma.scene.findMany({
         where: { projectId, timelineEventId: { not: null } },
@@ -249,7 +277,7 @@ export class WorldCheckService {
           names: names.map((row) => ({ name: row.name, ...boundsOf(row) })),
         }),
       ),
-      events: sortChronologically(events, calendar.mode),
+      events: sortChronologically(events, calendar),
       scenes: scenes.map(
         ({ title, sequenceNumber, timelineEventId, characters, ...scene }) => ({
           ...scene,
@@ -266,17 +294,55 @@ export class WorldCheckService {
   }
 }
 
+/** In the order of the timeline. */
+function hiddenNameProblems(
+  events: CheckedWorld["events"],
+  found: readonly HiddenInEvent[],
+): FoundProblem[] {
+  const byEvent = new Map<string, HiddenInEvent[]>();
+  for (const each of found) {
+    const ofEvent = byEvent.get(each.event.id);
+    if (ofEvent) ofEvent.push(each);
+    else byEvent.set(each.event.id, [each]);
+  }
+  return events.flatMap(({ id }) =>
+    (byEvent.get(id) ?? [])
+      .sort((a, b) => a.record.name.localeCompare(b.record.name))
+      .map(({ event, record, inTitle, inDescription }) => {
+        let words = ["description", inDescription ? "names" : "links to"];
+        if (inTitle) {
+          words = inDescription
+            ? ["title and description", "name"]
+            : ["title", "names"];
+        }
+        const [where, verb] = words;
+        return {
+          key: problemKey("names-hidden", id, record.model, record.id),
+          kind: "names-hidden" as const,
+          likely: false,
+          message: `The ${where} of “${event.name}” ${verb} “${record.name}”, which is hidden from readers.`,
+          records: [
+            { model: event.model, id },
+            { model: record.model, id: record.id },
+          ],
+        };
+      }),
+  );
+}
+
 function boundsOf(row: RowBounds) {
   return {
     start: {
       event: row.startEvent,
       date: row.startDate,
       dateValue: row.startDateValue,
+      dateWritten: row.startDateWritten,
     },
     end: {
       event: row.endEvent,
       date: row.endDate,
       dateValue: row.endDateValue,
+      dateWritten: row.endDateWritten,
     },
   };
 }

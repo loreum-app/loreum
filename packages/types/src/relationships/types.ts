@@ -10,6 +10,28 @@ export const RELATIONSHIP_MEANINGS = ["needs", "strong_against"] as const;
 export type RelationshipMeaning = (typeof RELATIONSHIP_MEANINGS)[number];
 
 /**
+ * What a relationship's source is to its target in the family tree, when an
+ * author chose it. "none" keeps a relationship out of the tree whatever its
+ * labels say.
+ */
+export const RELATIONSHIP_FAMILIES = [
+  "parent",
+  "adoptive_parent",
+  "step_parent",
+  "foster_parent",
+  "other_parent",
+  "child",
+  "adoptive_child",
+  "step_child",
+  "foster_child",
+  "other_child",
+  "partner",
+  "sibling",
+  "none",
+] as const;
+export type RelationshipFamily = (typeof RELATIONSHIP_FAMILIES)[number];
+
+/**
  * Which way a skill tree or tech tree reads: "down" has what is needed first
  * at the top, "up" at the bottom, and "across" on the left.
  */
@@ -117,6 +139,13 @@ export interface EntityAge {
   ended: boolean;
   /** When ended: the end's date as the world writes dates, e.g. "4 ABY". Otherwise null. */
   endDate: string | null;
+  /** Set when endDate names a day, so a sentence says "on" it, not "in" it. */
+  endsOnDay?: true;
+  /**
+   * Set when a date gives only a year, season, or month, so the last birthday
+   * may not have passed yet.
+   */
+  approximate?: true;
 }
 
 /** Where an entity's existence starts and ends, from its status changes. */
@@ -132,9 +161,15 @@ export interface EntityLife {
    * as the world writes dates, and `until`, where a later life-start change
    * (a return, such as "Alive" after "Deceased") undid it, or null for an
    * end that holds. The age stops at an end until its `until`, then counts
-   * on from the start. Absent in lives built before returns were read.
+   * on from the start. `onDay` is set when the date names a day. Absent in
+   * lives built before returns were read.
    */
-  deaths?: { at: number; date: string | null; until: number | null }[];
+  deaths?: {
+    at: number;
+    date: string | null;
+    onDay?: true;
+    until: number | null;
+  }[];
 }
 
 /** Fields every relationship response carries. */
@@ -154,6 +189,12 @@ export interface RelationshipCore {
    * `targetLabel`.
    */
   bidirectional: boolean;
+  /**
+   * The author's choice of what the source is to the target in the family
+   * tree. Null leaves it to the labels: see familyMeaning in
+   * @loreum/references.
+   */
+  family: RelationshipFamily | null;
   description: string | null;
   /** Null when the relationship is open at the start. */
   start: RelationshipBound | null;

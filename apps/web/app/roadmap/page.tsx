@@ -689,14 +689,20 @@ const phases: RoadmapPhase[] = [
       {
         title: "Invented calendars",
         description:
-          "Your own months, weekdays, leap days, and moons, used by every date in the world",
-        status: "planned",
+          "Your own months, festivals, leap years, weekdays, seasons, and moons. Dates can be a day, a month, a season, or a year, and the timeline has a month view.",
+        status: "done",
       },
       {
         title: "Family tree",
         description:
-          "Parents, children, and partners drawn as a tree, from the relationships you already have",
-        status: "planned",
+          "Parents, children, and partners drawn as a tree, from the relationships you already have, and in the game data export",
+        status: "done",
+      },
+      {
+        title: "Hidden names in events",
+        description:
+          "The Consistency page lists events that readers can see but that name something hidden from them",
+        status: "done",
       },
     ],
   },

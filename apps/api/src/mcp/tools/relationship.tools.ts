@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
 import {
+  RELATIONSHIP_FAMILIES,
   RELATIONSHIP_MEANINGS,
   TREE_DIRECTIONS,
   TREE_LIMITS,
@@ -35,6 +36,14 @@ const meaningArg = z
   .optional()
   .describe(
     "Puts the relationship in the skill or tech tree, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
+  );
+
+const familyArg = z
+  .enum(RELATIONSHIP_FAMILIES)
+  .nullable()
+  .optional()
+  .describe(
+    "What the source is to the target in the family tree, between two characters: parent, child, and their adoptive, step, foster, and other kinds (other is for a maker, a clone's original, or a guardian), partner, or sibling. Leave it out when the labels are the usual words ('Father of' and 'Son of', 'Married to'), which are understood without it. Set it when they are other words, 'none' to keep the relationship out of the tree, and null to leave it to the labels again. Everyone who sees the relationship sees this too",
   );
 
 // Label lengths are checked by the service, which counts the trimmed text and
@@ -187,7 +196,7 @@ export function registerRelationshipTools(
     {
       title: "List relationships",
       description:
-        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional meaning (needs, or strong_against, from the source to the target), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
+        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional meaning (needs, or strong_against, from the source to the target), family (the author's choice of what the source is to the target in the family tree, null when it is left to the labels), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -228,6 +237,7 @@ export function registerRelationshipTools(
         targetLabel: z.string().optional().describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         meaning: meaningArg,
+        family: familyArg,
         description: z.string().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),
@@ -276,11 +286,12 @@ export function registerRelationshipTools(
           .describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         meaning: meaningArg,
+        family: familyArg,
         swapEnds: z
           .boolean()
           .optional()
           .describe(
-            "True makes the source the target and the target the source, and keeps the labels and the meaning, so 'Blaze needs Ember' becomes 'Ember needs Blaze'",
+            "True makes the source the target and the target the source, and keeps the labels, the meaning, and family, so 'Blaze needs Ember' becomes 'Ember needs Blaze'",
           ),
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),

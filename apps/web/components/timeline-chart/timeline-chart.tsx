@@ -26,6 +26,13 @@ import {
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
 import { cn } from "@/lib/utils";
 import { DEFAULT_ERA_COLOR } from "@/lib/timeline-style";
 import {
@@ -35,14 +42,18 @@ import {
 } from "@/lib/timeline-dates";
 import {
   chartCalendar,
+  dragSteps,
   eventPlacement,
   formatPlacement,
-  formatPosition,
+  placementEnd,
+  placementFade,
+  placementOf,
   placementPatch,
-  snapPosition,
+  snapDate,
   snapUnit,
   stretchedEraRange,
   type Placement,
+  type SnapUnit,
   valueToEraYear,
   type Range,
 } from "@/lib/timeline-chart/calendar";
@@ -78,6 +89,7 @@ import {
   shiftedEventDates,
   type EraShift,
 } from "@/lib/timeline-chart/era-shift";
+import { dateLabel } from "@/lib/world-dates";
 import { escapeAction, type EscapeAction } from "@/lib/timeline-chart/escape";
 import { dragTooltipPosition } from "@/lib/timeline-chart/tooltip";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
@@ -115,6 +127,14 @@ interface TimelineChartProps {
 }
 
 /** Width of the event list beside the chart in the Rows layout. */
+const STEP_NAMES: Record<SnapUnit, string> = {
+  year: "Years",
+  month: "Months",
+  day: "Days",
+  whole: "Whole numbers",
+  tenth: "Tenths",
+};
+
 const LIST_WIDTH = 260;
 /** A press that moves less than this many pixels is a click. */
 const CLICK_SLOP = 4;
@@ -219,6 +239,8 @@ export function TimelineChart({
   const [drag, setDrag] = useState<DragPreview | null>(null);
   const [eraDrag, setEraDrag] = useState<EraDragPreview | null>(null);
   const [panning, setPanning] = useState(false);
+  /** How far a drag moves a date; null follows the zoom. */
+  const [dragStep, setDragStep] = useState<SnapUnit | null>(null);
   const [fullWindow, setFullWindow] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -257,6 +279,7 @@ export function TimelineChart({
       name: source.name,
       placement,
       dateText: formatPlacement(placement, calendar),
+      fade: placementFade(placement, calendar),
       significance: source.significance,
     }),
     [calendar],
@@ -284,7 +307,9 @@ export function TimelineChart({
   );
   /** An era's bounds, moved while it is dragged. */
   const boundsOf = (era: Era) =>
-    eraDrag?.eraId === era.id ? shiftedEraBounds(era, eraDrag.shift) : era;
+    eraDrag?.eraId === era.id
+      ? shiftedEraBounds(era, eraDrag.shift, calendar)
+      : era;
   // Eras grow to contain their events, as the API grows them on save, so a
   // drag past an era's edge shows the growth while it happens.
   const sections: Section[] = sortedEras.map((era) => {
@@ -325,7 +350,7 @@ export function TimelineChart({
   const contentRange: Range | null = useMemo(() => {
     const extents: Range[] = placed.map(({ placement }) => ({
       start: placement.start,
-      end: placement.end ?? placement.start,
+      end: placementEnd(placement, calendar),
     }));
     for (const era of eras) {
       const range = stretchedEraRange(era, [], calendar);
@@ -420,9 +445,21 @@ export function TimelineChart({
     const middle = (view.start + view.end) / 2;
     animateTo(zoomAround(view, factor, middle));
   };
-  /** Window edges in the toolbar, to whole values in custom calendars. */
-  const roundForRange = (value: number) =>
-    calendar.mode === "custom" ? Math.round(value) : value;
+  const steps = dragSteps(calendar);
+  const shownStep =
+    dragStep && steps.includes(dragStep) ? dragStep : ("auto" as const);
+  const stepNames = {
+    ...STEP_NAMES,
+    auto: `${STEP_NAMES[snapUnit(calendar, span, false)]} (auto)`,
+  };
+  /** Window edges in the toolbar, as exact as the ticks between them. */
+  const edgeLabel = (value: number) =>
+    dateLabel(
+      calendar.mode === "standard"
+        ? { value, written: null }
+        : snapDate(value, snapUnit(calendar, span, false), calendar),
+      calendar,
+    );
 
   // ---- Layout -----------------------------------------------------------
 
@@ -576,10 +613,10 @@ export function TimelineChart({
 
   const addEventAt = (value: number, eraId: string | null) => {
     if (!editing) return;
-    const unit = snapUnit(calendar, span, false);
+    const unit = snapUnit(calendar, span, false, dragStep);
     unlessCardUnsaved(async () => {
       const created = await editing.create(
-        { start: snapPosition(value, unit), end: null },
+        placementOf(snapDate(value, unit, calendar), null),
         eraId,
       );
       if (created) {
@@ -771,12 +808,12 @@ export function TimelineChart({
     if (!current.moved && Math.abs(dx) <= CLICK_SLOP) return;
     current.moved = true;
     const distance = (dx / chartWidth) * span;
-    const unit = snapUnit(calendar, span, event.altKey);
+    const unit = snapUnit(calendar, span, event.altKey, dragStep);
     if (current.kind === "era") {
       setPanning(true);
       setEraDrag((prev) => ({
         eraId: current.eraId,
-        shift: eraShiftFor(distance, unit),
+        shift: eraShiftFor(distance, unit, calendar),
         clientX: event.clientX,
         clientY: event.clientY,
         rows: prev?.rows ?? live.rows,
@@ -790,6 +827,7 @@ export function TimelineChart({
         current.handle,
         distance,
         unit,
+        calendar,
       ),
       clientX: event.clientX,
       clientY: event.clientY,
@@ -844,7 +882,7 @@ export function TimelineChart({
     ) {
       editing.update(
         current.eventId,
-        placementPatch(preview.placement, calendar),
+        placementPatch(preview.placement, calendar, current.original),
       );
     }
   };
@@ -969,13 +1007,18 @@ export function TimelineChart({
   const sectionMeta = (section: Section) => {
     const count = `${section.events.length} ${section.events.length === 1 ? "event" : "events"}`;
     if (!section.era) return count;
-    // Era bounds read as eras are written elsewhere: whole years as years.
-    const bound = (value: number) =>
-      formatEraBound(
-        calendar.mode === "custom" ? value : valueToEraYear(value),
-        config,
-      );
-    return `${bound(section.era.range.start)} to ${bound(section.era.range.end)} · ${count}`;
+    // Era bounds read as eras are written elsewhere: whole years as years. A
+    // bound that grew to hold its events is no longer the one written.
+    const era = sortedEras.find(({ id }) => id === section.era!.id)!;
+    const bounds = boundsOf(era);
+    const bound = (value: number, own: number, written?: string | null) => {
+      const position =
+        calendar.mode === "custom" ? value : valueToEraYear(value);
+      const kept = Math.abs(position - own) < 1e-6;
+      return formatEraBound(position, config, kept ? written : null);
+    };
+    const { start, end } = section.era.range;
+    return `${bound(start, bounds.startDate, bounds.startWritten)} to ${bound(end, bounds.endDate, bounds.endWritten)} · ${count}`;
   };
   const zoomToSection = (section: Section) => {
     const range =
@@ -1083,8 +1126,7 @@ export function TimelineChart({
             <Minus />
           </Button>
           <span className="hidden min-w-36 text-center font-mono text-xs text-muted-foreground tabular-nums lg:inline">
-            {formatPosition(roundForRange(view.start), calendar)} to{" "}
-            {formatPosition(roundForRange(view.end), calendar)}
+            {edgeLabel(view.start)} to {edgeLabel(view.end)}
           </span>
           <Button
             size="icon-sm"
@@ -1117,6 +1159,27 @@ export function TimelineChart({
             {allCollapsed ? "Expand all" : "Collapse all"}
           </Button>
         </div>
+        {editing && (
+          <Select
+            items={stepNames}
+            value={shownStep}
+            onValueChange={(value) =>
+              setDragStep(steps.find((step) => step === value) ?? null)
+            }
+          >
+            <SelectTrigger size="sm" aria-label="Drag by">
+              <span className="text-muted-foreground">Drag by</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(["auto", ...steps] as const).map((step) => (
+                <SelectItem key={step} value={step}>
+                  {stepNames[step]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <div className="ml-auto flex items-center gap-1">
           {editing && fullWindow && (
             <Button
