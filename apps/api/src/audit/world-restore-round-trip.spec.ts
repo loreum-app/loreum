@@ -694,6 +694,44 @@ describe("A world restored to an earlier moment (integration)", () => {
     await expectAllCanReturn();
   }, 180_000);
 
+  it("keeps the ending of a conversation whose path was made again from another card", async () => {
+    const [HELLO, AGREE] = [clientId("linehello"), clientId("lineagree")];
+    const AGREED = clientId("lineagreed");
+    const path = { id: clientId("pathagreed"), endingLineId: AGREED };
+    const from = (card: string) => ({
+      paths: [{ ...path, fromNodeId: clientId(card), toNodeId: null }],
+    });
+    const { body: talk } = await save("post", "/conversations", {
+      name: "The Keeper",
+    });
+    await save("patch", "/conversations/the-keeper/lines", {
+      lines: [
+        { id: HELLO, kind: "LINE", text: "Hello." },
+        { id: AGREE, kind: "REPLY", parentId: HELLO, text: "Agreed." },
+        { id: AGREED, kind: "ENDING", parentId: AGREE, text: "Agrees" },
+      ],
+    });
+    await save("post", "/quests", { name: "Relay" });
+    await step("a path from the first card", () =>
+      save("patch", "/quests/relay/flow", {
+        nodes: ["cardfirst", "cardsecond"].map((card) => ({
+          id: clientId(card),
+          kind: "CONVERSATION",
+          conversationId: talk.id,
+        })),
+        ...from("cardfirst"),
+      }),
+    );
+    await step("no path", () =>
+      save("patch", "/quests/relay/flow", { deletePathIds: [path.id] }),
+    );
+    await step("the path from the second card", () =>
+      save("patch", "/quests/relay/flow", from("cardsecond")),
+    );
+
+    await expectAllCanReturn();
+  }, 120_000);
+
   it("is the same when its rows are read and written a few at a time", async () => {
     Object.assign(batchSizes, { query: 2, rewrite: 2, lock: 2 });
     await changeTheWorld();

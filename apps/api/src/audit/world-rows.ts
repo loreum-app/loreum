@@ -377,15 +377,17 @@ export async function writeWorldChanges(
     }
   }
   // A path's ending is unique among those from one card.
-  const endings = [
-    ...of("questPath", "update").filter(
-      (r) =>
-        r.before.endingLineId !== r.after.endingLineId ||
-        r.before.fromNodeId !== r.after.fromNodeId,
-    ),
-    ...of("questPath", "delete"),
-  ].map((r) => r.before.id);
-  for (const ids of inBatches(endings)) {
+  const freed = new Set(
+    [
+      ...of("questPath", "update").filter(
+        (r) =>
+          r.before.endingLineId !== r.after.endingLineId ||
+          r.before.fromNodeId !== r.after.fromNodeId,
+      ),
+      ...of("questPath", "delete"),
+    ].map((r) => r.before.id),
+  );
+  for (const ids of inBatches([...freed])) {
     await tx.$executeRaw`
       UPDATE "quest_paths" SET "endingLineId" = NULL
       WHERE "id" = ANY(${ids as string[]}::text[])
@@ -408,7 +410,11 @@ export async function writeWorldChanges(
       projectId,
       table,
       of(table, "update").map(({ before, after }) => ({
-        before,
+        // Its ending is written again, also when it is the same one.
+        before:
+          table === "questPath" && freed.has(before.id)
+            ? { ...before, endingLineId: null }
+            : before,
         after: stamped(table, after),
       })),
     );
