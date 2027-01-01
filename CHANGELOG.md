@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-30
+## [0.20.0] - 2027-01-01
 
 Give your world its own calendar, and see who belongs to whom in a family tree.
 
