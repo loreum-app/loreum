@@ -420,7 +420,10 @@ async function* secretTexts(
     await tx.$queryRaw<{ id: string }[]>`
       SELECT DISTINCT "recordId" AS "id" FROM "search_entries"
       WHERE "projectId" = ${projectId} AND "isName" AND "secret"
-        AND "source" IN ('entities', 'lore_articles', 'timeline_events', 'eras', 'quests')`
+        AND "source" IN ('entities', 'lore_articles', 'timeline_events', 'eras', 'quests')
+      UNION
+      SELECT "partId" FROM "search_entries"
+      WHERE "projectId" = ${projectId} AND "source" = 'map_layers' AND "secret"`
   ).map(({ id }) => id);
   const keys = await tx.$queryRaw<EntryKey[]>`
     SELECT "source", "partId", "field", "chunk" FROM "search_entries"

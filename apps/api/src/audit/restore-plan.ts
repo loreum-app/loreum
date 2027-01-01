@@ -33,6 +33,7 @@ import {
   captureRecords,
   CLIENT_ID_TABLES,
   collectLabelsOfEach,
+  columnById,
   columnsOf,
   copiedDates,
   EVENT_LINKS,
@@ -218,11 +219,15 @@ const OPTIONAL_NAMES: ReadonlySet<Table> = new Set<Table>([
   "scene",
   "mapRoute",
 ]);
-/** Names that no two records, or layers of a map, can have at once. */
+/**
+ * Names that no two records, or layers of a map, can have at once. Two types
+ * can, but nobody could tell them apart.
+ */
 const UNIQUE_NAMES: ReadonlySet<Table> = new Set<Table>([
   "tag",
   "loreCategory",
   "mapLayer",
+  "itemType",
 ]);
 /** Lists of fields and of kinds, from which single ones can be left out. */
 const LISTS: ReadonlySet<string> = new Set(["fieldSchema", "kinds"]);
@@ -749,8 +754,16 @@ class Planner {
       ),
     );
     this.secretIds = new Set([...stored, ...planned].map(({ id }) => id));
+    const gone = (["entity", "mapLayer"] as const).flatMap((table) =>
+      [...(this.earlier.get(table)?.values() ?? [])].flatMap(({ last }) =>
+        last && isHidden(table, last) ? [last.id] : [],
+      ),
+    );
+    this.onceSecretIds = new Set([...this.secretIds, ...gone]);
   }
   private secretIds: ReadonlySet<unknown> = new Set();
+  /** With those that were secret when they were deleted. */
+  private onceSecretIds: ReadonlySet<unknown> = new Set();
 
   /** Whether readers would find one of these passages in a row. */
   private showsAny(
@@ -939,10 +952,11 @@ class Planner {
     for (const [table, places] of this.earlier) {
       const inOwn = AUTHORS_TEXTS[table] ?? [];
       const isSection = table === "textSection";
-      if (!isSection && !inOwn.length && !SECRET_TABLES.has(table)) continue;
+      const canHide = SECRET_TABLES.has(table) || GATES[table];
+      if (!isSection && !inOwn.length && !canHide) continue;
       for (const [key, { last }] of places) {
         if (!last || this.changes.get(table)?.get(key)?.before) continue;
-        const hidden = isHidden(table, last);
+        const hidden = isHidden(table, last, this.onceSecretIds);
         const recordId = String(
           isSection
             ? (last.entityId ?? last.loreArticleId ?? last.timelineEventId)
@@ -1049,9 +1063,10 @@ class Planner {
 
   /**
    * Leaves the name and the texts of a record, with their sections, as they
-   * are now. A part that returns with secret words returns without them (see
-   * withoutWords). A tree stays as it is, because its level lines have to rise
-   * together.
+   * are now. A part that returns with secret words, or that readers can't see
+   * now, returns without them (see withoutWords). So does a status, which would
+   * say something else than the restored dates if it stayed. A tree stays as it
+   * is, because its level lines have to rise together.
    */
   private async keepTexts(
     { model, targetId }: OwnerRef,
@@ -1066,10 +1081,17 @@ class Planner {
     }
     for (const { table, change } of owned.changesOf({ model, targetId })) {
       const name = OPEN_NAMES[table];
-      const columns = [...(OPEN_TEXTS[table] ?? []), ...(name ? [name] : [])];
+      const texts = OPEN_TEXTS[table] ?? [];
+      const columns = [...texts, ...(name ? [name] : [])].filter(
+        (column) => column !== "status",
+      );
       const { before, after } = change;
-      if (!after || !columns.length) continue;
-      if (before) {
+      if (!after || !(texts.length || name)) continue;
+      const stays =
+        before &&
+        table !== "entityStatus" &&
+        !(GATES[table] && isHidden(table, before, this.secretIds));
+      if (stays) {
         const keepsCalendar =
           table === "project" &&
           calendarWords(after).some((words) => passages.includes(words));
@@ -1094,6 +1116,9 @@ class Planner {
         if (name && "slug" in before) {
           const kept = String(before.slug);
           keeps.slug = await this.freeValue(table, "slug", kept, before);
+        }
+        if (texts.includes("status") && hasAny(after.status, passages)) {
+          keeps.status = null;
         }
         change.after = { ...after, ...keeps };
         continue;
@@ -1142,16 +1167,16 @@ class Planner {
       others.some((other) => fold(other) === fold(value));
     // It is the row's own now, so no row that stays as it is has it.
     if (row[column] === wanted && !isPlanned(wanted)) return wanted;
-    const stored = await rowsWhere(
+    const stored = await columnById(
       this.tx,
       table,
+      column,
       row.mapId ? { mapId: row.mapId } : { projectId: this.projectId },
     );
-    others.push(
-      ...stored
-        .filter((each) => !this.changes.get(table)?.has(rowKey(table, each)))
-        .map((each) => each[column]),
-    );
+    for (const { before } of this.rowsOf(table)) {
+      if (before) stored.delete(String(before.id));
+    }
+    others.push(...stored.values());
     const separator = column === "slug" ? "-" : " ";
     for (let number = 1; ; number += 1) {
       const value = number === 1 ? wanted : `${wanted}${separator}${number}`;

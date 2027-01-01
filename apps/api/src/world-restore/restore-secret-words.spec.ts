@@ -796,6 +796,203 @@ describe("Words that were moved into a secret since the moment (integration)", (
       ).toEqual(["Mira", "Mira 2"]);
     });
 
+    it("gives each of two types that come back a name of its own", async () => {
+      await type({ name: "The Gull" });
+      await type({ name: "Saltmere" });
+      const from = await save("delete", "/entity-types/the-gull");
+      await save("delete", "/entity-types/saltmere");
+      await hide();
+      await world.entity("LOCATION", "Saltmere", { secret: true });
+
+      await choose(await previewBefore(from), "keep");
+
+      expect(
+        await prisma.itemType.findMany({
+          orderBy: { slug: "asc" },
+          select: { name: true, slug: true },
+        }),
+      ).toEqual([
+        { name: "Entity type", slug: "entity-type" },
+        { name: "Entity type 2", slug: "entity-type-2" },
+      ]);
+    });
+
+    it("opens the tree of a link field that its type comes back without", async () => {
+      const { id: itemTypeId } = await type({
+        fieldSchema: [
+          { key: "school", label: "The Gull", type: "entity_ref" },
+          { key: "cost", label: "Cost", type: "number" },
+        ],
+      });
+      const fire = await world.entity("LOCATION", "Fire");
+      const spark = await world.entity("ITEM", "Spark", {
+        item: { itemTypeId, fields: { school: fire.id, cost: 3 } },
+      });
+      const moved = [{ entityId: spark.id, forward: 40, side: 20 }];
+      for (const link of [null, { field: "school", entityId: fire.id }]) {
+        await save("put", "/relationships/tree/places", {
+          type: "skill",
+          link,
+          moved,
+          others: [],
+        });
+      }
+      const from = await save("delete", "/entity-types/skill?entities=delete");
+      await hide();
+
+      const restored = await choose(await previewBefore(from), "keep");
+
+      const query = `/relationships/tree?type=skill`;
+      for (const path of [
+        query,
+        `${query}&linkField=school&linkEntityId=${fire.id}`,
+      ]) {
+        const { body } = await world.call("get", path).expect(200);
+        expect(body.places).toEqual(moved);
+      }
+      const { body } = await world.call("get", "/entity-types/skill");
+      expect(
+        body.fieldSchema.map(({ label }: { label: string }) => label),
+      ).toEqual(["Cost"]);
+      await world.call("get", "/entities/spark").expect(200);
+      expect(restored.status).toBe("done");
+      await confirm(
+        await previewBefore(await latestChange(prisma, world.projectId)),
+      );
+      expect(await prisma.itemType.count()).toBe(0);
+    });
+
+    it("leaves a region on the layer that is secret now", async () => {
+      await region("The Gull");
+      await save("post", "/maps/coast/layers", { name: "Plans" });
+      const plans = await layerId("Plans");
+      await save("patch", `/maps/coast/layers/${plans}`, { secret: true });
+      const { id: regionId } = await prisma.mapRegion.findFirstOrThrow();
+      const from = await save("patch", "/maps/coast/regions", {
+        regions: [{ id: regionId, layerId: plans, color: "blue" }],
+      });
+
+      const preview = await previewBefore(from);
+      expect(asked(preview)).toEqual([]);
+      await confirm(preview);
+
+      expect(
+        await prisma.mapRegion.findFirst({
+          select: { color: true, layerId: true },
+        }),
+      ).toEqual({ color: "red", layerId: plans });
+    });
+
+    /** Puts an open region at a secret place. */
+    const regionAtVault = async () => {
+      await region("The Gull");
+      const { slug } = await world.entity("LOCATION", "The Vault", {
+        secret: true,
+      });
+      const { id: regionId } = await prisma.mapRegion.findFirstOrThrow();
+      const from = await save("patch", "/maps/coast/regions", {
+        regions: [{ id: regionId, entitySlug: slug }],
+      });
+      return { from, regionId };
+    };
+
+    it("gives a region a plain name when it is no longer at a secret place and the author keeps its name from readers", async () => {
+      const { from } = await regionAtVault();
+
+      const preview = await previewBefore(from);
+      expect(asked(preview)).toEqual([
+        { name: "Coast", passages: ["The Gull"], comesBack: false },
+      ]);
+      await choose(preview, "keep");
+
+      expect(
+        await prisma.mapRegion.findFirst({
+          select: { name: true, entityId: true },
+        }),
+      ).toEqual({ name: "Map region", entityId: null });
+    });
+
+    it("asks about a region that was deleted from a secret place", async () => {
+      const { from, regionId } = await regionAtVault();
+      await save("delete", `/maps/coast/regions/${regionId}`);
+
+      expect(asked(await previewBefore(from))).toEqual([
+        { name: "Coast", passages: ["The Gull"], comesBack: false },
+      ]);
+    });
+
+    it("asks about a name that only a region on a secret layer has now", async () => {
+      await region(WORDS);
+      await save("post", "/maps/coast/layers", { name: "Plans" });
+      const plans = await layerId("Plans");
+      await save("patch", `/maps/coast/layers/${plans}`, { secret: true });
+      await create("/tags", { name: WORDS });
+      const { id: regionId } = await prisma.mapRegion.findFirstOrThrow();
+      await save("patch", "/maps/coast/regions", {
+        regions: [{ id: regionId, layerId: plans }],
+      });
+      const from = await save("patch", `/tags/${encodeURIComponent(WORDS)}`, {
+        name: "Mira",
+      });
+
+      expect(asked(await previewBefore(from))).toEqual([
+        { name: WORDS, passages: [WORDS], comesBack: false },
+      ]);
+    });
+
+    it("restores a status with the changes of status when the author keeps other words from readers", async () => {
+      const at = async (name: string, date: string) =>
+        (await create("/timeline", { name, date })).id;
+      const [birth, death] = [
+        await at("Birth", "2100-01-01"),
+        await at("Death", "2150-01-01"),
+      ];
+      await world.entity("CHARACTER", "Kael", {
+        summary: WORDS,
+        character: { status: "alive" },
+        statuses: [{ status: "Alive", eventId: birth }],
+      });
+      const { id: statusId } = await prisma.entityStatus.findFirstOrThrow();
+      const from = await save("patch", "/entities/kael", {
+        summary: "Dives.",
+        character: { status: "deceased" },
+        statuses: [{ id: statusId, status: "Deceased", eventId: death }],
+      });
+      await hide();
+
+      await choose(await previewBefore(from), "keep");
+
+      const { body } = await world.call("get", "/entities/kael").expect(200);
+      expect(body).toMatchObject({
+        summary: "Dives.",
+        character: { status: "alive" },
+        statuses: [{ status: "Alive", eventId: birth, secret: false }],
+      });
+    });
+
+    it("makes a status secret that goes back to secret words", async () => {
+      const { id: eventId } = await create("/timeline", {
+        name: "Raid",
+        date: "2150-01-01",
+      });
+      await world.entity("CHARACTER", "Kael", {
+        statuses: [{ status: WORDS, eventId }],
+      });
+      const { id: statusId } = await prisma.entityStatus.findFirstOrThrow();
+      const from = await save("patch", "/entities/kael", {
+        statuses: [{ id: statusId, status: "Alive", eventId }],
+      });
+      await hide();
+
+      await choose(await previewBefore(from), "keep");
+
+      expect(
+        await prisma.entityStatus.findMany({
+          select: { status: true, secret: true },
+        }),
+      ).toEqual([{ status: WORDS, secret: true }]);
+    });
+
     it("leaves a character without a kind that the restored world doesn't have", async () => {
       const kinds = (names: string[]) =>
         save("put", "/entity-schemas/character/kinds", { kinds: names });

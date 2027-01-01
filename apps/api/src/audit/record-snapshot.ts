@@ -916,6 +916,18 @@ export async function rowsWhere(
   return plain(await db(tx, table).findMany({ where, ...omit }));
 }
 
+/** One column of the matching rows, by the id of each. */
+export async function columnById(
+  tx: Tx,
+  table: Table,
+  column: string,
+  where: object,
+): Promise<Map<string, unknown>> {
+  const select = { id: true, [column]: true };
+  const rows = await db(tx, table).findMany({ where, select });
+  return new Map(rows.map((row) => [String(row.id), row[column]]));
+}
+
 /** The key column of a table with a single-column key. */
 function singleKey(table: Table): string {
   return TABLE_KEY[table][0]!;
