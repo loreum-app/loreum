@@ -33,13 +33,17 @@ export function overlongTextIn(value: unknown): string | undefined {
   return undefined;
 }
 
+function textLengthProblem(value: unknown): string | undefined {
+  const path = overlongTextIn(value);
+  return path === undefined
+    ? undefined
+    : `${path} must be shorter than or equal to ${PROSE_MAX} characters`;
+}
+
 /** Refuses a request that holds a text longer than any record can keep. */
 export function assertTextLengths(value: unknown): void {
-  const path = overlongTextIn(value);
-  if (path === undefined) return;
-  throw new BadRequestException(
-    `${path} must be shorter than or equal to ${PROSE_MAX} characters`,
-  );
+  const problem = textLengthProblem(value);
+  if (problem) throw new BadRequestException(problem);
 }
 
 /**
@@ -49,7 +53,9 @@ export function assertTextLengths(value: unknown): void {
 @Injectable()
 export class TextLimitPipe implements PipeTransform {
   transform(value: unknown, { type }: ArgumentMetadata): unknown {
-    if (type === "body") assertTextLengths(value);
+    const problem = type === "body" ? textLengthProblem(value) : undefined;
+    // A list, as ValidationPipe answers.
+    if (problem) throw new BadRequestException([problem]);
     return value;
   }
 }

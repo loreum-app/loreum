@@ -74,9 +74,9 @@ describe("How much text a world's records hold (integration)", () => {
       date: "1",
       description: TOO_LONG,
     }).expect(400);
-    expect(body.message).toBe(
+    expect(body.message).toEqual([
       "description must be shorter than or equal to 100000 characters",
-    );
+    ]);
   });
 
   it("refuses custom fields that hold more than 100,000 characters together", async () => {
