@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { Prisma } from "../../generated/prisma/client";
+import { Prisma, type WorldRestore } from "../../generated/prisma/client";
 import { inRewriteBatches } from "../prisma/batches";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import {
@@ -658,23 +658,47 @@ function asTakenBack(
 /**
  * The moment of the restore that each of these takes back, by the id of the
  * one that does. Left out for a restore that takes back an undo, since the
- * world is then as the first restore had made it.
+ * world is then as the first restore had made it. Taking that one back is an
+ * undo again.
  */
 export async function undoneMoments(
   db: Pick<Tx, "worldRestore">,
-  restores: readonly { id: string; undoneRestoreId: string | null }[],
+  restores: readonly Pick<WorldRestore, "id" | "at" | "undoneRestoreId">[],
 ): Promise<Map<string, string>> {
-  const ids = restores.flatMap(({ undoneRestoreId }) => undoneRestoreId ?? []);
-  if (!ids.length) return new Map();
-  const undone = await db.worldRestore.findMany({
-    where: { id: { in: ids }, undoneRestoreId: null },
-    select: { id: true, at: true },
-  });
-  const moments = new Map(undone.map(({ id, at }) => [id, at.toISOString()]));
+  const known = new Map(restores.map((restore) => [restore.id, restore]));
+  let missing = missingFrom(known, restores);
+  while (missing.length) {
+    const found = await db.worldRestore.findMany({
+      where: { id: { in: missing } },
+      select: { id: true, at: true, undoneRestoreId: true },
+    });
+    for (const restore of found) known.set(restore.id, restore);
+    missing = missingFrom(known, found);
+  }
+  const undoneBy = ({ undoneRestoreId }: { undoneRestoreId: string | null }) =>
+    undoneRestoreId === null ? undefined : known.get(undoneRestoreId);
   return new Map(
-    restores.flatMap(({ id, undoneRestoreId }) => {
-      const at = undoneRestoreId && moments.get(undoneRestoreId);
-      return at ? [[id, at] as const] : [];
+    restores.flatMap((restore) => {
+      const undone = undoneBy(restore);
+      let steps = 0;
+      for (let next = undone; next; next = undoneBy(next)) steps += 1;
+      return undone && steps % 2 === 1
+        ? [[restore.id, undone.at.toISOString()] as const]
+        : [];
     }),
   );
 }
+
+/** The restores that these take back and that aren't known yet. */
+const missingFrom = (
+  known: ReadonlyMap<string, unknown>,
+  restores: readonly { undoneRestoreId: string | null }[],
+): string[] => [
+  ...new Set(
+    restores.flatMap(({ undoneRestoreId }) =>
+      undoneRestoreId === null || known.has(undoneRestoreId)
+        ? []
+        : [undoneRestoreId],
+    ),
+  ),
+];

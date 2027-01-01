@@ -223,7 +223,7 @@ it("lists only the records that readers can see while that is switched on", asyn
       readers: "players",
     }),
   });
-  const toggle = screen.getByRole("button", { name: "Readers can see it (2)" });
+  const toggle = screen.getByRole("button", { name: "Visible to others (2)" });
   const lastRead = () =>
     vi
       .mocked(api)

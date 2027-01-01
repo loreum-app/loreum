@@ -23,7 +23,7 @@ import { ApiError } from "@/lib/api";
 import { fetchRestoreRecords, HEADINGS, nameOf } from "@/lib/restores";
 
 const FLAGS: Record<RestoreFlag, string> = {
-  readable: "Readers can see it",
+  readable: "Visible to others",
   unshared: "Secrets shared with nobody",
   lostPictures: "Missing pictures",
 };

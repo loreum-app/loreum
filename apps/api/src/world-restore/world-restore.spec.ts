@@ -658,6 +658,11 @@ describe("Restoring a world (integration)", () => {
         opens: true,
         undoes: restore.at,
       });
+
+      const redone = await confirm(again);
+      expect(redone.status).toBe("done");
+      const undoneAgain = await previewBefore((await history())[0]!.id);
+      expect(undoneAgain.undoes).toBe(redone.at);
     });
 
     it("asks again when the world was changed after the preview", async () => {
