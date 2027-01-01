@@ -201,7 +201,7 @@ describe("the workspace's family tree", () => {
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", {
-          name: "Remove Ada from the family of Cleo",
+          name: "Remove the relationship with Ada",
         }),
       );
     });
@@ -213,6 +213,9 @@ describe("the workspace's family tree", () => {
       },
     ]);
     expect(parents()).toEqual(["Bram"]);
+    expect(
+      screen.getByText("Removed the relationship between Cleo and Ada."),
+    ).toBeVisible();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));
