@@ -142,7 +142,9 @@ export function HistoryEntryItem({
         <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.restore?.opens
-              ? `Restored the world to ${formatHistoryDate(entry.restore.at)}`
+              ? entry.restore.undoes
+                ? `Undid the restore to ${formatHistoryDate(entry.restore.undoes)}`
+                : `Restored the world to ${formatHistoryDate(entry.restore.at)}`
               : entry.summary}
             {(isUndone || isUndoing) && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
@@ -196,7 +198,9 @@ export function RestoreWorldButton({
     <Button size="sm" variant="ghost" onClick={onClick}>
       <History className="mr-1 size-3.5" />
       {entry.restore?.opens
-        ? "Undo this restore"
+        ? entry.restore.undoes
+          ? "Restore again"
+          : "Undo this restore"
         : "Restore world to before this"}
     </Button>
   );

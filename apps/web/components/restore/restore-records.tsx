@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { Check } from "lucide-react";
 import {
   RESTORE_PAGE,
   type RestoreFlag,
@@ -16,14 +17,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
+import { Toggle } from "@loreum/ui/toggle";
 import { ChangeList } from "@/components/history/history-entry";
 import { ApiError } from "@/lib/api";
 import { fetchRestoreRecords, HEADINGS, nameOf } from "@/lib/restores";
 
 const FLAGS: Record<RestoreFlag, string> = {
-  readable: "Readers can find it again.",
-  unshared: "Its secrets will be shared with nobody.",
-  lostPictures: "A picture of it doesn't come back.",
+  readable: "Readers can see it",
+  unshared: "Secrets shared with nobody",
+  lostPictures: "Missing pictures",
 };
 
 const ALL = "all";
@@ -36,27 +38,21 @@ const HEADING_ITEMS = [
 export function RestoreRecords({
   projectSlug,
   restoreId,
-  flag,
-  onFlagCleared,
+  flagged,
 }: {
   projectSlug: string;
   restoreId: string;
-  /** Lists only the records with this warning. */
-  flag: RestoreFlag | null;
-  onFlagCleared: () => void;
+  /** How many records have each warning. */
+  flagged: Record<RestoreFlag, number>;
 }) {
   const searchId = useId();
   const [heading, setHeading] = useState<RestoreHeading | typeof ALL>(ALL);
+  /** Lists only the records with this warning. */
+  const [flag, setFlag] = useState<RestoreFlag | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [list, setList] = useState<RestoreRecordList | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const [listedFlag, setListedFlag] = useState(flag);
-  if (flag !== listedFlag) {
-    setListedFlag(flag);
-    setPage(0);
-  }
 
   useEffect(() => {
     let stale = false;
@@ -128,11 +124,23 @@ export function RestoreRecords({
             setPage(0);
           }}
         />
-        {flag && (
-          <Button size="sm" variant="outline" onClick={onFlagCleared}>
-            {FLAGS[flag]} Show all
-          </Button>
-        )}
+        {(Object.keys(FLAGS) as RestoreFlag[])
+          .filter((each) => flagged[each] > 0)
+          .map((each) => (
+            <Toggle
+              key={each}
+              variant="outline"
+              pressed={flag === each}
+              onPressedChange={(pressed) => {
+                setFlag(pressed ? each : null);
+                setPage(0);
+              }}
+              className="aria-pressed:border-signal"
+            >
+              {flag === each && <Check />}
+              {FLAGS[each]} ({flagged[each].toLocaleString("en")})
+            </Toggle>
+          ))}
       </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">

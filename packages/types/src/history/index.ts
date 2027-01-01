@@ -124,7 +124,13 @@ export interface HistoryEntry {
    * The restore of the world to an earlier moment that wrote the entry. Its
    * first entry, which `opens` it, stands for all of them in the list.
    */
-  restore: { id: string; at: string; opens: boolean } | null;
+  restore: {
+    id: string;
+    at: string;
+    opens: boolean;
+    /** The moment of the restore that it took back, if it took one back. */
+    undoes: string | null;
+  } | null;
   /**
    * Whether the world can be restored to just before the entry. Always false
    * for someone who can't restore it.

@@ -49,6 +49,7 @@ import {
   reachOf,
   RESTORE_LIMITS,
   UNDO_LIMITS,
+  undoneMoments,
 } from "../audit/world-moments";
 import {
   pauseWorld,
@@ -969,6 +970,7 @@ export class WorldRestoreService {
       status: row.status.toLowerCase() as RestoreStatus,
       at: row.at.toISOString(),
       before: row.before,
+      undoes: (await undoneMoments(this.prisma, [row])).get(row.id) ?? null,
       person: (row.userId && people.get(row.userId)) || null,
       startedAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),

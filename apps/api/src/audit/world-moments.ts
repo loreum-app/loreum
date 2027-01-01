@@ -654,3 +654,27 @@ function asTakenBack(
   }
   return rows;
 }
+
+/**
+ * The moment of the restore that each of these takes back, by the id of the
+ * one that does. Left out for a restore that takes back an undo, since the
+ * world is then as the first restore had made it.
+ */
+export async function undoneMoments(
+  db: Pick<Tx, "worldRestore">,
+  restores: readonly { id: string; undoneRestoreId: string | null }[],
+): Promise<Map<string, string>> {
+  const ids = restores.flatMap(({ undoneRestoreId }) => undoneRestoreId ?? []);
+  if (!ids.length) return new Map();
+  const undone = await db.worldRestore.findMany({
+    where: { id: { in: ids }, undoneRestoreId: null },
+    select: { id: true, at: true },
+  });
+  const moments = new Map(undone.map(({ id, at }) => [id, at.toISOString()]));
+  return new Map(
+    restores.flatMap(({ id, undoneRestoreId }) => {
+      const at = undoneRestoreId && moments.get(undoneRestoreId);
+      return at ? [[id, at] as const] : [];
+    }),
+  );
+}

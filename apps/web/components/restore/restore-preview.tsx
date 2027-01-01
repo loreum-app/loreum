@@ -3,7 +3,6 @@
 import { useId, useState } from "react";
 import type {
   HistoryRecord,
-  RestoreFlag,
   RestoreHeading,
   RestorePreviewSummary,
   RestoreSitting,
@@ -45,13 +44,13 @@ export function RestorePreview({
   preview: RestorePreviewSummary;
   work: ReturnType<typeof useRestore>;
 }) {
-  const [flag, setFlag] = useState<RestoreFlag | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { sending, choose, apply, cancel } = work;
   const undecided = preview.exposures.filter(({ choice }) => !choice).length;
   const blocked = preview.unexplained.length + preview.taken.length > 0;
   const total = preview.counts.reduce((sum, { count }) => sum + count, 0);
   const isUnchanged = total === 0 && !blocked;
+  const action = restore.undoes ? "Undo the restore" : "Restore this world";
 
   return (
     <>
@@ -88,7 +87,7 @@ export function RestorePreview({
         )}
       </Section>
 
-      {!isUnchanged && <Warnings preview={preview} onShow={setFlag} />}
+      {!isUnchanged && <Warnings preview={preview} />}
 
       {preview.exposures.length > 0 && (
         <Section title="Words that are secret now">
@@ -170,8 +169,7 @@ export function RestorePreview({
             key={JSON.stringify([preview.counts, preview.sittings])}
             projectSlug={projectSlug}
             restoreId={restore.id}
-            flag={flag}
-            onFlagCleared={() => setFlag(null)}
+            flagged={preview.flagged}
           />
         </Section>
       )}
@@ -181,7 +179,7 @@ export function RestorePreview({
           disabled={sending || blocked || undecided > 0 || isUnchanged}
           onClick={() => setConfirming(true)}
         >
-          Restore this world
+          {action}
         </Button>
         <Button
           variant="outline"
@@ -202,12 +200,16 @@ export function RestorePreview({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Restore this world to {formatMoment(restore.at)}?
+              {restore.undoes
+                ? "Undo the restore?"
+                : `Restore this world to ${formatMoment(restore.at)}?`}
             </DialogTitle>
             <DialogDescription>
               This changes {number(total)} {total === 1 ? "record" : "records"}.
-              Nobody can change the world while Loreum restores it. You can undo
-              the restore in the history.
+              Nobody can change the world until it is done.{" "}
+              {restore.undoes
+                ? "You can restore again from the history."
+                : "You can undo the restore in the history."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -220,7 +222,7 @@ export function RestorePreview({
                 void apply(preview.seen);
               }}
             >
-              Restore this world
+              {action}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -304,54 +306,36 @@ function CountTable({
   );
 }
 
-const SHOW: Record<RestoreFlag, string> = {
-  readable: "Show what readers can find",
-  unshared: "Show whose secrets",
-  lostPictures: "Show whose pictures",
-};
-
 const records = (count: number) =>
   `${number(count)} ${count === 1 ? "record" : "records"}`;
 
-function Warnings({
-  preview,
-  onShow,
-}: {
-  preview: RestorePreviewSummary;
-  onShow: (flag: RestoreFlag) => void;
-}) {
+function Warnings({ preview }: { preview: RestorePreviewSummary }) {
   const { flagged, readers, people, writing, losesPlayer } = preview;
   const kind = useWorldKind();
   const audience = kind ? audienceLabel(kind) : "readers";
-  const show = (flag: RestoreFlag, words: string) => (
-    <li key={flag}>
-      {words}{" "}
-      <button type="button" className="underline" onClick={() => onShow(flag)}>
-        {SHOW[flag]}
-      </button>
-    </li>
-  );
   return (
     <Section title="Before you restore">
       <ul className="list-disc space-y-2 pl-5 text-sm">
-        {flagged.readable > 0 &&
-          show(
-            "readable",
-            readers === "public"
-              ? `${records(flagged.readable)} will be on your public wiki again, as far as your story cutoff allows.`
-              : `Your ${audience} can find ${records(flagged.readable)} again.`,
-          )}
+        {flagged.readable > 0 && (
+          <li>
+            {records(flagged.readable)}{" "}
+            {flagged.readable === 1 ? "comes" : "come"} back where{" "}
+            {readers === "public" ? "anyone" : `your ${audience}`} can see{" "}
+            {flagged.readable === 1 ? "it" : "them"}.
+          </li>
+        )}
         {preview.alsoReadable.length > 0 && (
           <li>
             Your readers can&apos;t open these now, and could afterwards:{" "}
             {listOf(preview.alsoReadable)}.
           </li>
         )}
-        {flagged.unshared > 0 &&
-          show(
-            "unshared",
-            `Secrets of ${records(flagged.unshared)} will be shared with nobody until you share them again.`,
-          )}
+        {flagged.unshared > 0 && (
+          <li>
+            Secrets of {records(flagged.unshared)} will be shared with nobody
+            until you share them again.
+          </li>
+        )}
         {preview.becomesPrivate && (
           <li>
             The world becomes private, because your story cutoff can mean
@@ -371,11 +355,12 @@ function Warnings({
             {listOf(preview.unsavedTexts.map(nameOf))}.
           </li>
         )}
-        {flagged.lostPictures > 0 &&
-          show(
-            "lostPictures",
-            `Pictures of ${records(flagged.lostPictures)} don't come back, because their files are gone.`,
-          )}
+        {flagged.lostPictures > 0 && (
+          <li>
+            Pictures of {records(flagged.lostPictures)} don&apos;t come back,
+            because their files are gone.
+          </li>
+        )}
         {people.length > 0 && (
           <li>
             This takes back changes by{" "}

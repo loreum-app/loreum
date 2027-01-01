@@ -51,6 +51,7 @@ const restore = (overrides: Partial<WorldRestore> = {}): WorldRestore => ({
   status: "ready",
   at: "2026-12-01T15:04:00.000Z",
   before: "Deleted character Mira",
+  undoes: null,
   person: dana,
   startedAt: "2026-12-02T10:00:00.000Z",
   expiresAt: "2026-12-03T10:00:00.000Z",
@@ -79,7 +80,10 @@ beforeEach(() => {
 async function open(overrides: Partial<WorldRestore> = {}) {
   stored = restore(overrides);
   render(<RestorePage />);
-  await screen.findByRole("heading", { level: 1, name: /^Restore/ });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: /^(Restore|Undo the restore) to/,
+  });
 }
 const button = () => screen.getByRole("button", { name: "Restore this world" });
 
@@ -199,22 +203,61 @@ it("warns about readers, players, shared secrets and other authors", async () =>
       .getAllByRole("listitem")
       .map((item) => item.textContent),
   ).toEqual([
-    "2 records will be on your public wiki again, as far as your story cutoff allows. Show what readers can find",
+    "2 records come back where anyone can see them.",
     "Your readers can't open these now, and could afterwards: Plans.",
-    "Secrets of 1 record will be shared with nobody until you share them again. Show whose secrets",
+    "Secrets of 1 record will be shared with nobody until you share them again.",
     "The world becomes private, because your story cutoff can mean another day in the earlier calendar. Set the cutoff again before you publish the world.",
     "Kael goes away, and Vela and Ravi lose this character.",
     "Words that couldn't be saved are lost in Tides (lore article).",
-    "Pictures of 1 record don't come back, because their files are gone. Show whose pictures",
+    "Pictures of 1 record don't come back, because their files are gone.",
     "This takes back changes by Dana (4 records).",
     "Ravi has changed something in the last minutes.",
     "Sharing, comments, notes, members and settings stay as they are.",
   ]);
+});
 
-  fireEvent.click(within(section).getAllByRole("button")[0]!);
-  await waitFor(() =>
-    expect(api).toHaveBeenCalledWith(`${PATH}/records?flag=readable`),
+it("lists only the records that readers can see while that is switched on", async () => {
+  await open({
+    preview: summary({
+      flagged: { unshared: 0, readable: 2, lostPictures: 0 },
+      readers: "players",
+    }),
+  });
+  const toggle = screen.getByRole("button", { name: "Readers can see it (2)" });
+  const lastRead = () =>
+    vi
+      .mocked(api)
+      .mock.calls.map(([path]) => path)
+      .filter((path) => path.startsWith(`${PATH}/records`))
+      .at(-1);
+
+  fireEvent.click(toggle);
+  await waitFor(() => expect(lastRead()).toBe(`${PATH}/records?flag=readable`));
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.click(toggle);
+  await waitFor(() => expect(lastRead()).toBe(`${PATH}/records?`));
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+});
+
+it("says that it undoes a restore, from the title to the end", async () => {
+  const undo = { undoes: "2026-11-20T09:00:00.000Z" };
+  await open(undo);
+  expect(
+    screen.getByText("Your world goes back to how it was before that restore."),
+  ).toBeVisible();
+  expect(screen.queryByText(/^The next change/)).not.toBeInTheDocument();
+  requests.mockReturnValue(restore({ ...undo, status: "done", preview: null }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo the restore" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Undo the restore?",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Undo the restore" }),
   );
+
+  expect(await screen.findByText(/^The restore is undone/)).toBeVisible();
 });
 
 it("names whose pictures are lost when nothing else would change", async () => {

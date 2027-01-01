@@ -185,6 +185,7 @@ import {
   type ImportRef,
   type Reach,
   reachOf,
+  undoneMoments,
 } from "./world-moments";
 import { isComparable, leftDigest } from "./left-rows";
 import { assertNotPaused, stopStatementsAfter } from "./world-pause";
@@ -1515,17 +1516,21 @@ export class AuditLedgerService {
   /** The restores of the world that wrote these entries, by id. */
   private async restoresOf(
     entries: readonly ListedEntry[],
-  ): Promise<Map<string, { id: string; at: string }>> {
+  ): Promise<Map<string, { id: string; at: string; undoes: string | null }>> {
     const ids = withoutRepeats(
       entries.map(({ restoreId }) => restoreId ?? null),
     );
     if (!ids.length) return new Map();
     const restores = await this.prisma.worldRestore.findMany({
       where: { id: { in: ids } },
-      select: { id: true, at: true },
+      select: { id: true, at: true, undoneRestoreId: true },
     });
+    const undone = await undoneMoments(this.prisma, restores);
     return new Map(
-      restores.map(({ id, at }) => [id, { id, at: at.toISOString() }]),
+      restores.map(({ id, at }) => [
+        id,
+        { id, at: at.toISOString(), undoes: undone.get(id) ?? null },
+      ]),
     );
   }
 

@@ -75,6 +75,11 @@ export interface WorldRestore {
   at: string;
   /** What was done right after it, in one sentence. */
   before: string | null;
+  /**
+   * The moment of the restore that this one takes back. Null for any other
+   * restore, and for one that takes back an undo, which restores again.
+   */
+  undoes: string | null;
   person: HistoryPerson | null;
   startedAt: string;
   /** When the preview is deleted. */

@@ -39,11 +39,20 @@ export default function RestorePage() {
   }
 
   const moment = formatMoment(restore.at);
-  const { status, message } = restore;
+  const { status, message, undoes } = restore;
   return (
     <>
-      <h1>Restore to {moment}</h1>
-      {restore.before && status !== "done" && (
+      <h1>
+        {undoes
+          ? `Undo the restore to ${formatMoment(undoes)}`
+          : `Restore to ${moment}`}
+      </h1>
+      {undoes && status !== "done" && (
+        <p className="mt-1 text-sm text-muted-foreground">
+          Your world goes back to how it was before that restore.
+        </p>
+      )}
+      {!undoes && restore.before && status !== "done" && (
         <p className="mt-1 text-sm break-words text-muted-foreground">
           The next change after this time was: {restore.before}
         </p>
@@ -56,14 +65,19 @@ export default function RestorePage() {
       <div role="status" className="mt-6 text-sm">
         {status === "planning" && "Loreum is working out what would change..."}
         {status === "applying" &&
-          "Loreum is restoring the world. Nobody can change it until this is done."}
+          (undoes
+            ? "Loreum is undoing the restore. Nobody can change the world until this is done."
+            : "Loreum is restoring the world. Nobody can change it until this is done.")}
         {status === "done" && (
           <>
-            Your world is back to {moment}. You can undo this in {history}.
+            {undoes
+              ? "The restore is undone. You can restore again in "
+              : `Your world is back to ${moment}. You can undo this in `}
+            {history}.
           </>
         )}
         {status === "canceled" && (
-          <>This restore was canceled, and nothing was changed. {history}</>
+          <>This was canceled, and nothing was changed. {history}</>
         )}
         {status === "failed" && <>You can choose another time in {history}.</>}
       </div>

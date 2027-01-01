@@ -626,7 +626,7 @@ describe("Restoring a world (integration)", () => {
       expect(entries).toHaveLength(listed + 1);
       expect(entries[0]).toMatchObject({
         summary: "Restored the world to an earlier moment",
-        restore: { id: restore.id, at: restore.at, opens: true },
+        restore: { id: restore.id, at: restore.at, opens: true, undoes: null },
         canRestoreBefore: true,
         reversible: false,
         person: { id: world.owner.userId },
@@ -642,9 +642,22 @@ describe("Restoring a world (integration)", () => {
       // One record of it can't be taken back alone.
       await world.call("post", `/history/${parts[0]!.id}/undo`).expect(400);
 
-      await restoreBefore(entries[0]!.id);
+      const undo = await restoreBefore(entries[0]!.id);
 
       expect(differences(before, await storedWorld())).toEqual([]);
+      const [undoing] = await history();
+      const again = await previewBefore(undoing!.id);
+      expect([restore.undoes, undo.undoes, again.undoes]).toEqual([
+        null,
+        restore.at,
+        null,
+      ]);
+      expect(undoing!.restore).toEqual({
+        id: undo.id,
+        at: undo.at,
+        opens: true,
+        undoes: restore.at,
+      });
     });
 
     it("asks again when the world was changed after the preview", async () => {

@@ -293,6 +293,29 @@ describe("HistoryEntryItem", () => {
     expect(onRestoreWorld).toHaveBeenCalledOnce();
   });
 
+  it("says that a restore took another one back", () => {
+    render(
+      <HistoryEntryItem
+        entry={entry({
+          canRestoreBefore: true,
+          restore: {
+            id: "restore2",
+            at: "2026-12-02T10:00:00.000Z",
+            opens: true,
+            undoes: "2026-12-01T15:04:00.000Z",
+          },
+        })}
+        showRecord
+        onRestoreWorld={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/^Undid the restore to Dec 1/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Restore again" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a restore of the world as one item that can be undone", () => {
     render(
       <HistoryEntryItem
@@ -304,6 +327,7 @@ describe("HistoryEntryItem", () => {
             id: "restore1",
             at: "2026-12-01T15:04:00.000Z",
             opens: true,
+            undoes: null,
           },
         })}
         showRecord
