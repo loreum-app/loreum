@@ -5,12 +5,14 @@ import {
   addMoon,
   addPart,
   addSeason,
+  answersOf,
   calendarFromAnswers,
   dateChanges,
   movePart,
   newLeapRule,
   realCalendar,
   removePart,
+  withAnswer,
   withWeekdays,
 } from "./calendar-draft";
 import { chartCalendar } from "./timeline-chart/calendar";
@@ -53,6 +55,30 @@ describe("a calendar from the three questions", () => {
       ["m3", "m15"],
       ["m4", null],
     ]);
+  });
+
+  it("moves the dates of a month that is taken off and added again to the new month at its place", () => {
+    const first = calendarFromAnswers(answers, STANDARD_CALENDAR);
+    const shorter = withAnswer(first, "months", 2, STANDARD_CALENDAR);
+    expect(shorter.moves).toMatchObject({ m2: "m14", m3: "" });
+    const longer = withAnswer(shorter, "months", 4, STANDARD_CALENDAR);
+    expect(answersOf(longer)).toEqual({ ...answers, months: 4 });
+    expect(longer.moves).toMatchObject({ m2: "m14", m3: "m16", m4: "m17" });
+    expect(checkCalendar(longer.calendar).problems).toBeNull();
+  });
+
+  it("keeps the names of weekdays when the week gets longer, and can lose the week", () => {
+    const first = calendarFromAnswers(answers, null);
+    const named = {
+      ...first,
+      calendar: withWeekdays(first.calendar, ["Plowday", "Restday"]),
+    };
+    expect(withAnswer(named, "weekdays", 3, null).calendar.week?.days).toEqual([
+      "Plowday",
+      "Restday",
+      "Weekday 3",
+    ]);
+    expect(withAnswer(named, "weekdays", 0, null).calendar.week).toBeNull();
   });
 
   it("has no week for a world without one", () => {

@@ -17,6 +17,7 @@ Give your world its own calendar, and see who belongs to whom in a family tree.
 
 - A world can have its own months, festivals, leap years, weekdays, seasons, and moons.
 - You can date anything to a day, a month, a season, or a year, and Loreum shows it only that exactly.
+- You choose whether dragging an event on the timeline moves it by years, months, or days.
 - The timeline has a month view, in your workspace and on the public wiki.
 - Before a changed calendar is saved, Loreum shows which dates change and who would see something new.
 - Date fields take words, such as a month and a year, and open a month to choose from.

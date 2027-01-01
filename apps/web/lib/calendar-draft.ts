@@ -87,6 +87,78 @@ export function calendarFromAnswers(
   };
 }
 
+/** The three answers that a draft stands for now. */
+export function answersOf({ calendar }: CalendarDraft): FirstAnswers {
+  const months = calendar.parts.filter(({ kind }) => kind === "month");
+  return {
+    months: months.length,
+    daysInMonth: commonDays(months),
+    weekdays: calendar.week?.days.length ?? 0,
+  };
+}
+
+/** How many days most of the months have; the first such number on a tie. */
+function commonDays(months: readonly CalendarPart[]): number {
+  const counts = new Map<number, number>();
+  for (const { days } of months) counts.set(days, (counts.get(days) ?? 0) + 1);
+  const [most] = [...counts].sort(([, a], [, b]) => b - a);
+  return most?.[0] ?? FIRST_ANSWERS.daysInMonth;
+}
+
+/**
+ * The draft with one answer changed. Names stay, and so does the length of a
+ * month that differs from the others. Months are added and taken off at the
+ * end of the year; `current` is the calendar that the world's dates are in.
+ */
+export function withAnswer(
+  draft: CalendarDraft,
+  key: keyof FirstAnswers,
+  answer: number,
+  current: WorldCalendar | null,
+): CalendarDraft {
+  const { calendar } = draft;
+  const before = answersOf(draft);
+  if (key === "weekdays") {
+    const days = calendar.week?.days ?? [];
+    return {
+      ...draft,
+      calendar: withWeekdays(
+        calendar,
+        numbered("Weekday", answer).map((name, index) => days[index] ?? name),
+      ),
+    };
+  }
+  if (key === "daysInMonth") {
+    const parts = calendar.parts.map((part) =>
+      part.kind === "month" && part.days === before.daysInMonth
+        ? { ...part, days: answer }
+        : part,
+    );
+    return { ...draft, calendar: { ...calendar, parts } };
+  }
+  let next = draft;
+  for (let count = before.months; count > answer; count -= 1) {
+    const last = next.calendar.parts
+      .filter(({ kind }) => kind === "month")
+      .at(-1)!;
+    next = removePart(next, last.id);
+  }
+  for (let count = before.months; count < answer; count += 1) {
+    const added = addPart(next.calendar, "month");
+    const { id } = added.parts.at(-1)!;
+    const parts = added.parts.map((part) =>
+      part.id === id ? { ...part, days: before.daysInMonth } : part,
+    );
+    const from = current?.parts[count]?.id;
+    next = {
+      calendar: { ...added, parts },
+      moves:
+        from && !next.moves[from] ? { ...next.moves, [from]: id } : next.moves,
+    };
+  }
+  return next;
+}
+
 /** The real calendar, to change. Its months keep the ids that dates name. */
 export function realCalendar(): CalendarDraft {
   return { calendar: structuredClone(STANDARD_CALENDAR), moves: {} };
