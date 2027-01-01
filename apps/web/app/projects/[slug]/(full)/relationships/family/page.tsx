@@ -12,6 +12,7 @@ import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { FamilyTreeView } from "@/components/family-tree/family-tree-view";
 import { LabelMeaningsDialog } from "@/components/family-tree/label-meanings-dialog";
 import type { FamilyEditing } from "@/components/family-tree/person-panel";
+import { StartFamily } from "@/components/family-tree/start-family";
 import { LoadFailure } from "@/components/load-failure";
 import { api, ApiError } from "@/lib/api";
 import { loadPerson, undoEntries } from "@/lib/family-tree/api";
@@ -228,8 +229,13 @@ export default function FamilyTreePage() {
             <p className="max-w-md text-sm text-muted-foreground">
               {readOnly
                 ? "The tree shows characters who are related as parents, children, partners, or siblings."
-                : "Relate two characters as parent, child, partner, or sibling, and they show up here. A character's page has a link that starts a tree with them."}
+                : "Choose a character, then add their parents, partners, and children."}
             </p>
+            {!readOnly && (
+              <div className="mt-6 flex w-full justify-center">
+                <StartFamily projectSlug={slug} />
+              </div>
+            )}
             {!readOnly && unsettled > 0 && (
               <>
                 <p className="mt-4 max-w-md text-sm text-muted-foreground">

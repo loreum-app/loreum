@@ -113,9 +113,8 @@ export function YearSection({
     <SignalPanel label="Year" meta={`${unitsInYear("day", calendar)} days`}>
       <div className="space-y-4 p-4">
         <Hint>
-          Name your months, in order. For a festival that belongs to no month,
-          such as a midsummer night between two months, add days outside the
-          months.
+          Name your months in order. For a festival between two months, add days
+          outside months.
         </Hint>
         <ol ref={listRef} className="space-y-2">
           {calendar.parts.map((part, index) => (
@@ -365,8 +364,8 @@ export function WeekSection({
       <div className="space-y-4 p-4">
         <Hint>
           {week
-            ? "Name the weekdays, such as Marketday. Remove all of them for a world without a week."
-            : "This world has no weekdays. Its months are shown in rows of ten days."}
+            ? "Name the weekdays, or remove them all for a world without weeks."
+            : "This world has no weekdays."}
         </Hint>
         {week && (
           <ol className="grid gap-2 sm:grid-cols-2">
@@ -527,10 +526,7 @@ export function SeasonsSection({ calendar, onChange }: SectionProps) {
       meta={seasons.length ? String(seasons.length) : "None"}
     >
       <div className="space-y-4 p-4">
-        <Hint>
-          A season lasts until the next one starts. With seasons, an event can
-          happen in &ldquo;Winter 1182&rdquo; without an exact day.
-        </Hint>
+        <Hint>Each season lasts until the next one starts.</Hint>
         {seasons.length > 0 && (
           <ul className="space-y-3">
             {seasons.map((season, index) => (
@@ -615,9 +611,8 @@ export function MoonsSection({
     >
       <div className="space-y-4 p-4">
         <Hint>
-          Give a moon the days from one full moon to the next, and one day it
-          was full. Months then show its phases, so you know when the wolves
-          come out.
+          Say how many days pass between full moons, and one day the moon was
+          full.
         </Hint>
         {moons.map((moon, index) => (
           <div

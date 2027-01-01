@@ -99,6 +99,17 @@ const drownedAge: Era = {
   sortOrder: 0,
 };
 
+it("leads to the calendar before the world has any events", async () => {
+  serve({ events: [], eras: [] });
+  renderPage();
+
+  expect(await screen.findByText("No timeline events yet")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Calendar" })).toHaveAttribute(
+    "href",
+    "/projects/reach/timeline/calendar",
+  );
+});
+
 describe("a link to one record on the timeline", () => {
   beforeEach(() => {
     address = "";

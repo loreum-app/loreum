@@ -178,6 +178,26 @@ describe("the workspace's family tree", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("starts the first family from a character chosen on the empty page", async () => {
+    await open();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Start with Choose a character",
+      }),
+    );
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Cleo" }));
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Family of Cleo", level: 1 }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add a parent of Cleo" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a family that someone else adds", async () => {
     await open();
     expect(await screen.findByText("No families yet")).toBeInTheDocument();

@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import { useLivePage } from "@/lib/live/live-page";
 import type { Era, TimelineEvent } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-event-dialog";
 import { EmptyList } from "@/components/empty-list";
 import { CreateEraDialog } from "@/components/dialogs/create-era-dialog";
@@ -43,6 +44,7 @@ import {
   Clock,
   List,
   BarChart3,
+  CalendarCog,
   CalendarDays,
   Layers,
 } from "lucide-react";
@@ -311,6 +313,13 @@ export default function TimelinePage() {
             )}
             {!readOnly && (
               <>
+                <Link
+                  href={`/projects/${params.slug}/timeline/calendar`}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  <CalendarCog />
+                  Calendar
+                </Link>
                 <Button variant="outline" onClick={openNewEra}>
                   <Layers />
                   New era

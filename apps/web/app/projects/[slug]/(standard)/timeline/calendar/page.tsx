@@ -52,7 +52,7 @@ export default function CalendarPage() {
       <ListHeader
         eyebrow="Timeline"
         title="Calendar"
-        description="The months, weeks, seasons, and moons of your world. Dates everywhere in it are written in them."
+        description="The months, weeks, seasons, and moons of your world."
       />
       <div className="mt-8">
         {!readOnly ? (
