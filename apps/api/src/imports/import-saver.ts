@@ -101,7 +101,7 @@ export class ImportSaver {
       row.projectId ?? (await this.newWorld(row, user.id, audit, run));
     const { project } = await this.assertAuthor(projectId, user.id);
 
-    const readAt = await this.readAt(row, projectId);
+    const savingAfter = await this.startOf(row, projectId, run);
     const world = await this.snapshots.of(projectId);
     const saved = await this.savedParts.records(row, world);
     const input = {
@@ -141,7 +141,7 @@ export class ImportSaver {
             userId: user.id,
             audit: { ...audit, importId: row.id },
             plan,
-            readAt,
+            savingAfter,
           },
           done,
           at === 0 ? typeChanges : [],
@@ -152,18 +152,23 @@ export class ImportSaver {
 
   /**
    * The place in the history after which a restore of the world takes back
-   * what this save relies on: what it read of the world, and what an earlier
-   * run saved that stopped without a word.
+   * what this save relies on: what it reads of the world, and what its earlier
+   * runs saved. The first run writes it down, before it reads.
    */
-  private async readAt(row: WorldImport, projectId: string): Promise<bigint> {
-    const parts = (row.result as StoredResult | null)?.parts ?? [];
-    const interrupted = row.savingSince ? parts.at(-1) : undefined;
-    const entry = await this.prisma.ledgerEntry.findFirst({
-      where: { projectId, id: interrupted?.historyEntryId },
+  private async startOf(
+    row: WorldImport,
+    projectId: string,
+    run: string,
+  ): Promise<bigint> {
+    if (row.savingAfter !== null) return row.savingAfter;
+    const last = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
       orderBy: { sequence: "desc" },
       select: { sequence: true },
     });
-    return entry?.sequence ?? 0n;
+    const savingAfter = last?.sequence ?? 0n;
+    await this.keep(row.id, run, { savingAfter });
+    return savingAfter;
   }
 
   /**
@@ -171,12 +176,15 @@ export class ImportSaver {
    * saving it again isn't what the person who restored the world wants. Call it
    * in a batch, which no restore overlaps.
    */
-  private async assertNotRestored({ projectId, readAt }: Part): Promise<void> {
+  private async assertNotRestored({
+    projectId,
+    savingAfter,
+  }: Part): Promise<void> {
     const restored = await this.prisma.ledgerEntry.findFirst({
       where: {
         projectId,
         restoreId: { not: null },
-        sequence: { gt: readAt },
+        sequence: { gt: savingAfter },
       },
       select: { id: true },
     });
@@ -680,8 +688,8 @@ interface Part extends PartToSave {
   /** See ImportSaver.keep. */
   run: string;
   plan: PlanThread;
-  /** See ImportSaver.readAt. */
-  readAt: bigint;
+  /** See ImportSaver.startOf. */
+  savingAfter: bigint;
 }
 
 interface PartInWork extends Part {

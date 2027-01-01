@@ -3400,6 +3400,9 @@ model WorldImport {
   /// When that run started, and how much was done before it.
   savingSince   DateTime?
   savingFrom    Int         @default(0)
+  /// The world's last history entry when saving started, the same for every run
+  /// of it. A restore after it takes back what the save relies on.
+  savingAfter   BigInt?
   /// Why the last read, save, or undo stopped, in words for the author.
   error         String?
 

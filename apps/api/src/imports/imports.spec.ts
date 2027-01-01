@@ -641,6 +641,21 @@ describe("Imports (integration)", () => {
       expect((await entity("mara")).summary).toBe("Before.");
     }, 120_000);
 
+    it("goes on after a restore that was before its author started it again, also when its job fails and runs again", async () => {
+      beforeBatch(2, () => Promise.reject(new ImportStopped("Not now.")));
+      expect((await save(read.id)).error).toBe("Not now.");
+      await restore();
+      vi.restoreAllMocks();
+      beforeBatch(1, () => Promise.reject(new Error("The server stopped")));
+
+      expect(await save(read.id)).toMatchObject({
+        state: "DONE",
+        error: null,
+        result: { created: PART_SIZE, updated: 1 },
+      });
+      expect(await countPeople()).toBe(1 + PART_SIZE);
+    }, 120_000);
+
     it("stops also when its job had failed just then and runs again", async () => {
       beforeBatch(2, async () => {
         await restore();

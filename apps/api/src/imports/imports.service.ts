@@ -348,6 +348,7 @@ export class ImportsService {
           savingRun: null,
           savingSince: null,
           savingFrom: 0,
+          savingAfter: null,
         },
         tx,
       );

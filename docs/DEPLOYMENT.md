@@ -362,7 +362,8 @@ is live.
   `20270421000200_restore_follow_up` adds two columns to `world_restores`.
   `20270421000300_removed_sections_world_key` builds an index without blocking
   writes, and `20270421000400_removed_sections_primary_key` makes it the
-  primary key of `removed_sections`, which then has the world in it. All but
+  primary key of `removed_sections`, which then has the world in it.
+  `20270421000500_import_saving_after` adds a column to `imports`. All but
   the index give up after waiting 5 seconds for a lock, and then change
   nothing. If one fails with "canceling statement due to lock timeout", run
   `pnpm --filter api exec prisma migrate resolve --rolled-back <its name>`
