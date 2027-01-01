@@ -489,6 +489,51 @@ describe("Checking a world for mistakes (integration)", () => {
       expect(await second).toEqual({ status: 200, kinds: ["after-death"] });
     });
 
+    it("still searches for hidden names after a check that failed during its own search", async () => {
+      const names = module.get(UnlinkedNamesService);
+      const loadReaders = names["loadReaders"].bind(names);
+      let searching = () => {};
+      let endSearch = () => {};
+      const started = new Promise<void>((resolve) => (searching = resolve));
+      const ended = new Promise<void>((resolve) => (endSearch = resolve));
+      vi.spyOn(
+        names as unknown as { loadReaders: typeof loadReaders },
+        "loadReaders",
+      ).mockImplementationOnce(async (id) => {
+        searching();
+        await ended;
+        return loadReaders(id);
+      });
+      let fail = () => {};
+      vi.spyOn(
+        module.get(ReferencesService),
+        "unresolved",
+      ).mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = () => reject(new Error("database unavailable"));
+          }),
+      );
+      const check = vi.spyOn(module.get(WorldCheckService), "check");
+
+      const first = call(owner, "get").then(({ status }) => status);
+      await started;
+      const second = call(author, "get").then(
+        ({ body }: { body: WorldCheckResult }) => body.unchecked,
+      );
+      await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+      fail();
+      // Long enough for a check that doesn't wait for the search to answer.
+      await Promise.race([
+        second,
+        new Promise((resolve) => setTimeout(resolve, 500)),
+      ]);
+      endSearch();
+
+      expect(await first).toBe(500);
+      expect(await second).toEqual([]);
+    });
+
     it("ends the check of someone who has left", async () => {
       const { held, release } = holdNextCheck();
       const dismissals = vi.spyOn(module.get(DismissalsService), "among");

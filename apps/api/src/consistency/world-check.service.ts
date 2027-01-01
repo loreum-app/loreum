@@ -82,11 +82,15 @@ export class WorldCheckService {
     const endIfUnwanted = () => {
       if (asker.signal.aborted) throw clientGone();
     };
-    const [world, deadLinks, hiddenInEvents] = await Promise.all([
+    const reads = [
       this.load(projectId),
       this.deadLinks(projectId),
       this.names.hiddenInEvents(projectId, asker),
-    ]);
+    ] as const;
+    // When one fails, the next check still has to wait for the search for
+    // names, whose turn it would otherwise find taken.
+    await Promise.allSettled(reads);
+    const [world, deadLinks, hiddenInEvents] = await Promise.all(reads);
     endIfUnwanted();
     const found = [
       ...checkWorld(world),
