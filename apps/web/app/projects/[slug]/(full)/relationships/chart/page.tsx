@@ -56,7 +56,10 @@ import { LevelLineDialog } from "@/components/relationships/level-line-dialog";
 import { ChartList } from "@/components/relationships/chart-list";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, apiWithHistoryEntry } from "@/lib/api";
-import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
+import {
+  useBreadcrumbLabel,
+  useBreadcrumbParent,
+} from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { undoHistoryEntry } from "@/lib/history";
@@ -299,6 +302,8 @@ export default function RelationshipChartPage() {
   const type = types?.find((t) => t.slug === search.get("type")) ?? null;
   const name = treeName(type);
   useBreadcrumbLabel(name);
+  const typePath = type && `/projects/${slug}/entities/${type.slug}`;
+  useBreadcrumbParent(typePath);
   const links = useMemo(
     () => (type && world ? linkChoices(type, world.entities) : []),
     [type, world],
@@ -965,10 +970,10 @@ export default function RelationshipChartPage() {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Back to relationships"
+          aria-label={`Back to ${type?.name ?? "relationships"}`}
           className="-ml-2"
           nativeButton={false}
-          render={<Link href={`/projects/${slug}/relationships`} />}
+          render={<Link href={typePath ?? `/projects/${slug}/relationships`} />}
         >
           <ArrowLeft />
         </Button>

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-30
+## [0.19.0] - 2026-12-31
 
 Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
 

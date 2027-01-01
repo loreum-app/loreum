@@ -111,7 +111,7 @@ export const docSections: DocSection[] = [
         title: "Voice scripts and translations",
         href: "/docs/voice-and-translation",
         summary:
-          "Spreadsheets for voice actors and translators, and translations back in.",
+          "Spreadsheets for recording voices and for translation, and translations back in.",
       },
     ],
   },

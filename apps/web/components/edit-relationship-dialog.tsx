@@ -164,7 +164,7 @@ interface FormProps {
 const CONFLICT_LABELS = {
   label: "Label",
   targetLabel: "Label on the other side",
-  kind: "Kind",
+  kind: "Type",
   meaning: "In a skill or tech tree",
   description: "Description",
   start: "Start",

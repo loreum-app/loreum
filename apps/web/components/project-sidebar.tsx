@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { usePageParent } from "@/lib/breadcrumb-labels";
 import {
   Sidebar,
   SidebarContent,
@@ -202,9 +203,11 @@ export function ProjectSidebar({
     if (isMobile) setOpenMobile(false);
   };
 
+  const pageParent = usePageParent();
   const isActive = (href: string) => {
     const fullPath = `${basePath}/${href}`;
-    return pathname === fullPath || pathname.startsWith(`${fullPath}/`);
+    const page = pageParent ?? pathname;
+    return page === fullPath || page.startsWith(`${fullPath}/`);
   };
 
   const openEdit = (type: ItemType, confirmDelete = false) => {

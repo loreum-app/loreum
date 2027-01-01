@@ -18,7 +18,7 @@ export default function VoiceAndTranslationDocsPage() {
       <PageHeader
         eyebrow="Sharing & safety"
         title="Voice scripts and translations"
-        lede="Give voice actors and translators a spreadsheet of your story, and see what changed since the last one."
+        lede="Get a spreadsheet of your story for recording voices or for translation, and see what changed since the last one."
       />
 
       <H2 id="download">Download a sheet</H2>

@@ -706,6 +706,12 @@ const phases: RoadmapPhase[] = [
     description: "Planned, without a place in the order above.",
     items: [
       {
+        title: "Scripts for voice actors",
+        description:
+          "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
+        status: "planned",
+      },
+      {
         title: "Point-in-time restore",
         description:
           "Roll the whole world back to a moment in its history, with a preview first.",

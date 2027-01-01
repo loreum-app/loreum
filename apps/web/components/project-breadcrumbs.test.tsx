@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BreadcrumbLabelsProvider,
   useBreadcrumbLabel,
+  useBreadcrumbParent,
 } from "@/lib/breadcrumb-labels";
 import { MembershipProvider } from "@/lib/members";
 import type { MyWorldMembership } from "@loreum/types";
@@ -21,12 +22,19 @@ vi.mock("@/lib/project-context", () => ({
   useProject: () => ({ project: { kind } }),
 }));
 
-function Page({ name, path }: { name?: string; path?: string }) {
+interface PageProps {
+  name?: string;
+  path?: string;
+  parent?: string;
+}
+
+function Page({ name, path, parent }: PageProps) {
   useBreadcrumbLabel(name, path);
+  useBreadcrumbParent(parent ?? null);
   return null;
 }
 
-function show(path: string, ...names: { name?: string; path?: string }[]) {
+function show(path: string, ...names: PageProps[]) {
   pathname = path;
   return render(
     <BreadcrumbLabelsProvider>
@@ -75,6 +83,24 @@ describe("the browser title in the workspace", () => {
       ["Custom fields", "/projects/saltmere/fields"],
       ["Beasts", null],
     ]);
+  });
+
+  it("leads from the tree of a type back to the type's own page", () => {
+    show("/projects/saltmere/relationships/chart", {
+      name: "Skill tree",
+      parent: "/projects/saltmere/entities/creatures",
+    });
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Saltmere", "/projects/saltmere"],
+      ["Entities", "/projects/saltmere/entities"],
+      ["Beasts", "/projects/saltmere/entities/creatures"],
+      ["Skill tree", null],
+    ]);
+    expect(document.title).toBe("Skill tree · Beasts · Saltmere");
   });
 
   it("leaves the settings out for a player, who has only the members", () => {

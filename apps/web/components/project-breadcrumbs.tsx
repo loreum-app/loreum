@@ -11,7 +11,7 @@ import {
   BreadcrumbSeparator,
 } from "@loreum/ui/breadcrumb";
 import { cn } from "@/lib/utils";
-import { useBreadcrumbLabels } from "@/lib/breadcrumb-labels";
+import { useBreadcrumbLabels, usePageParent } from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { setupLabel, useMembership } from "@/lib/members";
 import { useProject } from "@/lib/project-context";
@@ -89,6 +89,7 @@ export function ProjectBreadcrumbs({
 }: ProjectBreadcrumbsProps) {
   const pathname = useDecodedPathname();
   const labels = useBreadcrumbLabels();
+  const parent = usePageParent();
   const { types } = useCustomTypes();
   const { project } = useProject();
   // Players open Members by itself, without the settings around it.
@@ -96,7 +97,7 @@ export function ProjectBreadcrumbs({
   const basePath = `/projects/${projectSlug}`;
 
   // Get path segments after /projects/[slug]/
-  const rest = pathname.slice(basePath.length).replace(/^\//, "");
+  const rest = (parent ?? pathname).slice(basePath.length).replace(/^\//, "");
   const segments = rest ? rest.split("/") : [];
 
   const labelFor = (segment: string, index: number, href: string) => {
@@ -135,6 +136,15 @@ export function ProjectBreadcrumbs({
       segment: "settings",
       href: `${basePath}/settings`,
       label: "Settings",
+    });
+  }
+
+  if (parent) {
+    const segment = pathname.split("/").at(-1)!;
+    crumbs.push({
+      segment,
+      href: pathname,
+      label: labelFor(segment, crumbs.length, pathname),
     });
   }
 

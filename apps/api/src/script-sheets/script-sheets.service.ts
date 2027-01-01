@@ -858,7 +858,7 @@ function translationColumns(options: {
     shared.quest,
     shared.conversation,
     shared.speaker,
-    { title: "Kind", width: 14, value: (line) => line.current?.kind ?? "" },
+    { title: "Type", width: 14, value: (line) => line.current?.kind ?? "" },
     { title: "Original", width: 60, value: (line) => line.text ?? "" },
     {
       title: `Translation (${language})`,

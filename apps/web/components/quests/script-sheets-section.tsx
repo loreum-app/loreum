@@ -66,7 +66,7 @@ function useMayDownload(): boolean {
   );
 }
 
-/** Spreadsheets for voice actors and translators, and translations back in. */
+/** Spreadsheets for recording voices and for translation, and translations back in. */
 export function ScriptSheetsSection() {
   const { project } = useProject();
   const mayRead = useReadsStories();
@@ -90,8 +90,8 @@ export function ScriptSheetsSection() {
           Voice and translation
         </h1>
         <p className="mt-1.5 max-w-prose text-muted-foreground">
-          Spreadsheets of your quests and conversations for voice actors and
-          translators.{" "}
+          Spreadsheets of your quests and conversations, for recording voices
+          and for translation.{" "}
           <Link
             href="/docs/voice-and-translation"
             className="font-medium whitespace-nowrap text-foreground underline decoration-signal decoration-2 underline-offset-4"
@@ -507,7 +507,7 @@ function MarkDialog({
           <DialogDescription>
             {translating
               ? "Do this when you send the sheet to your translator. The next one will show what changed since."
-              : "Do this when you send the script to your actors. The next one will show what changed since."}
+              : "Do this when the lines are recorded. The next one will show what changed since."}
           </DialogDescription>
         </DialogHeader>
         <p>
