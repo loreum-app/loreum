@@ -126,9 +126,7 @@ describe("The consistency page", () => {
     );
     const possible = within(await group("Possible problems"));
     expect(possible.getByText(sharedName.message)).toBeVisible();
-    expect(
-      screen.getByText(/dates, names, and links of 12 entities and 1 event\./),
-    ).toBeVisible();
+    expect(screen.getByText(/12 entities and 1 event\./)).toBeVisible();
   });
 
   it("says what the check couldn't look at, next to what it found", async () => {

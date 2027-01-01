@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type {
   MyProfile,
@@ -55,6 +55,9 @@ function sameCredit(fields: CreditFields, saved: CreditFields): boolean {
   return sameValues(creditRequest(fields), creditRequest(saved));
 }
 
+/** The part of the settings' address that leads here. */
+const SECTION_ID = "credit";
+
 /** Who the world's public pages credit. Saved separately from the details form. */
 export function WorldCreditPanel() {
   const { project, setProject } = useProject();
@@ -87,6 +90,14 @@ export function WorldCreditPanel() {
     api<MyProfile>("/me/profile")
       .then(setProfile)
       .catch(() => setProfileError(true));
+  }, []);
+
+  // The panel isn't there yet when the browser looks for the address's part.
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.location.hash === `#${SECTION_ID}`) {
+      section.current?.scrollIntoView?.({ block: "start" });
+    }
   }, []);
 
   const request = creditRequest({ kind, name, url });
@@ -138,12 +149,11 @@ export function WorldCreditPanel() {
   };
 
   return (
-    <section id="credit" className="scroll-mt-20 space-y-6">
+    <section ref={section} id={SECTION_ID} className="scroll-mt-20 space-y-6">
       <div>
         <h2 className="text-lg font-semibold">Credit</h2>
         <p className="text-sm text-muted-foreground">
-          The byline on this world&apos;s public wiki and in the worlds
-          directory.
+          Shown on the public wiki and in the worlds directory.
         </p>
       </div>
 
@@ -178,8 +188,7 @@ export function WorldCreditPanel() {
 
         {kind === "PROFILE" && profile && !profile.published && (
           <p className="text-sm text-muted-foreground">
-            Your public profile isn&apos;t published, so this world shows no
-            credit until you publish it.{" "}
+            This world shows no credit until you publish your profile.{" "}
             <Link
               href="/account"
               className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"

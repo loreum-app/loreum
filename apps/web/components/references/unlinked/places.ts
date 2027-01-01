@@ -1,9 +1,62 @@
-import type { TextRecordRef, UnlinkedNamePlaces } from "@loreum/types";
+import type {
+  ReferenceTarget,
+  RefusedName,
+  TextRecordRef,
+  UnlinkedNamePlaces,
+} from "@loreum/types";
 
 /** Records that one request links in, or that one reads again. */
 export const RECORDS_AT_ONCE = 20;
 /** The most records that an answer to "link all" names as left. */
 export const MOST_LEFT = 1_000;
+
+/** An answer that an author just gave, or took back. */
+export interface RefusalChange {
+  dismissed: boolean;
+  by: "place" | "name";
+  /** The names it is about, each of one record. */
+  names: { target: ReferenceTarget; name: string }[];
+  /** The places it covers, as far as they are known here. */
+  places: number;
+}
+
+export const refusedKey = ({
+  target,
+  name,
+}: {
+  target: ReferenceTarget;
+  name: string;
+}) => `${target.model}:${target.id} ${name}`;
+
+/** The refused names after a change, without another search of the world. */
+export function refusedAfter(
+  before: RefusedName[],
+  { dismissed, by, names, places }: RefusalChange,
+): RefusedName[] {
+  const changed = new Set(names.map(refusedKey));
+  const now = names.map(({ target, name }): RefusedName => {
+    const old = before.find(
+      (row) => refusedKey(row) === refusedKey({ target, name }),
+    );
+    const never = by === "name" ? dismissed : (old?.never ?? false);
+    const refused = old?.places ?? 0;
+    const left = dismissed
+      ? refused + places
+      : // Places of the name that were refused one by one aren't known here.
+        by === "name"
+        ? 0
+        : Math.max(0, refused - places);
+    return { target, name, never, places: left };
+  });
+  return [
+    ...before.filter((row) => !changed.has(refusedKey(row))),
+    ...now.filter(({ never, places: left }) => never || left > 0),
+  ].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) ||
+      a.target.name.localeCompare(b.target.name),
+  );
+}
 
 const keyOf = ({ model, id }: TextRecordRef) => `${model}:${id}`;
 

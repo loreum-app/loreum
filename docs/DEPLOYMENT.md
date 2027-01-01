@@ -412,6 +412,41 @@ is live.
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
 
+- **0.19.0, bent lines in quests:** Expand only, and no maintenance window.
+  `20270413000000_quest_path_points` adds the empty column `points` to
+  `quest_paths`. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270413000000_quest_path_points`
+  and then the migrations again. While the previous release still serves
+  requests, and after a rollback to it, it can't undo a delete or a change of a
+  quest's path that this release saved, and a path that it deletes and brings
+  back itself loses its points.
+
+- **0.19.0, icons of records:** Expand only, and no maintenance window.
+  `20270414000000_entity_icon` adds the empty column `icon` to `entities`. It
+  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
+  fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000000_entity_icon`
+  and then the migrations again. While the previous release still serves
+  requests, and after a rollback to it, it can't undo a delete or a change of
+  any entity that this release saved: the undo fails and changes nothing. An
+  entity that it deletes and brings back itself loses its icon.
+
+- **0.19.0, skill tree layouts:** Expand only, and no maintenance window.
+  `20270414000100_tree_layouts` adds the `tree_layouts`, `tree_places`, and
+  `tree_levels` tables, which the previous release doesn't read. It gives up
+  after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000100_tree_layouts`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a change of a layout or of its level lines there. An entity or custom
+  type that it deletes and brings back itself loses its places in the trees,
+  and the tree of that type, or of what links to that entity, loses its
+  arrangement and level lines. Its pages and game data export don't say which
+  level a record needs, and its full export leaves the layouts and level lines
+  out.
+
 - **0.19.0, characters of a species:** Expand only, and no maintenance
   window. `20270412000000_characters_species_index` builds an index with
   `CREATE INDEX CONCURRENTLY`. If it fails, run

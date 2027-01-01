@@ -35,26 +35,98 @@ export function importKindLabel(kind: ImportKind, count = 1): string {
   return KIND_LABELS[kind]?.[count === 1 ? 0 : 1] ?? kind.slice("TYPE:".length);
 }
 
-export const COLUMN_USE_LABELS: Record<ImportColumnUse, string> = {
-  ignore: "Leave out",
-  name: "Name",
-  otherNames: "Other names",
-  summary: "Summary",
-  description: "Description",
-  backstory: "Backstory",
-  notes: "Notes",
-  secrets: "Secrets",
-  tags: "Tags",
-  category: "Category",
-  secret: "Hides the record",
-  field: "A field of its own",
-};
+export interface ColumnUseOption {
+  use: ImportColumnUse;
+  label: string;
+  /** What the choice does, where its label doesn't say so. */
+  hint?: string;
+}
+
+/**
+ * Where a column's values can go, in groups for a menu. The rows of a sheet
+ * can have types of their own, so every choice is there for every sheet, and
+ * the hints say what differs for a lore article.
+ */
+export function columnUseGroups(
+  heading: string,
+): { label: string; options: ColumnUseOption[] }[] {
+  return [
+    {
+      label: "Part of the record",
+      options: [
+        { use: "name", label: "Name" },
+        { use: "summary", label: "Summary" },
+        { use: "description", label: "Description" },
+        { use: "backstory", label: "Backstory" },
+        { use: "tags", label: "Tags" },
+        {
+          use: "otherNames",
+          label: "Other names",
+          hint: "Lore articles don't have these.",
+        },
+        {
+          use: "category",
+          label: "Category",
+          hint: "Only lore articles have one.",
+        },
+      ],
+    },
+    {
+      label: "Hidden from readers",
+      options: [
+        {
+          use: "notes",
+          label: "Notes",
+          hint: "Only authors can read these.",
+        },
+        {
+          use: "secrets",
+          label: "Secrets",
+          hint: "Hidden facts. A character's player can read them too.",
+        },
+      ],
+    },
+    {
+      label: "Other",
+      options: [
+        {
+          use: "field",
+          label: `Field "${heading}"`,
+          hint: "Adds the field if you don't have it yet.",
+        },
+        {
+          use: "secret",
+          label: "Marks hidden records (yes/no)",
+          hint: "Yes hides the record. In a column named Public, No does.",
+        },
+        { use: "ignore", label: "Don't import" },
+      ],
+    },
+  ];
+}
+
+/**
+ * Which rows the importer uses a column for, when it isn't the rows of the
+ * sheet's own type. Null when it uses the column for those.
+ */
+export function columnRowsNote(
+  kind: ImportKind,
+  use: ImportColumnUse,
+): string | null {
+  if (use === "category" && kind !== "ARTICLE") {
+    return "Only lore articles have a category. Other rows skip this column.";
+  }
+  if (use === "otherNames" && kind === "ARTICLE") {
+    return "Lore articles don't have other names, so they skip this column.";
+  }
+  return null;
+}
 
 export const ACTION_LABELS: Record<ImportAction, string> = {
-  create: "Create",
-  update: "Update the one you have",
-  another: "Make another",
-  skip: "Leave out",
+  create: "Import",
+  update: "Update the existing record",
+  another: "Add as a new record",
+  skip: "Don't import",
 };
 
 /** What the author can do with a record, given what its name clashes with. */
@@ -191,7 +263,7 @@ export function useImport(id: string) {
       setError(null);
     } catch (err) {
       setSaveError(
-        err instanceof ApiError ? err.message : "Couldn't start saving.",
+        err instanceof ApiError ? err.message : "Couldn't start the import.",
       );
     }
   }, [id, show]);

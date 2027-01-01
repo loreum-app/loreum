@@ -305,6 +305,7 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 | `secrets`      | String? (Text)  | Never shown in public wiki                                                      |
 | `notes`        | String? (Text)  | Author's private notes                                                          |
 | `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
+| `icon`         | String?         | The record's own icon, shown when it has no image; null shows its type's        |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
 | `searchVector` | tsvector?       | Unused; see SearchEntry                                                         |
 | `createdAt`    | DateTime        |                                                                                 |
@@ -455,6 +456,54 @@ A labeled, directed connection between two entities, with a label for each side 
 **Indexes:** `[projectId, sourceEntityId]`, `[projectId, targetEntityId]`, `startEventId`, `endEventId`, `[projectId, kind, sourceEntityId, targetEntityId]`
 
 **Design rationale:** Relationships are their own model (not embedded in entities) so they can carry metadata and periods and be independently queried for graph rendering. Organization membership is a relationship of kind `membership` with the role as its label, which gives memberships periods, history, and undo; it replaced the `org_members` join table in 0.9.0. The period columns follow the same rules as an other name's period (`entity_names`). A relationship with neither end holds throughout the story.
+
+---
+
+### TreeLayout `tree_layouts` - Built
+
+How a skill tree or tech tree is laid out. There is one row for each tree that an author has changed; the web app arranges the others.
+
+| Field          | Type           | Notes                                                                       |
+| -------------- | -------------- | --------------------------------------------------------------------------- |
+| `id`           | String (cuid)  | PK                                                                          |
+| `projectId`    | String         | FK -> Project                                                               |
+| `itemTypeId`   | String?        | FK -> ItemType, deleted with it; null for the tree of everything            |
+| `linkField`    | String?        | The type's link field that the tree is narrowed by                          |
+| `linkEntityId` | String?        | FK -> Entity, deleted with it. The record in that field                     |
+| `direction`    | TreeDirection? | `down`, `up`, or `across`; null for the type's own choice, or the usual one |
+| `createdAt`    | DateTime       |                                                                             |
+| `updatedAt`    | DateTime       |                                                                             |
+
+**Constraints:** `[projectId, itemTypeId, linkField, linkEntityId]` is unique with nulls counted as equal, so each tree has one row. `linkField` and `linkEntityId` are both set or both null, and a link needs a type.
+
+### TreePlace `tree_places` - Built
+
+Where an author put a card, whichever way the tree reads.
+
+| Field       | Type   | Notes                                                    |
+| ----------- | ------ | -------------------------------------------------------- |
+| `layoutId`  | String | FK -> TreeLayout, deleted with it                        |
+| `entityId`  | String | FK -> Entity, deleted with it                            |
+| `projectId` | String | Part of both foreign keys                                |
+| `forward`   | Int    | Pixels from what is needed first to what comes later     |
+| `side`      | Int    | Pixels to the right, or down in a tree that reads across |
+
+**Primary key:** `[layoutId, entityId]`. Places are rows, so two authors who move different cards at once both keep their moves.
+
+### TreeLevel `tree_levels` - Built
+
+A line across a tree. Every card whose middle is past it needs its level or name.
+
+| Field       | Type          | Notes                                              |
+| ----------- | ------------- | -------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                 |
+| `layoutId`  | String        | FK -> TreeLayout, deleted with it                  |
+| `projectId` | String        | Part of the foreign key                            |
+| `forward`   | Int           | Where the line is, like a place's `forward`        |
+| `level`     | Int?          | The level that cards past the line need            |
+| `name`      | String?       | What they need in place of a level, such as an era |
+
+**Constraints:** exactly one of `level` and `name` is set. The API keeps the levels of a tree rising in the direction it reads.
 
 ---
 

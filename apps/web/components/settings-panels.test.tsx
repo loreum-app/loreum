@@ -135,6 +135,22 @@ describe("project settings", () => {
     ).toEqual(["credit"]);
   });
 
+  it("scrolls to the credit when the address names it", () => {
+    const scrolledTo: string[] = [];
+    // jsdom has no scrollIntoView.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolledTo.push(this.id);
+    };
+    renderSettings(REACH).unmount();
+    expect(scrolledTo).toEqual([]);
+
+    window.location.hash = "#credit";
+    renderSettings(REACH);
+    expect(scrolledTo).toEqual(["credit"]);
+    window.location.hash = "";
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
   it("forgets the unsaved credit once it is saved", async () => {
     const first = renderSettings(REACH);
     fireEvent.change(screen.getByDisplayValue("Ash"), {

@@ -23,6 +23,7 @@ import {
   namesByAge,
   RECORDS,
   RECORD_LINKS,
+  RECORD_REQUIREMENTS,
   tableSchema,
   translationsTable,
   type GameRow,
@@ -45,7 +46,7 @@ import {
   type StoryRows,
 } from "./game-data-story";
 import { loadFieldNames } from "./field-export-names";
-import { recordLinkRows } from "./record-links";
+import { recordLinkRows, recordRequirementRows } from "./record-links";
 import { pages } from "./pages";
 import { exportedText, plainLinks } from "./plain-text";
 import { loadSources, readStoryTexts } from "../../script-sheets/story-texts";
@@ -234,6 +235,8 @@ export async function writeGameData(
       );
     } else if (table === RECORD_LINKS) {
       await writeTable(table, recordLinkRows(tx, projectId, story));
+    } else if (table === RECORD_REQUIREMENTS) {
+      await writeTable(table, recordRequirementRows(tx, projectId, story));
     } else if (table !== FIELDS) {
       await writeTable(table, storyRows(tx, projectId, table, facts, story));
     }
@@ -433,7 +436,7 @@ async function* storyRows(
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
-        { endings: true },
+        { paths: true },
       );
       yield batch.flatMap((quest) =>
         rowsOf(questRows(withinWorld(quest), outlines, facts, context)),

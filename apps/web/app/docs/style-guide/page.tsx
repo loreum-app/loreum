@@ -14,7 +14,8 @@ export default function StyleGuideDocsPage() {
 
       <H2 id="guide">The world guide</H2>
       <P>
-        Open <Ui>Style Guide</Ui> in the world sidebar. It covers:
+        Open <Ui>Tools</Ui> in the world sidebar, then <Ui>Style Guide</Ui>. It
+        covers:
       </P>
       <List
         items={[

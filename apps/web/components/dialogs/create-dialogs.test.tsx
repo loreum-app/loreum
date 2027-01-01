@@ -9,7 +9,11 @@ import {
 } from "@testing-library/react";
 import { draftKey, writeDraft } from "@/lib/drafts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MyWorldMembership, Project } from "@loreum/types";
+import type {
+  ItemTypeWithCount,
+  MyWorldMembership,
+  Project,
+} from "@loreum/types";
 import { MembershipProvider } from "@/lib/membership-context";
 
 const OWNER_MEMBERSHIP: MyWorldMembership = {
@@ -328,6 +332,56 @@ describe("creating from a dialog", () => {
     });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("creating a record of a type", () => {
+  it("starts with the field values it is given, saves them, and closes without asking", async () => {
+    const type = {
+      id: "t1",
+      name: "Spells",
+      slug: "spells",
+      fieldSchema: [{ key: "school", label: "School", type: "text" }],
+    } as unknown as ItemTypeWithCount;
+    vi.mocked(api).mockResolvedValue([]);
+    const create = vi.fn().mockResolvedValue({ id: "e1" });
+    const onOpenChange = vi.fn();
+    const nothing = () => undefined;
+    render(
+      <CustomTypesValueProvider
+        value={{
+          types: [type],
+          error: null,
+          reload: nothing,
+          upsert: nothing,
+          remove: nothing,
+        }}
+      >
+        <CreateEntityDialog
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          defaultType="ITEM"
+          itemTypeId="t1"
+          initialFields={{ school: "Fire" }}
+          create={create}
+          onCreated={nothing}
+        />
+      </CustomTypesValueProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Blaze" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    });
+    expect(create.mock.calls[0]![0]).toMatchObject({
+      name: "Blaze",
+      item: { itemTypeId: "t1", fields: { school: "Fire" } },
+    });
   });
 });
 
@@ -888,7 +942,9 @@ describe("creating a relationship", () => {
       expect(
         await screen.findByRole("dialog", { name: "Add a sibling of Luke" }),
       ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Sibling" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sibling Choose a character" }),
+      );
       const leia = await screen.findByRole("button", { name: "Leia" });
       expect(
         screen.queryByRole("button", { name: "Rebel Alliance" }),
@@ -920,7 +976,9 @@ describe("creating a relationship", () => {
       mockFamilyApi();
       renderRelative("parent");
       await screen.findByRole("dialog", { name: "Add a parent of Luke" });
-      fireEvent.click(screen.getByRole("button", { name: "Parent" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Parent Choose a character" }),
+      );
       fireEvent.click(await screen.findByRole("button", { name: "Leia" }));
     };
     const saved = () =>
@@ -954,7 +1012,9 @@ describe("creating a relationship", () => {
       mockFamilyApi();
       const { onCreated } = renderRelative("parent");
       await screen.findByRole("dialog", { name: "Add a parent of Luke" });
-      fireEvent.click(screen.getByRole("button", { name: "Parent" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Parent Choose a character" }),
+      );
       const search = await screen.findByRole("textbox", {
         name: "Search characters...",
       });

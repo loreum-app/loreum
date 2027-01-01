@@ -364,6 +364,37 @@ describe("Imports (integration)", () => {
     );
   }, 40_000);
 
+  it("keeps the type of a row when its sheet's type or columns change", async () => {
+    const read = await start({
+      "list.csv": "Name,Kept under\nMara,Crew\nThe Tide Guild,Trade",
+    });
+    const records = { t1r3: { kind: "ARTICLE" } };
+    const shown = async (tables: object) => {
+      await choose(read.id, { records, tables }).expect(200);
+      const { review } = await settled(read.id);
+      return review!.records.map(({ name, kind }) => [name, kind]);
+    };
+
+    expect(await shown({ t1: { kind: "LOCATION" } })).toEqual([
+      ["Mara", "LOCATION"],
+      ["The Tide Guild", "ARTICLE"],
+    ]);
+    expect(
+      await shown({ t1: { kind: "LOCATION", columns: { 1: "category" } } }),
+    ).toEqual([
+      ["Mara", "LOCATION"],
+      ["The Tide Guild", "ARTICLE"],
+    ]);
+
+    // Only the row that is a lore article gets the category.
+    expect((await save(read.id)).state).toBe("DONE");
+    expect(
+      await prisma.loreArticle.findMany({
+        select: { title: true, category: { select: { name: true } } },
+      }),
+    ).toEqual([{ title: "The Tide Guild", category: { name: "Trade" } }]);
+  }, 40_000);
+
   it("says why files can't be read, and deletes them", async () => {
     const read = await start({ "notes.zip": strToU8("not a zip") });
     expect(read).toMatchObject({ state: "FAILED", review: null });
@@ -580,7 +611,7 @@ describe("Imports (integration)", () => {
         result: { parts: [{ undo: "possible" }, { undo: "done" }] },
       });
       expect(stopped.error).toMatch(
-        /P5.*Loreum undid 1 of 2 parts of this import, the newest first\./,
+        /P5.*Only 1 of 2 parts of this import were undone\./,
       );
       expect(await countPeople()).toBe(PART_SIZE);
 
@@ -789,7 +820,7 @@ describe("Imports (integration)", () => {
         },
         { timeout: 20_000, interval: 100 },
       );
-      expect(ended.error).toContain("Loreum undid 1 of 2 parts");
+      expect(ended.error).toContain("Only 1 of 2 parts");
       expect(await countPeople()).toBe(PART_SIZE);
       await undoImport(body.id, author).expect(404);
     }, 90_000);
@@ -823,7 +854,7 @@ describe("Imports (integration)", () => {
       const stalled = await settled(read.id);
 
       expect(stalled.state).toBe("DONE");
-      expect(stalled.error).toMatch(/^Undoing stopped before it was done\./);
+      expect(stalled.error).toMatch(/^The undo stopped partway\./);
       await undoImport(read.id).expect(202);
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
@@ -887,7 +918,7 @@ describe("Imports (integration)", () => {
     await stalled(11);
     const { body } = await now();
     expect(body.state).toBe("READY");
-    expect(body.error).toMatch(/^Saving stopped before it was done\./);
+    expect(body.error).toMatch(/^The import stopped partway\./);
     expect((await save(read.id)).state).toBe("DONE");
   }, 40_000);
 
@@ -989,7 +1020,7 @@ describe("Imports (integration)", () => {
     const failed = await settled(read.id);
 
     expect(failed).toMatchObject({ state: "READY", choices: earlier });
-    expect(failed.error).toContain("the earlier ones are back");
+    expect(failed.error).toContain("your earlier choices are back");
     expect(failed.review!.records).toEqual([
       expect.objectContaining({ name: "Mara", secret: true }),
     ]);
@@ -1069,7 +1100,7 @@ describe("Imports (integration)", () => {
     const stopped = await save(read.id);
 
     expect(stopped).toMatchObject({ state: "READY", result: null });
-    expect(stopped.error).toMatch(/^B \(B\.md\) couldn't be saved\./);
+    expect(stopped.error).toMatch(/^B \(B\.md\) couldn't be imported\./);
     expect(await prisma.loreArticle.count({ where: { projectId } })).toBe(0);
     // It can be saved once the reason is gone.
     vi.restoreAllMocks();

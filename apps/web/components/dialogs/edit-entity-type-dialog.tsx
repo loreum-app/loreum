@@ -24,14 +24,12 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Switch } from "@loreum/ui/switch";
-import { Textarea } from "@loreum/ui/textarea";
 import type { ItemType, ItemTypeWithCount } from "@loreum/types";
-import { EntityTypeIconPicker } from "@/components/entity-type-icon-picker";
 import {
-  EntityTypeColorPicker,
-  pickerColor,
-} from "@/components/entity-type-color-picker";
+  EntityTypeForm,
+  entityTypeValues,
+  type EntityTypeValues,
+} from "@/components/dialogs/entity-type-form";
 import { designerPath } from "@/lib/sheet-designer";
 
 export type EditableEntityType = Pick<
@@ -79,7 +77,7 @@ export function EditEntityTypeDialog({
     <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent>
         {open && entityType && (
-          <EntityTypeForm
+          <EditForm
             key={entityType.id}
             onDirtyChange={guarded.onDirtyChange}
             projectSlug={projectSlug}
@@ -97,7 +95,7 @@ export function EditEntityTypeDialog({
   );
 }
 
-interface EntityTypeFormProps {
+interface EditFormProps {
   projectSlug: string;
   entityType: EditableEntityType;
   otherTypes: EditableEntityType[];
@@ -110,7 +108,7 @@ interface EntityTypeFormProps {
 }
 
 // Mounted fresh on every open, so initial state comes straight from props.
-function EntityTypeForm({
+function EditForm({
   projectSlug,
   entityType,
   otherTypes,
@@ -120,59 +118,8 @@ function EntityTypeForm({
   onDeleted,
   onDirtyChange,
   close,
-}: EntityTypeFormProps) {
-  const [name, setName] = useState(entityType.name);
-  const [description, setDescription] = useState(entityType.description ?? "");
-  const [icon, setIcon] = useState(entityType.icon ?? "");
-  const [color, setColor] = useState(pickerColor(entityType.color));
-  const [actsAsCharacter, setActsAsCharacter] = useState(
-    entityType.actsAsCharacter,
-  );
-  const [submitting, setSubmitting] = useState(false);
+}: EditFormProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
-  const [error, setError] = useState<string | null>(null);
-
-  const dirty =
-    name !== entityType.name ||
-    description !== (entityType.description ?? "") ||
-    icon !== (entityType.icon ?? "") ||
-    color !== pickerColor(entityType.color) ||
-    actsAsCharacter !== entityType.actsAsCharacter;
-  useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || submitting) return;
-
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await api<ItemTypeWithCount>(
-        `/projects/${projectSlug}/entity-types/${entityType.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: name.trim(),
-            description: description.trim(),
-            icon: icon.trim(),
-            color,
-            actsAsCharacter,
-          }),
-        },
-      );
-      onUpdated(entityType.slug, updated);
-      close();
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to update entity type",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   if (confirmingDelete) {
     return (
@@ -189,75 +136,44 @@ function EntityTypeForm({
     );
   }
 
+  const save = async (values: EntityTypeValues) => {
+    const updated = await api<ItemTypeWithCount>(
+      `/projects/${projectSlug}/entity-types/${entityType.slug}`,
+      { method: "PATCH", body: JSON.stringify(values) },
+    );
+    onUpdated(entityType.slug, updated);
+    close();
+  };
+
   return (
-    <form onSubmit={handleSubmit}>
+    <>
       <DialogHeader>
         <DialogTitle>Edit entity type</DialogTitle>
         <DialogDescription>
           Rename the type or change how it is described in your world.
         </DialogDescription>
       </DialogHeader>
-
-      <div className="mt-4 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="eet-name">Name</Label>
-          <Input
-            id="eet-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={50}
-            autoFocus
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="eet-description">Description</Label>
-          <Textarea
-            id="eet-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder={`${name || entityType.name} in your world`}
-            maxLength={500}
-          />
-        </div>
-        <div className="flex gap-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            <Label htmlFor="eet-icon">Icon</Label>
-            <EntityTypeIconPicker
-              id="eet-icon"
-              value={icon}
-              color={color}
-              onChange={setIcon}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="eet-color">Color</Label>
-            <EntityTypeColorPicker
-              id="eet-color"
-              value={color}
-              onChange={setColor}
-            />
-          </div>
-        </div>
-        {hasQuests && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-            <div className="space-y-1">
-              <Label htmlFor="eet-characters">These are characters</Label>
-              <p
-                id="eet-characters-hint"
-                className="text-sm text-muted-foreground"
-              >
-                They can speak in conversations, give quests, and appear on a
-                quest&apos;s cards.
-              </p>
-            </div>
-            <Switch
-              id="eet-characters"
-              aria-describedby="eet-characters-hint"
-              checked={actsAsCharacter}
-              onCheckedChange={setActsAsCharacter}
-            />
-          </div>
+      <EntityTypeForm
+        initial={entityTypeValues(entityType)}
+        hasQuests={hasQuests}
+        save={save}
+        failure="Failed to update entity type"
+        submitLabel="Save"
+        savingLabel="Saving..."
+        onDirtyChange={onDirtyChange}
+        autoFocus
+        secondaryAction={(saving) => (
+          <Button
+            type="button"
+            variant="ghost"
+            className="text-destructive hover:text-destructive"
+            onClick={() => setConfirmingDelete(true)}
+            disabled={saving}
+          >
+            Delete type
+          </Button>
         )}
+      >
         <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
           <p className="text-sm text-muted-foreground">
             Fields such as stats, units, and sections that every entry in this
@@ -270,24 +186,8 @@ function EntityTypeForm({
             Edit fields
           </Link>
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </div>
-
-      <DialogFooter className="mt-4 sm:justify-between">
-        <Button
-          type="button"
-          variant="ghost"
-          className="text-destructive hover:text-destructive"
-          onClick={() => setConfirmingDelete(true)}
-          disabled={submitting}
-        >
-          Delete type
-        </Button>
-        <Button type="submit" disabled={submitting || !name.trim()}>
-          {submitting ? "Saving..." : "Save"}
-        </Button>
-      </DialogFooter>
-    </form>
+      </EntityTypeForm>
+    </>
   );
 }
 

@@ -249,7 +249,7 @@ export function PlotPointForm({
         />
       </div>
       <div className="space-y-1.5">
-        <Label>Entities</Label>
+        <Label htmlFor={`${idPrefix}-entities`}>Entities</Label>
         <div className="flex flex-wrap items-center gap-1.5">
           {values.entitySlugs.map((slug) => {
             const name = entities.find((e) => e.slug === slug)?.name ?? slug;
@@ -276,6 +276,7 @@ export function PlotPointForm({
             );
           })}
           <Combobox
+            id={`${idPrefix}-entities`}
             options={entities
               .filter((e) => !values.entitySlugs.includes(e.slug))
               .map((e) => ({ value: e.slug, label: e.name }))}
@@ -290,8 +291,9 @@ export function PlotPointForm({
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label>Location</Label>
+          <Label htmlFor={`${idPrefix}-location`}>Location</Label>
           <Combobox
+            id={`${idPrefix}-location`}
             options={entities
               .filter((e) => e.type === "LOCATION")
               .map((e) => ({ value: e.slug, label: e.name }))}
@@ -308,8 +310,9 @@ export function PlotPointForm({
           />
         </div>
         <div className="space-y-1.5">
-          <Label>Timeline event</Label>
+          <Label htmlFor={`${idPrefix}-event`}>Timeline event</Label>
           <Combobox
+            id={`${idPrefix}-event`}
             options={timelineEvents.map((e) => ({
               value: e.id,
               label: e.name,

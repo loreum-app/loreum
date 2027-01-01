@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { MAX_NAME_CANDIDATES } from "@loreum/types";
 import type {
   DismissUnlinkedNameRequest,
   LinkUnlinkedNamesRequest,
+  ShownUnlinkedPlaces,
   ReferenceTargetModel,
   UnlinkedRecordRef,
 } from "@loreum/types";
@@ -46,6 +48,42 @@ class SourceRefDto {
   @IsString()
   @MaxLength(64)
   id!: string;
+}
+
+/** The list that the author has open; see GET .../unlinked/places. */
+class ShownPlacesDto implements ShownUnlinkedPlaces {
+  @ApiPropertyOptional({ type: TargetRefDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TargetRefDto)
+  target?: TargetRefDto;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  sharedName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  dismissed?: boolean;
+}
+
+class ShownPlacesOfRecordsDto extends ShownPlacesDto {
+  @ApiProperty({ type: [SourceRefDto], maxItems: MAX_LINKED_RECORDS })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_LINKED_RECORDS)
+  @ValidateNested({ each: true })
+  @Type(() => SourceRefDto)
+  sources!: SourceRefDto[];
 }
 
 class ChosenPlaceDto {
@@ -124,13 +162,22 @@ export class LinkUnlinkedNamesDto implements LinkUnlinkedNamesRequest {
   @ValidateNested()
   @Type(() => AllPlacesDto)
   all?: AllPlacesDto;
+
+  @ApiPropertyOptional({
+    type: ShownPlacesDto,
+    description: "Answer with what the changed records now have of this list",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ShownPlacesDto)
+  shown?: ShownPlacesDto;
 }
 
 export class DismissUnlinkedNameDto implements DismissUnlinkedNameRequest {
-  @ApiProperty({ type: [TargetRefDto], maxItems: 20 })
+  @ApiProperty({ type: [TargetRefDto], maxItems: MAX_NAME_CANDIDATES })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(20)
+  @ArrayMaxSize(MAX_NAME_CANDIDATES)
   @ValidateNested({ each: true })
   @Type(() => TargetRefDto)
   targets!: TargetRefDto[];
@@ -150,4 +197,13 @@ export class DismissUnlinkedNameDto implements DismissUnlinkedNameRequest {
   @ApiProperty({ description: "False takes an earlier dismissal back" })
   @IsBoolean()
   dismissed!: boolean;
+
+  @ApiPropertyOptional({
+    type: ShownPlacesOfRecordsDto,
+    description: "Answer with what these records now have of this list",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ShownPlacesOfRecordsDto)
+  shown?: ShownPlacesOfRecordsDto;
 }

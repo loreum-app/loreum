@@ -237,9 +237,12 @@ export function restoreDraft<T>(
 export function restoreDraftOf<T>(
   key: string,
   savedFor: (draft: Record<string, unknown>) => T | undefined,
+  /** Gives a draft kept by an earlier version of the form today's shape. */
+  upgrade: (draft: Record<string, unknown>) => unknown = (draft) => draft,
 ): T | undefined {
-  const draft = readDraft(key);
-  if (draft === undefined) return undefined;
+  const kept = readDraft(key);
+  if (kept === undefined) return undefined;
+  const draft = isPlainObject(kept) ? upgrade(kept) : kept;
   const saved = isPlainObject(draft) ? savedFor(draft) : undefined;
   if (
     saved !== undefined &&

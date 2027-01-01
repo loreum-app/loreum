@@ -126,14 +126,14 @@ export function ProblemReport({ problems, ...rest }: ReportProps) {
     <div className="space-y-8">
       <ProblemGroup
         title="Problems"
-        hint="These can't all be true as they are written."
+        hint="These can't all be true."
         icon={CircleAlert}
         problems={open.filter(({ likely }) => likely)}
         {...rest}
       />
       <ProblemGroup
         title="Possible problems"
-        hint="These may be what you intend."
+        hint="These may be on purpose."
         icon={CircleHelp}
         problems={open.filter(({ likely }) => !likely)}
         {...rest}
@@ -149,7 +149,7 @@ export function ProblemReport({ problems, ...rest }: ReportProps) {
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
-              A dismissed problem comes back when what it is about changes.
+              These come back if you change what they&apos;re about.
             </p>
             <ProblemList problems={dismissed} {...rest} />
           </CollapsibleContent>

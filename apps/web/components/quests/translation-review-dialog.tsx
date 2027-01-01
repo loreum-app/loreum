@@ -84,7 +84,7 @@ export function TranslationReviewDialog({
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
         setError(
-          "The story changed since you opened this, so the sheet was checked again. Look at it once more, then save.",
+          "The story changed since you opened this. Check the sheet once more, then save.",
         );
         setReview(null);
         setAttempt((count) => count + 1);
@@ -154,9 +154,7 @@ function ReviewLists({
   const others = [
     ...(unchanged ? [`${counted(unchanged, "row")} already saved`] : []),
     ...(superseded
-      ? [
-          `${counted(superseded, "row")} from an older sheet than the saved translation`,
-        ]
+      ? [`${counted(superseded, "row")} older than the saved translation`]
       : []),
     ...(empty ? [`${counted(empty, "row")} without a translation`] : []),
   ];
@@ -170,7 +168,7 @@ function ReviewLists({
     >
       <Group
         title="Check these"
-        hint="Variables, tags, or formatting marks differ from the original, so the game may show them wrong."
+        hint="The variables, tags, or formatting don't match the original, so these may look wrong in your game."
         list={review.mismatched}
       >
         <label className="mt-2 flex w-fit cursor-pointer items-center gap-2">
@@ -180,15 +178,15 @@ function ReviewLists({
       </Group>
       <Group
         title="Out of date"
-        hint="The original changed after the sheet was made. These are saved, and show as out of date until they are translated again."
+        hint="The original has changed since. These are saved too, but marked as out of date."
         list={review.outOfDate}
       />
       {unknown.count > 0 && (
         <section aria-label="Not found">
           <h3 className="text-sm font-semibold">Not found: {unknown.count}</h3>
           <p className="mt-0.5 text-muted-foreground">
-            No text has these ids. The line may have been deleted, or the sheet
-            may be from another world. They aren&apos;t saved.
+            These won&apos;t be saved. The lines may have been deleted, or the
+            sheet is from another world.
           </p>
           <p className="mt-2 break-all">
             {unknown.rows.map(({ row, id }) => `row ${row} (${id})`).join(", ")}
@@ -201,7 +199,7 @@ function ReviewLists({
       <Group title="Changed" list={review.changed} />
       {others.length > 0 && (
         <p className="text-muted-foreground">
-          Nothing happens to {new Intl.ListFormat("en").format(others)}.
+          Skipped: {new Intl.ListFormat("en").format(others)}.
         </p>
       )}
     </div>

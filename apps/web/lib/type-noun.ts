@@ -16,7 +16,7 @@ function singularWord(word: string): string {
 export function singularTypeName(name: string): string {
   return name
     .toLowerCase()
-    .split(" and ")
+    .split(/ (?:and|&) /)
     .map((part) => part.replace(/\S+$/, singularWord))
     .join(" or ");
 }

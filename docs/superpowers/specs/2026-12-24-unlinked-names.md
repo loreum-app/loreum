@@ -11,8 +11,9 @@ timeline events, and quests. Texts are the ones the reference index reads
 | Place               | Shows                                                                       |
 | ------------------- | --------------------------------------------------------------------------- |
 | Unlinked names page | Every record with places, the most first, and the names two records share   |
+| The same page       | "Names left unlinked": every name that authors said no to                   |
 | A record's page     | "Mentioned but not linked": the places in other texts that name this record |
-| The same page       | "Names without a link": the names in this record's own texts                |
+| That record's page  | "Names without a link": the names in this record's own texts                |
 
 A scene's page and every place in the first two lists link to the names in that
 one text. A record's page has neither list for players or in a read-only world.
@@ -99,8 +100,24 @@ whose secret name "Wraith" is, even when another record is openly called that.
 the sentence, and the words, never the words themselves. A place comes back when
 its sentence changes. Places that read the same, such as the lines of a list,
 have the same hash, because linking one would renumber the others; the button
-says how many a no covers. "Ignore this name" keeps a row without a text and hides
+says how many a no covers. The answer to a no or a link says what the open list
+has left in the changed records, so going through a list needs no other search
+of the world. "Ignore this name" keeps a row without a text and hides
 every place of that name for that record. Both can be taken back.
+
+The Unlinked names page lists every name with a no that still applies, for each
+record: never suggested, or with how many places were refused. It opens to those
+places. The search of the world counts them as it goes. For the names that are
+never suggested, the names of the records with a row are hashed and compared, so
+such a name is listed when no text has it.
+
+A row that matches no name or no place hides nothing, so it isn't listed. That
+happens when a record is renamed or deleted, or a sentence changes. The row is
+kept, because an undo can bring the name or the sentence back, and the no then
+applies and is listed again.
+
+After a no, the page adds the name to the list itself. When one is taken back,
+it searches the world again, because the places belong among the open ones.
 
 They are not in the world's history: they change no record, and an entry for
 each would hide the edits that do. They are not in the project export either.

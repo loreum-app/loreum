@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { UnlinkedNamePlace, UnlinkedNamePlaces } from "@loreum/types";
-import { inGroups, withRecordsReadAgain } from "./places";
+import type {
+  ReferenceTarget,
+  UnlinkedNamePlace,
+  UnlinkedNamePlaces,
+} from "@loreum/types";
+import { inGroups, refusedAfter, withRecordsReadAgain } from "./places";
 
 const lore = (id: string) => ({ model: "LoreArticle", id });
 const place = (id: string, record: string) =>
@@ -90,4 +94,52 @@ it("groups places so that no group touches more than 20 records", () => {
     groups.map((group) => new Set(group.map(({ source }) => source.id)).size),
   ).toEqual([20, 2]);
   expect(groups.flat()).toHaveLength(45);
+});
+
+describe("the refused names after a change", () => {
+  const record = (id: string) =>
+    ({ model: "Entity", id, name: id }) as ReferenceTarget;
+  const row = (id: string, never: boolean, places: number) => ({
+    target: record(id),
+    name: id,
+    never,
+    places,
+  });
+  const change = (
+    id: string,
+    by: "place" | "name",
+    dismissed: boolean,
+    places: number,
+  ) => ({ dismissed, by, places, names: [{ target: record(id), name: id }] });
+
+  it("adds a name in its place in the list, and counts more refused places of it", () => {
+    const before = [row("Bram", true, 0), row("Will", false, 1)];
+    const once = refusedAfter(before, change("Kael", "place", true, 2));
+    expect(once).toEqual([
+      row("Bram", true, 0),
+      row("Kael", false, 2),
+      row("Will", false, 1),
+    ]);
+    expect(refusedAfter(once, change("Kael", "name", true, 3))[1]).toEqual(
+      row("Kael", true, 5),
+    );
+  });
+
+  it("keeps a name while some of its places are refused, and drops it after the last", () => {
+    const some = refusedAfter(
+      [row("Kael", false, 3)],
+      change("Kael", "place", false, 2),
+    );
+    expect(some).toEqual([row("Kael", false, 1)]);
+    expect(refusedAfter(some, change("Kael", "place", false, 1))).toEqual([]);
+  });
+
+  it("drops a name that is allowed again, however many places it has", () => {
+    expect(
+      refusedAfter(
+        [row("Kael", true, 250)],
+        change("Kael", "name", false, 100),
+      ),
+    ).toEqual([]);
+  });
 });

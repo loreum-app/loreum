@@ -72,10 +72,17 @@ interface CreateEntityDialogProps {
    * the dialog a new `key` when it changes.
    */
   initialName?: string;
+  /** Values the type's fields start with. Read on mount only, as the name is. */
+  initialFields?: FieldValues;
+  /** Said under the title, in place of the usual line. */
+  description?: string;
+  /** Saves the entity, for a caller that saves something else with it. */
+  create?: (body: CreateEntityRequest) => Promise<Entity>;
   onCreated: (entity: Entity) => void;
 }
 
 const NO_FIELDS: FieldDefinition[] = [];
+const NO_VALUES: FieldValues = {};
 /** Fields that take the dialog's full width; the others share a row. */
 const WIDE_FIELDS: FieldType[] = ["textarea", "table"];
 
@@ -86,6 +93,9 @@ export function CreateEntityDialog({
   defaultType,
   itemTypeId,
   initialName,
+  initialFields = NO_VALUES,
+  description: dialogDescription = "Add to your world",
+  create,
   onCreated,
 }: CreateEntityDialogProps) {
   const [name, setName] = useState(initialName ?? "");
@@ -115,7 +125,7 @@ export function CreateEntityDialog({
         : "entity";
   const typeFields =
     type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
-  const [itemValues, setItemValues] = useState<FieldValues>({});
+  const [itemValues, setItemValues] = useState<FieldValues>(initialFields);
   // A world with ready-made species links a character to a record.
   const speciesField = useSpeciesLinkField(
     projectSlug,
@@ -167,7 +177,7 @@ export function CreateEntityDialog({
     setDescription(EMPTY_SECTIONED_TEXT);
     setSecrets("");
     setNotes(EMPTY_SECTIONED_TEXT);
-    setItemValues({});
+    setItemValues(initialFields);
     setKnowledge(KNOWN_TO_EVERYONE);
     setShowMore(false);
     setError(null);
@@ -192,7 +202,11 @@ export function CreateEntityDialog({
       orgIdeology,
     ].some((value) => value !== "") ||
     !isEmptyFieldValue(speciesId) ||
-    Object.values(itemValues).some((value) => !isEmptyFieldValue(value));
+    Object.entries(itemValues).some(
+      ([key, value]) =>
+        value !== initialFields[key] &&
+        !(isEmptyFieldValue(value) && isEmptyFieldValue(initialFields[key])),
+    );
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -260,10 +274,12 @@ export function CreateEntityDialog({
     }
 
     try {
-      const entity = await api<Entity>(`/projects/${projectSlug}/entities`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const entity = create
+        ? await create(body)
+        : await api<Entity>(`/projects/${projectSlug}/entities`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
       resetFields();
       onCreated(entity);
     } catch (err) {
@@ -286,7 +302,7 @@ export function CreateEntityDialog({
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New {noun}</DialogTitle>
-            <DialogDescription>Add to your world</DialogDescription>
+            <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
 
           <div className="mt-4 space-y-4">

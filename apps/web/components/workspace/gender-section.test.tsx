@@ -73,7 +73,7 @@ function renderSection({
 
 /** Opens the field's suggestions and picks one. */
 function choose(field: string, option: string) {
-  fireEvent.click(screen.getByRole("button", { name: field }));
+  fireEvent.click(screen.getByLabelText(field));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: option }),
   );
@@ -110,12 +110,8 @@ describe("GenderSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit gender" }));
 
-    expect(screen.getByRole("button", { name: "Gender" })).toHaveTextContent(
-      "Male",
-    );
-    expect(
-      screen.queryByRole("button", { name: "Pronouns" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Gender")).toHaveTextContent("Male");
+    expect(screen.queryByLabelText("Pronouns")).not.toBeInTheDocument();
     expect(screen.queryByText(/Suggested pronouns/)).not.toBeInTheDocument();
   });
 
@@ -131,14 +127,12 @@ describe("GenderSection", () => {
     choose("Gender", "Female");
 
     expect(screen.getByText("Suggested pronouns: she/her")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Pronouns" })).toHaveTextContent(
+    expect(screen.getByLabelText("Pronouns")).toHaveTextContent(
       "Choose or type pronouns",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Use she/her" }));
-    expect(screen.getByRole("button", { name: "Pronouns" })).toHaveTextContent(
-      "she/her",
-    );
+    expect(screen.getByLabelText("Pronouns")).toHaveTextContent("she/her");
     expect(screen.queryByText(/Suggested pronouns/)).not.toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
@@ -219,9 +213,7 @@ describe("GenderSection", () => {
 
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Gender" })).toHaveTextContent(
-      "Female",
-    );
+    expect(screen.getByLabelText("Gender")).toHaveTextContent("Female");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -376,7 +368,7 @@ describe("GenderSection", () => {
     const { onSave } = renderSection();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit gender" }));
-    fireEvent.click(screen.getByRole("button", { name: "Gender" }));
+    fireEvent.click(screen.getByLabelText("Gender"));
     const popup = within(screen.getByRole("dialog"));
     fireEvent.change(popup.getByRole("textbox"), { target: { value: "Man" } });
     fireEvent.keyDown(popup.getByRole("textbox"), { key: "Enter" });

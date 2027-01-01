@@ -438,7 +438,7 @@ describe("Voice scripts and translation sheets (integration)", () => {
         .expect(409);
 
       expect(res.body.message).toBe(
-        "The story changed since this page showed it. Look at it again, then repeat this.",
+        "The story has changed since you opened this. Check it, then try again.",
       );
       expect((await summary()).hasRecorded).toBe(false);
     });
@@ -589,7 +589,7 @@ describe("Voice scripts and translation sheets (integration)", () => {
     it("adds the texts of quests to the lines", async () => {
       const rows = await sheet({ language: "fr", quest });
 
-      expect(only(rows, "Id", "Kind", "Original")).toEqual([
+      expect(only(rows, "Id", "Type", "Original")).toEqual([
         [`${quest}_DisplayName`, "Quest name", "Lamp oil"],
         [`${quest}_Summary`, "Quest summary", "Bring oil to Mara Voss."],
         [`${ARRIVE}_DisplayName`, "Step title", "Arrive"],

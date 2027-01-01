@@ -379,6 +379,31 @@ export const RECORD_LINKS: GameTable = {
   ],
 };
 
+export const RECORD_REQUIREMENTS: GameTable = {
+  name: "RecordRequirements",
+  description:
+    "One row per record that needs a level, because it is past a level line of a skill tree or tech tree, or needs a record that is.",
+  columns: [
+    rowId("The record's id."),
+    id("RecordId", "Records", "The same id."),
+    {
+      name: "Level",
+      type: "integer",
+      description: "The level a player needs. 0 for none.",
+    },
+    textColumn(
+      "LevelName",
+      "The name of the line, for a line without a level, such as Bronze Age.",
+    ),
+    {
+      name: "LevelNameOrder",
+      type: "integer",
+      description:
+        "The place of LevelName among the world's names, from 1. A higher one comes later. 0 for none.",
+    },
+  ],
+};
+
 export const FIELDS: GameTable = {
   name: "Fields",
   description: "What each column of the sheet tables is, for labels in a UI.",
@@ -435,6 +460,7 @@ export const FIXED_TABLES: readonly GameTable[] = [
   FACTS,
   RECORDS,
   RECORD_LINKS,
+  RECORD_REQUIREMENTS,
   FIELDS,
 ];
 

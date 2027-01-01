@@ -18,7 +18,26 @@ export interface Sheet {
 }
 
 /** Columns past this are ignored. */
-export const MAX_COLUMNS = 60;
+export const MAX_COLUMNS = 100;
+
+/**
+ * The first cell of the instructions in Loreum's blank spreadsheet. They are
+ * known by it and not by the sheet's name, which a person's own can have.
+ */
+export const GUIDE_MARK = "Loreum import instructions";
+
+/**
+ * The most rows that those instructions take. They don't count as rows of the
+ * import. The longest that import-template.ts writes, with a full workbook of
+ * full sheets, has about 9,100.
+ */
+export const MAX_GUIDE_ROWS = 10_000;
+
+/** Whether these are the rows of those instructions, which hold no records. */
+export function isGuide([titles]: readonly SheetRow[]): boolean {
+  const first = titles?.cells.get(0);
+  return first !== undefined && "text" in first && first.text === GUIDE_MARK;
+}
 
 export const tooManyRows = (maxRows: number) =>
-  `One import can hold ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import the parts one after another.`;
+  `One import can have up to ${maxRows.toLocaleString("en-US")} rows. Split the spreadsheet and import one part at a time.`;

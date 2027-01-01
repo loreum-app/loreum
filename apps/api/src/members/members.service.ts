@@ -345,7 +345,7 @@ export class MembersService {
     const kind = project.kind;
     if (dto.role === "AUTHOR" && viewer.role !== "OWNER") {
       throw new ForbiddenException(
-        `Only the world's owner can invite ${plural(roleLabel(kind, "AUTHOR"))}, because each one takes a seat.`,
+        `Only the world's owner can invite ${plural(roleLabel(kind, "AUTHOR"))}.`,
       );
     }
     if (dto.role === "AUTHOR" && dto.characterId) {
@@ -390,7 +390,7 @@ export class MembersService {
         const { used, held, limit } = allowance.players;
         if (limit !== null && used + held + 1 > limit) {
           throw new ForbiddenException(
-            `${project.name} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} place, counting places held by unused invites. Revoke an invite or remove someone to free a place.`,
+            `${project.name} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} places. Revoke an invite or remove someone first.`,
           );
         }
       }
@@ -1276,7 +1276,7 @@ function assertPlayerPlace(
   if (limit !== null && used + heldByLinks >= limit) {
     throw new ForbiddenException(
       heldByLinks > 0
-        ? `${worldName} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} place: members take ${used} of its ${limit}, and unused invite links hold ${heldByLinks}. Revoke a link or remove someone to free a place.`
+        ? `${worldName} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} places. Revoke an unused invite or remove someone first.`
         : `${worldName} has all the ${players} its plan allows (${limit}).`,
     );
   }

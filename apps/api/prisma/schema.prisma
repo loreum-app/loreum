@@ -425,6 +425,7 @@ model Project {
 
   /// Slugs entities had before a rename, so their old addresses still resolve.
   entityFormerSlugs EntityFormerSlug[]
+  treeLayouts       TreeLayout[]
 
   // Storyboard
   plotlines       Plotline[]
@@ -497,6 +498,9 @@ model Entity {
   secrets        String?            @db.Text
   notes          String?            @db.Text
   imageUrl       String?
+  /// The record's own icon, by its name in the web app's icon picker. Shown
+  /// when it has no image; null shows its type's icon.
+  icon           String?
   /// A kind the world defines for this built-in type (EntityFieldSchema.kinds),
   /// such as "Droid". Fields of that kind apply to the entity.
   kind           String?
@@ -540,6 +544,8 @@ model Entity {
 
   // Maps
   mapPlacements MapPlacement[]
+  treePlaces    TreePlace[]
+  treesOfLink   TreeLayout[]    @relation("TreeLink")
   mapRegions    MapRegion[]
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
@@ -791,9 +797,92 @@ model ItemType {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   items   Item[]
+  trees   TreeLayout[]
 
   @@unique([projectId, slug])
   @@map("item_types")
+}
+
+/// Which way a skill tree or tech tree reads: "down" has what is needed first
+/// at the top, "up" at the bottom, and "across" on the left.
+enum TreeDirection {
+  down
+  up
+  across
+}
+
+/// How one tree on the relationship chart is laid out. A tree shows one custom
+/// type, or everything with a line when itemTypeId is null; with a link, only
+/// the entries whose link field holds that record, such as the spells of one
+/// school. Its changes, and those of its places, are recorded as changes of
+/// the layout in the audit ledger. A tree without a row has the usual
+/// direction, and the app arranges its cards.
+///
+/// The unique key is NULLS NOT DISTINCT, which Prisma can't express, so the
+/// tree of everything has one row per world too. Only the migration
+/// 20270414000100_tree_layouts says so: a generated migration must keep that
+/// index as it is.
+model TreeLayout {
+  id           String         @id @default(cuid())
+  projectId    String
+  itemTypeId   String?
+  /// The key of the type's link field, and the record it holds.
+  linkField    String?
+  linkEntityId String?
+  /// Null until an author chooses one.
+  direction    TreeDirection?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  itemType   ItemType?   @relation(fields: [itemTypeId], references: [id], onDelete: Cascade)
+  linkEntity Entity?     @relation("TreeLink", fields: [projectId, linkEntityId], references: [projectId, id], onDelete: Cascade)
+  places     TreePlace[]
+  levels     TreeLevel[]
+
+  @@unique([projectId, itemTypeId, linkField, linkEntityId])
+  /// Target of the composite foreign key that keeps places inside one world.
+  @@unique([projectId, id])
+  @@index([itemTypeId])
+  @@index([linkEntityId])
+  @@map("tree_layouts")
+}
+
+/// Where a card is in a tree, in pixels, whichever way the tree reads. forward
+/// grows from what is needed first to what comes later, and side to the right,
+/// or downwards in a tree that reads across. The app arranges a tree without
+/// any places.
+model TreePlace {
+  projectId String
+  layoutId  String
+  entityId  String
+  forward   Int
+  side      Int
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+  entity Entity     @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([layoutId, entityId])
+  @@index([entityId])
+  @@map("tree_places")
+}
+
+/// A line across a tree. Every card past it needs its level or its name, of
+/// which exactly one is set. See packages/references/src/tree-levels.ts.
+model TreeLevel {
+  id        String  @id @default(cuid())
+  projectId String
+  layoutId  String
+  /// Where the line is, like a place's forward.
+  forward   Int
+  level     Int?
+  name      String?
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+
+  @@index([layoutId])
+  @@map("tree_levels")
 }
 
 // ── Entity Field Schemas (custom fields per built-in type) ──
@@ -1957,6 +2046,9 @@ model QuestPath {
   /// key, so undoing the deletion of an ending connects its path again; a
   /// path whose line is gone is left out of reads.
   endingLineId String?
+  /// The points its line on the flowchart passes through, in order, as a list
+  /// of { x, y } in pixels at 100% zoom. Null for a line drawn by itself.
+  points       Json?
 
   quest Quest      @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
   from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)

@@ -151,7 +151,7 @@ describe("readVault", () => {
     expect(kept).toEqual([0, 1, 2]);
     expect(warnings.map((w) => w.message)).toEqual([
       "The picture lost.png isn't in the files.",
-      expect.stringContaining("became a link"),
+      expect.stringContaining("imported as a link"),
     ]);
   });
 
@@ -301,13 +301,11 @@ describe("readVault", () => {
       { name: "Ana", secret: false, tags: [], category: null },
       { name: "Caches", secret: false, tags: [], category: null },
     ]);
-    expect(
-      warnings.map(({ message }) => message.split(" may mean")[0]),
-    ).toEqual([
-      'The name "Referee"',
-      'The folder "Entwurf"',
-      'The tag "draft"',
-      'The heading "Secrets"',
+    expect(warnings.map(({ message }) => message)).toEqual([
+      'The name "Referee" may mean a secret, so this record is hidden. You can untick Hidden under Records.',
+      'The folder "Entwurf" may mean a secret, so this record is hidden. You can untick Hidden under Records.',
+      'The tag "draft" may mean a secret, so this record is hidden. You can untick Hidden under Records.',
+      'The heading "Secrets" may mean a secret, so its text is hidden in this record. You can share it after the import.',
     ]);
   });
 
@@ -326,7 +324,9 @@ describe("readVault", () => {
     });
     expect(records[0]!.text).not.toContain("Mira");
     expect(records[0]!.sections[0]!.body).toContain("Mira did it.");
-    expect(warnings[0]!.message).toMatch(/^HTML that is nested too deep/);
+    expect(warnings[0]!.message).toBe(
+      "Loreum couldn't read the HTML in this record, so the text is hidden to be safe.",
+    );
   });
 
   it("reads lists of hundreds of thousands of tags and names", async () => {
@@ -423,7 +423,7 @@ describe("readVault", () => {
     expect(warnings).toEqual([
       {
         place: { file: "One.md" },
-        message: expect.stringContaining("can't be read"),
+        message: expect.stringContaining("couldn't read the properties"),
       },
     ]);
   });
@@ -452,7 +452,7 @@ describe("readVault", () => {
     expect(warnings.map((w) => [w.place.file, w.message])).toEqual([
       ["Templates", expect.stringContaining("1 note")],
       [".canvas", "1 file of this kind was left out."],
-      ["Note.md", expect.stringContaining("script parts were left out")],
+      ["Note.md", expect.stringContaining("left out: script")],
       ["Long.md", expect.stringContaining("too long")],
     ]);
   });
@@ -460,7 +460,7 @@ describe("readVault", () => {
   it("refuses more notes than one import can hold", async () => {
     await expect(
       read({ "1.md": "", "2.md": "", "3.md": "" }, 2),
-    ).rejects.toThrow("can hold 2 records");
+    ).rejects.toThrow("can have up to 2 records");
   });
 });
 
@@ -502,7 +502,7 @@ describe("a vault with one folder at its top", () => {
     expect(records[0]!.text).toMatch(
       /^```\nage: 34\n +more\n```\n\nA pilot\.$/,
     );
-    expect(warnings[0]!.message).toContain("can't be read");
+    expect(warnings[0]!.message).toContain("couldn't read the properties");
   });
 
   it("doesn't repeat a very long indent before every line of a quotation", async () => {

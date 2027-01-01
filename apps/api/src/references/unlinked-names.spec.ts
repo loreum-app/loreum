@@ -12,6 +12,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type {
   LinkUnlinkedNamesResult,
+  UnlinkedNamePlace,
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
 } from "@loreum/types";
@@ -24,7 +25,6 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { MAX_LINKED_RECORDS } from "./dto/unlinked-names.dto";
-import { MAX_CANDIDATES } from "./unlinked-names.service";
 
 type Method = "get" | "post" | "patch" | "put" | "delete";
 type Session = { cookie: string; csrfToken: string; userId: string };
@@ -128,7 +128,7 @@ describe("Names written without a link (integration)", () => {
     return res.body as LinkUnlinkedNamesResult;
   }
   const dismiss = (body: object) =>
-    call("put", "/references/unlinked/dismissals", body).expect(204);
+    call("put", "/references/unlinked/dismissals", body).expect(200);
 
   async function contentOf({ slug: address }: Made) {
     const res = await call("get", `/lore/${address}`).expect(200);
@@ -271,6 +271,7 @@ describe("Names written without a link (integration)", () => {
           [one, two].map(({ id }) => ({ model: "LoreArticle", id })),
         ),
         historyEntryId: expect.any(String),
+        places: null,
       });
       expect(await contentOf(one)).toBe(
         "[[Ilsa Vane]]'s hammer. `Ilsa Vane` and [[Ilsa Vane]].",
@@ -338,6 +339,7 @@ describe("Names written without a link (integration)", () => {
         left: [],
         changed: [],
         historyEntryId: null,
+        places: null,
       });
       await link({ places: [{ id: places[0]!.id, target: entityRef(will) }] });
 
@@ -505,7 +507,7 @@ describe("Names written without a link (integration)", () => {
 
     it("lists the first of many records that share a name, and always the one asked about", async () => {
       await prisma.entity.createMany({
-        data: Array.from({ length: MAX_CANDIDATES + 10 }, (_, i) => ({
+        data: Array.from({ length: 60 }, (_, i) => ({
           projectId,
           type: "CHARACTER" as const,
           name: "Guard",
@@ -517,8 +519,8 @@ describe("Names written without a link (integration)", () => {
 
       const { places } = await placesOf(last);
 
-      expect(places[0]).toMatchObject({ moreCandidates: 10 });
-      expect(places[0]!.candidates).toHaveLength(MAX_CANDIDATES + 1);
+      expect(places[0]).toMatchObject({ moreCandidates: 11 });
+      expect(places[0]!.candidates).toHaveLength(50);
       await link({ places: [{ id: places[0]!.id, target: entityRef(last) }] });
       expect(await contentOf(note)).toBe("[[Location:Guard|Guard]] fell.");
     });
@@ -933,6 +935,89 @@ describe("Names written without a link (integration)", () => {
       );
     });
 
+    async function guards(count: number) {
+      await prisma.entity.createMany({
+        data: Array.from({ length: count }, (_, i) => ({
+          projectId,
+          type: "CHARACTER" as const,
+          name: "Guard",
+          slug: `guard-${i}`,
+        })),
+      });
+    }
+
+    it.each([
+      ["a place", ({ id }: UnlinkedNamePlace) => ({ place: id })],
+      ["the name everywhere", () => ({ name: "Guard" })],
+    ])(
+      "takes a no to %s for as many records as a place offers, and takes it back",
+      async (_, no) => {
+        await guards(59);
+        const asked = await entity("LOCATION", "Guard");
+        await article("One", "Guard fell.");
+        const [place] = (await placesOf(asked)).places;
+        const answer = {
+          targets: place!.candidates.map(({ target }) => entityRef(target)),
+          ...no(place!),
+        };
+
+        await dismiss({ ...answer, dismissed: true });
+
+        expect(answer.targets).toHaveLength(50);
+        expect(await placesOf(asked)).toMatchObject({ total: 0, dismissed: 1 });
+        expect((await summary()).refused).toHaveLength(50);
+
+        await dismiss({ ...answer, dismissed: false });
+        expect(await placesOf(asked)).toMatchObject({ total: 1, dismissed: 0 });
+        expect((await summary()).refused).toEqual([]);
+      },
+    );
+
+    it("answers a no and a link with what the open list has left in the records it asks about", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      const note = await article(
+        "One",
+        "Kael slept. Then Kael woke. Kael ate.",
+      );
+      await article("Two", "Kael fell.");
+      const { places } = await placesOf(kael);
+      const target = entityRef(kael);
+      const source = { model: "LoreArticle", id: note.id };
+      const inNote = async () =>
+        (
+          await call(
+            "get",
+            `/references/unlinked/places?targetModel=Entity&targetId=${kael.id}&source=LoreArticle:${note.id}`,
+          ).expect(200)
+        ).body as UnlinkedNamePlaces;
+      const [first, second] = places.filter(
+        ({ source }) => source.id === note.id,
+      );
+
+      const refused = await dismiss({
+        targets: [target],
+        place: first!.id,
+        dismissed: true,
+        shown: { target, sources: [source] },
+      });
+      expect(refused.body.places).toMatchObject({ total: 2, dismissed: 1 });
+      expect(refused.body.places).toEqual(await inNote());
+
+      const linked = await link({
+        places: [{ id: second!.id, target }],
+        shown: { target },
+      });
+      expect(linked.places).toMatchObject({ total: 1, dismissed: 1 });
+      expect(linked.places).toEqual(await inNote());
+
+      const quiet = await dismiss({
+        targets: [target],
+        place: first!.id,
+        dismissed: false,
+      });
+      expect(quiet.body).toEqual({ places: null });
+    });
+
     it("stores none of the words", async () => {
       const kael = await entity("CHARACTER", "Kael");
       await article("One", "Kael slept.", { secret: true });
@@ -947,6 +1032,146 @@ describe("Names written without a link (integration)", () => {
       const rows = await prisma.unlinkedNameDismissal.findMany();
       expect(rows).toHaveLength(1);
       expect(JSON.stringify(rows)).not.toMatch(/kael|slept/i);
+    });
+  });
+
+  describe("the names left unlinked", () => {
+    const refusals = async () =>
+      (await summary()).refused.map(({ target, ...refusal }) => ({
+        id: target.id,
+        ...refusal,
+      }));
+
+    it("lists a name whose last place was refused, apart from the open names", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      await article("Watch", "- Kael\n- Kael\n\nThen Kael slept.");
+      const { places } = await placesOf(kael);
+      const no = { targets: [entityRef(kael)], dismissed: true };
+      await dismiss({ ...no, place: places[0]!.id });
+
+      const partly = await summary();
+      expect(partly.named).toMatchObject([{ places: 1 }]);
+      expect(partly.refused).toMatchObject([
+        { target: { name: "Kael" }, name: "Kael", never: false, places: 2 },
+      ]);
+
+      await dismiss({ ...no, place: places[2]!.id });
+
+      expect(await summary()).toMatchObject({
+        named: [],
+        shared: [],
+        total: 0,
+      });
+      expect(await refusals()).toEqual([
+        { id: kael.id, name: "Kael", never: false, places: 3 },
+      ]);
+
+      await dismiss({ ...no, place: places[0]!.id, dismissed: false });
+      await dismiss({ ...no, place: places[2]!.id, dismissed: false });
+      expect(await refusals()).toEqual([]);
+    });
+
+    it("lists a name that is never suggested, also when no text has it, until it is allowed again", async () => {
+      const will = await entity("CHARACTER", "Will", {
+        names: [{ name: "The Grey Smith", secret: true }],
+      });
+      const note = await article("One", "Will ran. The Grey Smith fell.");
+      const never = { targets: [entityRef(will)], dismissed: true };
+      await dismiss({ ...never, name: "Will" });
+      await dismiss({ ...never, name: "The Grey Smith" });
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 1 },
+        { id: will.id, name: "Will", never: true, places: 1 },
+      ]);
+
+      await call("patch", `/lore/${note.slug}`, {
+        content: "Nobody came.",
+      }).expect(200);
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 0 },
+        { id: will.id, name: "Will", never: true, places: 0 },
+      ]);
+
+      await dismiss({ ...never, name: "Will", dismissed: false });
+      expect(await refusals()).toEqual([
+        { id: will.id, name: "The Grey Smith", never: true, places: 0 },
+      ]);
+    });
+
+    it("lists each record of a shared name that was refused, and shows the places of one name alone", async () => {
+      const town = await entity("LOCATION", "Saltmere", {
+        names: [{ name: "The White Port" }],
+      });
+      const ship = await entity("ITEM", "Saltmere");
+      await article("One", "Saltmere burned. The White Port fell.");
+      const { places } = await placesOf(town);
+      for (const { id, words } of places) {
+        await dismiss({
+          targets:
+            words === "Saltmere"
+              ? [entityRef(town), entityRef(ship)]
+              : [entityRef(town)],
+          place: id,
+          dismissed: true,
+        });
+      }
+
+      const found = await refusals();
+      expect(found).toHaveLength(3);
+      expect(found).toEqual(
+        expect.arrayContaining([
+          { id: town.id, name: "Saltmere", never: false, places: 1 },
+          { id: ship.id, name: "Saltmere", never: false, places: 1 },
+          { id: town.id, name: "The White Port", never: false, places: 1 },
+        ]),
+      );
+      const ofOneName = await placesOf(
+        town,
+        "&dismissed=true&name=the%20white%20port",
+      );
+      expect(ofOneName.places.map(({ words }) => words)).toEqual([
+        "The White Port",
+      ]);
+      expect(ofOneName).toMatchObject({ total: 1, dismissed: 1 });
+    });
+
+    it("leaves out a refusal that hides nothing any more, and lists it again when the old name is back", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      const bram = await entity("CHARACTER", "Bram");
+      const note = await article("One", "Bram slept.");
+      const [place] = (await placesOf(bram)).places;
+      await dismiss({
+        targets: [entityRef(bram)],
+        place: place!.id,
+        dismissed: true,
+      });
+      await dismiss({
+        targets: [entityRef(kael)],
+        name: "Kael",
+        dismissed: true,
+      });
+      expect(await refusals()).toHaveLength(2);
+
+      await call("patch", `/lore/${note.slug}`, {
+        content: "Bram slept badly.",
+      }).expect(200);
+      const renamed = await call("patch", `/entities/${kael.slug}`, {
+        name: "Corin",
+      }).expect(200);
+      expect(await refusals()).toEqual([]);
+      expect((await summary()).named).toMatchObject([
+        { target: { id: bram.id }, places: 1 },
+      ]);
+
+      await call("patch", `/entities/${renamed.body.slug}`, {
+        name: "Kael",
+      }).expect(200);
+      expect(await refusals()).toEqual([
+        { id: kael.id, name: "Kael", never: true, places: 0 },
+      ]);
+
+      await call("delete", `/entities/${kael.slug}`).expect(204);
+      expect(await refusals()).toEqual([]);
     });
   });
 });

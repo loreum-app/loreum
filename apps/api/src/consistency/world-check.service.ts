@@ -1,5 +1,6 @@
-import { ConflictException, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import type { WorldCheckResult, WorldProblem } from "@loreum/types";
+import { clientGone } from "../common/utils/until-client-leaves";
 import type { EntityNameRow } from "../entities/entity-names";
 import { entityNamesInclude } from "../entities/entity-names";
 import {
@@ -19,6 +20,7 @@ import { boundEventSelect } from "../timeline/period-bounds";
 import { Visibility } from "../world-access/visibility";
 import { DismissalsService } from "./dismissals.service";
 import { isEnglish } from "./english";
+import { SharedRuns } from "./shared-runs";
 import {
   checkWorld,
   problemKey,
@@ -45,10 +47,10 @@ type RowBounds = Pick<
 @Injectable()
 export class WorldCheckService {
   /**
-   * The worlds being checked now. Each process keeps its own list, so while a
-   * deploy switches releases a world can be checked once on each.
+   * One check of a world runs at a time. Each process keeps its own list, so
+   * while a deploy switches releases a world can be checked once on each.
    */
-  private readonly running = new Set<string>();
+  private readonly checks = new SharedRuns<WorldCheckResult>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -57,30 +59,35 @@ export class WorldCheckService {
     private readonly dismissals: DismissalsService,
   ) {}
 
-  /** Refuses with 409 while another check of the same world runs. */
-  async check(projectId: string, asker: Asker): Promise<WorldCheckResult> {
-    if (this.running.has(projectId)) {
-      throw new ConflictException(
-        "This world is being checked already. Try again in a moment.",
-      );
-    }
-    this.running.add(projectId);
-    try {
-      return await this.run(projectId, asker);
-    } finally {
-      this.running.delete(projectId);
-    }
+  /**
+   * Every author gets the same answer, so requests share a check. It ends
+   * early once each `signal` of theirs has fired. The search for hidden names
+   * takes the turn of the author who asked first.
+   */
+  check(
+    projectId: string,
+    { userId, signal }: Asker,
+  ): Promise<WorldCheckResult> {
+    return this.checks.join(
+      projectId,
+      (unwanted) => this.run(projectId, { userId, signal: unwanted }),
+      signal,
+    );
   }
 
   private async run(
     projectId: string,
-    asker: Asker,
+    asker: Asker & { signal: AbortSignal },
   ): Promise<WorldCheckResult> {
+    const endIfUnwanted = () => {
+      if (asker.signal.aborted) throw clientGone();
+    };
     const [world, deadLinks, hiddenInEvents] = await Promise.all([
       this.load(projectId),
       this.deadLinks(projectId),
       this.names.hiddenInEvents(projectId, asker),
     ]);
+    endIfUnwanted();
     const found = [
       ...checkWorld(world),
       ...hiddenNameProblems(world.events, hiddenInEvents ?? []),
@@ -89,6 +96,7 @@ export class WorldCheckService {
       ...found.map(({ key }) => key),
       ...deadLinks.map(({ key }) => key),
     ]);
+    endIfUnwanted();
     // Dismissed problems never take the place of one still to look at.
     const all = [...found, ...deadLinks];
     const listed = [

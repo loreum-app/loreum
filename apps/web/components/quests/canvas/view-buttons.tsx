@@ -5,9 +5,15 @@ import { Maximize, Minus, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 
 /** Keeps the whole flowchart clear of the toolbars. */
+export const FIT_EDGES = { top: 84, right: 36, bottom: 84, left: 36 };
 export const FIT = {
   maxZoom: 1,
-  padding: { top: "84px", right: "36px", bottom: "84px", left: "36px" },
+  padding: {
+    top: `${FIT_EDGES.top}px`,
+    right: `${FIT_EDGES.right}px`,
+    bottom: `${FIT_EDGES.bottom}px`,
+    left: `${FIT_EDGES.left}px`,
+  },
 } as const;
 
 /** How long a view change takes: none for people who asked for less motion. */

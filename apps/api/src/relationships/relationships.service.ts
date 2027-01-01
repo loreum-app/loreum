@@ -22,7 +22,9 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
+import { TreeLayoutsService } from "./tree-layouts.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import type { SetRelationshipFamiliesDto } from "./dto/set-relationship-families.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
@@ -52,6 +54,7 @@ export class RelationshipsService {
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
     private entitiesService: EntitiesService,
+    private treeLayouts: TreeLayoutsService,
   ) {}
 
   /** Also returns the history entry that undoes it. */
@@ -140,6 +143,54 @@ export class RelationshipsService {
         historyEntryId: ledger.entryIdFor("Relationship", created.id) ?? null,
       };
     });
+  }
+
+  /**
+   * Creates an entity and its relationship to an existing one, both or
+   * neither. The history entry undoes both.
+   */
+  async createLinkedEntity(
+    projectId: string,
+    dto: CreateLinkedEntityDto,
+    audit: AuditContext,
+  ) {
+    const { result: entity, historyEntryId } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      async () => {
+        const created = await this.entitiesService.create(
+          projectId,
+          dto.entity,
+          audit,
+        );
+        const [source, target] =
+          dto.newEntityIs === "source"
+            ? [created.slug, dto.otherEntitySlug]
+            : [dto.otherEntitySlug, created.slug];
+        await this.create(
+          projectId,
+          {
+            sourceEntitySlug: source,
+            targetEntitySlug: target,
+            label: dto.label,
+            targetLabel: dto.targetLabel,
+            meaning: dto.meaning,
+          },
+          audit,
+        );
+        if (dto.place) {
+          const { forward, side, ...tree } = dto.place;
+          await this.treeLayouts.arrange(
+            projectId,
+            { ...tree, moved: [{ entityId: created.id, forward, side }] },
+            audit,
+          );
+        }
+        return created;
+      },
+      { lockRenames: false },
+    );
+    return { entity, historyEntryId };
   }
 
   /**

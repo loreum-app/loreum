@@ -200,7 +200,7 @@ export class ImportSaver {
       await this.entitlements.imageStorage(ownerId);
     if (usedBytes + bytes > limitBytes) {
       throw new ImportStopped(
-        "The pictures don't fit in the world owner's image storage. Import without pictures, or make room first.",
+        "These pictures don't fit in the world owner's image storage. Import without them, or free up space first.",
       );
     }
   }
@@ -620,7 +620,7 @@ export class ImportSaver {
     const next = joined([text, missing]);
     if (next.length > PROSE_MAX) {
       throw new BadRequestException(
-        "Its text and what the file adds to it are too long together. Leave this record out, or shorten one of them.",
+        "The text in your world and the imported text are too long together. Shorten one of them, or don't import this record.",
       );
     }
     return next === (current ?? "")
@@ -693,6 +693,6 @@ function named(error: unknown, record: RecordToSave): unknown {
   }
   const { file, row } = record.place;
   return new ImportStopped(
-    `${record.name} (${file}${row ? `, row ${row}` : ""}) couldn't be saved. ${error.message}`,
+    `${record.name} (${file}${row ? `, row ${row}` : ""}) couldn't be imported. ${error.message}`,
   );
 }

@@ -11,9 +11,9 @@ import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 
 const STATES: Record<ImportState, string> = {
   READING: "Reading the files",
-  READY: "Waiting for you to check it",
-  SAVING: "Saving",
-  DONE: "Saved",
+  READY: "Ready for you to review",
+  SAVING: "Importing",
+  DONE: "Imported",
   UNDOING: "Undoing",
   FAILED: "The files couldn't be read",
 };
@@ -46,7 +46,7 @@ export function ImportList({
             <div className="min-w-0 flex-1">
               <Link
                 href={`/import/${one.id}`}
-                className="block truncate text-sm font-medium hover:underline"
+                className="block w-fit max-w-full truncate text-sm font-medium hover:underline"
               >
                 {filesLabel(one)}
               </Link>
@@ -97,8 +97,8 @@ export function RemoveImportDialog({
       title="Remove this import?"
       description={
         saved
-          ? "What it saved stays in the world. The import's uploaded files and this list entry are deleted."
-          : "The uploaded files and your choices are deleted. Nothing of it is in a world."
+          ? "Your records stay in your world. Only the uploaded files are deleted."
+          : "This deletes the uploaded files and your choices. Nothing from this import is in your world."
       }
       confirmLabel="Remove"
       onConfirm={async () => {

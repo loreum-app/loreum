@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   WORK_FORMAT_RULES,
   type Conversation,
+  type ConversationSummary,
   type Entity,
   type QuestEntityRef,
   type QuestNode,
@@ -84,6 +85,22 @@ const entityRef = (entity: Entity): QuestEntityRef => ({
   imageCrop: entity.imageCrop,
 });
 
+const conversationRef = ({
+  id,
+  name,
+  slug,
+  speakers,
+  lineCount,
+}: ConversationSummary): ConversationRef => ({
+  id,
+  name,
+  slug,
+  speakers,
+  // For one with lines, the quest says once its card is saved.
+  takesOutcomes: lineCount === 0,
+  openLineId: null,
+});
+
 const choicesOf = (entities: Entity[], ...types: Entity["type"][]): Choice[] =>
   entities
     .filter((entity) => types.includes(entity.type))
@@ -122,7 +139,7 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
       setLoaded({
         entities: value(entities, []),
         events: value(events, []),
-        conversations: value(conversations, []),
+        conversations: value(conversations, []).map(conversationRef),
         facts: value<StoryFact[] | null>(facts, null),
         works:
           storyboard.status === "fulfilled" ? storyboard.value.works : null,
@@ -141,10 +158,10 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
 
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
   const addConversation = useCallback(
-    ({ id, name, slug, speakers }: Conversation) =>
+    (conversation: Conversation) =>
       setLoaded((now) => ({
         ...now,
-        conversations: [...now.conversations, { id, name, slug, speakers }],
+        conversations: [...now.conversations, conversationRef(conversation)],
       })),
     [],
   );

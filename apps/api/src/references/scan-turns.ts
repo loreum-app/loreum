@@ -1,4 +1,5 @@
-import { HttpException, ServiceUnavailableException } from "@nestjs/common";
+import { ServiceUnavailableException } from "@nestjs/common";
+import { clientGone } from "../common/utils/until-client-leaves";
 
 /** Scans of each kind that run at one time in this process. */
 const RUNNING = 2;
@@ -10,9 +11,6 @@ const SLICE_MS = 15;
 
 export const SCAN_BUSY =
   "Many texts are being searched right now. Try again in a moment.";
-
-/** Thrown to end a scan nobody waits for; the answer reaches no one. */
-const clientGone = () => new HttpException("The request was closed.", 499);
 
 export interface ScanRequest {
   /** Whose scan it is. */

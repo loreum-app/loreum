@@ -18,6 +18,7 @@ async function openMenu(
     onOpenConversation: vi.fn(),
     onAddNext: vi.fn(),
     onAddOption: vi.fn(),
+    onAddOutcome: vi.fn(),
     onDelete: vi.fn(),
   };
   render(
@@ -37,14 +38,16 @@ async function openMenu(
 }
 
 describe("a card's menu", () => {
-  it("opens the conversation of a conversation card", async () => {
+  it("opens and adds an outcome to the conversation of a conversation card", async () => {
     const { node, actions, items, names } =
       await openMenu("Fenn asks for help");
-    expect(names).toEqual(["Open conversation", "Delete card"]);
+    expect(names).toEqual(["Open conversation", "Add outcome", "Delete card"]);
     fireEvent.click(items[0]!);
     expect(actions.onOpenConversation).toHaveBeenCalledWith(
       node.conversation!.slug,
     );
+    fireEvent.click(items[1]!);
+    expect(actions.onAddOutcome).toHaveBeenCalledWith(node.id);
   });
 
   it("adds a choice to a choice card", async () => {

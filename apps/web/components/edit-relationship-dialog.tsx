@@ -165,8 +165,8 @@ interface FormProps {
 const CONFLICT_LABELS = {
   label: "Label",
   targetLabel: "Label on the other side",
-  kind: "Kind",
-  meaning: "In the chart",
+  kind: "Type",
+  meaning: "In a skill or tech tree",
   description: "Description",
   start: "Start",
   end: "End",
@@ -321,7 +321,7 @@ function RelationshipForm({
     sourceEntity.type === "ORGANIZATION" &&
     targetEntity.type === "CHARACTER" &&
     draft.kind !== "membership"
-      ? `A membership runs from the character to the organization. Create it from ${targetEntity.name}'s side to make it a membership.`
+      ? `To make this a membership, create it with ${targetEntity.name} as the source.`
       : undefined;
 
   const pair = (
@@ -345,10 +345,7 @@ function RelationshipForm({
         </DialogHeader>
         <div className="mt-4 flex gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-          <p>
-            Both entities stay; only the connection between them is removed. You
-            can undo the delete from History.
-          </p>
+          <p>Both entities stay. You can undo this in History.</p>
         </div>
         {error && (
           <p role="alert" className="mt-3 text-sm text-destructive">

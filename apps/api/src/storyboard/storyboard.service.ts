@@ -13,7 +13,7 @@ import {
   withSceneLists,
   writeSceneLocations,
   writeScenePlotlines,
-  writeScenePovs,
+  writeSceneCast,
 } from "./scene-lists";
 import {
   BadRequestException,
@@ -1589,7 +1589,6 @@ export class StoryboardService {
         if (lists.plotlineIds) {
           await writeScenePlotlines(tx, projectId, id, lists.plotlineIds);
         }
-        if (lists.povIds) await writeScenePovs(tx, projectId, id, lists.povIds);
         let entriesChanged = await this.changeSceneLists(
           tx,
           projectId,
@@ -1601,46 +1600,29 @@ export class StoryboardService {
           await promoteOtherMains(tx, [id]);
         }
 
-        if (dto.povCharacterSlug !== undefined) {
-          await tx.sceneCharacter.deleteMany({
-            where: { sceneId: id, isPov: true },
-          });
-          if (dto.povCharacterSlug !== null) {
-            const povId = await resolveEntitySlug(
-              tx,
-              projectId,
-              dto.povCharacterSlug,
-              "povCharacterSlug",
-            );
-            await tx.sceneCharacter.upsert({
-              where: { sceneId_entityId: { sceneId: id, entityId: povId } },
-              create: { projectId, sceneId: id, entityId: povId, isPov: true },
-              update: { isPov: true },
-            });
-          }
-        }
-
-        if (dto.characterSlugs !== undefined) {
-          const characterIds = await resolveEntitySlugs(
+        const povIds =
+          dto.povCharacterSlug === undefined
+            ? lists.povIds
+            : dto.povCharacterSlug === null
+              ? []
+              : [
+                  await resolveEntitySlug(
+                    tx,
+                    projectId,
+                    dto.povCharacterSlug,
+                    "povCharacterSlug",
+                  ),
+                ];
+        const otherIds =
+          dto.characterSlugs &&
+          (await resolveEntitySlugs(
             tx,
             projectId,
             dto.characterSlugs,
             "characterSlugs",
-          );
-          await tx.sceneCharacter.deleteMany({
-            where: { sceneId: id, isPov: false },
-          });
-          if (characterIds.length) {
-            await tx.sceneCharacter.createMany({
-              data: characterIds.map((entityId) => ({
-                projectId,
-                sceneId: id,
-                entityId,
-                isPov: false,
-              })),
-              skipDuplicates: true,
-            });
-          }
+          ));
+        if (povIds || otherIds) {
+          await writeSceneCast(tx, projectId, id, { povIds, otherIds });
         }
 
         if (dto.addCharacterSlugs?.length) {

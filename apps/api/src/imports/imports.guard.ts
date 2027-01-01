@@ -57,7 +57,7 @@ export class ImportUploadGuard implements CanActivate {
     }
     if (size > IMPORT_LIMITS.bytes + FORM_BYTES) {
       throw new PayloadTooLargeException(
-        "The files can have 50 MB together. Import them in parts.",
+        "One import can be up to 50 MB. Split the files into smaller imports.",
       );
     }
     await this.imports.assertRoomForUpload(request.user.id);

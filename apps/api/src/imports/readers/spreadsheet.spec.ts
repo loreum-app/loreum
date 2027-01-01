@@ -7,6 +7,7 @@ const read = (
   files: Record<string, string>,
   choices: Record<string, ImportTableChoice> = {},
   maxRecords = 100,
+  typeNames: string[] = [],
 ) =>
   readSpreadsheets(
     Object.entries(files).map(([name, text]) => ({
@@ -14,10 +15,29 @@ const read = (
       bytes: strToU8(text),
     })),
     choices,
-    maxRecords,
+    { maxRecords, typeNames },
   );
 
 describe("readSpreadsheets", () => {
+  it("doesn't hide the rows of a file for a name that is one of the world's types", async () => {
+    const files = {
+      "Secret Societies.csv": "Name,Secret\nThe Gulls,\nEmber,yes",
+    };
+    const hidden = async (typeNames: string[]) =>
+      (await read(files, {}, 100, typeNames)).records.map((r) => [
+        r.name,
+        r.secret,
+      ]);
+    expect(await hidden(["Secret Societies"])).toEqual([
+      ["The Gulls", false],
+      ["Ember", true],
+    ]);
+    expect(await hidden(["Secret Society"])).toEqual([
+      ["The Gulls", true],
+      ["Ember", true],
+    ]);
+  });
+
   it("matches columns by their headings, and keeps the others as fields", async () => {
     const { records, tables, warnings } = await read({
       "weapons.csv": [
@@ -120,16 +140,15 @@ describe("readSpreadsheets", () => {
       "a.csv": `Name,Spoiler\n${Array.from({ length: 7 }, (_, n) => `P${n},Dies`).join("\n")}`,
       "b.csv": "Name,Spoiler\nTomas,\nMira,She lies",
     });
-    const hidden =
-      'The column "Spoiler" may mean that readers mustn\'t see something, so it is hidden in';
+    const hidden = 'The column "Spoiler" may mean a secret, so';
     expect(warnings).toEqual([
       {
         place: { file: "a.csv" },
-        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). Open what they may see.`,
+        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more) are hidden. You can untick Hidden under Records.`,
       },
       {
         place: { file: "b.csv", row: 3 },
-        message: `${hidden} this record. Open what they may see.`,
+        message: `${hidden} this record is hidden. You can untick Hidden under Records.`,
       },
     ]);
   });

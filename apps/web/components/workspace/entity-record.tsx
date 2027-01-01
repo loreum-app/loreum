@@ -20,7 +20,7 @@ export function EntityRecord({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       {header}
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <aside className="min-w-0 lg:col-start-2 lg:row-start-1">
@@ -33,6 +33,6 @@ export function EntityRecord({
           {children}
         </div>
       </div>
-    </div>
+    </>
   );
 }

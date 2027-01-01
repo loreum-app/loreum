@@ -5,6 +5,7 @@ import {
   type QuestNodeInput,
   type QuestNodeKind,
   type QuestPathInput,
+  type QuestPoint,
 } from "@loreum/types";
 import type { StoredUse, WithStoredUses } from "../story-facts/fact-uses";
 import { assertClientId, assertDistinctIds } from "./row-changes";
@@ -43,6 +44,8 @@ export interface FlowPath {
   outcomes: StoredUse[];
   sortOrder: number;
   endingLineId: string | null;
+  /** Null when there are none, never an empty list. */
+  points: QuestPoint[] | null;
 }
 
 export interface Flow {
@@ -113,13 +116,19 @@ export function applyFlowChange(
     }
     const leadsNowhere =
       path.toNodeId !== null && deletedNodes.has(path.toNodeId);
-    paths.set(path.id, leadsNowhere ? { ...path, toNodeId: null } : path);
+    paths.set(
+      path.id,
+      leadsNowhere ? { ...path, toNodeId: null, points: null } : path,
+    );
   }
   for (const input of pathInputs) {
     const current = paths.get(input.id);
-    const next = current
+    const wanted = current
       ? changedPath(current, input)
       : newPath(input, [...paths.values()]);
+    // Without a card to lead to, there is no line to bend.
+    const next =
+      wanted.toNodeId === null ? { ...wanted, points: null } : wanted;
     const from = nodes.get(next.fromNodeId);
     if (!from) {
       throw new BadRequestException(
@@ -218,6 +227,11 @@ function pathFields(input: PathInput): Partial<FlowPath> {
     ...(input.conditions !== undefined && { conditions: input.conditions }),
     ...(input.outcomes !== undefined && { outcomes: input.outcomes }),
     ...(input.sortOrder !== undefined && { sortOrder: input.sortOrder }),
+    ...(input.points !== undefined && {
+      points: input.points.length
+        ? input.points.map(({ x, y }) => ({ x, y }))
+        : null,
+    }),
   };
 }
 
@@ -239,6 +253,7 @@ function newPath(input: PathInput, paths: readonly FlowPath[]): FlowPath {
     outcomes: [],
     sortOrder: Math.max(-1, ...siblings.map((path) => path.sortOrder)) + 1,
     endingLineId: input.endingLineId ?? null,
+    points: null,
     ...pathFields(input),
   };
 }

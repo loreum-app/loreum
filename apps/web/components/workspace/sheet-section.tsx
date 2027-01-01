@@ -29,8 +29,9 @@ import { SmoothHeight } from "./smooth-height";
  * the author types. Once any sheet field has a value, every sheet field
  * shows, empty ones as a dash. A blank sheet shows as one line with a
  * button that opens the sheet's first section, so records that never get a
- * sheet, such as minor characters, take no room; read-only viewers see
- * nothing for it. Nothing renders when the schema has no sheet fields.
+ * sheet, such as minor characters, take no room. With `showBlank` it shows
+ * every field instead, for records that are mostly their sheet, such as
+ * spells. Read-only viewers see nothing for a blank sheet. Nothing renders when the schema has no sheet fields.
  */
 export function SheetSection({
   title,
@@ -41,6 +42,7 @@ export function SheetSection({
   draftKey,
   onSave,
   idPrefix,
+  showBlank = false,
 }: {
   title: string;
   projectSlug: string;
@@ -54,6 +56,7 @@ export function SheetSection({
   /** Receives one section's changed values, emptied ones as null. */
   onSave: (changes: FieldValues) => Promise<void>;
   idPrefix: string;
+  showBlank?: boolean;
 }) {
   const readOnly = useWorldReadOnly();
   const [filling, setFilling] = useState(false);
@@ -64,8 +67,8 @@ export function SheetSection({
   const blank =
     storedFields.length > 0 &&
     storedFields.every((f) => isEmptyFieldValue(stored[f.key]));
-  if (blank && !filling) {
-    if (readOnly) return null;
+  if (blank && readOnly) return null;
+  if (blank && !filling && !showBlank) {
     return (
       <section aria-label={title} className="border-t pt-6">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-2 text-sm">
@@ -97,7 +100,7 @@ export function SheetSection({
             onSave={onSave}
             idPrefix={idPrefix}
             // The blank sheet's button opens the first section.
-            openOnMount={blank && index === 0}
+            openOnMount={filling && blank && index === 0}
           />
         ))}
       </div>

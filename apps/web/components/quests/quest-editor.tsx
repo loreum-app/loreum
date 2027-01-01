@@ -22,6 +22,7 @@ import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { AddCardMenu } from "@/components/quests/add-card-menu";
 import { DeadEndButton, UndoButtons } from "@/components/quests/edit-buttons";
+import { NewOutcomeDialog } from "@/components/quests/new-outcome-dialog";
 import { PickConversationDialog } from "@/components/quests/pick-conversation-dialog";
 import { QuestCardList } from "@/components/quests/quest-card-list";
 import {
@@ -46,6 +47,7 @@ import {
   conversationHref,
   createStoryFact,
   partToOpen,
+  placeHref,
   questHref,
   questsHref,
 } from "@/lib/quests/api";
@@ -53,6 +55,7 @@ import { typedIn } from "@/lib/quests/changes";
 import {
   addCard,
   addOption,
+  addOutcome,
   COLUMN_STEP,
   connect,
   deadEnds,
@@ -198,6 +201,8 @@ export function QuestEditor({
   const [reveal, setReveal] = useState<{ nodeId: string } | null>(opened);
   const [newCardId, setNewCardId] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingCard | null>(null);
+  /** The conversation card that a new outcome is being named for. */
+  const [naming, setNaming] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
 
   const { slug } = quest;
@@ -308,6 +313,33 @@ export function QuestEditor({
     const { change: added, pathId } = addOption(quest, nodeId);
     if (changeFlow(added)) setSelection(openPath({ nodeId, key: pathId }));
   };
+  /** Asks for a name, or opens a conversation where the place is a choice. */
+  const startOutcome = useCallback(
+    (nodeId: string) => {
+      const conversation = quest.nodes.find(
+        (node) => node.id === nodeId,
+      )?.conversation;
+      if (!conversation) return;
+      const {
+        slug: conversationSlug,
+        takesOutcomes,
+        openLineId,
+      } = conversation;
+      if (takesOutcomes) {
+        setNaming(nodeId);
+        return;
+      }
+      const href = openLineId
+        ? placeHref(projectSlug, {
+            kind: "conversation",
+            slug: conversationSlug,
+            part: { id: openLineId },
+          })
+        : conversationHref(projectSlug, conversationSlug);
+      confirmNavigation(() => router.push(href));
+    },
+    [quest.nodes, projectSlug, router],
+  );
   const close = () => setSelection(NOTHING_SELECTED);
   const deleteCards = () => {
     changeFlow(
@@ -398,6 +430,7 @@ export function QuestEditor({
         onChange={changeFlow}
         onConnect={connectPath}
         onAddCard={addNext}
+        onAddOutcome={startOutcome}
         onDelete={deleteCards}
         onClose={close}
         readOnly={readOnly}
@@ -553,6 +586,7 @@ export function QuestEditor({
               onPickCard={pickCard}
               onOpenConversation={openConversation}
               onAddOption={addChoice}
+              onAddOutcome={startOutcome}
               onSelectPath={(path) =>
                 setSelection((current) => selectPath(current, path))
               }
@@ -610,6 +644,21 @@ export function QuestEditor({
         choices={choices}
         onPick={(conversationId) => {
           if (pending) place("CONVERSATION", pending, conversationId);
+        }}
+      />
+      <NewOutcomeDialog
+        open={naming !== null}
+        onOpenChange={(next) => !next && setNaming(null)}
+        onAdd={(name) => {
+          if (naming === null) return;
+          const { change: added, endingLineId } = addOutcome(
+            quest,
+            naming,
+            name,
+          );
+          if (changeFlow(added))
+            setSelection(openPath({ nodeId: naming, key: endingLineId }));
+          setNaming(null);
         }}
       />
       <TryQuest

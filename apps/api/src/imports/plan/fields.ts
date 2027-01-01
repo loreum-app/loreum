@@ -4,7 +4,7 @@ import {
   type ImportKind,
 } from "@loreum/types";
 import { mergeCustomFields } from "../../entity-field-schemas/field-schema";
-import type { BuiltInKind, WorldSnapshot } from "./world-snapshot";
+import type { BuiltInKind, WorldSnapshot, WorldTypes } from "./world-snapshot";
 
 /** The most fields that one type has after an import. */
 const MAX_FIELDS = 60;
@@ -56,6 +56,69 @@ const plain = (label: string) =>
     .replace(/[\s_-]+/g, " ")
     .trim();
 
+/** The field that every record of the type has and that a heading means. */
+function fieldNamed(
+  fields: readonly FieldDefinition[],
+  heading: string,
+): FieldDefinition | undefined {
+  const word = plain(heading);
+  const ofAll = fields.filter(({ kind }) => kind === undefined);
+  return (
+    ofAll.find(({ label }) => plain(label) === word) ??
+    ofAll.find(({ key }) => plain(key) === word)
+  );
+}
+
+/**
+ * Whether the species of these characters is a link to a record, which words
+ * can't set. The words would contradict a link that is already there.
+ */
+const linksSpecies = (fields: readonly FieldDefinition[]) =>
+  fields.some(
+    ({ key, type }) => key === SPECIES_FIELD_KEY && type === "entity_ref",
+  );
+
+/** Links, pools, and tables need more than words, and formulas take none. */
+const takesWords = ({ type }: FieldDefinition) =>
+  type !== "entity_ref" &&
+  type !== "pool" &&
+  type !== "table" &&
+  type !== "calculated";
+
+/**
+ * The fields of a type that a spreadsheet can fill, by a label that
+ * `TypeFields` finds them with. A built-in field has no definition.
+ */
+export function fieldsForWords(
+  kind: ImportKind,
+  existing: readonly FieldDefinition[],
+  { usePronouns }: Pick<WorldTypes, "usePronouns">,
+): { label: string; field: FieldDefinition | null }[] {
+  const builtIn = Object.hasOwn(BUILT_IN, kind)
+    ? [...new Set(BUILT_IN[kind as BuiltInKind].values())]
+    : [];
+  return [
+    ...builtIn
+      .filter(
+        (name) =>
+          !fieldNamed(existing, name) &&
+          (name !== "pronouns" || usePronouns) &&
+          (name !== "species" || !linksSpecies(existing)),
+      )
+      .map((name) => ({
+        label: `${name[0]!.toUpperCase()}${name.slice(1)}`,
+        field: null,
+      })),
+    ...existing.flatMap((field) => {
+      // The key finds a field whose label another field has, too.
+      const label = [field.label, field.key].find(
+        (words) => fieldNamed(existing, words) === field,
+      );
+      return label && takesWords(field) ? [{ label, field }] : [];
+    }),
+  ];
+}
+
 /**
  * Where the values of one type go: its built-in fields, the custom fields
  * that the world has, or new ones, made from the values that come in.
@@ -81,19 +144,11 @@ export class TypeFields {
       : undefined;
     const keys = new Set(existing.map(({ key }) => key));
     const usedBuiltIns = new Set<string>();
-    // The species of these characters is a link to a record, which words can't
-    // set, and the words would contradict a link that is already there.
-    const linksSpecies = existing.some(
-      ({ key, type }) => key === SPECIES_FIELD_KEY && type === "entity_ref",
-    );
     for (const [word, found] of byLabel) {
-      const field = existing.find(
-        ({ key, label, kind: only }) =>
-          only === undefined && (plain(label) === word || plain(key) === word),
-      );
+      const field = fieldNamed(existing, word);
       const name = builtIn?.get(word);
       if (field) this.targets.set(word, { to: "custom", field });
-      else if (name === "species" && linksSpecies)
+      else if (name === "species" && linksSpecies(existing))
         this.targets.set(word, { to: "text" });
       else if (
         name &&
@@ -197,6 +252,43 @@ function readValue(field: FieldDefinition, text: string): unknown {
   }
 }
 
+/**
+ * The options that a text lists, or null when any part of it is none of them.
+ * An option can hold a separator itself, so the longest that fits is taken.
+ */
+function optionsIn(options: readonly string[], text: string): string[] | null {
+  const known = new Map<string, string>();
+  let widest = 1;
+  for (const option of options) {
+    if (!known.has(plain(option))) known.set(plain(option), option);
+    widest = Math.max(widest, option.split(/[,;\n]/).length);
+  }
+  // The words, with the separator after each but the last.
+  const parts = text.split(/(?<=[,;\n])/);
+  // From the end, so that a choice is only made when the rest can be read too.
+  const steps: ({ option: string; end: number } | undefined)[] = [];
+  for (let start = parts.length - 1; start >= 0; start -= 1) {
+    const most = Math.min(widest, parts.length - start);
+    for (let width = most; width > 0 && !steps[start]; width -= 1) {
+      const end = start + width;
+      if (end < parts.length && !steps[end]) continue;
+      const words = parts.slice(start, end).join("");
+      const option = known.get(
+        plain(end < parts.length ? words.slice(0, -1) : words),
+      );
+      if (option !== undefined) steps[start] = { option, end };
+    }
+  }
+  const chosen = new Set<string>();
+  for (let at = 0; at < parts.length;) {
+    const step = steps[at];
+    if (!step) return null;
+    chosen.add(step.option);
+    at = step.end;
+  }
+  return [...chosen];
+}
+
 function parsedValue(field: FieldDefinition, text: string): unknown {
   const option = (word: string) =>
     field.options?.find((known) => plain(known) === plain(word)) ?? null;
@@ -218,11 +310,9 @@ function parsedValue(field: FieldDefinition, text: string): unknown {
           : null;
     case "select":
       return option(text);
-    case "multi_select": {
-      const chosen = text.split(/[,;\n]/).map(option);
-      return chosen.includes(null) ? null : [...new Set(chosen)];
-    }
-    // Links, pools, and tables need more than words, and formulas take none.
+    case "multi_select":
+      return optionsIn(field.options ?? [], text);
+    // The types that `takesWords` leaves out.
     default:
       return null;
   }

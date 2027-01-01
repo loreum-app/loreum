@@ -176,7 +176,7 @@ export class ImportPlan {
     record.action = "skip";
     this.warn({
       place: proposed.place,
-      message: `${record.name} has more text than one record can hold, so it is left out. Split it into smaller ones.`,
+      message: `${record.name} has more text than one record can hold, so it is left out. Split it into smaller records.`,
     });
   }
 
@@ -232,7 +232,7 @@ export class ImportPlan {
         if (rest.length) {
           this.warn({
             place: proposed.place,
-            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} ${rest.length === 1 ? "doesn't" : "don't"} fit a field of ${proposed.name}, so ${rest.length === 1 ? "it is" : "they are"} added to the text.`,
+            message: `${rest.map(({ label }) => `"${label}"`).join(", ")} won't fit in ${rest.length === 1 ? "a field" : "the fields"} of ${proposed.name}, so ${rest.length === 1 ? "it goes" : "they go"} in the text.`,
           });
         }
       }

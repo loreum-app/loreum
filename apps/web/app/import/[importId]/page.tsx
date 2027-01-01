@@ -21,6 +21,7 @@ import {
 import { ImportOutcome } from "@/components/imports/import-outcome";
 import { ImportReviewForm } from "@/components/imports/import-review-form";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 
 export default function ImportDetailPage() {
@@ -55,7 +56,7 @@ function ImportSteps({ id }: { id: string }) {
           href="/import"
           className={buttonVariants({ variant: "outline", className: "mt-4" })}
         >
-          Start a new one
+          Start a new import
         </Link>
       </div>
     );
@@ -67,7 +68,7 @@ function ImportSteps({ id }: { id: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="break-words">{filesLabel(data)}</h1>
@@ -107,25 +108,25 @@ function ImportSteps({ id }: { id: string }) {
       {data.state === "READING" && (
         <Progress
           title="Reading the files"
-          note="You can leave this page. The import waits for you."
+          note="You can leave this page and come back later."
         />
       )}
       {data.state === "SAVING" && (
         <Progress
           title={
             data.progress.total > 0
-              ? `Saving: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
-              : "Saving"
+              ? `Importing: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
+              : "Importing"
           }
           progress={data.progress}
-          note="You can leave this page. Saving goes on without it."
+          note="You can leave this page. The import will continue."
         />
       )}
       {data.state === "UNDOING" && (
         <Progress
           title={undoingLabel(data)}
           progress={data.progress}
-          note="You can leave this page. The undo goes on without it."
+          note="You can leave this page. The undo will continue."
         />
       )}
       {data.state === "FAILED" && (
@@ -145,7 +146,7 @@ function ImportSteps({ id }: { id: string }) {
         onClose={() => setRemoving(null)}
         onRemoved={() => router.push("/import")}
       />
-    </div>
+    </PageContainer>
   );
 }
 

@@ -10,11 +10,14 @@ import { Combobox } from "@loreum/ui/combobox";
  * An empty value means no category.
  */
 export function CategoryPicker({
+  id,
   categories,
   value,
   onValueChange,
   className,
 }: {
+  /** The picker's id, so a label names it. */
+  id?: string;
   /** Existing category names, in display order. */
   categories: string[];
   value: string;
@@ -42,6 +45,7 @@ export function CategoryPicker({
 
   return (
     <Combobox
+      id={id}
       options={options}
       value={value}
       onValueChange={onValueChange}

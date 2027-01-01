@@ -182,10 +182,12 @@ export class UnlinkedNamesController {
     @Query("targetId") targetId?: string,
     @Query("source") source?: string | string[],
     @Query("sharedName") sharedName?: string,
+    @Query("name") name?: string,
     @Query("dismissed") dismissed?: string,
   ) {
     const of: PlacesOf = {
       sharedName: sharedName || undefined,
+      name: name || undefined,
       sources: sourcesOf(source),
     };
     if (targetModel || targetId) {
@@ -232,15 +234,19 @@ export class UnlinkedNamesController {
 
   @WorldAccess("author")
   @Put("dismissals")
-  @HttpCode(204)
   @ApiOperation({
     summary: "Say no to a place or a name, or take that back",
   })
   dismiss(
+    @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
     @Body() dto: DismissUnlinkedNameDto,
   ) {
-    return this.unlinked.dismiss(project.id, dto);
+    return this.unlinked.dismiss(project.id, dto, {
+      userId: user.id,
+      signal: untilClientLeaves(res),
+    });
   }
 }
 

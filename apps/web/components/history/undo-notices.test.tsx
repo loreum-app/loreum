@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@loreum/types";
-import HistoryPage from "@/app/projects/[slug]/history/page";
+import HistoryPage from "@/app/projects/[slug]/(standard)/history/page";
 import { HistorySection } from "@/components/history-section";
 import { api, ApiError } from "@/lib/api";
 
@@ -25,9 +25,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 const UNDO = "/projects/saltmere/history/entry1/undo";
 const BEFORE =
-  "This section gets its earlier words back and will be shared with nobody until you share it again.";
+  "This section gets its earlier words back and will be hidden until you share it again.";
 const AFTER =
-  'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.';
+  'A secret section of the lore article "Tides" got its earlier words back and is hidden until you share it again.';
 
 const entry: HistoryEntry = {
   id: "entry1",

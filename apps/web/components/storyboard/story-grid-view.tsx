@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  partNouns,
   WORK_FORMAT_RULES,
   type SceneDraftStatus,
   type StoryGrid,
@@ -23,6 +22,7 @@ import { Sheet, SheetContent, SheetTitle } from "@loreum/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import { LiveRecordPage } from "@/components/live/live-record";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
 import { UndoButtons } from "@/components/quests/edit-buttons";
 import { SignalDot } from "@/components/signal-panel";
@@ -134,15 +134,17 @@ export function StoryGridView({
     );
   }
   return (
-    <LiveRecordPage live={editor.live} model="Work" id={grid.work.id}>
-      <LoadedGrid
-        grid={grid}
-        editor={editor}
-        projectSlug={projectSlug}
-        // Someone can rename the work, and so move it, while this is open.
-        workHref={`${works}/${grid.work.slug}`}
-      />
-    </LiveRecordPage>
+    <div className="mx-auto max-w-[110rem] space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+      <LiveRecordPage live={editor.live} model="Work" id={grid.work.id}>
+        <LoadedGrid
+          grid={grid}
+          editor={editor}
+          projectSlug={projectSlug}
+          // Someone can rename the work, and so move it, while this is open.
+          workHref={`${works}/${grid.work.slug}`}
+        />
+      </LiveRecordPage>
+    </div>
   );
 }
 
@@ -203,7 +205,15 @@ function LoadedGrid({
   const activeRow = rows.find(({ id }) => id === active.rowId) ?? null;
   const activeColumn = columns.find(({ id }) => id === active.columnId) ?? null;
 
-  const { part, parts } = WORK_FORMAT_RULES[grid.work.format];
+  const { part, parts, pov } = WORK_FORMAT_RULES[grid.work.format];
+  // A work of another format can still have marks from when it was a novel.
+  const hasPov =
+    pov ||
+    built.rows.some(
+      (row) =>
+        row.kind !== "part" &&
+        [...row.marks.values()].some(({ kind }) => kind === "pov"),
+    );
   const hasQuests = built.rows.some(({ kind }) => kind === "quest");
   const rowNoun = hasQuests
     ? { one: "row", many: "rows" }
@@ -327,7 +337,7 @@ function LoadedGrid({
   ].filter(Boolean).length;
 
   return (
-    <div className="mx-auto max-w-[110rem] space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+    <>
       <header>
         <Link
           href={workHref}
@@ -447,13 +457,18 @@ function LoadedGrid({
       )}
 
       {built.total === 0 ? (
-        <Nothing>This work has no scenes yet.</Nothing>
+        <EmptyList title="This work has no scenes yet" />
       ) : built.columns.length === 0 ? (
-        <Nothing>
-          {axis === "plotlines"
-            ? "This world has no plotlines yet."
-            : `No scene has ${axisNoun} yet.${readOnly ? "" : " Add one as a column to start."}`}
-        </Nothing>
+        <EmptyList
+          title={
+            axis === "plotlines"
+              ? "This world has no plotlines yet"
+              : `No scene has ${axisNoun} yet`
+          }
+          hint={
+            axis === "plotlines" ? undefined : "Add one as a column to start."
+          }
+        />
       ) : (
         <>
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
@@ -496,22 +511,14 @@ function LoadedGrid({
           </div>
           <Legend
             axis={axis}
+            hasPov={hasPov}
             hasQuests={hasQuests}
             rowNoun={rowNoun.many}
-            partNoun={partNouns(grid.work.format).one}
             readOnly={readOnly}
           />
         </>
       )}
-    </div>
-  );
-}
-
-function Nothing({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-xl border border-dashed px-4 py-16 text-center text-muted-foreground">
-      {children}
-    </p>
+    </>
   );
 }
 
@@ -581,20 +588,24 @@ function AddColumn({
 
 function Legend({
   axis,
+  hasPov,
   hasQuests,
   rowNoun,
-  partNoun,
   readOnly,
 }: {
   axis: GridAxis;
+  hasPov: boolean;
   hasQuests: boolean;
   rowNoun: string;
-  partNoun: string;
   readOnly: boolean;
 }) {
   const kinds: GridMark["kind"][] =
     axis === "characters"
-      ? ["pov", "in", ...(hasQuests ? (["gives"] as const) : [])]
+      ? [
+          ...(hasPov ? (["pov"] as const) : []),
+          "in",
+          ...(hasQuests ? (["gives"] as const) : []),
+        ]
       : axis === "plotlines"
         ? ["main", "in", "point"]
         : ["main", "in"];
@@ -625,10 +636,9 @@ function Legend({
         </li>
       </ul>
       <p className="max-sm:hidden">
-        Arrow keys move the selection.{" "}
         {!readOnly &&
-          "Space, or a click on the selected cell, adds or removes. "}
-        Enter opens the scene, or opens and closes a {partNoun}.
+          "Click a selected cell, or press Space, to add or remove. "}
+        Press Enter to open the scene.
       </p>
     </div>
   );

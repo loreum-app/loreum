@@ -40,6 +40,7 @@ const READ_TOOLS = [
   "list_entities",
   "get_entity",
   "list_relationships",
+  "get_tree",
   "list_lore_articles",
   "get_lore_article",
   "list_lore_categories",

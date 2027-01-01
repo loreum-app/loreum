@@ -70,7 +70,7 @@ export class CreateRelationshipDto implements CreateRelationshipRequest {
     enum: RELATIONSHIP_MEANINGS,
     nullable: true,
     description:
-      "What the source needs, or is strong against, for the chart and the game data export. Not for a membership.",
+      "What the source needs, or is strong against, for skill and tech trees and the game data export. Not for a membership.",
   })
   @IsOptional()
   @IsIn(RELATIONSHIP_MEANINGS)

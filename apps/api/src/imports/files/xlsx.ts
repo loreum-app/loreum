@@ -7,7 +7,9 @@ import {
 } from "../../common/workbook-xml";
 import { FileRefusal } from "./refusal";
 import {
+  isGuide,
   MAX_COLUMNS,
+  MAX_GUIDE_ROWS,
   tooManyRows,
   type Cell,
   type Sheet,
@@ -23,12 +25,10 @@ const MAX_PART_BYTES = 60 * 1024 * 1024;
  */
 const MAX_CHARACTERS = 20_000_000;
 /** The most sheets that are read. */
-const MAX_SHEETS = 50;
+export const MAX_SHEETS = 100;
 
 const tooLarge = (fileName: string) =>
-  new FileRefusal(
-    `${fileName} is too large once unpacked. Split the sheet and import the parts one after another.`,
-  );
+  `${fileName} is too large to open. Move some of its rows or sheets to another spreadsheet, and import that separately.`;
 const notAWorkbook = () =>
   new FileRefusal(
     "This file isn't an Excel workbook. Save the sheet as .xlsx and upload that file.",
@@ -36,7 +36,8 @@ const notAWorkbook = () =>
 
 /**
  * Reads the sheets of a workbook, with at most `maxRows` rows under their
- * headings in all. Numbers, dates, and the last results of formulas are read
+ * headings in all. The first sheet with Loreum's own instructions has a limit
+ * of its own (MAX_GUIDE_ROWS) and doesn't count. Numbers, dates, and the last results of formulas are read
  * as the text a person would type for them.
  */
 export async function readWorkbook(
@@ -44,12 +45,12 @@ export async function readWorkbook(
   fileName: string,
   maxRows: number,
 ): Promise<Sheet[]> {
-  const archive = await ZipArchive.open(file, fileName);
+  const archive = await ZipArchive.open(file, fileName, tooLarge(fileName));
   const part = async (path: string) => {
     if (!archive.has(path)) return null;
     const bytes = await archive.read(path, MAX_PART_BYTES);
     if (bytes) return bytes;
-    throw tooLarge(fileName);
+    throw new FileRefusal(tooLarge(fileName));
   };
   const { sheets, from1904 } = sheetList(
     await part("xl/workbook.xml"),
@@ -62,17 +63,24 @@ export async function readWorkbook(
     from1904,
     countCharacters: (count) => {
       characters += count;
-      if (characters > MAX_CHARACTERS) throw tooLarge(fileName);
+      if (characters > MAX_CHARACTERS) {
+        throw new FileRefusal(tooLarge(fileName));
+      }
     },
   };
   const read: Sheet[] = [];
   let rowsLeft = maxRows;
+  let hasGuide = false;
   for (const { name, hidden, path } of sheets) {
     const bytes = await part(path);
     if (!bytes) throw notAWorkbook();
-    const rows = sheetRows(bytes, context, rowsLeft, maxRows);
+    const rows = sheetRows(bytes, context, (rows) => {
+      const limit = !hasGuide && isGuide(rows) ? MAX_GUIDE_ROWS : rowsLeft;
+      if (rows.length - 1 > limit) throw new FileRefusal(tooManyRows(maxRows));
+    });
     if (!rows.length) continue;
-    rowsLeft -= rows.length - 1;
+    if (!hasGuide && isGuide(rows)) hasGuide = true;
+    else rowsLeft -= rows.length - 1;
     read.push({ name, hidden, rows });
   }
   return read;
@@ -114,7 +122,7 @@ function sheetList(workbook: Uint8Array | null, links: Uint8Array | null) {
   }
   if (listed.length > MAX_SHEETS) {
     throw new FileRefusal(
-      `This workbook has more than ${MAX_SHEETS} sheets. Split it and import the parts one after another.`,
+      `This workbook has more than ${MAX_SHEETS} sheets. Split it into smaller files and import one at a time.`,
     );
   }
   const sheets = listed.flatMap(({ id, ...sheet }) => {
@@ -191,8 +199,8 @@ interface CellContext {
 function sheetRows(
   bytes: Uint8Array,
   context: CellContext,
-  rowsLeft: number,
-  maxRows: number,
+  /** Called after each row with those read so far, to refuse too many. */
+  checkCount: (rows: readonly SheetRow[]) => void,
 ): SheetRow[] {
   const rows: SheetRow[] = [];
   let number = 0;
@@ -247,10 +255,8 @@ function sheetRows(
         }
         case "row":
           if (!cells.size) break;
-          if (rows.length > rowsLeft) {
-            throw new FileRefusal(tooManyRows(maxRows));
-          }
           rows.push({ number, cells });
+          checkCount(rows);
       }
     },
   });
