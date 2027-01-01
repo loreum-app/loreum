@@ -209,7 +209,7 @@ describe("the family tree", () => {
 
   it("lets authors add each kind of relative", async () => {
     const onAdd = vi.fn();
-    await show(LINES, { onAdd, onEdit: vi.fn() });
+    await show(LINES, { onAdd, onEdit: vi.fn(), onRemove: vi.fn() });
     fireEvent.click(card("Cleo"));
     fireEvent.click(
       screen.getByRole("button", { name: "Add a partner of Cleo" }),

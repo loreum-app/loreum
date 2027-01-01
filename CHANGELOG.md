@@ -9,6 +9,7 @@ Give your world its own calendar, and see who belongs to whom in a family tree.
 ### Features
 
 - A family tree draws a character's parents, children, and partners from the world's relationships.
+- You can remove a relative from the family tree in one click, and undo it.
 - A relationship can say what it means in the family tree, for labels of your own.
 - The Consistency page lists events that readers can see but that name something hidden from them.
 - The game data export includes who is a parent, child, partner, or sibling of whom.

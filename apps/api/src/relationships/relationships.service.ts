@@ -431,10 +431,16 @@ export class RelationshipsService {
     return { relationships: result, historyEntryId };
   }
 
-  async delete(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
+  /** Returns the history entry that undoes it. */
+  async delete(
+    projectId: string,
+    id: string,
+    audit?: AuditContext,
+  ): Promise<string | null> {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
       const relationship = await this.findRowById(projectId, id, tx);
       await this.deleteRow(tx, ledger, projectId, relationship);
+      return ledger.entryIdFor("Relationship", relationship.id) ?? null;
     });
   }
 

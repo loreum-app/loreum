@@ -50,6 +50,19 @@ describe("What a relationship means (integration)", () => {
       .map((r) => `${r.sourceEntity.name} ${r.meaning} ${r.targetEntity.name}`)
       .sort();
 
+  it("names the history entry that brings a deleted relationship back", async () => {
+    const { body } = await link("ember", "spark", { meaning: "needs" });
+    const deleted = await world
+      .call("delete", `/relationships/${(body as Relationship).id}`)
+      .expect(204);
+    expect(await list("?meaning=any")).toEqual([]);
+
+    await world
+      .call("post", `/history/${deleted.headers["loreum-history-entry"]}/undo`)
+      .expect(200);
+    expect(await list("?meaning=any")).toEqual(["Ember needs Spark"]);
+  });
+
   it("lists relationships by what they mean", async () => {
     await link("ember", "spark", { meaning: "needs" }).expect(201);
     await link("ember", "frost", { meaning: "strong_against" }).expect(201);

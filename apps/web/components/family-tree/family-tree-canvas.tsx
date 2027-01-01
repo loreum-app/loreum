@@ -36,6 +36,7 @@ import {
   initialBranches,
   layoutFamilyTree,
   openBranch,
+  openNewRelatives,
   type OpenBranches,
   type TreeCard,
   type TreeLayout,
@@ -341,6 +342,11 @@ function Tree({
   const container = useRef<HTMLDivElement>(null);
   const keysId = useId();
   const [open, setOpen] = useState(() => initialBranches(graph, focus));
+  const [shownGraph, setShownGraph] = useState(graph);
+  if (shownGraph !== graph) {
+    setShownGraph(graph);
+    setOpen(openNewRelatives(shownGraph, graph, open));
+  }
   const layout = useMemo(
     () => layoutFamilyTree(graph, focus, open),
     [graph, focus, open],

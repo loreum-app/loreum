@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
-import { Crosshair, Lock, Pencil, Plus, X } from "lucide-react";
+import { Fragment, useEffect, useRef } from "react";
+import { Crosshair, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button, buttonVariants } from "@loreum/ui/button";
+import type { FamilyPerson } from "@loreum/types";
 import type { RelativeRequest } from "@/components/dialogs/create-relationship-dialog";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import {
@@ -22,6 +23,12 @@ export const PANEL_SHARE = 0.65;
 export interface FamilyEditing {
   onAdd: (request: RelativeRequest) => void;
   onEdit: (relationshipId: string) => void;
+  /** Deletes the relationship between the two, and offers to undo it. */
+  onRemove: (
+    relationshipId: string,
+    relative: FamilyPerson,
+    person: FamilyPerson,
+  ) => void;
 }
 
 const MEANINGS: Record<RelativeGroup["title"], RelativeRequest["meaning"]> = {
@@ -186,16 +193,30 @@ export function PersonPanel({
                     )}
                     {editing &&
                       tieIds.map((tieId) => (
-                        <Button
-                          key={tieId}
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 shrink-0 pointer-coarse:size-11"
-                          aria-label={`Edit the relationship with ${relative.name}`}
-                          onClick={() => editing.onEdit(tieId)}
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
+                        <Fragment key={tieId}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 shrink-0 pointer-coarse:size-11"
+                            title="Edit"
+                            aria-label={`Edit the relationship with ${relative.name}`}
+                            onClick={() => editing.onEdit(tieId)}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 shrink-0 pointer-coarse:size-11"
+                            title="Remove"
+                            aria-label={`Remove ${relative.name} from the family of ${person.name}`}
+                            onClick={() =>
+                              editing.onRemove(tieId, relative, person)
+                            }
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </Fragment>
                       ))}
                   </li>
                 );
