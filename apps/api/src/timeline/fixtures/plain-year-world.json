@@ -2551,7 +2551,8 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-3",
@@ -2580,7 +2581,8 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-27",
@@ -2609,7 +2611,8 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-5",
@@ -2674,7 +2677,8 @@
               "needsEvent": false
             }
           ],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-29",
@@ -2701,7 +2705,8 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-4",
@@ -2778,7 +2783,8 @@
               "needsEvent": false
             }
           ],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         }
       ]
     },
@@ -2987,7 +2993,9 @@
         ],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/hidden-heir": {
@@ -3026,7 +3034,9 @@
         "statuses": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/unmet-heir": {
@@ -4659,7 +4669,8 @@
           "names": [],
           "statuses": [],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-3",
@@ -4692,7 +4703,8 @@
           "names": [],
           "statuses": [],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-35",
@@ -4726,7 +4738,8 @@
           "names": [],
           "statuses": [],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-28",
@@ -4770,7 +4783,8 @@
             }
           ],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-4",
@@ -4878,7 +4892,8 @@
             }
           ],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-5",
@@ -4964,7 +4979,8 @@
             }
           ],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-41",
@@ -4995,7 +5011,8 @@
           "names": [],
           "statuses": [],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         },
         {
           "id": "id-42",
@@ -5029,7 +5046,8 @@
           "names": [],
           "statuses": [],
           "sections": [],
-          "imageCrop": null
+          "imageCrop": null,
+          "icon": null
         }
       ]
     },
@@ -5352,7 +5370,9 @@
         "sections": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/orrin": {
@@ -5641,7 +5661,9 @@
         "sections": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/hidden-heir": {
@@ -5685,7 +5707,9 @@
         "sections": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/unmet-heir": {
@@ -5729,7 +5753,9 @@
         "sections": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/entities/later-child": {
@@ -5783,7 +5809,9 @@
         "sections": [],
         "formerSlugs": [],
         "calculated": {},
-        "imageCrop": null
+        "imageCrop": null,
+        "icon": null,
+        "requirement": null
       }
     },
     "/relationships": {

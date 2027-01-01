@@ -5,12 +5,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CalendarReview } from "@loreum/types";
+import type { CalendarReview, Project, WorldKind } from "@loreum/types";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { api, ApiError } from "@/lib/api";
 import { hundredDays, hundredDaysConfig } from "@/lib/calendar-test-fixtures";
+import { ProjectProvider } from "@/lib/project-context";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { CalendarEditor } from "./calendar-editor";
 
@@ -66,7 +67,18 @@ function serve(config: TimelineConfig, reviews: CalendarReview[]) {
   return saves;
 }
 
-function renderEditor(config: TimelineConfig) {
+/** Puts the editor in an open world of the given type. */
+const inWorld =
+  (kind: WorldKind) =>
+  ({ children }: { children: ReactNode }) => (
+    <ProjectProvider
+      value={{ project: { kind } as Project, setProject: () => {} }}
+    >
+      {children}
+    </ProjectProvider>
+  );
+
+function renderEditor(config: TimelineConfig, kind: WorldKind = "TABLETOP") {
   const onSaved = vi.fn();
   render(
     <CalendarEditor
@@ -75,6 +87,7 @@ function renderEditor(config: TimelineConfig) {
       config={config}
       onSaved={onSaved}
     />,
+    { wrapper: inWorld(kind) },
   );
   return { onSaved };
 }
@@ -284,6 +297,39 @@ describe("changing a calendar", () => {
     );
   });
 
+  it.each([
+    ["TABLETOP", "Your players will no longer see"],
+    ["STORY", "Your readers will no longer see"],
+  ] as const)(
+    "calls the people a %s world is shown to by their name there",
+    async (kind, title) => {
+      serve(opened, [
+        {
+          ...nothing,
+          digest: "abc",
+          readers: {
+            total: 1,
+            items: [
+              {
+                record: event("The siege"),
+                part: "record",
+                audience: "players",
+                change: "hidden",
+              },
+            ],
+          },
+        },
+      ]);
+      renderEditor(opened, kind);
+      type("Days of Thaw", "20");
+      click("Save calendar");
+
+      expect(await screen.findByRole("dialog")).toHaveTextContent(
+        `${title}Event: The siege`,
+      );
+    },
+  );
+
   it.each(["/calendar-preview", "/timeline-config"])(
     "keeps the draft when someone else's calendar makes the API refuse %s",
     async (refusedPath) => {
@@ -315,7 +361,7 @@ describe("changing a calendar", () => {
           </>
         );
       }
-      render(<Page />);
+      render(<Page />, { wrapper: inWorld("TABLETOP") });
       type("Name of month 1", "Melt");
       click("Save calendar");
 
