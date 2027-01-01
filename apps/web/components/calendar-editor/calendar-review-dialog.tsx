@@ -10,6 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@loreum/ui/dialog";
+import { audienceLabel } from "@/lib/members";
+import { useProject } from "@/lib/project-context";
 
 const KINDS: Partial<Record<CalendarReviewRecord["kind"], string>> = {
   entity: "Page",
@@ -187,30 +189,19 @@ function RefusedLists({ review }: { review: CalendarReview }) {
 }
 
 const READER_LISTS = [
-  {
-    title: "Readers of the public wiki will start to see",
-    audience: "public",
-    change: "shown",
-  },
-  {
-    title: "Your players will start to see",
-    audience: "players",
-    change: "shown",
-  },
-  {
-    title: "Readers of the public wiki will no longer see",
-    audience: "public",
-    change: "hidden",
-  },
-  {
-    title: "Your players will no longer see",
-    audience: "players",
-    change: "hidden",
-  },
+  { audience: "public", change: "shown" },
+  { audience: "players", change: "shown" },
+  { audience: "public", change: "hidden" },
+  { audience: "players", change: "hidden" },
 ] as const;
 
 function ChangeLists({ review }: { review: CalendarReview }) {
   const { dates, readers, plainDates } = review;
+  const { project } = useProject();
+  const readerNames = {
+    public: "Readers of the public wiki",
+    players: `Your ${audienceLabel(project.kind)}`,
+  };
   const unnamed = readers.total - readers.items.length;
   return (
     <>
@@ -231,7 +222,9 @@ function ChangeLists({ review }: { review: CalendarReview }) {
           </>
         )}
       </ReviewList>
-      {READER_LISTS.map(({ title, audience, change }) => {
+      {READER_LISTS.map(({ audience, change }) => {
+        const sees = change === "shown" ? "start to see" : "no longer see";
+        const title = `${readerNames[audience]} will ${sees}`;
         const items = readers.items.filter(
           (item) => item.audience === audience && item.change === change,
         );
