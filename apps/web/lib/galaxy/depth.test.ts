@@ -4,7 +4,7 @@ import type {
   GalaxyRelationship,
 } from "@loreum/types";
 import { describe, expect, it } from "vitest";
-import { visibleEntityIds } from "./depth";
+import { visibleEntityIds, withAskedFor } from "./depth";
 import { buildGalaxyModel } from "./model";
 import { galaxyFixture } from "./test-fixtures";
 
@@ -83,6 +83,17 @@ describe("visibleEntityIds", () => {
     ).toEqual(new Set(["b", "c", "a"]));
   });
 
+  it("draws the entities a search finds before better connected ones", () => {
+    expect(
+      visibleEntityIds(chain, {
+        focusId: null,
+        depth: 2,
+        limit: 3,
+        matchIds: new Set(["e", "b3"]),
+      }),
+    ).toEqual(new Set(["b3", "e", "b"]));
+  });
+
   it("orders equally connected entities by name whatever the input order", () => {
     const shuffled = buildGalaxyModel({
       ...payload,
@@ -91,5 +102,21 @@ describe("visibleEntityIds", () => {
     expect(
       visibleEntityIds(shuffled, { focusId: null, depth: 2, limit: 4 }),
     ).toEqual(new Set(["b", "c", "a", "b1"]));
+  });
+});
+
+describe("withAskedFor", () => {
+  it("adds the entities asked for by name to those drawn, and ignores unknown ones", () => {
+    const drawn = new Set(["a", "b"]);
+    expect(withAskedFor(chain, drawn, ["e", null, "gone", "b"])).toEqual(
+      new Set(["a", "b", "e"]),
+    );
+    expect(drawn).toEqual(new Set(["a", "b"]));
+  });
+
+  it("keeps the same set when nothing is missing, and null for a world drawn whole", () => {
+    const drawn = new Set(["a", "b"]);
+    expect(withAskedFor(chain, drawn, ["a", null])).toBe(drawn);
+    expect(withAskedFor(chain, null, ["e"])).toBeNull();
   });
 });

@@ -1,11 +1,12 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@loreum/types";
 import HistoryPage from "@/app/projects/[slug]/(standard)/history/page";
 import { HistorySection } from "@/components/history-section";
@@ -13,6 +14,7 @@ import { api, ApiError } from "@/lib/api";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "saltmere" }),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const request = vi.fn();
@@ -39,6 +41,9 @@ const entry: HistoryEntry = {
   operationId: null,
   batch: false,
   undoes: 1,
+  restore: null,
+  canRestoreBefore: false,
+  undoing: false,
   import: null,
   undoneByEntryId: null,
   undoOfEntryId: null,
@@ -117,4 +122,228 @@ it("doesn't undo before the server has said what the undo stops sharing", async 
     "Try later",
   );
   expect(confirm(dialog)).toBeDisabled();
+});
+
+describe.each([
+  ["the history page", () => <HistoryPage />],
+  [
+    "a record's history",
+    (onUndone?: () => void) => (
+      <HistorySection
+        projectSlug="saltmere"
+        targetModel="LoreArticle"
+        targetId="tides"
+        onUndone={onUndone}
+      />
+    ),
+  ],
+])("an undo that takes a while, on %s", (_where, page) => {
+  /** The entry as the API lists it now. */
+  let listed: HistoryEntry;
+  let rows: () => HistoryEntry[];
+  const undos = () =>
+    vi
+      .mocked(api)
+      .mock.calls.filter(
+        ([path, init]) => path === UNDO && init?.method === "POST",
+      );
+  const pollOnce = () => act(() => vi.advanceTimersByTimeAsync(1_500));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    listed = entry;
+    rows = () => [listed];
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path !== UNDO) return { entries: rows(), total: 1 };
+      if (init?.method !== "POST") return { notices: [] };
+      listed = { ...entry, undoing: true };
+      // The proxy gave up on the request; the server goes on.
+      throw new TypeError("Failed to fetch");
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is shown when the page is opened meanwhile, until it is done", async () => {
+    listed = { ...entry, undoing: true };
+    const onUndone = vi.fn();
+    render(page(onUndone));
+
+    expect(await screen.findByText("(being undone)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    await pollOnce();
+    expect(screen.getByText("(being undone)")).toBeInTheDocument();
+    expect(onUndone).not.toHaveBeenCalled();
+
+    listed = { ...entry, undoneByEntryId: "undo" };
+    await pollOnce();
+
+    expect(await screen.findByText("(undone)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    const reads = vi.mocked(api).mock.calls.length;
+    await pollOnce();
+    expect(vi.mocked(api).mock.calls).toHaveLength(reads);
+  });
+
+  it("can't be started again after its answer was lost, and closes the dialog once it is done", async () => {
+    render(page());
+    const dialog = await openUndo();
+    await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+    fireEvent.click(confirm(dialog));
+
+    expect(await screen.findByText("(being undone)")).toBeInTheDocument();
+    await pollOnce();
+    expect(
+      within(dialog).getByRole("button", { name: "Undoing..." }),
+    ).toBeDisabled();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    listed = { ...entry, undoneByEntryId: "undo" };
+    await pollOnce();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(undos()).toHaveLength(1);
+  });
+
+  /** Confirms the undo, whose answer is lost, and waits for the list. */
+  async function loseTheAnswer() {
+    const dialog = await openUndo();
+    await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+    fireEvent.click(confirm(dialog));
+    await screen.findByText("(being undone)");
+    return dialog;
+  }
+
+  it("stays closed when the entry can be undone again later", async () => {
+    render(page());
+    await loseTheAnswer();
+    // Something else is being undone too, so the list is read on.
+    const other = { ...entry, id: "entry2", undoing: true };
+    rows = () => [listed, other];
+    listed = { ...entry, undoneByEntryId: "undo" };
+    await pollOnce();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    listed = entry;
+    await pollOnce();
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Undo" })[0]).toBeEnabled(),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the dialog when the entry has left the page meanwhile", async () => {
+    render(page());
+    await loseTheAnswer();
+
+    rows = () => [{ ...entry, id: "entry2", summary: "Edited the tides" }];
+    await pollOnce();
+
+    expect(await screen.findByText("Edited the tides")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("(undone)")).toBeNull();
+  });
+
+  it("can't be started again while the list can't be read either", async () => {
+    render(page());
+    const dialog = await openUndo();
+    await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+    rows = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    fireEvent.click(confirm(dialog));
+    await pollOnce();
+    expect(
+      within(dialog).getByRole("button", { name: "Undoing..." }),
+    ).toBeDisabled();
+
+    rows = () => [{ ...entry, undoneByEntryId: "undo" }];
+    await pollOnce();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("is followed to its end when the list takes longer to read than the pause between two reads", async () => {
+    listed = { ...entry, undoing: true };
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      const now = await answer(path, init);
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      return now;
+    });
+    render(page());
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(screen.getByText("(being undone)")).toBeInTheDocument();
+
+    listed = { ...entry, undoneByEntryId: "undo" };
+    // In small steps, because React renders at the end of each.
+    for (let step = 0; step < 24; step += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(500));
+    }
+
+    expect(screen.getByText("(undone)")).toBeInTheDocument();
+  });
+});
+
+it("reads the record again when its undo was done although the answer was lost", async () => {
+  let listed = entry;
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path !== UNDO) return { entries: [listed], total: 1 };
+    if (init?.method !== "POST") return { notices: [] };
+    listed = { ...entry, undoneByEntryId: "undo" };
+    throw new TypeError("Failed to fetch");
+  });
+  const onUndone = vi.fn();
+  render(
+    <HistorySection
+      projectSlug="saltmere"
+      targetModel="LoreArticle"
+      targetId="tides"
+      onUndone={onUndone}
+    />,
+  );
+  const dialog = await openUndo();
+  await waitFor(() => expect(confirm(dialog)).toBeEnabled());
+  fireEvent.click(confirm(dialog));
+
+  await waitFor(() => expect(onUndone).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  ["when it is done", { undoneByEntryId: "undo" }, []],
+  [
+    "when only its undo is still on the page",
+    null,
+    [{ undoOfEntryId: "entry1" }],
+  ],
+])("reads the record again once, %s", async (_when, own, others) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let rows: HistoryEntry[] = [{ ...entry, undoing: true }];
+    vi.mocked(api).mockImplementation(async () => ({
+      entries: rows,
+      total: 1,
+    }));
+    const onUndone = vi.fn();
+    render(
+      <HistorySection
+        projectSlug="saltmere"
+        targetModel="LoreArticle"
+        targetId="tides"
+        onUndone={onUndone}
+      />,
+    );
+    await screen.findByText("(being undone)");
+
+    rows = [
+      ...others.map((fields) => ({ ...entry, id: "undo", ...fields })),
+      ...(own ? [{ ...entry, ...own }] : []),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+
+    await waitFor(() => expect(onUndone).toHaveBeenCalledTimes(1));
+  } finally {
+    vi.useRealTimers();
+  }
 });

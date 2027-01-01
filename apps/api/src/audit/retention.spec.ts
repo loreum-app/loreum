@@ -236,9 +236,32 @@ describe("Change history retention on the Free plan (integration)", () => {
     await seed(1, 0, "last");
     const past = await ledger.pruneForProject(projectId);
 
-    expect([all.total, pruned]).toEqual([98 + 3_000 + 5, 0]);
+    // The list has the restore as one item, too.
+    expect([all.total, pruned]).toEqual([98 + 1 + 5, 0]);
     expect(atLimit).toBe(5);
     expect(past).toBe(3_000);
+  });
+
+  it("keeps the entries that the open preview of a restore needs", async () => {
+    await seed(150, 30, "old");
+    const { id } = await prisma.worldRestore.create({
+      data: {
+        projectId,
+        status: "READY",
+        at: new Date(),
+        afterSequence: 0n,
+        expiresAt: new Date(Date.now() + DAY_MS),
+      },
+    });
+
+    const whileOpen = await ledger.pruneForProject(projectId);
+    await prisma.worldRestore.update({
+      where: { id },
+      data: { status: "CANCELED" },
+    });
+    const afterwards = await ledger.pruneForProject(projectId);
+
+    expect([whileOpen, afterwards]).toEqual([0, 50]);
   });
 
   it("applies no limit while billing is off", async () => {

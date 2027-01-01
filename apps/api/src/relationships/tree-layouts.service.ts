@@ -435,6 +435,8 @@ export class TreeLayoutsService {
     write: (tx: Tx, layoutId: string) => Promise<boolean>,
   ): Promise<SavedLayout> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Before the lock on the layout, which a restore may have written.
+      await ledger.shareWorld(projectId);
       const { id, created } = await lockLayout(tx, projectId, view);
       const before = await ledger.capture(
         projectId,

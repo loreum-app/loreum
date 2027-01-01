@@ -21,7 +21,9 @@ import {
  * names, ages, or hidden records differently. What later releases changed on
  * purpose was corrected by hand: players aren't told that a relationship ends
  * after the cutoff, they read an era that does as going on at the cutoff, and
- * they and the public get no "notes" field, which only authors can read.
+ * they and the public get no "notes" field, which only authors can read. The
+ * list of entities leaves out their long texts, and tells authors which
+ * records have a description.
  */
 
 type Reads = Record<string, unknown>;

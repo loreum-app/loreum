@@ -34,6 +34,27 @@ module.exports = {
         // The API runs its queue workers only while this slot is live.
         LOREUM_SLOT: slot,
         LOREUM_LIVE_SLOT_FILE: liveSlotFile,
+        // The process below restores worlds, so that the memory it takes is
+        // none of the API's.
+        WORLD_RESTORE_WORKER: "separate",
+      },
+    },
+    {
+      name: `loreum-world-restore-${slot}`,
+      cwd: `${dir}/apps/api`,
+      script: "dist/src/restore-worker.js",
+      // More than the largest restore takes; see "Size and time" in
+      // docs/superpowers/specs/2026-12-24-world-restore.md.
+      node_args: ["--max-old-space-size=2048"],
+      // The longest job works out its changes for two minutes, waits half a
+      // minute for the world, and writes for two. One cut off changes nothing
+      // and runs again.
+      kill_timeout: 300_000,
+      env: {
+        // It takes jobs only while this slot is live, like the API's workers.
+        LOREUM_SLOT: slot,
+        LOREUM_LIVE_SLOT_FILE: liveSlotFile,
+        WORLD_RESTORE_WORKER: "separate",
       },
     },
     {

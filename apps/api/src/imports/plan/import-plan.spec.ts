@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import type { ImportChoices, ImportSource } from "@loreum/types";
 import {
   linkTo,
@@ -620,9 +621,9 @@ it("plans thousands of records in little time", () => {
     text: `${linkTo(`r${n || 1}`)} `.repeat(20),
     fields: [{ label: `Field ${n % 40}`, value: "x" }],
   }));
-  const started = performance.now();
+  const before = workTime();
   review(plan(records));
-  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(workTime() - before).toBeLessThan(2_000);
 });
 
 it("writes tags as the world does, or as the files did first", () => {

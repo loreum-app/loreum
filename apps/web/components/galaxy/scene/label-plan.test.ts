@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   iconReach,
+  landmarkCount,
   nodesMoving,
   planLabels,
   type LabelPlanInput,
@@ -366,6 +367,74 @@ describe("planLabels", () => {
       }),
     );
     expect(plan.edges).toEqual([]);
+  });
+});
+
+describe("landmarks", () => {
+  const hub = {
+    id: "luke",
+    x: 200,
+    y: 150,
+    radius: 20,
+    width: 80,
+    height: 14,
+    outward: "right" as const,
+  };
+  const small = (id: string, x: number, y: number) => ({
+    entity: { id, x, y, radius: 5, width: 200, height: 14, outward: null },
+    icon: { id, x: x - 5, y: y - 5, width: 10, height: 10 },
+  });
+  // Icons below, above, and beside Luke, so no side is clear: two below, two
+  // above, and one on the right.
+  const crowd = [
+    small("a", 180, 180),
+    small("b", 220, 180),
+    small("c", 180, 120),
+    small("d", 220, 120),
+    small("e", 260, 150),
+  ];
+  const crowded = {
+    entities: [hub, ...crowd.map(({ entity }) => entity)],
+    ranked: ["luke"],
+    icons: [
+      { id: "luke", x: 180, y: 130, width: 40, height: 40 },
+      ...crowd.map(({ icon }) => icon),
+    ],
+  };
+
+  it("names a landmark in a crowd, on the side where its label covers the fewest icons", () => {
+    expect(planLabels(input(crowded)).entities).toEqual([]);
+    expect(
+      planLabels(input({ ...crowded, landmarks: new Set(["luke"]) })).entities,
+    ).toEqual([
+      {
+        id: "luke",
+        side: "outside",
+        box: { id: "luke", x: 224, y: 143, width: 80, height: 14 },
+      },
+    ]);
+  });
+
+  it("never covers another landmark's icon or the pointed line's label", () => {
+    const plan = planLabels(
+      input({
+        ...crowded,
+        icons: [
+          ...crowded.icons,
+          { id: "line-label", x: 150, y: 172, width: 100, height: 12 },
+        ],
+        landmarks: new Set(["luke", "c", "e"]),
+      }),
+    );
+    expect(plan.entities).toEqual([]);
+  });
+
+  it("names 4 to 12 of them, more on a larger map", () => {
+    expect([
+      landmarkCount({ width: 300, height: 200 }),
+      landmarkCount({ width: 390, height: 620 }),
+      landmarkCount({ width: 1440, height: 800 }),
+    ]).toEqual([4, 8, 12]);
   });
 });
 

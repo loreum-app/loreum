@@ -1,4 +1,4 @@
-import { All, Body, Controller, Req, Res, UseGuards } from "@nestjs/common";
+import { All, Controller, Req, Res, UseGuards } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
@@ -36,20 +36,14 @@ export class McpController {
 
   @WorldAccess("mcp")
   @All(":projectSlug")
-  handleProject(
-    @Req() req: Request,
-    @Res() res: Response,
-    @Body() body: unknown,
-  ) {
-    return this.mcpService.handle(req, res, body);
+  // The body is read here without @Body(), whose text limit would refuse
+  // images; ToolRegistrar applies the limit to each tool instead.
+  handleProject(@Req() req: Request, @Res() res: Response) {
+    return this.mcpService.handle(req, res, req.body);
   }
 
   @All()
-  handleLegacy(
-    @Req() req: Request,
-    @Res() res: Response,
-    @Body() body: unknown,
-  ) {
-    return this.mcpService.handle(req, res, body);
+  handleLegacy(@Req() req: Request, @Res() res: Response) {
+    return this.mcpService.handle(req, res, req.body);
   }
 }

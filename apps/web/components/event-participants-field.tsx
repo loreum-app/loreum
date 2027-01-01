@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Entity, TimelineEventEntityLink } from "@loreum/types";
+import type { EntityListItem, TimelineEventEntityLink } from "@loreum/types";
 import { api } from "@/lib/api";
 import { entityTypeLabel } from "@/lib/entity-label";
 import { ChipPicker } from "@/components/chip-picker";
@@ -32,13 +32,13 @@ export function EventParticipantsField({
   /** The event has a travelled-from place. */
   journey?: boolean;
 }) {
-  const [entities, setEntities] = useState<Entity[] | null>(null);
+  const [entities, setEntities] = useState<EntityListItem[] | null>(null);
 
   // The list is a convenience: if it fails to load, the chosen entities
   // still show and can be removed.
   useEffect(() => {
     let current = true;
-    api<Entity[]>(`/projects/${projectSlug}/entities`).then(
+    api<EntityListItem[]>(`/projects/${projectSlug}/entities`).then(
       (found) => current && setEntities(found),
       () => current && setEntities([]),
     );

@@ -55,6 +55,7 @@ import { omit } from "../common/utils/omit";
 import {
   shouldRerunTransaction,
   whenWorldIsFree,
+  WorldBusy,
 } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -66,6 +67,7 @@ import {
 } from "./folded-imports";
 import type {
   FieldDefinition,
+  HistoryEntry,
   HistoryPerson,
   HistoryText,
   RelationshipMeaning,
@@ -123,8 +125,6 @@ import {
 import {
   captureRecord,
   captureRecords,
-  changedRowsOnly,
-  compactForStorage,
   deleteCreated,
   addedKeys,
   mergeColumns,
@@ -133,7 +133,7 @@ import {
   existingRecords,
   isOutlineModel,
   grantsOfDeleted,
-  isReversible,
+  hasPartialViews,
   LedgerModel,
   legacyMembershipSet,
   captureEntitiesDeletedWith,
@@ -145,6 +145,7 @@ import {
   RecordSnapshot,
   recordsSharedAgain,
   lockWorld,
+  lockWorldForRestore,
   restoreDeleted,
   restoreOutline,
   restoreTexts,
@@ -152,9 +153,9 @@ import {
   sameView,
   sectionsReplaced,
   stateBefore,
-  type StoredRestore,
   stopSharing,
   Table,
+  type StoredRestore,
   type TableRows,
   shareWorld,
   Tx,
@@ -175,6 +176,23 @@ import {
   type StoredRows,
   UNKNOWN_ROWS,
 } from "./history-rows";
+import { entryData, json, restoreDataFor, storedBefore } from "./entry-data";
+import { historyMark } from "./restore-plan";
+import { type RestoreToWrite, writeRestore } from "./restore-writer";
+import {
+  assertUndoFits,
+  importOf,
+  type ImportRef,
+  type Reach,
+  reachOf,
+  undoneMoments,
+} from "./world-moments";
+import { isComparable, leftDigest } from "./left-rows";
+import { assertNotPaused, stopStatementsAfter } from "./world-pause";
+import {
+  type GainedReading,
+  gainedReadings,
+} from "../world-access/gained-readings";
 import { canHaveSittings, isOpenSitting, removesMostOfAText } from "./sittings";
 import { textsOfVersion } from "./version-texts";
 import { batchSizes, inBatches, inRewriteBatches } from "../prisma/batches";
@@ -190,6 +208,7 @@ import {
   restoreOf,
   type UndoMember,
 } from "./undo-entries";
+import { showUndoUnderway, undosUnderway } from "./undo-underway";
 import {
   NOTHING_UNSHARED,
   planUnsharing,
@@ -201,6 +220,7 @@ import { assertHoldersLocked, holdersOf } from "../story-facts/fact-holders";
 import { lockFactNames } from "../story-facts/fact-writes";
 import { nameFields } from "../projects/export/field-export-names";
 import { LINK } from "./view-text";
+import { canonical } from "./world-rows";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
@@ -282,6 +302,12 @@ export interface LedgerWriter {
    */
   writesEntriesOf(projectId: string): void;
   /**
+   * Shares the world like every change does, for one that locks or writes rows
+   * before it captures their record. A change that holds the world can have
+   * written the same rows, and would otherwise be waited for in the database.
+   */
+  shareWorld(projectId: string): Promise<void>;
+  /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
    * same record runs either entirely before or entirely after this write.
@@ -354,6 +380,10 @@ interface FindOptions {
    * visibility shows.
    */
   player?: { userId: string; visibility: Visibility };
+  /** Someone who may restore the world, and is told where they can. */
+  mayRestore?: boolean;
+  /** The entries of one restore of the world, without the one that opens it. */
+  restoreId?: string;
   /** Only the entries that saved this import's records. */
   importId?: string;
   /**
@@ -436,7 +466,8 @@ export class AuditLedgerService {
    * try again at once, so the timeout still caps how long a request waits.
    * While a change to the whole world or another rename holds the world, the
    * transaction ends and `work` runs again after a pause, for up to
-   * worldWaitMs (see whenWorldIsFree). A caller that holds something others
+   * worldWaitMs (see whenWorldIsFree); while the world is restored, the write
+   * is refused at once. A caller that holds something others
    * need meanwhile, such as a turn at the database, passes `waitForWorld:
    * false` and waits itself; it then gets the WorldBusy at once.
    */
@@ -532,7 +563,26 @@ export class AuditLedgerService {
     run: () => Promise<T>,
     worldWaitMs = this.worldWaitMs,
   ): Promise<T> {
-    return this.retryConflicts(() => whenWorldIsFree(run, worldWaitMs));
+    const attempt = async () => {
+      try {
+        return await run();
+      } catch (error) {
+        // A restore holds the world for longer than a write waits.
+        if (error instanceof WorldBusy) {
+          await this.assertNotBeingRestored(error.projectId);
+        }
+        throw error;
+      }
+    };
+    return this.retryConflicts(() => whenWorldIsFree(attempt, worldWaitMs));
+  }
+
+  private async assertNotBeingRestored(projectId: string): Promise<void> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { restoringUntil: true },
+    });
+    if (project) assertNotPaused(project);
   }
 
   /** One run of a batch; see batch. */
@@ -687,6 +737,10 @@ export class AuditLedgerService {
       },
       writesEntriesOf: (projectId) => {
         touchedProjects.add(projectId);
+      },
+      shareWorld: async (projectId) => {
+        await assertWritable(projectId);
+        await assertWorldShared(projectId);
       },
       capture: async (projectId, model, targetId, purpose, options) => {
         await assertWritable(projectId);
@@ -1060,9 +1114,9 @@ export class AuditLedgerService {
     if (projectId === null) return { limit, losesEarlier: false };
     const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
     const [all, inWindow] = await Promise.all([
-      this.prisma.ledgerEntry.count({ where: { projectId } }),
+      this.prisma.ledgerEntry.count({ where: { projectId, ...COUNTED } }),
       this.prisma.ledgerEntry.count({
-        where: { projectId, createdAt: { gte: windowStart } },
+        where: { projectId, createdAt: { gte: windowStart }, ...COUNTED },
       }),
     ]);
     const keep = Math.min(limit, Math.max(minHistoryEntries, inWindow + added));
@@ -1077,6 +1131,13 @@ export class AuditLedgerService {
     };
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
+    if (options?.restoreId) {
+      where.restoreId = options.restoreId;
+      where.batch = false;
+    } else if (!options?.targetId) {
+      // A restore is one item of the list, however many records it changed.
+      where.OR = COUNTED.OR;
+    }
     if (options?.player) {
       where.AND = [
         ...(retained ? [retained] : []),
@@ -1103,21 +1164,38 @@ export class AuditLedgerService {
       ];
     }
 
-    const [found, total] = await Promise.all([
+    const [found, total, reach] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
         where,
-        omit: { ...ENTRY_OMIT, sequence: false },
+        omit: { ...ENTRY_OMIT, restoreId: false, sequence: false },
         orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
       }),
       this.prisma.ledgerEntry.count({ where }),
+      // The world is restored to before all of an import, not a part of it.
+      options?.mayRestore && !options.importId
+        ? this.reachForList(projectId, retained)
+        : null,
     ]);
 
+    const restorable = new Set<string>();
     const standing = new Map<string, FoldedImport>();
     const entries = found.map(({ sequence, ...entry }) => {
       const folded = imports.get(sequence);
       if (folded) standing.set(entry.id, folded);
+      const isMember = entry.restoreId !== null && !entry.batch;
+      const cut = reach?.cutImport;
+      const isCutShort =
+        cut?.importId === folded?.importId && cut?.isUndo === folded?.isUndo;
+      if (
+        reach &&
+        sequence > reach.after &&
+        !isMember &&
+        !(folded && isCutShort)
+      ) {
+        restorable.add(entry.id);
+      }
       return entry;
     });
     const described = await this.withUndoes(
@@ -1130,7 +1208,7 @@ export class AuditLedgerService {
       options?.player,
     );
     return {
-      entries: options?.foldImports
+      entries: (options?.foldImports
         ? await withImports(
             this.prisma,
             projectId,
@@ -1139,10 +1217,82 @@ export class AuditLedgerService {
             options.foldImports.userId,
             retained,
           )
-        : described.map((entry) => ({ ...entry, import: null })),
+        : described.map((entry) => ({ ...entry, import: null }))
+      ).map((entry) => ({
+        ...entry,
+        canRestoreBefore: restorable.has(entry.id),
+      })),
       total,
     };
   }
+
+  /**
+   * The entry of the world's list that this one is shown in: the first one of
+   * its import, and otherwise itself.
+   */
+  async listedEntry(
+    projectId: string,
+    id: string,
+  ): Promise<{ id: string; summary: string; import: ImportRef | null }> {
+    const ref = await importOf(this.prisma, { projectId, id });
+    if (!ref) {
+      const { summary } = await this.findById(projectId, id);
+      return { id, summary, import: null };
+    }
+    const { importId, isUndo } = ref;
+    const imports = await foldedImports(this.prisma, { projectId, importId });
+    const [sequence, folded] = [...imports].find(
+      ([, each]) => each.isUndo === isUndo,
+    )!;
+    const first = await this.prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, sequence },
+      select: { id: true },
+    });
+    const [listed] = await withImports(
+      this.prisma,
+      projectId,
+      [await this.findById(projectId, first.id)],
+      new Map([[first.id, folded]]),
+      "",
+      null,
+    );
+    return { id: first.id, summary: listed!.summary, import: ref };
+  }
+
+  /**
+   * The reach for a page of the list, which only offers restores: starting
+   * one works it out again. It reads the world's whole history, so it is kept
+   * until the next entry, and a minute at most, since entries also expire.
+   */
+  private async reachForList(
+    projectId: string,
+    retained: Prisma.LedgerEntryWhereInput | null,
+  ): Promise<Reach> {
+    const newest = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    const now = Date.now();
+    const known = this.reaches.get(projectId);
+    if (known && known.newestId === newest?.id && known.until > now) {
+      return known.reach;
+    }
+    const reach = await reachOf(this.prisma, projectId, retained);
+    for (const [id, { until }] of this.reaches) {
+      if (until <= now) this.reaches.delete(id);
+    }
+    this.reaches.set(projectId, {
+      newestId: newest?.id,
+      until: now + REACH_KEPT_MS,
+      reach,
+    });
+    return reach;
+  }
+  private readonly reaches = new Map<
+    string,
+    { newestId: string | undefined; until: number; reach: Reach }
+  >();
 
   /**
    * Adds how many records one undo of each entry takes back. The first entry
@@ -1266,7 +1416,7 @@ export class AuditLedgerService {
           ...(player ? [await this.playerEntries(projectId, player)] : []),
         ],
       },
-      omit: ENTRY_OMIT,
+      omit: { ...ENTRY_OMIT, restoreId: false },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
     const [described] = await this.withUndoes(
@@ -1313,10 +1463,93 @@ export class AuditLedgerService {
     projectId: string,
     entries: T[],
     player: FindOptions["player"],
-  ): Promise<Array<T & EntryDescription & EntryPeople & EntryTexts>> {
+  ): Promise<Described<T>[]> {
     if (entries.length === 0) return [];
     const personIds = withoutRepeats(entries.flatMap(writersOf));
-    const [builtIn, itemTypes, project, persons, texts] = await Promise.all([
+    const [context, persons, texts, restores, underway] = await Promise.all([
+      this.describeContext(projectId, entries),
+      personIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.user.findMany({
+            where: { id: { in: personIds } },
+            select: { id: true, name: true, username: true },
+          }),
+      // Players can't restore a text.
+      player ? null : this.restorableTexts(projectId, entries),
+      // Nor may they know of a restore.
+      player ? new Map<string, never>() : this.restoresOf(entries),
+      undosUnderway(
+        this.prisma,
+        entries
+          .filter(({ undoneByEntryId }) => undoneByEntryId === null)
+          .flatMap(({ id, operationId }) => [id, operationId ?? id]),
+      ),
+    ]);
+    const people = new Map(
+      persons.map((p): [string, HistoryPerson] => [
+        p.id,
+        { id: p.id, name: p.name?.trim() || p.username },
+      ]),
+    );
+    return entries.map(({ restoreId, ...entry }) => {
+      const restore = (restoreId && restores.get(restoreId)) || null;
+      const description = describeEntry(entry, context);
+      return {
+        ...entry,
+        ...description,
+        ...(restore &&
+          entry.batch && { summary: RESTORE_SUMMARY, changes: [] }),
+        restore: restore && { ...restore, opens: entry.batch },
+        person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
+        contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
+        restorableTexts: texts?.get(entry.id) ?? [],
+        canRestoreBefore: false,
+        // Undoing the entry that opens an operation undoes all of it.
+        undoing:
+          entry.undoneByEntryId === null &&
+          (underway.has(entry.id) ||
+            (entry.operationId !== null && underway.has(entry.operationId))),
+      };
+    });
+  }
+
+  /** The restores of the world that wrote these entries, by id. */
+  private async restoresOf(
+    entries: readonly ListedEntry[],
+  ): Promise<Map<string, { id: string; at: string; undoes: string | null }>> {
+    const ids = withoutRepeats(
+      entries.map(({ restoreId }) => restoreId ?? null),
+    );
+    if (!ids.length) return new Map();
+    const restores = await this.prisma.worldRestore.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, at: true, undoneRestoreId: true },
+    });
+    const undone = await undoneMoments(this.prisma, restores);
+    return new Map(
+      restores.map(({ id, at }) => [
+        id,
+        { id, at: at.toISOString(), undoes: undone.get(id) ?? null },
+      ]),
+    );
+  }
+
+  /** Describes changes that are no entries, such as those of a preview. */
+  async describeChanges(
+    projectId: string,
+    changes: readonly DescribableEntry[],
+  ): Promise<EntryDescription[]> {
+    if (!changes.length) return [];
+    const context = await this.describeContext(projectId, changes);
+    return changes.map((change) => describeEntry(change, context));
+  }
+
+  /** What describing these entries needs to know of the world. */
+  private async describeContext(
+    projectId: string,
+    entries: readonly DescribableEntry[],
+  ): Promise<DescribeContext> {
+    const [builtIn, itemTypes, project] = await Promise.all([
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
         select: { entityType: true, fieldSchema: true },
@@ -1329,21 +1562,7 @@ export class AuditLedgerService {
         where: { id: projectId },
         select: { usePronouns: true },
       }),
-      personIds.length === 0
-        ? Promise.resolve([])
-        : this.prisma.user.findMany({
-            where: { id: { in: personIds } },
-            select: { id: true, name: true, username: true },
-          }),
-      // Players can't restore a text.
-      player ? null : this.restorableTexts(projectId, entries),
     ]);
-    const people = new Map(
-      persons.map((p): [string, HistoryPerson] => [
-        p.id,
-        { id: p.id, name: p.name?.trim() || p.username },
-      ]),
-    );
     const fieldSchemas = new Map<string, FieldDefinition[]>([
       ...builtIn.map(
         (s) => [s.entityType, readFieldSchema(s.fieldSchema)] as const,
@@ -1383,7 +1602,7 @@ export class AuditLedgerService {
           })
         : [],
     ]);
-    const context: DescribeContext = {
+    return {
       fieldSchemas,
       entityNames: new Map(
         [...entities, ...quests].map((record) => [record.id, record.name]),
@@ -1397,13 +1616,6 @@ export class AuditLedgerService {
       ),
       usePronouns: project.usePronouns,
     };
-    return entries.map((entry) => ({
-      ...entry,
-      ...describeEntry(entry, context),
-      person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
-      contributors: writersOf(entry).flatMap((id) => people.get(id) ?? []),
-      restorableTexts: texts?.get(entry.id) ?? [],
-    }));
   }
 
   /**
@@ -1723,6 +1935,7 @@ export class AuditLedgerService {
         },
       });
       await lockCalendar(tx, projectId, changesWorld ? "alone" : "shared");
+      await showUndoUnderway(tx, entryId);
       // Undoing a rename changes names and rewrites text like a rename does,
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
@@ -1776,7 +1989,9 @@ export class AuditLedgerService {
       );
       if (changed.has(opener.id)) {
         throw new ConflictException(
-          "This item was changed after this entry; undo the later change first.",
+          changed.get(opener.id)!.byRestore
+            ? "This item was changed by restoring the world after this entry. Undo that restore first, in the history of the world."
+            : "This item was changed after this entry; undo the later change first.",
         );
       }
       const changedMembers = await changedSince(tx, group, opener.id);
@@ -1784,8 +1999,9 @@ export class AuditLedgerService {
       for (const member of group) {
         assertUndoable(member);
         if (treesLeft.has(member.id)) continue;
-        if (changedMembers.has(member.id)) {
-          throw await memberChanged(entries, member, touched.renames);
+        const change = changedMembers.get(member.id);
+        if (change) {
+          throw await memberChanged(entries, member, touched.renames, change);
         }
       }
 
@@ -1855,6 +2071,83 @@ export class AuditLedgerService {
     });
   }
 
+  /** How far back the world can be restored. */
+  async restoreReach(projectId: string): Promise<Reach> {
+    const retained = await this.retainedFilter(projectId);
+    return reachOf(this.prisma, projectId, retained);
+  }
+
+  /**
+   * Restores a world as planned, in one transaction and as one operation of
+   * its history. Pause the world first (see pauseWorld). `mark` is the
+   * history the plan was made from (see historyMark). `finish` runs last in
+   * the transaction. Throws RestoreNeedsConfirming, and changes nothing, when
+   * the history went on, or when readers could read something again that
+   * isn't in `accepted`.
+   */
+  async restoreWorld(
+    restore: RestoreToWrite & {
+      mark: string;
+      accepted: ReadonlySet<string>;
+      /** Saves, with the restore, what has to follow it (followRestore). */
+      finish: (tx: Tx, followUp: RestoreFollowUp) => Promise<void>;
+    },
+  ): Promise<void> {
+    const { projectId, plan } = restore;
+    await this.prisma.$transaction(async (tx) => {
+      await stopStatementsAfter(tx, TRANSACTION_OPTIONS.timeout);
+      await lockWorldForRestore(tx, projectId);
+      const project = await tx.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { readOnlySince: true },
+      });
+      this.entitlements.assertNotReadOnly(project);
+      if ((await historyMark(tx, projectId)) !== restore.mark) {
+        throw new RestoreNeedsConfirming(null);
+      }
+      const { written } = await writeRestore(tx, restore);
+      await assertUndoFits(tx, projectId, restore.restoreId);
+      const goneOrNew = new Set(
+        [...plan.changes.values()].flatMap((rows) =>
+          [...rows.values()].flatMap(({ before, after }) =>
+            before && after ? [] : [String((before ?? after)!.id)],
+          ),
+        ),
+      );
+      const gained = await gainedReadings(
+        tx,
+        this.committed,
+        projectId,
+        (id) => !goneOrNew.has(id),
+      );
+      if (gained.some(({ id }) => !restore.accepted.has(id))) {
+        throw new RestoreNeedsConfirming(gained);
+      }
+      const madePrivate = await projectsMadePrivate(tx, new Set([projectId]));
+      const hiding = await this.picturesItHides(tx, written);
+      await restore.finish(tx, {
+        madePrivate: madePrivate.length > 0,
+        pictures: hiding.pictures,
+        hidingChanged: hiding.changed.has(projectId),
+      });
+    }, TRANSACTION_OPTIONS);
+  }
+
+  /** What follows a saved restore. Doing it twice changes nothing more. */
+  async followRestore(
+    projectId: string,
+    { madePrivate, pictures, hidingChanged }: RestoreFollowUp,
+  ): Promise<void> {
+    // Players get no news of what a restore changes.
+    await this.afterCommit(
+      new Set([projectId]),
+      madePrivate ? [projectId] : [],
+      { everythingIn: projectId },
+      { pictures, changed: new Set(hidingChanged ? [projectId] : []) },
+      [],
+    );
+  }
+
   /** Which records a rename's reference rewrites touch, and how. */
   async planReferenceRewrites(tx: Tx, rename: Rename) {
     return planRenameRewrites(tx, rename);
@@ -1920,7 +2213,7 @@ export class AuditLedgerService {
   private async afterCommit(
     touchedProjects: Set<string>,
     madePrivate: string[],
-    written: readonly WrittenEntry[],
+    written: readonly WrittenEntry[] | { everythingIn: string },
     hiding: HidingFound,
     reveals: readonly WorldRecordRevealed[],
     autosavedProjects: ReadonlySet<string> = new Set(),
@@ -1929,7 +2222,9 @@ export class AuditLedgerService {
     // What readers may see can change with any write, an undo included.
     const changed = new Set([
       ...touchedProjects,
-      ...written.map((entry) => entry.projectId),
+      ...("everythingIn" in written
+        ? []
+        : written.map((entry) => entry.projectId)),
     ]);
     // Every process drops its cached visibility before the edge cache drops
     // the pictures, so a picture requested in between can't be cached again
@@ -1956,7 +2251,11 @@ export class AuditLedgerService {
     }
     // After the versions moved, so a listener that reads for a recipient
     // sees what they see now.
-    this.recordChanges.announce(written, autosavedProjects);
+    if ("everythingIn" in written) {
+      this.recordChanges.announceWorld(written.everythingIn);
+    } else {
+      this.recordChanges.announce(written, autosavedProjects);
+    }
     for (const reveal of reveals) {
       this.events.emit(WORLD_RECORD_REVEALED_EVENT, reveal);
     }
@@ -2275,6 +2574,16 @@ export class AuditLedgerService {
       throw err;
     }
     if (!retained) return 0;
+    // A preview needs the entries that it was worked out from. It is open for
+    // a day at most.
+    const restoring = await this.prisma.worldRestore.count({
+      where: {
+        projectId,
+        status: { in: ["PLANNING", "READY", "APPLYING"] },
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (restoring) return 0;
     const where = { projectId, NOT: retained };
     const pruned = await this.prisma.$transaction(async (tx) => {
       const { _max: newest } = await tx.ledgerEntry.aggregate({
@@ -2305,6 +2614,16 @@ export class AuditLedgerService {
   }
 }
 
+/**
+ * A restore that the author has to confirm again. `gained` is what readers
+ * could read again; null when the world was changed since the preview.
+ */
+export class RestoreNeedsConfirming extends Error {
+  constructor(readonly gained: GainedReading[] | null) {
+    super("The restore has to be confirmed again");
+  }
+}
+
 /** Emitted after commit when a project goes from public or unlisted to private. */
 export const PROJECT_MADE_PRIVATE_EVENT = "project.made-private";
 export interface ProjectMadePrivate {
@@ -2328,6 +2647,7 @@ async function projectsMadePrivate(
   >`SELECT "targetId", "beforeData" FROM ledger_entries
      WHERE "projectId" = ANY(${[...changedProjects]})
        AND "xactId" = pg_current_xact_id()::text::bigint
+       AND "xactStartedAt" = transaction_timestamp()::timestamptz(3)
        AND "targetModel" = 'Project'
      ORDER BY sequence`;
   const before = new Map<string, unknown>();
@@ -2387,102 +2707,6 @@ function withoutPronouns(snapshot: unknown): unknown {
   return omit(snapshot as Record<string, unknown>, "pronouns");
 }
 
-/**
- * What an undo needs: nothing for a CREATE (it deletes the current record),
- * the record's own rows for an UPDATE, and everything the delete removed for a
- * DELETE.
- */
-function restoreDataFor(
-  operation: LedgerChange,
-  before: RecordSnapshot | null,
-  beforeView: Record<string, unknown> | null,
-  after: RecordSnapshot | null,
-  calendarDates: readonly RewrittenDate[] = [],
-  unshared?: ReadonlySet<string>,
-): Prisma.InputJsonValue | typeof Prisma.DbNull {
-  if (operation === "CREATE" || !before) return Prisma.DbNull;
-  if (isOutlineModel(before.model)) {
-    // An outline undo checks the order is still the one this change made.
-    return {
-      ...before,
-      expectedRows: after?.rows ?? {},
-    } as unknown as Prisma.InputJsonValue;
-  }
-  const stored: StoredRestore = {
-    ...storedBefore(before, beforeView, operation === "UPDATE" ? after : null),
-    ...(calendarDates.length && { calendarDates: [...calendarDates] }),
-  };
-  return (unshared?.size
-    ? withUnshared(stored, unshared)
-    : stored) as unknown as Prisma.InputJsonValue;
-}
-
-/**
- * A record as a change found it, in stored form: what the change left alone is
- * left out. `after` is null when the change removed the record.
- */
-function storedBefore(
-  before: RecordSnapshot,
-  beforeView: Record<string, unknown> | null,
-  after: RecordSnapshot | null,
-): StoredRestore {
-  // Kept in the entry's replacedRows (see rowsOfChange).
-  const snapshot = omit(before, "linkedRows");
-  return compactForStorage(
-    after ? changedRowsOnly(snapshot, after) : snapshot,
-    beforeView,
-    after,
-  );
-}
-
-function json(
-  value: object | null,
-): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  return value === null ? Prisma.JsonNull : (value as Prisma.InputJsonValue);
-}
-
-/** What an entry stores about a change. */
-function entryData(
-  input: LedgerRecordInput & { after: RecordSnapshot | null },
-  actor: AuditContext,
-) {
-  const { after } = input;
-  const before = input.before ?? null;
-  const [beforeView, afterView] = updateViews(before, after);
-  if (afterView && input.calendarDates?.shortened) {
-    afterView.timelineDatesShortened = input.calendarDates.shortened;
-  }
-  return {
-    projectId: input.projectId,
-    operationId: input.operationId ?? null,
-    operation: input.operation,
-    targetModel: input.model,
-    targetId: input.targetId,
-    beforeData: json(beforeView),
-    afterData: json(afterView),
-    restoreData: restoreDataFor(
-      input.operation,
-      before,
-      beforeView,
-      after,
-      input.calendarDates?.forUndo,
-      input.unshared,
-    ),
-    ...alsoReplaced(
-      rowsOfChange(input.operation, before, after),
-      input.calendarDates?.replaced ?? {},
-    ),
-    reversible:
-      isReversible(input.model, input.operation) &&
-      (input.operation === "CREATE" || before !== null),
-    actorType: actor.type,
-    actorId: actor.id,
-    actorLabel: actor.label,
-    actorUserId: actorUserId(actor),
-    importId: actorImportId(actor),
-  };
-}
-
 /** Rebuilds the reference index of those of the records that hold links. */
 async function reindexAll(
   tx: Tx,
@@ -2535,9 +2759,9 @@ export interface UndoingPlayer {
  * first one, which opens their operation, or a large restore would push the
  * rest of the history out. They are kept as long as that one is.
  */
-const COUNTED: Prisma.LedgerEntryWhereInput = {
+export const COUNTED = {
   OR: [{ restoreId: null }, { batch: true }],
-};
+} satisfies Prisma.LedgerEntryWhereInput;
 
 /** What the history never shows of an entry. */
 const ENTRY_OMIT = {
@@ -2554,9 +2778,23 @@ interface ListedEntry {
   id: string;
   targetModel: string;
   targetId: string;
+  operationId: string | null;
+  undoneByEntryId: string | null;
   actorUserId: string | null;
   contributorUserIds: string[];
+  batch: boolean;
+  /** Set only where the reader may know of it. */
+  restoreId?: string | null;
 }
+
+const RESTORE_SUMMARY = "Restored the world to an earlier moment";
+
+/** An entry as the history shows it. */
+type Described<T> = Omit<T, "restoreId"> &
+  EntryDescription &
+  EntryPeople &
+  EntryTexts &
+  Pick<HistoryEntry, "restore" | "canRestoreBefore" | "undoing">;
 
 export interface EntryPeople {
   /** The person who made the entry or opened the sitting. */
@@ -2644,7 +2882,7 @@ async function extendSitting(
     return null;
   }
   const original = stateBefore(restoreOf(newest)!, save.before);
-  const transactionId = await currentTransactionId(tx);
+  const transaction = await currentTransaction(tx);
   const { count } = await tx.ledgerEntry.updateMany({
     where: { id: newest.id },
     data: {
@@ -2660,11 +2898,11 @@ async function extendSitting(
         ...save.writers,
       ]),
       lastChangedAt: save.now,
-      xactId: transactionId,
+      ...transaction,
       ...(hasAllRows(newest)
         ? {
             ...rowsOfChange("UPDATE", original, save.after),
-            rowsXactId: transactionId,
+            rowsXactId: transaction.xactId,
           }
         : UNKNOWN_ROWS),
     },
@@ -2800,8 +3038,16 @@ async function touchedByUndo(
 }
 
 function assertUndoable(
-  entry: Pick<UndoMember, "operation" | "undoneByEntryId" | "reversible">,
+  entry: Pick<
+    UndoMember,
+    "operation" | "undoneByEntryId" | "reversible" | "restoreId"
+  >,
 ): void {
+  if (entry.restoreId) {
+    throw new BadRequestException(
+      "This is part of restoring the world to an earlier moment. Undo the whole restore from the History page.",
+    );
+  }
   if (entry.operation === "UNDO") {
     throw new BadRequestException("An undo can't itself be undone.");
   }
@@ -2836,8 +3082,8 @@ async function changedSince(
   tx: Tx,
   entries: readonly UndoMember[],
   operationId: string | null,
-): Promise<ReadonlySet<string>> {
-  if (!entries.length) return new Set();
+): Promise<ReadonlyMap<string, LaterChange>> {
+  if (!entries.length) return new Map();
   const isLater = (a: PlaceInHistory, b: PlaceInHistory) =>
     a.createdAt.getTime() === b.createdAt.getTime()
       ? a.sequence > b.sequence
@@ -2845,7 +3091,8 @@ async function changedSince(
   const oldest = entries.reduce((a, b) => (isLater(a, b) ? b : a));
   const keyOf = (entry: { targetModel: string; targetId: string }) =>
     `${entry.targetModel}:${entry.targetId}`;
-  const newest = new Map<string, PlaceInHistory>();
+  type Change = PlaceInHistory & { id: string; restoreId: string | null };
+  const later = new Map<string, Change[]>();
   const targetIds = [...new Set(entries.map((entry) => entry.targetId))];
   const targetModels = [...new Set(entries.map((entry) => entry.targetModel))];
   for (const ids of inBatches(targetIds)) {
@@ -2872,12 +3119,15 @@ async function changedSince(
         ],
       },
       select: {
+        id: true,
+        restoreId: true,
         targetModel: true,
         targetId: true,
         createdAt: true,
         sequence: true,
         operationId: true,
       },
+      orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
     });
     const undone = await undoneOperations(
       tx,
@@ -2885,18 +3135,103 @@ async function changedSince(
     );
     for (const change of changes) {
       if (change.operationId && undone.has(change.operationId)) continue;
-      const known = newest.get(keyOf(change));
-      if (!known || isLater(change, known)) newest.set(keyOf(change), change);
+      const known = later.get(keyOf(change));
+      if (known) known.push(change);
+      else later.set(keyOf(change), [change]);
     }
   }
-  return new Set(
-    entries
-      .filter((entry) => {
-        const change = newest.get(keyOf(entry));
-        return change !== undefined && isLater(change, entry);
-      })
-      .map((entry) => entry.id),
-  );
+  const found = new Map<string, LaterChange>();
+  const restored: RestoredSince[] = [];
+  for (const entry of entries) {
+    const changes = (later.get(keyOf(entry)) ?? []).filter((change) =>
+      isLater(change, entry),
+    );
+    const [first] = changes;
+    if (!first) continue;
+    const last = changes.at(-1)!;
+    found.set(entry.id, { byRestore: last.restoreId !== null });
+    if (first.restoreId && last.restoreId && first !== last) {
+      restored.push({
+        entryId: entry.id,
+        model: entry.targetModel as LedgerModel,
+        first: first.id,
+        last: last.id,
+        isPair: changes.length === 2,
+      });
+    }
+  }
+  for (const entryId of await takenBackAgain(tx, restored)) {
+    found.delete(entryId);
+  }
+  return found;
+}
+
+/** What changed a record after an entry. */
+interface LaterChange {
+  /** The newest change is a restore of the world. */
+  byRestore: boolean;
+}
+
+/** An entry with the first and the last change of its record since, both restores. */
+interface RestoredSince {
+  entryId: string;
+  model: LedgerModel;
+  first: string;
+  last: string;
+  /** Nothing else changed the record since. */
+  isPair: boolean;
+}
+
+/**
+ * Of these entries, those whose record was changed by a restore of the world
+ * that was undone: the last restore left it as the entry did. Who knows its
+ * secrets can differ, which an undo leaves as it is.
+ */
+async function takenBackAgain(
+  tx: Tx,
+  restored: readonly RestoredSince[],
+): Promise<string[]> {
+  const same: string[] = [];
+  const lefts = new Map<string, string | null>();
+  for (const ids of inBatches(
+    restored.flatMap(({ entryId, last }) => [entryId, last]),
+  )) {
+    const rows = await tx.$queryRaw<{ id: string; left: string | null }[]>`
+      SELECT "id", "replacedRows"->>'left' AS "left" FROM "ledger_entries"
+      WHERE "id" = ANY(${ids}::text[])`;
+    for (const { id, left } of rows) lefts.set(id, left);
+  }
+  const withoutDigest: RestoredSince[] = [];
+  for (const each of restored) {
+    const was = lefts.get(each.entryId) ?? undefined;
+    const is = lefts.get(each.last) ?? undefined;
+    if (!isComparable(was) || !isComparable(is)) withoutDigest.push(each);
+    else if (was === is) same.push(each.entryId);
+  }
+
+  // An entry of an earlier release, or a record that is gone.
+  const contentOf = (view: unknown) => {
+    if (!view) return canonical(null);
+    return canonical(omit(view as Record<string, unknown>, "knownBy"));
+  };
+  for (const some of inRewriteBatches(withoutDigest)) {
+    const read = await tx.ledgerEntry.findMany({
+      where: { id: { in: some.flatMap(({ first, last }) => [first, last]) } },
+      select: { id: true, beforeData: true, afterData: true },
+    });
+    const byId = new Map(read.map((entry) => [entry.id, entry]));
+    for (const { entryId, model, first, last, isPair } of some) {
+      const [one, other] = [byId.get(first), byId.get(last)];
+      const isSame = contentOf(one?.beforeData) === contentOf(other?.afterData);
+      // Views that leave out other parts say enough only when the second
+      // restore takes back just what the first one changed.
+      const isCertain =
+        !hasPartialViews(model) ||
+        (isPair && contentOf(one?.afterData) === contentOf(other?.beforeData));
+      if (isSame && isCertain) same.push(entryId);
+    }
+  }
+  return same;
 }
 
 /** Which of the operations that these entries belong to have been undone. */
@@ -2930,7 +3265,7 @@ async function treesToLeave(
   tx: Tx,
   opener: UndoMember,
   group: readonly UndoMember[],
-  changed: ReadonlySet<string>,
+  changed: ReadonlyMap<string, LaterChange>,
 ): Promise<ReadonlySet<string>> {
   if (opener.targetModel !== "Entity" || opener.operation !== "CREATE") {
     return new Set();
@@ -2954,9 +3289,15 @@ async function memberChanged(
   entries: EntriesToUndo,
   member: UndoMember,
   renames: readonly RenameEntry[],
+  { byRestore }: LaterChange,
 ): Promise<ConflictException> {
   const [stored] = await entries.read([member]);
   const name = stored ? describe(stored) : null;
+  if (byRestore) {
+    return new ConflictException(
+      `This change can't be undone: ${name ?? "a record it changed"} was changed by restoring the world after it. Undo that restore first, in the history of the world.`,
+    );
+  }
   return new ConflictException(
     isRename(entries, renames)
       ? `This rename can't be undone: ${name ?? "a record it updated"} changed after the rename, so its links can't be put back safely. Undo that change first.`
@@ -3197,6 +3538,7 @@ function undoneRows(
         after ? addedKeys(before, after) : {},
         others.added ?? {},
       ),
+      ...(after && { left: leftDigest(after) }),
     },
     replaced,
   );
@@ -3877,12 +4219,26 @@ async function asSeenBy<
   });
 }
 
-/** The id of the transaction `tx` runs in, as ledger_entries.xactId stores it. */
-async function currentTransactionId(tx: Tx): Promise<bigint> {
-  const [row] = await tx.$queryRaw<{ id: bigint }[]>`
-    SELECT pg_current_xact_id()::text::bigint AS id`;
-  return row!.id;
+/** Names the transaction `tx` runs in, as its history entries do. */
+async function currentTransaction(
+  tx: Tx,
+): Promise<{ xactId: bigint; xactStartedAt: Date }> {
+  const [row] = await tx.$queryRaw<{ xactId: bigint; xactStartedAt: Date }[]>`
+    SELECT pg_current_xact_id()::text::bigint AS "xactId",
+      transaction_timestamp()::timestamptz(3) AS "xactStartedAt"`;
+  return row!;
 }
+
+/** What is left to do for a world once a restore of it is saved. */
+export interface RestoreFollowUp {
+  madePrivate: boolean;
+  /** Pictures the public can't open any more. */
+  pictures: string[];
+  hidingChanged: boolean;
+}
+
+/** How long the list of the history reuses how far back a world goes. */
+const REACH_KEPT_MS = 60_000;
 
 /**
  * What picturesItHides found: the pictures to purge, and the worlds whose
@@ -3893,14 +4249,17 @@ interface HidingFound {
   changed: Set<string>;
 }
 
-/** The history entries a transaction has written so far, all in `projectIds`. */
+/**
+ * The history entries a transaction has written so far, all in `projectIds`,
+ * oldest first: what reads them may stop at the first change it looks for.
+ */
 async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
   if (!projectIds.size) return [];
   return tx.ledgerEntry.findMany({
     // By project first, so the (projectId, xactId) index serves it.
     where: {
       projectId: { in: [...projectIds] },
-      xactId: await currentTransactionId(tx),
+      ...(await currentTransaction(tx)),
     },
     select: {
       projectId: true,
@@ -3908,6 +4267,7 @@ async function entriesWrittenIn(tx: Tx, projectIds: ReadonlySet<string>) {
       targetId: true,
       operation: true,
     },
+    orderBy: { sequence: "asc" },
   });
 }
 

@@ -16,6 +16,7 @@ import {
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { requirementOf } from "../relationships/tree-requirements";
+import { FIELD_VALUES_MAX } from "../common/text-limits";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   assertTextsAsShown,
@@ -135,6 +136,14 @@ const listInclude = {
   entityTags: { include: { tag: true } },
   names: entityNamesInclude,
   statuses: entityStatusesInclude,
+} as const;
+
+/** The texts that a list of entities leaves out; each entity's own page has them. */
+const longTexts = {
+  description: true,
+  backstory: true,
+  secrets: true,
+  notes: true,
 } as const;
 
 const hubEntityRef = { id: true, name: true, slug: true, type: true } as const;
@@ -869,6 +878,12 @@ export class EntitiesService {
     await assertEntitiesInProject(db, projectId, links.entities, hidden);
     await assertQuestsInProject(db, projectId, links.quests, hidden);
     await assertLinkCellTypes(db, projectId, typedLinkCells(schema, resolved));
+    const size = JSON.stringify(merged).length;
+    if (size > FIELD_VALUES_MAX && size > JSON.stringify(stored).length) {
+      throw new BadRequestException(
+        `The fields of one record can hold at most ${FIELD_VALUES_MAX} characters together.`,
+      );
+    }
     return merged as Prisma.InputJsonValue;
   }
 
@@ -1064,7 +1079,8 @@ export class EntitiesService {
   /**
    * The world's entities the reader may see. For a restricted reader the
    * query leaves out hidden entities, and `q` matches only names they may
-   * see, so a match never reveals a secret name.
+   * see, so a match never reveals a secret name. The long texts are left out,
+   * and authors get `hasDescription` instead.
    */
   async findAllByProject(
     projectId: string,
@@ -1101,43 +1117,53 @@ export class EntitiesService {
       where.OR = visibility.where.entityNameMatches(contains);
     }
 
-    const [rows, calendar, usePronouns, builtInSchemas] = await Promise.all([
-      this.prisma.entity.findMany({
-        where,
-        orderBy: { name: "asc" },
-        include: listInclude,
-      }),
-      loadStatusCalendar(this.prisma, projectId),
-      this.usesPronouns(projectId),
-      // Authors see every sheet whole, so only restricted readers need them.
-      visibility.restricted
-        ? this.prisma.entityFieldSchema.findMany({
-            where: { projectId },
-            select: {
-              entityType: true,
-              fieldSchema: true,
-              showSheetOnWiki: true,
-            },
-          })
-        : [],
-    ]);
+    const [rows, undescribed, calendar, usePronouns, builtInSchemas] =
+      await Promise.all([
+        this.prisma.entity.findMany({
+          where,
+          orderBy: { name: "asc" },
+          include: listInclude,
+          omit: longTexts,
+        }),
+        // For a restricted reader it could tell of a text hidden from them.
+        visibility.restricted
+          ? null
+          : this.prisma.entity.findMany({
+              where: {
+                AND: [
+                  where,
+                  { OR: [{ description: null }, { description: "" }] },
+                ],
+              },
+              select: { id: true },
+            }),
+        loadStatusCalendar(this.prisma, projectId),
+        this.usesPronouns(projectId),
+        // Authors see every sheet whole, so only restricted readers need them.
+        visibility.restricted
+          ? this.prisma.entityFieldSchema.findMany({
+              where: { projectId },
+              select: {
+                entityType: true,
+                fieldSchema: true,
+                showSheetOnWiki: true,
+              },
+            })
+          : [],
+      ]);
     const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
     const shown = inShownNameOrder(visibility.hidden, rows);
-    const withSections = await withSectionsFor(
-      visibility,
-      this.prisma,
-      "Entity",
-      shown,
-    );
+    const withoutText = undescribed && new Set(undescribed.map(({ id }) => id));
     const withSpecies = await withSpeciesNames(
       this.prisma,
       projectId,
-      withSections.map((row) =>
-        withSheetSeen(
+      shown.map((row) => ({
+        ...withSheetSeen(
           row,
           entitySheetSeenBy(row, builtIn.get(row.type) ?? null, visibility),
         ),
-      ),
+        ...(withoutText && { hasDescription: !withoutText.has(row.id) }),
+      })),
       visibility,
     );
     return this.imageUrls.resolve(

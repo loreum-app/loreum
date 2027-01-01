@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type {
   CreatedInvite,
   CreateInviteRequest,
-  Entity,
+  EntityListItem,
   InviteExpiryDays,
   MemberAllowance,
   MemberRole,
@@ -82,7 +82,7 @@ export function InviteDialog({
   data: WorldMembersResponse;
   /** The owner's plan limits; only admins invite, and only they get them. */
   allowance: MemberAllowance;
-  characters: Entity[];
+  characters: EntityListItem[];
   /** The button that adds a seat, for an owner who pays for Team. */
   addSeat: React.ReactNode;
   onCreated: () => void;
@@ -444,7 +444,7 @@ export function AssignCharactersDialog({
 }: {
   member: WorldMemberView;
   data: WorldMembersResponse;
-  characters: Entity[];
+  characters: EntityListItem[];
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {

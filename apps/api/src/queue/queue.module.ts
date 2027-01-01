@@ -13,7 +13,7 @@ import { MaintenanceProcessor } from "./processors/maintenance.processor";
 import { NotificationListener } from "./listeners/notification.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
-import { FAILED_JOB_RETENTION } from "./retry-ladder";
+import { queueConnection } from "./queue-connection";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
 import { QueueWorkerGate } from "./queue-worker-gate";
@@ -23,38 +23,20 @@ import {
   ImportSaveProcessor,
 } from "./processors/import.processor";
 import { ImportListener } from "./listeners/import.listener";
+import { WorldRestoreModule } from "../world-restore/world-restore.module";
+import { WorldRestoreProcessor } from "./processors/world-restore.processor";
+import { WorldRestoreListener } from "./listeners/world-restore.listener";
 
 @Module({
   imports: [
-    BullModule.forRootAsync({
-      inject: [AppConfig],
-      useFactory: (config: AppConfig) => {
-        const url = new URL(config.redis.url);
-        return {
-          // Applies to every queue and worker (see AppConfig.queuePrefix).
-          prefix: config.queuePrefix,
-          connection: {
-            host: url.hostname,
-            port: parseInt(url.port) || 6379,
-          },
-          defaultJobOptions: {
-            attempts: 3,
-            backoff: {
-              type: "exponential",
-              delay: 1000,
-            },
-            removeOnComplete: 10,
-            removeOnFail: FAILED_JOB_RETENTION,
-          },
-        };
-      },
-    }),
+    queueConnection(),
     BullModule.registerQueue(
       { name: "notifications" },
       { name: "search-index" },
       { name: "maintenance" },
       { name: "imports" },
       { name: "import-saves" },
+      { name: "world-restore" },
     ),
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
@@ -62,6 +44,7 @@ import { ImportListener } from "./listeners/import.listener";
     OAuthModule,
     TextDocumentsModule,
     ImportsModule,
+    WorldRestoreModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)
@@ -72,11 +55,13 @@ import { ImportListener } from "./listeners/import.listener";
     MaintenanceProcessor,
     ImportProcessor,
     ImportSaveProcessor,
+    WorldRestoreProcessor,
     // Listeners (event → job translation)
     NotificationListener,
     WorldDigestListener,
     MaintenanceListener,
     ImportListener,
+    WorldRestoreListener,
     QueueMetrics,
     EdgeCacheListener,
     EdgeCachePurger,
@@ -89,6 +74,7 @@ import { ImportListener } from "./listeners/import.listener";
         MaintenanceProcessor,
         ImportProcessor,
         ImportSaveProcessor,
+        WorldRestoreProcessor,
       ],
       useFactory: (
         config: AppConfig,
@@ -98,8 +84,18 @@ import { ImportListener } from "./listeners/import.listener";
           MaintenanceProcessor,
           ImportProcessor,
           ImportSaveProcessor,
+          WorldRestoreProcessor,
         ]
-      ) => new QueueWorkerGate(config.deploymentSlot, processors),
+      ) =>
+        new QueueWorkerGate(
+          config.deploymentSlot,
+          // Otherwise restore-worker.ts runs its jobs.
+          config.worldRestore.worker === "in-process"
+            ? processors
+            : processors.filter(
+                (each) => !(each instanceof WorldRestoreProcessor),
+              ),
+        ),
     },
   ],
   exports: [BullModule, QueueWorkerGate],

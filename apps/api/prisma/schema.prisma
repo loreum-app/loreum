@@ -86,6 +86,7 @@ model User {
 
   notificationSettings NotificationSetting[]
   worldVisits          WorldVisit[]
+  worldRestores        WorldRestore[]
   imports              WorldImport[]
 
   @@index([email])
@@ -449,6 +450,9 @@ model Project {
 
   /// Files being brought into this world.
   imports WorldImport[]
+
+  /// Restores to an earlier moment, and their previews.
+  restores WorldRestore[]
 
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
@@ -2386,21 +2390,25 @@ model LedgerEntry {
   /// Rows the change replaced or added that restoreData doesn't name, for
   /// restoring a world to an earlier moment (see audit/history-rows.ts). For
   /// authors only, like restoreData.
-  replacedRows Json?
+  replacedRows  Json?
   /// Which recorded tables and columns the entry covers. Null when it doesn't
   /// hold every row its change replaced, as in entries of releases before
   /// the column.
-  rowsVersion  Int?
+  rowsVersion   Int?
   /// The transaction that last wrote replacedRows. It differs from xactId when
   /// a release that doesn't know the column extended the entry since.
-  rowsXactId   BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  rowsXactId    BigInt?   @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  /// When that transaction began. Transaction ids start again in a database
+  /// that was loaded from a dump, and only the two together name a
+  /// transaction. Entries from before the column share one time.
+  xactStartedAt DateTime? @default(dbgenerated("transaction_timestamp()")) @db.Timestamptz(3)
   /// The restore of the world that wrote the entry. Its entries count as one
   /// in the plan's history limit and are deleted together.
-  restoreId    String?
+  restoreId     String?
   /// The import (WorldImport) that wrote the entry, or whose undo did. The
   /// history shows its entries as one. It is no foreign key, because an import
   /// is deleted long before its history.
-  importId     String?
+  importId      String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -2999,8 +3007,8 @@ model TextDocument {
 /// a daily job empties `body` and `grants`; the row stays with its record, so
 /// that a later return is still noticed.
 model RemovedSection {
-  /// The section's id.
-  id        String   @id
+  /// The section's id, which a client chose: another world can have it too.
+  id        String
   projectId String
   /// The record that had it. There is no foreign key to it; the daily job
   /// deletes rows whose record is gone.
@@ -3013,6 +3021,7 @@ model RemovedSection {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@id([projectId, id])
   @@index([projectId])
   @@index([recordId])
   @@map("removed_sections")
@@ -3391,6 +3400,9 @@ model WorldImport {
   /// When that run started, and how much was done before it.
   savingSince   DateTime?
   savingFrom    Int         @default(0)
+  /// The world's last history entry when saving started, the same for every run
+  /// of it. A restore after it takes back what the save relies on.
+  savingAfter   BigInt?
   /// Why the last read, save, or undo stopped, in words for the author.
   error         String?
 
@@ -3406,4 +3418,90 @@ model WorldImport {
   @@index([projectId])
   @@index([expiresAt])
   @@map("imports")
+}
+
+enum WorldRestoreStatus {
+  /// A job works out the preview.
+  PLANNING
+  /// The author can look through the preview and confirm it.
+  READY
+  /// A job writes the changes.
+  APPLYING
+  DONE
+  /// Nothing was changed.
+  FAILED
+  CANCELED
+}
+
+/// Restoring a world to an earlier moment (see src/world-restore). The changes
+/// aren't stored: the same history and choices give the same ones again. A
+/// partial unique index allows one open restore per world.
+model WorldRestore {
+  id        String             @id @default(cuid())
+  projectId String
+  userId    String?
+  status    WorldRestoreStatus @default(PLANNING)
+
+  /// The moment, as people see it, and the ledger sequence it follows.
+  at              DateTime
+  afterSequence   BigInt
+  /// What was done right after the moment, in one sentence.
+  before          String?
+  /// The state of the history that the preview was worked out from.
+  seen            String?
+  /// A StoredPreview.
+  preview         Json?
+  /// The author's RestoreChoices.
+  choices         Json      @default("{}")
+  /// The restore that it takes back, itself perhaps an undo.
+  undoneRestoreId String?
+  /// Ids of what readers could read again that the author was told of.
+  accepted        String[]  @default([])
+  /// Why it failed, or why it has to be confirmed again.
+  message         String?
+  /// The end of the pause it set, which no other restore lifts.
+  pausedUntil     DateTime?
+  /// A RestoreFollowUp: what is left to do after the restore was saved.
+  followUp        Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the sweep deletes the preview. A restore that was made stays.
+  expiresAt DateTime
+
+  user    User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  project Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  records WorldRestoreRecord[]
+
+  @@index([projectId, createdAt])
+  @@index([undoneRestoreId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("world_restores")
+}
+
+/// One record in a restore's preview. Holds secrets: only the preview's own
+/// routes read it. Deleted when the restore ends.
+model WorldRestoreRecord {
+  restoreId String
+  /// Its place in the list.
+  position  Int
+  /// "Model:id".
+  record    String
+  /// A RestoreHeading.
+  heading   String
+  /// As in HistoryRecord.
+  kind      String
+  name      String?
+  /// RestoreFlags.
+  flags     String[] @default([])
+  parts     String?
+  /// HistoryChanges.
+  changes   Json     @default("[]")
+
+  restore WorldRestore @relation(fields: [restoreId], references: [id], onDelete: Cascade)
+
+  @@id([restoreId, position])
+  @@index([restoreId, heading, kind])
+  @@map("world_restore_records")
 }

@@ -266,10 +266,14 @@ export class EntitlementsService {
       select: { readOnlySince: true, restoringUntil: true },
     });
     if (!project) return;
+    this.assertNotReadOnly(project);
+    assertNotPaused(project);
+  }
+
+  assertNotReadOnly(project: { readOnlySince: Date | null }): void {
     if (this.isReadOnly(project)) {
       throw new ForbiddenException(WORLD_READ_ONLY_MESSAGE);
     }
-    assertNotPaused(project);
   }
 
   /**

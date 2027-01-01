@@ -5,6 +5,7 @@ import HistoryPage from "./page";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "saltmere" }),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/history", () => ({
   fetchHistory: vi.fn(),
@@ -24,6 +25,9 @@ it("names the buttons that turn the pages", async () => {
         batch: false,
         undoes: 1,
         import: null,
+        restore: null,
+        canRestoreBefore: false,
+        undoing: false,
         undoneByEntryId: null,
         undoOfEntryId: null,
         reversible: false,

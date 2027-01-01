@@ -22,6 +22,7 @@ import {
   stripeWebhookBody,
 } from "../billing/stripe-webhook-body";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import { TextLimitPipe } from "../common/text-limits";
 import { useJsonBodies } from "../common/json-body";
 import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
@@ -76,6 +77,7 @@ export async function createTestApp(options?: {
     new PrismaExceptionFilter(),
   );
   app.useGlobalPipes(
+    new TextLimitPipe(),
     new ValidationPipe({
       transform: true,
       whitelist: true,

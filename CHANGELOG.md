@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
+
+Restore a whole world to an earlier moment, and find your way around the relationship map.
+
+### Features
+
+- You can restore a whole world to an earlier time, after a preview of everything that changes.
+- The relationship map opens with the whole world in view and names its most connected records.
+- Point at a record on the relationship map, or at a connection in its details, to see what it is connected to and how.
+- Memberships are dashed lines on the relationship map.
+- The relationship map has zoom buttons and keys, and Reset view always brings you back.
+- On a phone, the relationship map has more room, also with the phone on its side.
+- The relationship map's panels no longer cover each other on a tablet.
+- The relationship map fits itself to the window and the open panels until you move it.
+- The history shows which changes are being undone, and a long undo says that it is still running.
+- Undoing the rest of an import shows how far it is.
+
+### Fixes
+
+- Searching and locating on the relationship map also show records that a large world leaves out.
+- The relationship map no longer turns by itself.
+- Maps no longer say "Between eras" in a world without eras.
+- Lines and symbols on the relationship map are easier to see in the light theme.
+- Screen readers say what the relationship map shows.
+- Loreum refuses texts of more than 100,000 characters in every form.
+- API change: lists of records no longer include their long texts; read one record to get them.
+
 ## [0.20.0] - 2027-01-01
 
 Give your world its own calendar, and see who belongs to whom in a family tree.

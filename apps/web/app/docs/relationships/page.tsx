@@ -174,11 +174,23 @@ export default function RelationshipsDocsPage() {
         the map but can&apos;t edit anything.
       </P>
       <P>
-        You orbit the map by dragging it and zoom with the scroll wheel. On a
-        phone or tablet, you orbit with one finger, zoom with a pinch, and tap
-        an entity to focus it, and you can pull the entity browser and the
-        details up part way or fully. When a device can&apos;t draw 3D graphics,
-        Loreum shows the list with a note that explains why.
+        You orbit the map by dragging it, and you zoom with the scroll wheel,
+        with <Ui>Zoom in</Ui> and <Ui>Zoom out</Ui>, or with the <Ui>+</Ui> and{" "}
+        <Ui>-</Ui> keys. <Ui>Reset view</Ui> or the <Ui>0</Ui> key returns you
+        to the whole world. On a phone or tablet, you orbit with one finger,
+        zoom with a pinch, and tap an entity to focus it, and you can pull the
+        entity browser and the details up part way or fully. With a phone on its
+        side, they open beside the map. When a device can&apos;t draw 3D
+        graphics, Loreum shows the list with a note that explains why.
+      </P>
+      <P>
+        The map stays still until you move it or play the timeline. When you
+        open or close a panel, turn your phone, or resize the window, Loreum
+        fits the world to the new space, unless you have moved the map yourself
+        since it was last fitted. Loreum names as many entities as there is room
+        for, the most connected first. When you point at an entity, Loreum names
+        the entities it is connected to in the timeline&apos;s current year,
+        shows their relationships on the lines, and fades the rest.
       </P>
 
       <H3 id="map-browse">Browsing and filters</H3>
@@ -190,12 +202,14 @@ export default function RelationshipsDocsPage() {
         entities on the map that don&apos;t match. Under <Ui>Sort by</Ui>, you
         can order the cards by <Ui>Connections</Ui>, <Ui>Name</Ui>, or{" "}
         <Ui>First appearance</Ui>. Use the locate button on a card to highlight
-        that entity on the map for a few seconds without focusing it. The legend
-        gives the colour of each type and of focused and active lines. You can
-        close the legend with its <Ui>Hide legend</Ui> button and open it again
-        with <Ui>Show legend</Ui> in the same corner. Loreum draws an entity in
-        grey once it has died or been destroyed by the timeline&apos;s current
-        year.
+        that entity on the map for a few seconds without focusing it. Loreum
+        turns the map to the entity when it is out of view. The legend gives the
+        colour of each type and of focused and active lines. A dashed line is a
+        membership. When two entities also have another relationship in that
+        year, Loreum draws a solid line. You can close the legend with its{" "}
+        <Ui>Hide legend</Ui> button and open it again with <Ui>Show legend</Ui>{" "}
+        in the same corner. Loreum draws an entity in grey once it has died or
+        been destroyed by the timeline&apos;s current year.
       </P>
 
       <H3 id="map-focus">Focusing</H3>
@@ -221,8 +235,10 @@ export default function RelationshipsDocsPage() {
         When you point at a relationship&apos;s line, Loreum highlights it and
         shows the relationship at the middle of the line, read from the focused
         entity&apos;s side when the line is one of its connections. You can
-        point at faint lines too. When an entity is under the pointer, Loreum
-        highlights the entity rather than a line behind it.
+        point at faint lines too. While an entity is focused, you can also point
+        at one of its connections, on the map or in the details panel. When an
+        entity is under the pointer, Loreum highlights the entity rather than a
+        line behind it.
       </P>
       <P>
         The breadcrumb at the top of the details panel names the entities you
@@ -233,7 +249,8 @@ export default function RelationshipsDocsPage() {
         entities. In a world with more than 300 entities, Loreum shows the 300
         most connected until you focus one, and then shows the entities within
         the number of steps you choose under <Ui>Steps from focus</Ui> in the
-        browser.
+        browser. Entities that match your search or filters come first, and one
+        you locate is always shown.
       </P>
 
       <H3 id="map-timeline">The timeline</H3>

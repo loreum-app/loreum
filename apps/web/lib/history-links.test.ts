@@ -129,6 +129,7 @@ describe("historyLinks", () => {
               undone: "none",
               canUndo: true,
               left: [],
+              hasProgress: false,
             },
           },
         ),

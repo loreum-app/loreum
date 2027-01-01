@@ -101,6 +101,7 @@ export class ImportSaver {
       row.projectId ?? (await this.newWorld(row, user.id, audit, run));
     const { project } = await this.assertAuthor(projectId, user.id);
 
+    const savingAfter = await this.startOf(row, projectId, run);
     const world = await this.snapshots.of(projectId);
     const saved = await this.savedParts.records(row, world);
     const input = {
@@ -140,12 +141,58 @@ export class ImportSaver {
             userId: user.id,
             audit: { ...audit, importId: row.id },
             plan,
+            savingAfter,
           },
           done,
           at === 0 ? typeChanges : [],
         );
       }
     });
+  }
+
+  /**
+   * The place in the history after which a restore of the world takes back
+   * what this save relies on: what it reads of the world, and what its earlier
+   * runs saved. The first run writes it down, before it reads.
+   */
+  private async startOf(
+    row: WorldImport,
+    projectId: string,
+    run: string,
+  ): Promise<bigint> {
+    if (row.savingAfter !== null) return row.savingAfter;
+    const last = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: { sequence: "desc" },
+      select: { sequence: true },
+    });
+    const savingAfter = last?.sequence ?? 0n;
+    await this.keep(row.id, run, { savingAfter });
+    return savingAfter;
+  }
+
+  /**
+   * Saving the other parts would leave out what the restore took back, and
+   * saving it again isn't what the person who restored the world wants. Call it
+   * in a batch, which no restore overlaps.
+   */
+  private async assertNotRestored({
+    projectId,
+    savingAfter,
+  }: Part): Promise<void> {
+    const restored = await this.prisma.ledgerEntry.findFirst({
+      where: {
+        projectId,
+        restoreId: { not: null },
+        sequence: { gt: savingAfter },
+      },
+      select: { id: true },
+    });
+    if (restored) {
+      throw new ImportStopped(
+        "This import stopped because the world was restored.",
+      );
+    }
   }
 
   /** They can lose their place in the world at any moment of a long save. */
@@ -223,6 +270,7 @@ export class ImportSaver {
       audit,
       async (): Promise<Done> => {
         await this.assertAuthor(projectId, userId);
+        await this.assertNotRestored(part);
         // The work can run again from the start, so it changes only copies.
         const saved = { ...before.saved };
         const made: Record<string, Omit<SavedRecord, "entry">> = {};
@@ -283,6 +331,7 @@ export class ImportSaver {
       SELECT "id" FROM "ledger_entries"
       WHERE "projectId" = ${projectId}
         AND "xactId" = pg_current_xact_id()::text::bigint
+        AND "xactStartedAt" = transaction_timestamp()::timestamptz(3)
       ORDER BY "sequence" LIMIT 1`;
     return entry!.id;
   }
@@ -639,6 +688,8 @@ interface Part extends PartToSave {
   /** See ImportSaver.keep. */
   run: string;
   plan: PlanThread;
+  /** See ImportSaver.startOf. */
+  savingAfter: bigint;
 }
 
 interface PartInWork extends Part {

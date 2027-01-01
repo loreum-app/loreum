@@ -39,6 +39,7 @@ import {
   sectionsArg,
   shownTextsArg,
 } from "../tool-utils";
+import { PROSE_MAX } from "../../common/prose-limits";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
@@ -506,15 +507,22 @@ const contentFields = {
     .describe("One or two sentence summary"),
   description: z
     .string()
+    .max(PROSE_MAX)
     .optional()
     .describe("Full description (markdown allowed)"),
-  backstory: z.string().optional().describe("History before the story begins"),
+  backstory: z
+    .string()
+    .max(PROSE_MAX)
+    .optional()
+    .describe("History before the story begins"),
   secrets: z
     .string()
+    .max(PROSE_MAX)
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z
     .string()
+    .max(PROSE_MAX)
     .optional()
     .describe(
       "Notes for the world's authors. Players and the public wiki never get them.",

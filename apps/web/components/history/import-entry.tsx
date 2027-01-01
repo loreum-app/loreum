@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
   HistoryEntry,
@@ -9,15 +10,18 @@ import type {
   ImportPart,
   WorldImport,
 } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { Undo2 } from "lucide-react";
 import { UndoImportDialog } from "@/components/imports/undo-import-dialog";
+import { WorkProgress } from "@/components/work-progress";
 import { api, ApiError } from "@/lib/api";
 import { fetchHistory, undoHistoryEntry } from "@/lib/history";
+import { undoingLabel } from "@/lib/imports";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { undoFailureText } from "@/lib/undo-failure";
+import { useReadAgainWhile } from "@/lib/use-read-again-while";
 import { cn } from "@/lib/utils";
-import { actorDisplay, entryTimes } from "./history-entry";
+import { actorDisplay, entryTimes, RestoreWorldButton } from "./history-entry";
 
 const PAGE_SIZE = 50;
 /** The most entries that the API sends at once. */
@@ -34,8 +38,10 @@ export function ImportEntryItem({
   data,
   targetModel,
   refreshKey,
+  onReadAgain,
   renderEntry,
   onUndone,
+  onRestoreWorld,
 }: {
   projectSlug: string;
   /** The entry that stands for the import. */
@@ -45,12 +51,16 @@ export function ImportEntryItem({
   targetModel?: string;
   /** Changes when the history is read again, so the open list is too. */
   refreshKey: number;
+  /** Called for that over and over while a record in the list is being undone. */
+  onReadAgain: () => void;
   renderEntry: (entry: HistoryEntry) => React.ReactNode;
   /**
    * Called when entries of the import were undone here, with a sentence for
    * each thing that is no longer shared with players.
    */
   onUndone: (notices: string[]) => void;
+  /** Starts a restore of the whole world to just before the import. */
+  onRestoreWorld?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -62,13 +72,17 @@ export function ImportEntryItem({
         data.undone === "all" && !data.isUndo && "opacity-60",
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 grow basis-56">
           <p className="text-sm font-medium break-words">
             {entry.summary}
-            {data.undone !== "none" && !data.isUndo && (
+            {(entry.undoing || data.undone !== "none") && !data.isUndo && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">
-                {data.undone === "all" ? "(undone)" : "(partly undone)"}
+                {entry.undoing
+                  ? "(being undone)"
+                  : data.undone === "all"
+                    ? "(undone)"
+                    : "(partly undone)"}
               </span>
             )}
           </p>
@@ -76,16 +90,28 @@ export function ImportEntryItem({
             {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        {data.canUndo && (
-          <UndoImport importId={data.id} partly={data.undone === "partly"} />
-        )}
-        {data.left.length > 0 && (
-          <UndoRest
-            projectSlug={projectSlug}
-            entryIds={data.left}
-            onUndone={onUndone}
-          />
-        )}
+        <div className="flex flex-wrap gap-1">
+          {data.hasProgress && (
+            <Link
+              href={`/import/${data.id}`}
+              className={buttonVariants({ size: "sm", variant: "ghost" })}
+            >
+              See the progress
+            </Link>
+          )}
+          {data.canUndo && !entry.undoing && (
+            <UndoImport importId={data.id} partly={data.undone === "partly"} />
+          )}
+          {data.left.length > 0 && (
+            <UndoRest
+              projectSlug={projectSlug}
+              entryIds={data.left}
+              underway={entry.undoing}
+              onUndone={onUndone}
+            />
+          )}
+          <RestoreWorldButton entry={entry} onClick={onRestoreWorld} />
+        </div>
       </div>
       {!data.isUndo && (
         <>
@@ -106,6 +132,7 @@ export function ImportEntryItem({
                 importId={data.id}
                 targetModel={targetModel}
                 refreshKey={refreshKey}
+                onReadAgain={onReadAgain}
                 renderEntry={renderEntry}
               />
             </div>
@@ -121,12 +148,14 @@ function ImportedRecords({
   importId,
   targetModel,
   refreshKey,
+  onReadAgain,
   renderEntry,
 }: {
   projectSlug: string;
   importId: string;
   targetModel?: string;
   refreshKey: number;
+  onReadAgain: () => void;
   renderEntry: (entry: HistoryEntry) => React.ReactNode;
 }) {
   const [list, setList] = useState<HistoryListResponse | null>(null);
@@ -134,27 +163,40 @@ function ImportedRecords({
   const [shown, setShown] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isReading = useRef(false);
 
   const read = (offset: number, limit: number) =>
     fetchHistory(projectSlug, { importId, targetModel, limit, offset });
 
   useEffect(() => {
     let stale = false;
-    read(0, Math.min(shown, MAX_PAGE_SIZE)).then(
-      (first) => {
-        if (stale) return;
-        setList(first);
-        setShown(Math.max(first.entries.length, PAGE_SIZE));
-        setError(null);
-      },
-      (err: unknown) => !stale && setError(failureText(err)),
-    );
+    isReading.current = true;
+    read(0, Math.min(shown, MAX_PAGE_SIZE))
+      .then(
+        (first) => {
+          if (stale) return;
+          setList(first);
+          setShown(Math.max(first.entries.length, PAGE_SIZE));
+          setError(null);
+        },
+        (err: unknown) => !stale && setError(failureText(err)),
+      )
+      .finally(() => {
+        if (!stale) isReading.current = false;
+      });
     return () => {
       stale = true;
     };
     // Only another list, or a change to it, is a reason to read it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectSlug, importId, targetModel, refreshKey]);
+
+  useReadAgainWhile(
+    list?.entries.some(({ undoing }) => undoing) ?? false,
+    () => {
+      if (!isReading.current) onReadAgain();
+    },
+  );
 
   const showMore = async (entries: HistoryEntry[]) => {
     setLoading(true);
@@ -215,28 +257,40 @@ const UNDO_REST = "Undo the rest";
 function UndoRest({
   projectSlug,
   entryIds,
+  underway,
   onUndone,
 }: {
   projectSlug: string;
   entryIds: readonly string[];
+  /** An undo of the import runs already, here or elsewhere. */
+  underway: boolean;
   onUndone: (notices: string[]) => void;
 }) {
   const readOnly = useWorldReadOnly();
   const [confirming, setConfirming] = useState(false);
+  const [progress, setProgress] = useState<WorldImport["progress"] | null>(
+    null,
+  );
   if (readOnly) return null;
 
   const undo = async () => {
     const notices: string[] = [];
     let done = 0;
+    const show = () =>
+      setProgress({ done, total: entryIds.length, secondsLeft: null });
+    show();
     try {
       for (const id of entryIds) {
         notices.push(...(await undoHistoryEntry(projectSlug, id)));
         done += 1;
+        show();
       }
     } catch (err) {
       // The dialog shows the reason, and the list what was undone until then.
       if (done) onUndone(notices);
       throw new Error(undoFailureText(err));
+    } finally {
+      setProgress(null);
     }
     onUndone(notices);
   };
@@ -247,6 +301,7 @@ function UndoRest({
         size="sm"
         variant="ghost"
         className="shrink-0"
+        disabled={underway}
         onClick={() => setConfirming(true)}
       >
         <Undo2 className="mr-1 size-3.5" />
@@ -257,7 +312,17 @@ function UndoRest({
         onOpenChange={setConfirming}
         parts={[]}
         onUndo={undo}
-      />
+        pendingLabel="Undoing..."
+      >
+        {progress && (
+          <WorkProgress
+            title={undoingLabel(progress)}
+            progress={progress}
+            note="Keep this page open. If you leave it, the undo stops after this part, and you can undo the rest later."
+            className="mt-2"
+          />
+        )}
+      </UndoImportDialog>
     </>
   );
 }
@@ -299,7 +364,7 @@ function UndoImport({
   };
 
   return (
-    <div className="shrink-0 text-right">
+    <div>
       <Button
         size="sm"
         variant="ghost"

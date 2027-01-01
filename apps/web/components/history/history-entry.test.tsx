@@ -14,6 +14,9 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     operationId: null,
     batch: false,
     undoes: 1,
+    restore: null,
+    canRestoreBefore: false,
+    undoing: false,
     import: null,
     undoneByEntryId: null,
     undoOfEntryId: null,
@@ -262,6 +265,81 @@ describe("HistoryEntryItem", () => {
       </ProjectProvider>,
     );
 
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("offers to restore the world to before a change only where the API allows it", () => {
+    const onRestoreWorld = vi.fn();
+    const { rerender } = render(
+      <HistoryEntryItem
+        entry={entry({})}
+        showRecord
+        onRestoreWorld={onRestoreWorld}
+      />,
+    );
+    const button = () =>
+      screen.queryByRole("button", { name: "Restore world to before this" });
+    expect(button()).toBeNull();
+
+    rerender(
+      <HistoryEntryItem
+        entry={entry({ canRestoreBefore: true })}
+        showRecord
+        onRestoreWorld={onRestoreWorld}
+      />,
+    );
+    fireEvent.click(button()!);
+
+    expect(onRestoreWorld).toHaveBeenCalledOnce();
+  });
+
+  it("says that a restore took another one back", () => {
+    render(
+      <HistoryEntryItem
+        entry={entry({
+          canRestoreBefore: true,
+          restore: {
+            id: "restore2",
+            at: "2026-12-02T10:00:00.000Z",
+            opens: true,
+            undoes: "2026-12-01T15:04:00.000Z",
+          },
+        })}
+        showRecord
+        onRestoreWorld={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/^Undid the restore to Dec 1/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Restore again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a restore of the world as one item that can be undone", () => {
+    render(
+      <HistoryEntryItem
+        entry={entry({
+          summary: "Restored the world to an earlier moment",
+          reversible: false,
+          canRestoreBefore: true,
+          restore: {
+            id: "restore1",
+            at: "2026-12-01T15:04:00.000Z",
+            opens: true,
+            undoes: null,
+          },
+        })}
+        showRecord
+        onUndo={vi.fn()}
+        onRestoreWorld={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/^Restored the world to Dec/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Undo this restore" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });

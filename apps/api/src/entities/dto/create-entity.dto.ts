@@ -28,6 +28,8 @@ import {
   RecordKnowledge,
   RecordKnowledgeDto,
 } from "../../knowledge/dto/knowledge.dto";
+import { PROSE_MAX } from "../../common/prose-limits";
+import { SUMMARY_MAX } from "../../common/text-limits";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
@@ -102,26 +104,31 @@ export class CreateEntityDto implements CreateEntityRequest {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(SUMMARY_MAX)
   summary?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   description?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   backstory?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   secrets?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   notes?: string;
 
   @SecretSections()

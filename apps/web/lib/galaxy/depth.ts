@@ -50,21 +50,29 @@ export const GALAXY_DEFAULT_DEPTH: GalaxyDepth = 2;
 /**
  * The entity ids the scene draws, or null to draw everything. Above the limit
  * a focused entity shows everything within `depth` steps, and with nothing
- * focused the most connected entities fill the limit. The walk follows every
- * relationship whatever the slider year, so scrubbing does not reshuffle the scene.
+ * focused the most connected entities fill the limit, those in `matchIds`
+ * (the reader's search and filters) first. The walk follows every relationship
+ * whatever the slider year, so scrubbing does not reshuffle the scene.
  */
 export function visibleEntityIds(
   model: GalaxyModel,
-  options: { focusId: string | null; depth: GalaxyDepth; limit: number },
+  options: {
+    focusId: string | null;
+    depth: GalaxyDepth;
+    limit: number;
+    matchIds?: ReadonlySet<string> | null;
+  },
 ): Set<string> | null {
-  const { focusId, depth, limit } = options;
+  const { focusId, depth, limit, matchIds = null } = options;
   const entities = model.payload.entities;
   if (entities.length <= limit) return null;
 
   if (focusId === null || !model.byId.has(focusId)) {
+    const order = byConnections(model);
+    const matches = (id: string) => Number(matchIds?.has(id) ?? false);
     return new Set(
       [...entities]
-        .sort(byConnections(model))
+        .sort((a, b) => matches(b.id) - matches(a.id) || order(a, b))
         .slice(0, limit)
         .map((e) => e.id),
     );
@@ -86,4 +94,24 @@ export function visibleEntityIds(
     frontier = next;
   }
   return seen;
+}
+
+/**
+ * `visibleIds` with the entities the reader asks for in a panel, by locating
+ * or pointing at them, even where the limit leaves them out. The same set
+ * when it already has them.
+ */
+export function withAskedFor(
+  model: GalaxyModel,
+  visibleIds: Set<string> | null,
+  askedFor: readonly (string | null)[],
+): Set<string> | null {
+  if (visibleIds === null) return null;
+  const missing = askedFor.filter(
+    (id): id is string =>
+      id !== null && model.byId.has(id) && !visibleIds.has(id),
+  );
+  return missing.length === 0
+    ? visibleIds
+    : new Set([...visibleIds, ...missing]);
 }

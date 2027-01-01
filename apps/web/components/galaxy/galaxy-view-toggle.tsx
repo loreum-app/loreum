@@ -68,11 +68,11 @@ export function GalaxyViewToggle({
     >
       <ToggleGroupItem value="map" className="pointer-coarse:h-11">
         <MapIcon />
-        <span className="max-sm:sr-only">Map</span>
+        <span className="max-sm:sr-only @max-[40rem]:sr-only">Map</span>
       </ToggleGroupItem>
       <ToggleGroupItem value="list" className="pointer-coarse:h-11">
         <List />
-        <span className="max-sm:sr-only">List</span>
+        <span className="max-sm:sr-only @max-[40rem]:sr-only">List</span>
       </ToggleGroupItem>
     </ToggleGroup>
   );

@@ -23,7 +23,6 @@ import {
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { lockWorld } from "../../audit/record-snapshot";
-import { pauseWorld, resumeWorld } from "../../audit/world-pause";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ProjectsService } from "../../projects/projects.service";
@@ -37,6 +36,7 @@ import {
 import { cleanDatabase } from "../../test/helpers";
 import { heldTransaction, sessionsWait } from "../../test/held-transaction";
 import { TestMcpClient } from "../../test/mcp-client";
+import { latestChange, restoresOf, setPause } from "../../test/restores";
 import {
   addBlock,
   blocksOf,
@@ -573,17 +573,40 @@ describe("Storing texts that are written together", () => {
         blue.module.get(EntitlementsService),
         "assertProjectWritable",
       );
-      await pauseWorld(prisma, projectId, new Date(Date.now() + 60_000));
+      await setPause(prisma, projectId, new Date(Date.now() + 60_000));
 
       typeAfter(hers.document, "Start", "ed");
       await eventually(() =>
         expect(tried.mock.calls.length).toBeGreaterThan(1),
       );
       expect(await storedContent()).toBe("Start.");
-      await resumeWorld(prisma, projectId);
+      await setPause(prisma, projectId, null);
 
       await becomes("Started.");
       tried.mockRestore();
+    });
+
+    it("keeps what was typed offline in a text that a restore changed meanwhile", async () => {
+      vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+      const restores = restoresOf((...request) => api(dana, ...request));
+      const tides = await addTides();
+      const offline = await open(tides);
+      const { document } = offline;
+      await api(dana, "patch", "/lore/tides", {
+        content: text("The tide comes in.", "Ships wait."),
+      }).expect(200);
+      const change = await latestChange(prisma, projectId);
+      await eventually(() => expect(blocksOf(document)[1]).toBe("Ships wait."));
+      offline.tab.leave();
+      typeAfter(document, "The tide comes in", " fast");
+
+      await restores.restoreBefore(change);
+      expect(await storedContent()).toBe(
+        text("The tide comes in.", "Boats wait."),
+      );
+      await blue.tabs.join(dana, slug, tides, document);
+
+      await becomes(text("The tide comes in fast.", "Boats wait."));
     });
 
     it("closes the room of a deleted record", async () => {
@@ -2043,6 +2066,29 @@ describe("Storing texts that are written together", () => {
         expect(await prisma.removedSection.count()).toBe(0);
       });
 
+      it("forgets each world's own when two worlds removed a section with one id", async () => {
+        const { documents } = await removed();
+        const mine = await prisma.removedSection.findFirstOrThrow();
+        const other = await prisma.project.create({
+          data: { name: "Other", slug: "other", ownerId: dana.userId },
+        });
+        await prisma.removedSection.create({
+          data: {
+            id: mine.id,
+            projectId: other.id,
+            model: "LoreArticle",
+            recordId: "theirs",
+            body: "Theirs",
+            grants: [],
+          },
+        });
+
+        // The other world has no such record.
+        await documents.sweep(tomorrow());
+
+        expect(await prisma.removedSection.findMany()).toEqual([mine]);
+      });
+
       it("deletes them with their record", async () => {
         const { tides, documents } = await removed();
         await prisma.loreArticle.delete({ where: { id: tides.id } });
@@ -2051,6 +2097,134 @@ describe("Storing texts that are written together", () => {
 
         expect(await prisma.removedSection.count()).toBe(0);
       });
+    });
+  });
+
+  describe("a world that is restored", () => {
+    const king = { id: id("king"), body: "The king is dead." };
+    const withKing = text("Open.", marker("king"), "Later.");
+
+    beforeEach(() => {
+      process.env.WORLD_RESTORE_ENABLED = "true";
+    });
+    afterEach(() => {
+      delete process.env.WORLD_RESTORE_ENABLED;
+    });
+
+    /** Restores the world to just before the article's newest entry. */
+    async function restoreBeforeLast(tides: CollabTicketRequest) {
+      const [last] = await historyOf(tides.id);
+      const { body } = await api(dana, "post", "/restores", {
+        beforeEntryId: last!.id,
+      }).expect(201);
+      const reaches = async (status: string) => {
+        let found: { preview: { seen: string } } | undefined;
+        await eventually(async () => {
+          const res = await api(dana, "get", `/restores/${body.id}`);
+          expect(res.body).toMatchObject({ status, message: null });
+          found = res.body;
+        });
+        return found!;
+      };
+      const { preview } = await reaches("ready");
+      await api(dana, "post", `/restores/${body.id}/apply`, {
+        seen: preview.seen,
+      }).expect(200);
+      await reaches("done");
+    }
+
+    it("shows the restored words in an open text, and saves what is typed after them", async () => {
+      const tides = await addTides();
+      const hers = await open(tides);
+      const his = await open(tides, ravi, green);
+      await api(dana, "patch", "/lore/tides", {
+        content: text("The tide comes in.", "Ships wait."),
+      }).expect(200);
+      for (const { document } of [hers, his]) {
+        await eventually(() =>
+          expect(blocksOf(document)[1]).toBe("Ships wait."),
+        );
+      }
+
+      await restoreBeforeLast(tides);
+
+      for (const { document } of [hers, his]) {
+        await eventually(() =>
+          expect(blocksOf(document)[1]).toBe("Boats wait."),
+        );
+      }
+      typeAfter(his.document, "comes in", " fast");
+      await becomes(text("The tide comes in fast.", "Boats wait."));
+    });
+
+    it("shows the restored words in a text that is opened later", async () => {
+      const tides = await addTides();
+      const { documents, room, live } = await openDirectly(tides);
+      typeAfter(live, "comes in", " fast");
+      await documents.save(room, live, [dana.userId]);
+
+      await restoreBeforeLast(tides);
+
+      const hers = await open(tides);
+      expect(blocksOf(hers.document)).toEqual([
+        "The tide comes in.",
+        "Boats wait.",
+      ]);
+    });
+
+    it("gives no readers to a section that an open text puts back after it", async () => {
+      const tides = await addTides(text("Open.", "Later."));
+      const hers = await open(tides);
+      await api(dana, "patch", "/lore/tides", {
+        content: withKing,
+        sections: [{ ...king, field: "content" }],
+      }).expect(200);
+      await eventually(() => expect(blocksOf(hers.document)).toHaveLength(3));
+      await share(king.id);
+
+      await restoreBeforeLast(tides);
+      await eventually(() =>
+        expect(blocksOf(hers.document)).toEqual(["Open.", "Later."]),
+      );
+      addBlock(hers.document, section(king.id, king.body));
+
+      await eventually(() =>
+        expect(hers.notices).toContainEqual({
+          type: "sections-separated",
+          ids: [king.id],
+        }),
+      );
+      expect(await storedSections()).toEqual([{ ...king, sharedWith: [] }]);
+    });
+
+    it("brings a deleted article back without words that were never saved", async () => {
+      const tides = await addTides();
+      const { live } = await openDirectly(tides);
+      typeAfter(live, "comes in", " and was never saved");
+      await prisma.textDocument.updateMany({
+        data: { unsavedState: new Uint8Array(Y.encodeStateAsUpdate(live)) },
+      });
+      await api(dana, "delete", "/lore/tides").expect((res) =>
+        expect(res.status).toBeLessThan(300),
+      );
+
+      await restoreBeforeLast(tides);
+
+      const hers = await open(tides);
+      expect(blocksOf(hers.document)).toEqual([
+        "The tide comes in.",
+        "Boats wait.",
+      ]);
+      expect((await storedDocument()).unsavedState).toBeNull();
+    });
+
+    it("closes the text of an article that goes away", async () => {
+      const tides = await addTides();
+      const hers = await open(tides);
+
+      await restoreBeforeLast(tides);
+
+      expect((await hers.tab.closed).code).toBe(4403);
     });
   });
 

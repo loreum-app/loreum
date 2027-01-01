@@ -137,6 +137,11 @@ describe("the browser title in the workspace", () => {
     ]);
   });
 
+  it("lists a restore of the world directly under the history", () => {
+    show("/projects/saltmere/history/restore/cmabc123", { name: "Restore" });
+    expect(document.title).toBe("Restore · History · Saltmere");
+  });
+
   it("names a scene and the work it belongs to", () => {
     const work = "/projects/saltmere/storyboard/works/low-water";
     show(

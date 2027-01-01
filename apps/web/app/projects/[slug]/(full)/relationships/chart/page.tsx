@@ -13,6 +13,7 @@ import {
   type CreateLinkedEntityRequest,
   type CreateRelationshipRequest,
   type Entity,
+  type EntityListItem,
   type Relationship,
   type TreeDirection,
   type TreeDirectionRequest,
@@ -103,7 +104,7 @@ const ChartCanvas = dynamic(
 const ALL = "";
 
 interface World {
-  entities: Entity[];
+  entities: EntityListItem[];
   relationships: Relationship[];
 }
 
@@ -262,7 +263,7 @@ export default function RelationshipChartPage() {
 
   const readWorld = useCallback(async (): Promise<World> => {
     const [entities, relationships] = await Promise.all([
-      api<Entity[]>(`/projects/${slug}/entities`),
+      api<EntityListItem[]>(`/projects/${slug}/entities`),
       api<Relationship[]>(`/projects/${slug}/relationships?meaning=any`),
     ]);
     return { entities, relationships };
@@ -881,7 +882,10 @@ export default function RelationshipChartPage() {
     });
   };
 
-  const saveIcon = async ({ name, slug: entitySlug }: Entity, icon: string) => {
+  const saveIcon = async (
+    { name, slug: entitySlug }: EntityListItem,
+    icon: string,
+  ) => {
     setPicturing(null);
     setNotice(null);
     try {

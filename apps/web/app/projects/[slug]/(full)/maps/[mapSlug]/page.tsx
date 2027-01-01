@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, Undo2 } from "lucide-react";
 import type {
-  Entity,
+  EntityListItem,
   MapLayer,
   MapView,
   RecordJourneyRequest,
@@ -42,7 +42,7 @@ type Load =
   | {
       status: "ready";
       view: MapView;
-      entities: Entity[];
+      entities: EntityListItem[];
       events: TimelineEvent[];
     };
 
@@ -77,7 +77,7 @@ export default function MapPage() {
     try {
       const [view, entities, events] = await Promise.all([
         api<MapView>(base),
-        api<Entity[]>(`/projects/${slug}/entities`),
+        api<EntityListItem[]>(`/projects/${slug}/entities`),
         api<TimelineEvent[]>(`/projects/${slug}/timeline`),
       ]);
       setLoad({ status: "ready", view, entities, events });

@@ -2531,8 +2531,6 @@
           "name": "Ford",
           "slug": "ford",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2561,8 +2559,6 @@
           "name": "Harbor",
           "slug": "harbor",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2591,8 +2587,6 @@
           "name": "Hidden Heir",
           "slug": "hidden-heir",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -2621,8 +2615,6 @@
           "name": "Orrin",
           "slug": "orrin",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -2687,8 +2679,6 @@
           "name": "Salt Guild",
           "slug": "salt-guild",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -2715,8 +2705,6 @@
           "name": "Warden Mira",
           "slug": "warden-mira",
           "summary": null,
-          "description": null,
-          "backstory": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -4646,10 +4634,6 @@
           "name": "Ford",
           "slug": "ford",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -4668,9 +4652,9 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-3",
@@ -4680,10 +4664,6 @@
           "name": "Harbor",
           "slug": "harbor",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -4702,9 +4682,9 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-35",
@@ -4714,10 +4694,6 @@
           "name": "Hidden Heir",
           "slug": "hidden-heir",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -4737,9 +4713,9 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-28",
@@ -4749,10 +4725,6 @@
           "name": "Later Child",
           "slug": "later-child",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -4782,9 +4754,9 @@
               "needsEvent": false
             }
           ],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-4",
@@ -4794,10 +4766,6 @@
           "name": "Mira",
           "slug": "mira",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -4891,9 +4859,9 @@
               "needsEvent": false
             }
           ],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-5",
@@ -4903,10 +4871,6 @@
           "name": "Orrin",
           "slug": "orrin",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -4978,9 +4942,9 @@
               "needsEvent": false
             }
           ],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-41",
@@ -4990,10 +4954,6 @@
           "name": "Salt Guild",
           "slug": "salt-guild",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": null,
@@ -5010,9 +4970,9 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         },
         {
           "id": "id-42",
@@ -5022,10 +4982,6 @@
           "name": "Unmet Heir",
           "slug": "unmet-heir",
           "summary": null,
-          "description": null,
-          "backstory": null,
-          "secrets": null,
-          "notes": null,
           "imageUrl": null,
           "kind": null,
           "character": {
@@ -5045,9 +5001,9 @@
           "entityTags": [],
           "names": [],
           "statuses": [],
-          "sections": [],
           "imageCrop": null,
-          "icon": null
+          "icon": null,
+          "hasDescription": false
         }
       ]
     },

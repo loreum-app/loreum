@@ -13,7 +13,7 @@ import {
   Spline,
   Users,
 } from "lucide-react";
-import type { Entity, LoreCategory } from "@loreum/types";
+import type { EntityListItem, LoreCategory } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   DropdownMenu,
@@ -58,7 +58,7 @@ export function NewRecordMenu({
     }
   };
   const newMap = () =>
-    api<Entity[]>(`${base}/entities?type=LOCATION`).then(
+    api<EntityListItem[]>(`${base}/entities?type=LOCATION`).then(
       (locations): NewRecord => ({ kind: "map", locations }),
     );
   const newArticle = () =>

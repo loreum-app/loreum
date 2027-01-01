@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Vec3 } from "@/lib/galaxy/layout";
 import {
   cameraBasis,
+  fitDistance,
   focusFrameDistance,
+  freeTangents,
   leastOccludedDirection,
+  locateOffset,
+  overviewFitDistance,
 } from "./focus-view";
 
 function expectVec(actual: Vec3, expected: Vec3) {
@@ -30,6 +34,55 @@ describe("cameraBasis", () => {
       expectVec(back, [0, Math.sign(direction[1]), 0]);
       expectVec(up, [0, 0, -Math.sign(direction[1])]);
     }
+  });
+});
+
+describe("fitting the view to entities", () => {
+  // Half the view's height is as far as it is away, and half its width twice.
+  const wide = { across: 2, up: 1 };
+  const level = cameraBasis([0, 0, 1]);
+  const at = (position: Vec3, radius = 0) => ({ position, radius });
+
+  it("measures the free area less the margin, and at least 120 px of it", () => {
+    // tan(25°) = 0.4663077, times (600 - 100) / 1000 and 120 / 1000.
+    const tangents = freeTangents(50, { width: 600, height: 150 }, 1000, {
+      x: 50,
+      y: 30,
+    });
+    expect(tangents.across).toBeCloseTo(0.2331538, 6);
+    expect(tangents.up).toBeCloseTo(0.0559569, 6);
+  });
+
+  it("backs off until the entity that needs the most room fits, icon included", () => {
+    expect({
+      byWidth: fitDistance([at([200, 0, 0]), at([0, 50, 0])], level, wide),
+      byHeight: fitDistance([at([100, 0, 0]), at([0, 90, 0], 10)], level, wide),
+      // 40 nearer the camera, so the camera is 40 further back.
+      nearer: fitDistance([at([100, 0, 40])], level, wide),
+      nothing: fitDistance([], level, wide),
+    }).toEqual({ byWidth: 100, byHeight: 100, nearer: 90, nothing: 0 });
+  });
+
+  it("leaves room for an entity that comes to the front as the galaxy turns", () => {
+    const behind = [at([0, 0, -100], 10)];
+    expect(fitDistance(behind, level, wide)).toBe(0);
+    // The view is tried every 30°. It needs the most room 30° to one side of
+    // the entity: 86.6 in front, and (50 + 10) / 2 for its width.
+    expect(overviewFitDistance(behind, [0, 0, 1], wide)).toBeCloseTo(
+      116.6025,
+      4,
+    );
+  });
+
+  it("looks at a located entity from its own side, with it in the free area", () => {
+    const point = at([-500, 0, 0], 20);
+    const offset = locateOffset(point, { across: 0.3, up: 0.4 }, 240);
+    const basis = cameraBasis(offset);
+    const distance = Math.hypot(...offset);
+    const depth = distance - -500 * basis.back[0];
+    expect(offset[0]).toBeLessThan(-500);
+    expect(Math.abs(-500 * basis.right[0]) / depth).toBeLessThanOrEqual(0.3);
+    expect(Math.abs(-500 * basis.up[0]) / depth).toBeLessThanOrEqual(0.4);
   });
 });
 

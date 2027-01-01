@@ -41,7 +41,7 @@ export function exposedPassages(texts: {
 }
 
 /** A text's sentences, without the marks of lists, headings, and quotes. */
-function sentencesOf(text: string): string[] {
+export function sentencesOf(text: string): string[] {
   const blocks = text.split(/\n\s*\n|\n(?=\s*(?:[-*+>]\s|#+\s|\d+[.)]\s))/);
   return blocks.flatMap((block) => {
     const line = block

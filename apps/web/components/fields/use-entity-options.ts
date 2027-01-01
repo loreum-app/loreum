@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   QUEST_REF_TARGET,
-  type Entity,
+  type EntityListItem,
   type FieldDefinition,
   type PlayerQuest,
 } from "@loreum/types";
@@ -27,7 +27,10 @@ export interface EntityOption {
 }
 
 /** An entity from the API as a picker option. */
-export function toEntityOption(projectSlug: string, e: Entity): EntityOption {
+export function toEntityOption(
+  projectSlug: string,
+  e: EntityListItem,
+): EntityOption {
   const itemType = e.item?.itemType ?? null;
   return {
     id: e.id,
@@ -72,7 +75,7 @@ export function useEntityOptions(
   entities: EntityOption[] | null;
   error: string | null;
   /** Adds an entity created from a picker, so it can be selected at once. */
-  add: (entity: Entity) => void;
+  add: (entity: EntityListItem) => void;
 } {
   const links = schema
     .flatMap((f) => [f, ...(f.columns ?? [])])
@@ -88,8 +91,8 @@ export function useEntityOptions(
     let stale = false;
     Promise.all([
       needsEntities
-        ? api<Entity[]>(`/projects/${projectSlug}/entities`)
-        : ([] as Entity[]),
+        ? api<EntityListItem[]>(`/projects/${projectSlug}/entities`)
+        : ([] as EntityListItem[]),
       needsQuests ? loadQuestOptions(projectSlug) : null,
     ])
       .then(([rows, quests]) => {
@@ -114,7 +117,7 @@ export function useEntityOptions(
   }, [projectSlug, needed, needsEntities, needsQuests]);
 
   const add = useCallback(
-    (entity: Entity) =>
+    (entity: EntityListItem) =>
       setEntities((prev) => [
         ...(prev ?? []),
         toEntityOption(projectSlug, entity),

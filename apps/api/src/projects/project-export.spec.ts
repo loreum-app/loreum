@@ -1390,6 +1390,60 @@ describe("Project export (integration)", () => {
       }
     });
 
+    describe("of a database that was loaded from a dump since", () => {
+      /** Gives entries a transaction id, as one in the new database has. */
+      const inTransaction = (where: object, xactId: number) =>
+        prisma.ledgerEntry.updateMany({
+          where: { projectId, ...where },
+          data: { xactId: BigInt(xactId), rowsXactId: BigInt(xactId) },
+        });
+      const changesSince = async (cursor: string) =>
+        (await exportOf("yavin-world").query({ since: cursor }).expect(200))
+          .body;
+
+      it("sends what was changed afterwards, though its transactions have lower ids", async () => {
+        const full = await exportOf("yavin-world").expect(200);
+        const { body: han } = await send("post", entities, {
+          type: "CHARACTER",
+          name: "Han Solo",
+        }).expect(201);
+        allowIncompleteEntries();
+        await inTransaction({ targetId: han.id }, 3);
+
+        const changes = await changesSince(full.body.cursor);
+
+        expect(ids(changes.entities)).toEqual([han.id]);
+      });
+
+      it("doesn't send again what was changed long before, though its transactions have higher ids", async () => {
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Wedge",
+        }).expect(201);
+        allowIncompleteEntries();
+        await prisma.ledgerEntry.updateMany({
+          where: { projectId },
+          data: {
+            xactId: BigInt("9000000000000000000"),
+            xactStartedAt: new Date(Date.now() - 3 * 24 * 60 * 60_000),
+          },
+        });
+        // Retention has removed the project's creation; older entries are left.
+        await prisma.ledgerEntry.deleteMany({
+          where: { projectId, targetModel: "Project" },
+        });
+        const full = await exportOf("yavin-world").expect(200);
+        const { body: han } = await send("post", entities, {
+          type: "CHARACTER",
+          name: "Han Solo",
+        }).expect(201);
+
+        const changes = await changesSince(full.body.cursor);
+
+        expect(ids(changes.entities)).toEqual([han.id]);
+      });
+    });
+
     const TOO_OLD =
       "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; a project can have one completed full export a day.";
     const NOT_A_CURSOR =

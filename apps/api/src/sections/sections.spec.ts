@@ -385,8 +385,7 @@ describe("Secret sections (integration)", () => {
       ]);
     });
 
-    it("lists entities and events with their sections for an author and without them for a player", async () => {
-      await saveHeir();
+    it("lists events with their sections for an author and without them for a player", async () => {
       const harvest = {
         id: id("harvest"),
         field: "description",
@@ -400,33 +399,28 @@ describe("Secret sections (integration)", () => {
           sections: [harvest],
         })
         .expect(201);
-      const lists = async (session: Session) => {
-        const out = [];
-        for (const path of ["/entities", "/timeline"]) {
-          const [record] = (await as(session, "get", path).expect(200)).body;
-          out.push([record.description, record.sections]);
-        }
-        return out;
+      const listed = async (session: Session) => {
+        const [record] = (await as(session, "get", "/timeline").expect(200))
+          .body;
+        return [record.description, record.sections];
       };
 
-      expect(await lists(owner)).toEqual([
-        [
-          text("A sailor.", marker("heir"), "Fears storms."),
-          [
-            {
-              id: id("heir"),
-              field: "description",
-              body: "Kael is the lost heir.",
-              grantCount: 0,
-            },
-          ],
-        ],
-        [text("Open.", marker("harvest")), [{ ...harvest, grantCount: 0 }]],
+      expect(await listed(owner)).toEqual([
+        text("Open.", marker("harvest")),
+        [{ ...harvest, grantCount: 0 }],
       ]);
-      expect(await lists(player)).toEqual([
-        [text("A sailor.", "Fears storms."), undefined],
-        ["Open.", undefined],
-      ]);
+      expect(await listed(player)).toEqual(["Open.", undefined]);
+    });
+
+    it("lists entities without their text or sections", async () => {
+      await saveHeir();
+      for (const session of [owner, player]) {
+        const [record] = (await as(session, "get", "/entities").expect(200))
+          .body;
+        expect(record.name).toBe("Kael");
+        expect(record).not.toHaveProperty("description");
+        expect(record).not.toHaveProperty("sections");
+      }
     });
 
     it("removes a copied marker from the text, and leaves the section where it was", async () => {

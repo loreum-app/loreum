@@ -28,6 +28,8 @@ import {
   RecordKnowledge,
   RecordKnowledgeDto,
 } from "../../knowledge/dto/knowledge.dto";
+import { PROSE_MAX } from "../../common/prose-limits";
+import { SUMMARY_MAX } from "../../common/text-limits";
 
 class CharacterFieldsDto {
   /** Deprecated: use the entity's `statuses`. Still accepted. */
@@ -116,26 +118,31 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(SUMMARY_MAX)
   summary?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   description?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   backstory?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   secrets?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   notes?: string;
 
   @ApiPropertyOptional({

@@ -131,7 +131,9 @@ export function ProjectBreadcrumbs({
           segments[1] === "conversations" &&
           i === 1
         ),
-    );
+    )
+    // Restores of the world are started from the history page.
+    .filter((_, i) => !(segments[0] === "history" && i === 1 && segments[2]));
   if (hasSettings && segments[0] && SETTINGS_PAGES.has(segments[0])) {
     crumbs.unshift({
       segment: "settings",

@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@loreum/types";
 import { UndoPreviewDialog } from "./undo-preview-dialog";
 
@@ -15,6 +15,9 @@ const created: HistoryEntry = {
   operationId: "h1",
   batch: true,
   undoes: 1,
+  restore: null,
+  canRestoreBefore: false,
+  undoing: false,
   import: null,
   undoneByEntryId: null,
   undoOfEntryId: null,
@@ -31,6 +34,8 @@ const created: HistoryEntry = {
   summary: "Created character Ana Holt",
   changes: [],
 };
+
+afterEach(() => vi.useRealTimers());
 
 const show = async (undoes: number | null) => {
   render(
@@ -61,4 +66,28 @@ it("says how many records one undo of an action takes back", async () => {
 it.each([1, null])("says nothing of other records for %s", async (undoes) => {
   await show(undoes);
   expect(screen.queryByText(/One undo takes back/)).toBeNull();
+});
+
+it("says after a moment that a long undo goes on, without a number for how far it is", async () => {
+  vi.useFakeTimers();
+  render(
+    <UndoPreviewDialog
+      projectSlug="saltmere"
+      entry={{ ...created, undoes: 1_100 }}
+      open
+      onOpenChange={() => {}}
+      onConfirm={() => {}}
+      confirming
+    />,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.queryByRole("progressbar")).toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+
+  expect(screen.getByRole("status")).toHaveTextContent(
+    /^Undoing 1,100 records\.\.\..*single step/,
+  );
+  expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+  expect(screen.getByRole("button", { name: "Undoing..." })).toBeDisabled();
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import { strToU8, zipSync } from "fflate";
 import { linkTo } from "../proposal";
 import { openTree } from "./file-tree";
@@ -276,11 +277,11 @@ describe("readWorldAnvil", () => {
   });
 
   it("reads a history with a long run of empty lines in little time", async () => {
-    const started = performance.now();
+    const before = workTime();
     const { records } = await read({
       "a.json": person({ history: `One.${"\n".repeat(400_000)}Two.` }),
     });
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
     expect(records[0]!.backstory).toBe("One.\n\nTwo.");
   });
 });

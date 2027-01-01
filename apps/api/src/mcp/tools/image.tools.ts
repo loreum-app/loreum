@@ -118,6 +118,7 @@ export function registerImageTools(
       // Players upload pictures for their characters' galleries.
       roles: "players",
       openWorld: true,
+      takesFiles: true,
       input: z.object({
         url: urlArg.optional(),
         data: dataArg.optional(),

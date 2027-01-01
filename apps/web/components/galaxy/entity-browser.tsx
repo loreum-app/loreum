@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  memo,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, ChevronRight, Crosshair, Search } from "lucide-react";
 import type { EntityType, GalaxyEntity } from "@loreum/types";
@@ -43,6 +35,7 @@ import { useProjectTheme } from "@/lib/themes/use-project-theme";
 import { cn } from "@/lib/utils";
 import { DepthControl } from "./depth-control";
 import { EntityPortrait } from "./entity-portrait";
+import { useEntityHighlight } from "./use-entity-highlight";
 
 /** The browser's search field carries this attribute; the view's `/` focuses it. */
 export const GALAXY_SEARCH_ATTRIBUTE = "data-galaxy-search";
@@ -396,30 +389,9 @@ function EntityCards({
   );
   const pinned = focusIndex >= shown ? entities[focusIndex]! : null;
 
-  // A card leaving the list doesn't fire pointerleave, so the highlight of
-  // the card under the pointer is cleared here when it is filtered out or
-  // the browser closes. Event handlers set the ref; effects read it.
-  const pointerOn = useRef<string | null>(null);
   const renderedIds = new Set(page.map((entity) => entity.id));
   if (pinned) renderedIds.add(pinned.id);
-  useEffect(() => {
-    const id = pointerOn.current;
-    if (id === null || renderedIds.has(id)) return;
-    pointerOn.current = null;
-    dispatch({ type: "hover", id: null });
-  });
-  const latestDispatch = useRef(dispatch);
-  useLayoutEffect(() => {
-    latestDispatch.current = dispatch;
-  });
-  useEffect(
-    () => () => {
-      if (pointerOn.current !== null) {
-        latestDispatch.current({ type: "hover", id: null });
-      }
-    },
-    [],
-  );
+  const highlight = useEntityHighlight(dispatch, renderedIds);
 
   if (entities.length === 0) {
     return (
@@ -438,9 +410,7 @@ function EntityCards({
       scene={scene}
       dispatch={dispatch}
       entityHref={entityHref}
-      onPointerChange={(id) => {
-        pointerOn.current = id;
-      }}
+      highlight={highlight(entity.id)}
       className={className}
     />
   );
@@ -471,7 +441,7 @@ function EntityCard({
   scene,
   dispatch,
   entityHref,
-  onPointerChange,
+  highlight,
   className,
 }: {
   entity: GalaxyEntity;
@@ -480,8 +450,8 @@ function EntityCard({
   scene: SceneTheme;
   dispatch: (action: GalaxyAction) => void;
   entityHref: (entity: GalaxyEntity) => string;
-  /** The card under a mouse or pen, or null when it leaves. */
-  onPointerChange: (id: string | null) => void;
+  /** The handlers that highlight the entity on the map (useEntityHighlight). */
+  highlight: ReturnType<ReturnType<typeof useEntityHighlight>>;
   className?: string;
 }) {
   const active = activeDegree(model, entity.id, state.year);
@@ -501,19 +471,7 @@ function EntityCard({
         aria-current={focused ? "true" : undefined}
         className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         onClick={() => dispatch({ type: "pick", id: entity.id })}
-        onPointerEnter={(event) => {
-          // Touch has no hover; a tap picks instead.
-          if (event.pointerType !== "touch") {
-            onPointerChange(entity.id);
-            dispatch({ type: "hover", id: entity.id });
-          }
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType !== "touch") {
-            onPointerChange(null);
-            dispatch({ type: "hover", id: null });
-          }
-        }}
+        {...highlight}
       >
         <EntityPortrait entity={entity} color={nodeColor(scene, entity)} />
         <span className="flex min-w-0 flex-1 flex-col">

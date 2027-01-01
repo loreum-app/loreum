@@ -32,9 +32,14 @@ import {
   startOf,
   statusCalendarOf,
   type EventDates,
+  type StatusCalendar,
 } from "../timeline/era-calendar";
 import type { RewrittenDate } from "../timeline/calendar-dates";
-import { calendarKey, lockCalendar } from "../timeline/calendar-lock";
+import {
+  calendarKey,
+  lockCalendar,
+  lockCalendarInTurn,
+} from "../timeline/calendar-lock";
 import {
   DATE_LABELS,
   emptyDates,
@@ -218,8 +223,12 @@ export interface RecordRef {
   targetId: string;
 }
 
-// Parents before children; restoring inserts tables in this order.
-const INSERT_ORDER: Table[] = [
+/**
+ * Parents before children; restoring inserts tables in this order. Rows refer
+ * to rows of tables before their own or of their own, except for a world's
+ * players' present.
+ */
+export const INSERT_ORDER: readonly Table[] = [
   "project",
   "styleGuide",
   "entityFieldSchema",
@@ -228,6 +237,9 @@ const INSERT_ORDER: Table[] = [
   "itemType",
   "era",
   "entity",
+  // Before what holds from an event: periods, region shapes, and journeys.
+  "timelineEvent",
+  "map",
   "character",
   "location",
   "organization",
@@ -236,7 +248,6 @@ const INSERT_ORDER: Table[] = [
   "treeLayout",
   "treePlace",
   "treeLevel",
-  "map",
   // Before what can be on a layer.
   "mapLayer",
   "mapRegion",
@@ -245,9 +256,7 @@ const INSERT_ORDER: Table[] = [
   "relationship",
   "entityTag",
   "entityImage",
-  "timelineEvent",
   "timelineEventEntity",
-  // After timelineEvent: a journey's route refers to its event.
   "mapRoute",
   "entityName",
   "entityStatus",
@@ -284,7 +293,7 @@ const INSERT_ORDER: Table[] = [
   "knowledgeGrant",
 ];
 
-const TABLE_KEY: Record<Table, string[]> = {
+export const TABLE_KEY: Record<Table, string[]> = {
   project: ["id"],
   styleGuide: ["projectId"],
   entityFieldSchema: ["projectId", "entityType"],
@@ -347,7 +356,7 @@ const TABLE_KEY: Record<Table, string[]> = {
 const WORLD_COPY_TABLES = new Set<Table>(WORLD_COPY_MODELS);
 
 /** [column, referenced table, referenced key column] for every foreign key. */
-const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
+export const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   project: [["playersNowEventId", "timelineEvent", "id"]],
   character: [["entityId", "entity", "id"]],
   location: [
@@ -684,7 +693,7 @@ const NOUN: Record<Table, [string, string]> = {
   knowledgeGrant: ["reveal", "reveals"],
 };
 
-const MAIN_TABLE: Record<LedgerModel, Table> = {
+export const MAIN_TABLE: Record<LedgerModel, Table> = {
   Entity: "entity",
   Relationship: "relationship",
   LoreArticle: "loreArticle",
@@ -894,13 +903,29 @@ function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-async function rowsWhere(tx: Tx, table: Table, where: object): Promise<Row[]> {
+export async function rowsWhere(
+  tx: Tx,
+  table: Table,
+  where: object,
+): Promise<Row[]> {
   // Snapshots hold whole rows, including the world copy that PrismaService
   // omits from query results.
   const omit = WORLD_COPY_TABLES.has(table)
     ? { omit: { projectId: false } }
     : {};
   return plain(await db(tx, table).findMany({ where, ...omit }));
+}
+
+/** One column of the matching rows, by the id of each. */
+export async function columnById(
+  tx: Tx,
+  table: Table,
+  column: string,
+  where: object,
+): Promise<Map<string, unknown>> {
+  const select = { id: true, [column]: true };
+  const rows = await db(tx, table).findMany({ where, select });
+  return new Map(rows.map((row) => [String(row.id), row[column]]));
 }
 
 /** The key column of a table with a single-column key. */
@@ -924,6 +949,12 @@ export function recordRowOf(
 /** "lore article": what messages call this kind of record. */
 export function recordNoun(model: LedgerModel): string {
   return NOUN[MAIN_TABLE[model]][0];
+}
+
+/** "Map region": a name for a row of this table that says nothing of it. */
+export function plainName(table: Table): string {
+  const [noun] = NOUN[table];
+  return noun[0]!.toUpperCase() + noun.slice(1);
 }
 
 /** Writes fields of the record's own row. The caller holds its lock. */
@@ -955,7 +986,7 @@ export async function existingRecords(
   return new Set(rows.map((row) => String(row[key])));
 }
 
-function keyWhere(table: Table, row: Row): Row {
+export function keyWhere(table: Table, row: Row): Row {
   return Object.fromEntries(TABLE_KEY[table].map((k) => [k, row[k]]));
 }
 
@@ -970,12 +1001,12 @@ function writable(table: Table, row: Row): Row {
   return data;
 }
 
-function tableSql(table: Table): Prisma.Sql {
+export function tableSql(table: Table): Prisma.Sql {
   return Prisma.raw(`"${DATABASE_NAME[table]}"`);
 }
 
 /** The columns of a table, from the schema. */
-function columnsOf(table: Table): ReadonlySet<string> {
+export function columnsOf(table: Table): ReadonlySet<string> {
   const model = table[0]!.toUpperCase() + table.slice(1);
   return new Set(
     Object.keys(Prisma[`${model as Prisma.ModelName}ScalarFieldEnum`]),
@@ -983,7 +1014,7 @@ function columnsOf(table: Table): ReadonlySet<string> {
 }
 
 /** A column's name for a statement; history can't name one that isn't there. */
-function columnOf(table: Table, name: string): Prisma.Sql {
+export function columnOf(table: Table, name: string): Prisma.Sql {
   if (!columnsOf(table).has(name)) {
     throw new Error(`${DATABASE_NAME[table]} has no column "${name}"`);
   }
@@ -996,7 +1027,7 @@ function columnOf(table: Table, name: string): Prisma.Sql {
  * own, which takes most of the time of a large undo. A column the rows don't
  * name, because it was added after they were recorded, gets its default.
  */
-async function insertSnapshotRows(
+export async function insertSnapshotRows(
   tx: Tx,
   table: Table,
   rows: readonly Row[],
@@ -1028,7 +1059,7 @@ async function insertSnapshotRows(
  * Keeps a filter by id within a world. A row of a table without a projectId
  * belongs to one through its record, and the server made its id.
  */
-function ofWorld(table: Table, projectId: string): Row {
+export function ofWorld(table: Table, projectId: string): Row {
   return columnsOf(table).has("projectId") ? { projectId } : {};
 }
 
@@ -1138,7 +1169,7 @@ async function playersNowAt(
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
 type Dependents = Pick<Captured, "cascade" | "pointers" | "linkedRows">;
 
-const EXTENSION_TABLE: Record<string, Table> = {
+export const EXTENSION_TABLE: Record<string, Table> = {
   CHARACTER: "character",
   LOCATION: "location",
   ORGANIZATION: "organization",
@@ -1151,7 +1182,7 @@ async function captureOwnRows(
   ref: RecordRef,
 ): Promise<TableRows | null> {
   if (OWNED_BY_COLUMN[ref.model]) {
-    const rows = await ownRowsOf(tx, ref.model, [ref.targetId]);
+    const rows = await ownRowsOf(tx, ref.projectId, ref.model, [ref.targetId]);
     return rows.get(ref.targetId) ?? null;
   }
   return captureRecordRows(tx, ref);
@@ -1181,6 +1212,12 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
     ["textSection", "timelineEventId"],
   ],
   Era: [],
+  Relationship: [],
+  LoreCategory: [],
+  PlotStructure: [],
+  StoryFact: [],
+  ItemType: [],
+  Tag: [],
   Plotline: [],
   PlotPoint: [["plotPointEntity", "plotPointId"]],
   Work: [],
@@ -1208,6 +1245,7 @@ const OWNED_BY_COLUMN: Partial<Record<LedgerModel, [Table, string][]>> = {
  */
 async function ownRowsOf(
   tx: Tx,
+  projectId: string,
   model: LedgerModel,
   ids: string[],
 ): Promise<Map<string, TableRows>> {
@@ -1218,7 +1256,10 @@ async function ownRowsOf(
   if (model === "Entity") {
     Object.assign(found, await entityRows(tx, ids));
   } else {
-    found[main] = await rowsWhere(tx, main, { id: isIn });
+    found[main] = await rowsWhere(tx, main, {
+      ...ofWorld(main, projectId),
+      id: isIn,
+    });
     for (const [table, column] of found[main].length ? owned : []) {
       found[table] = await rowsWhere(tx, table, { [column]: isIn });
     }
@@ -1226,6 +1267,7 @@ async function ownRowsOf(
 
   const records = new Map<string, TableRows>();
   for (const row of found[main]!) {
+    if (row.projectId != null && row.projectId !== projectId) continue;
     const own: TableRows = { [main]: [row] };
     for (const [table] of owned) own[table] = [];
     const extension = model === "Entity" && EXTENSION_TABLE[String(row.type)];
@@ -1345,24 +1387,6 @@ async function captureRecordRows(
   };
 
   switch (ref.model) {
-    case "Relationship":
-      return single("relationship", { id }, async () => ({
-        knowledgeGrant: await rowsWhere(
-          tx,
-          "knowledgeGrant",
-          grantsAbout(ref.model, id)!,
-        ),
-      }));
-    case "LoreCategory":
-      return single("loreCategory", { id });
-    case "PlotStructure":
-      return single("plotStructure", { id });
-    case "StoryFact":
-      return single("storyFact", { id });
-    case "ItemType":
-      return single("itemType", { id });
-    case "Tag":
-      return single("tag", { id });
     case "Map":
       return single("map", { id }, async () => ({
         mapLayer: await rowsWhere(tx, "mapLayer", { mapId: id }),
@@ -1751,7 +1775,7 @@ export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
   await lockCalendar(tx, projectId, "shared");
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
     SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
-  if (!row?.locked) throw new WorldBusy();
+  if (!row?.locked) throw new WorldBusy(projectId);
 }
 
 /**
@@ -1791,15 +1815,17 @@ export async function lockRecords(
   }
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
     WITH calendar AS MATERIALIZED (
-      SELECT pg_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)}))::text
+      SELECT pg_try_advisory_xact_lock_shared(hashtext(${calendarKey(projectId)})) AS free
     ), world AS MATERIALIZED (
-      SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+      SELECT CASE WHEN free
+        THEN pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)}))
+        ELSE false END AS free
       FROM calendar
     )
     SELECT free,
       CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
     FROM world, unnest(${keys}::text[]) WITH ORDINALITY AS named (key, at)`;
-  if (!row?.free) throw new WorldBusy();
+  if (!row?.free) throw new WorldBusy(projectId);
 }
 
 /**
@@ -1837,6 +1863,8 @@ export async function lockWorldForRestore(
   const [before] = await tx.$queryRaw<{ timeout: string }[]>`
     SELECT current_setting('lock_timeout') AS timeout`;
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${RESTORE_LOCK_TIMEOUT}, true)`;
+  // A restore can replace the calendar.
+  await lockCalendarInTurn(tx, projectId);
   await lockWorld(tx, projectId);
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${before!.timeout}, true)`;
 }
@@ -1850,7 +1878,7 @@ export async function lockWorldForRestore(
 export async function shareWorld(tx: Tx, projectId: string): Promise<void> {
   const [row] = await tx.$queryRaw<{ free: boolean }[]>`
     SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free`;
-  if (!row?.free) throw new WorldBusy();
+  if (!row?.free) throw new WorldBusy(projectId);
 }
 
 function worldKey(projectId: string): string {
@@ -1859,7 +1887,7 @@ function worldKey(projectId: string): string {
 
 // ── Labels ────────────────────────────────────────────────────────────────
 
-const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
+export const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   entity: ["entity", "name"],
   character: ["entity", "name"],
   organization: ["entity", "name"],
@@ -1906,7 +1934,7 @@ async function collectLabels(
 }
 
 /** The labels of each snapshot, read together. */
-async function collectLabelsOfEach(
+export async function collectLabelsOfEach(
   tx: Tx,
   projectId: string,
   snapshots: readonly LabelledRows[],
@@ -2000,19 +2028,21 @@ export async function captureRecord(
 
 /**
  * Leaves out the written dates in the snapshots that no longer count, and adds
- * the words of the others to the labels.
+ * the words of the others to the labels. `known` is the calendar when
+ * the snapshots are of another time.
  */
-async function readWrittenDates(
+export async function readWrittenDates(
   tx: Tx,
   projectId: string,
   snapshots: readonly RecordSnapshot[],
+  known?: StatusCalendar,
 ): Promise<void> {
   const dated = snapshots.flatMap((snapshot) => {
     const texts = writtenDatesIn(snapshot.rows, snapshot.cascade);
     return texts.size ? [{ snapshot, texts }] : [];
   });
   if (!dated.length) return;
-  const calendar = await loadStatusCalendar(tx, projectId);
+  const calendar = known ?? (await loadStatusCalendar(tx, projectId));
   for (const { snapshot, texts } of dated) {
     snapshot.rows = withCountingDates(snapshot.rows, calendar);
     snapshot.cascade = withCountingDates(snapshot.cascade, calendar);
@@ -2020,6 +2050,42 @@ async function readWrittenDates(
       snapshot.labels[text] = writtenDateLabel(text, calendar);
     }
   }
+}
+
+const keyOf = ({ model, targetId }: Omit<RecordRef, "projectId">) =>
+  `${model}:${targetId}`;
+
+/**
+ * The rows of the snapshots that captureRecords takes, by "Model:id", for
+ * those of the records that exist.
+ */
+export async function rowsOfRecords(
+  tx: Tx,
+  refs: readonly RecordRef[],
+): Promise<Map<string, TableRows>> {
+  const found = new Map<string, TableRows>();
+  for (const model of new Set(refs.map((ref) => ref.model))) {
+    const alike = refs.filter((ref) => ref.model === model);
+    if (!OWNED_BY_COLUMN[model]) {
+      for (const ref of alike) {
+        const rows = await captureOwnRows(tx, ref);
+        if (rows) found.set(keyOf(ref), rows);
+      }
+      continue;
+    }
+    for (const ids of inBatches(alike.map((ref) => ref.targetId))) {
+      const { projectId } = alike[0]!;
+      for (const [targetId, rows] of await ownRowsOf(
+        tx,
+        projectId,
+        model,
+        ids,
+      )) {
+        found.set(keyOf({ model, targetId }), rows);
+      }
+    }
+  }
+  return found;
 }
 
 /**
@@ -2032,8 +2098,6 @@ export async function captureRecords(
   refs: readonly RecordRef[],
 ): Promise<(RecordSnapshot | null)[]> {
   const captured = new Map<string, RecordSnapshot | null>();
-  const keyOf = ({ model, targetId }: Omit<RecordRef, "projectId">) =>
-    `${model}:${targetId}`;
   const together: RecordSnapshot[] = [];
   for (const model of new Set(refs.map((ref) => ref.model))) {
     const alike = refs.filter((ref) => ref.model === model);
@@ -2047,7 +2111,12 @@ export async function captureRecords(
       continue;
     }
     for (const ids of inBatches(alike.map((ref) => ref.targetId))) {
-      for (const [targetId, rows] of await ownRowsOf(tx, model, ids)) {
+      for (const [targetId, rows] of await ownRowsOf(
+        tx,
+        alike[0]!.projectId,
+        model,
+        ids,
+      )) {
         together.push({
           model,
           targetId,
@@ -2360,6 +2429,11 @@ const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
   ScriptTrack: ["scriptText"],
   TreeLayout: ["treePlace"],
 };
+
+/** Whether an update's views name only the parts that differ; see updateViews. */
+export function hasPartialViews(model: LedgerModel): boolean {
+  return model in PART_TABLES;
+}
 
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
 function changedParts(
@@ -2862,11 +2936,16 @@ async function nounsFor(tx: Tx, snapshot: RecordSnapshot): Promise<Nouns> {
   return { ...NOUN, chapter: [one, many] };
 }
 
+/** "2 other names", for the rows of a table. */
+export function countOf(table: Table, count: number): string {
+  return countPhrase(NOUN, table, count);
+}
+
 function countPhrase(nouns: Nouns, table: Table, count: number): string {
   return `${count} ${nouns[table][count === 1 ? 0 : 1]}`;
 }
 
-function listPhrase(items: string[]): string {
+export function listPhrase(items: string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
@@ -3078,7 +3157,7 @@ function withProjectId(table: Table, row: Row, projectId: string): Row {
 }
 
 /** Tables whose ids come from the client, which may have used one again. */
-const CLIENT_ID_TABLES = new Set<Table>([
+export const CLIENT_ID_TABLES = new Set<Table>([
   "conversationLine",
   "questNode",
   "questPath",
@@ -3374,7 +3453,7 @@ export async function restorableGrants(
  * A status change's, other name's, relationship's, or map region shape's link
  * to a timeline event.
  */
-interface EventLink {
+export interface EventLink {
   field: string;
   date: string;
   dateValue: string;
@@ -3398,7 +3477,7 @@ const PLAYERS_NOW_LINK: EventLink = {
   end: false,
 };
 
-const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+export const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
   mapRegionShape: [
     {
       field: "startEventId",
@@ -3481,7 +3560,7 @@ const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
 };
 
 /** The date columns an event delete copies into a row linked by `link`. */
-function copiedDates(event: Row, link: EventLink): Row {
+export function copiedDates(event: Row, link: EventLink): Row {
   const dates = Object.fromEntries(
     Object.keys(eventDatesSelect).map((column) => [
       column,

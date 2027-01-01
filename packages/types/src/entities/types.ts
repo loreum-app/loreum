@@ -143,6 +143,15 @@ export interface Entity {
   statuses?: EntityStatusChange[];
 }
 
+/** An entity as lists of them have it: without the long texts. */
+export type EntityListItem = Omit<
+  Entity,
+  "description" | "backstory" | "secrets" | "notes" | "sections"
+> & {
+  /** Whether it has a description. Only authors get it. */
+  hasDescription?: boolean;
+};
+
 export interface EntityHub extends Entity {
   /** Relationships where this entity is the source, with the other entity. */
   sourceRelationships: (EntityHubRelationship & {

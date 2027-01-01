@@ -750,7 +750,7 @@ function formatKeys(entry: DescribableEntry): string[] {
  * The ids of the works and chapters whose formats the entries need (see
  * DescribeContext.formats).
  */
-export function formatSources(entries: DescribableEntry[]): {
+export function formatSources(entries: readonly DescribableEntry[]): {
   workIds: string[];
   chapterIds: string[];
 } {
@@ -949,6 +949,11 @@ function describeTree(
     name: type && link ? `${type}: ${link}` : type,
   };
   const subject = record.name ? `the ${record.name} tree` : "the tree";
+  // Only restoring the world deletes a layout by itself. The tree is still
+  // shown, and the app arranges it.
+  if (operation === "DELETE") {
+    return { record, summary: `Cleared the layout of ${subject}`, changes: [] };
+  }
   const undone = operation === "UNDO";
   const directionOf = (of: View | null) =>
     TREE_DIRECTION[String(of?.direction)] ?? null;

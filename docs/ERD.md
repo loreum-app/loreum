@@ -1344,6 +1344,7 @@ Files that a person brings into a world, from the upload to the saved records. T
 | `progressDone`, `progressTotal` | Int            | Records saved, or parts undone, of how many                     |
 | `savingRun`                     | String?        | The run of the save or undo job that may write                  |
 | `savingSince`, `savingFrom`     | DateTime?, Int | When that run started, and how much was done then               |
+| `savingAfter`                   | BigInt?        | The world's last history entry when saving started              |
 | `error`                         | String?        | Why the last read, save, or undo stopped                        |
 | `createdAt`, `updatedAt`        | DateTime       |                                                                 |
 | `expiresAt`                     | DateTime       | 7 days after the upload                                         |

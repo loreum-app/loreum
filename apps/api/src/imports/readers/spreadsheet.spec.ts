@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workTime } from "../../test/work-time";
 import { strToU8 } from "fflate";
 import { readSpreadsheets } from "./spreadsheet";
 import type { ImportTableChoice } from "@loreum/types";
@@ -217,11 +218,11 @@ describe("readSpreadsheets", () => {
   });
 
   it("keeps every hidden part of a cell with very many in little time", async () => {
-    const started = performance.now();
+    const before = workTime();
     const { warnings } = await read({
       "a.csv": `Name,Eyes\nMara,"${"%%a%%".repeat(100_000)}"`,
     });
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(workTime() - before).toBeLessThan(5_000);
     // All of them together are more than a record can hold.
     expect(warnings[0]!.message).toContain("Mara is too long to import");
   });

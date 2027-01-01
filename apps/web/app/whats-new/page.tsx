@@ -7,6 +7,17 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.21.0",
+    date: "January 2027",
+    title: "Go back in time, and a clearer map",
+    highlights: [
+      "Restore a whole world to an earlier time, after a preview of everything that changes",
+      "Open the relationship map with the whole world in view, and point at a record to see what it is connected to and how",
+      "Zoom the relationship map with buttons or keys, and go back to the start with Reset view",
+      "Use the relationship map on a phone or tablet, also with the phone on its side",
+    ],
+  },
+  {
     version: "0.20.0",
     date: "January 2027",
     title: "Your own calendar and family trees",

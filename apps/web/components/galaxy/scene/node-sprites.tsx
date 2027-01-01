@@ -104,6 +104,14 @@ interface FocusFrame {
   neighbors: Map<string, FocusNeighbor>;
 }
 
+/** The entities with an active relationship to the hovered one, while nothing is focused. */
+interface LinkedTo {
+  id: string;
+  model: GalaxyModel;
+  year: number;
+  neighbors: Map<string, FocusNeighbor>;
+}
+
 const NODE_TEXTURE_SIZE = 160;
 
 // One queue for the page, so every map mounted in it shares the API's image
@@ -148,7 +156,10 @@ export function NodeSprites(props: NodeSpritesProps) {
     neighbor: null,
     matches: true,
     hovered: false,
+    pointing: false,
+    linked: false,
   });
+  const linkedTo = useRef<LinkedTo | null>(null);
 
   const sharedArt = useRef(new Map<string, NodeArt>());
 
@@ -362,7 +373,14 @@ export function NodeSprites(props: NodeSpritesProps) {
       props.arrangement,
       runtime,
     );
-    stepNodes(owned.current, frame, props, dt, scratch.current);
+    stepNodes(
+      owned.current,
+      frame,
+      currentLinks(linkedTo, props),
+      props,
+      dt,
+      scratch.current,
+    );
     stepFade(owned.current, props, state, dt, runtime, fadeScratch.current);
     stepRings(
       owned.current,
@@ -445,10 +463,30 @@ function currentFocusFrame(
   return frame;
 }
 
+/** The hovered (or located) entity's links at the slider year, or null while something is focused or nothing is hovered. */
+function currentLinks(
+  cache: { current: LinkedTo | null },
+  { model, year, focusId, hoverId, locateId }: NodeSpritesProps,
+): LinkedTo | null {
+  const id = locateId ?? hoverId;
+  if (focusId !== null || id === null) {
+    cache.current = null;
+    return null;
+  }
+  const cached = cache.current;
+  if (cached?.id === id && cached.model === model && cached.year === year) {
+    return cached;
+  }
+  const next = { id, model, year, neighbors: focusNeighbors(model, id, year) };
+  cache.current = next;
+  return next;
+}
+
 /** Eases every node toward its target position, opacity, life, and hover for one frame. */
 function stepNodes(
   nodes: Map<string, OwnedNode>,
   frame: FocusFrame | null,
+  links: LinkedTo | null,
   props: NodeSpritesProps,
   dt: number,
   input: NodeOpacityInput,
@@ -484,6 +522,10 @@ function stepNodes(
     input.neighbor = frame?.neighbors.get(id) ?? null;
     input.matches = matchIds === null || matchIds.has(id);
     input.hovered = id === hovered;
+    input.pointing = links !== null;
+    input.linked =
+      links !== null &&
+      (id === links.id || links.neighbors.get(id) === "active");
     node.opacity += (nodeOpacityTarget(input) - node.opacity) * opacityStep;
     const ended = hasEndedAt(model, id, year);
     node.life += ((ended ? 0 : 1) - node.life) * lifeStep;

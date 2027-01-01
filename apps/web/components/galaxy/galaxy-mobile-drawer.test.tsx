@@ -52,13 +52,15 @@ function PhoneLayout() {
     <GalaxyMobile
       state={state}
       dispatch={dispatch}
+      short={false}
       focused={state.focusId !== null}
       topBar={null}
       timeline={null}
-      map={null}
       browser={null}
       details={null}
       legend={null}
+      viewControls={null}
+      notice={null}
       searchFocusRequested={false}
     />
   );

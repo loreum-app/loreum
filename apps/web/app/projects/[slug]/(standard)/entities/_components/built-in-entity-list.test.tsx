@@ -152,11 +152,11 @@ describe("BuiltInEntityList", () => {
       id: "e2",
       name: "Odo Fenn",
       slug: "odo-fenn",
-      description: "A retired sailor.",
+      hasDescription: true,
     };
     vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
       url === "/projects/reach/entities?type=CHARACTER"
-        ? Promise.resolve([mara, described])
+        ? Promise.resolve([{ ...mara, hasDescription: false }, described])
         : serve(url, init)) as unknown as typeof api);
     renderCharacters();
 

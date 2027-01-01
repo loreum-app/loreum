@@ -17,6 +17,7 @@ import {
   STRIPE_WEBHOOK_PATH,
   stripeWebhookBody,
 } from "./billing/stripe-webhook-body";
+import { TextLimitPipe } from "./common/text-limits";
 import { useJsonBodies } from "./common/json-body";
 import { checkCloudflareRanges, installClientIp } from "./common/client-ip";
 import { shutDownOnSignals } from "./shutdown";
@@ -118,6 +119,7 @@ async function bootstrap() {
 
   // Validation
   app.useGlobalPipes(
+    new TextLimitPipe(),
     new ValidationPipe({
       transform: true,
       whitelist: true,

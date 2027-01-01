@@ -43,6 +43,34 @@ function update(
 }
 
 describe("describeEntry", () => {
+  it("says that a restore took away the layout of a tree", () => {
+    const layout = {
+      itemType: { name: "Skill" },
+      linkEntity: null,
+      direction: "up",
+      arranged: true,
+      cardLayout: "a1",
+      levels: { line: { text: "Level 5", forward: 100 } },
+    };
+
+    expect(
+      describeEntry(
+        {
+          operation: "DELETE",
+          targetModel: "TreeLayout",
+          targetId: "record-1",
+          beforeData: layout,
+          afterData: null,
+        },
+        noContext,
+      ),
+    ).toEqual({
+      record: { kind: "tree", name: "Skill" },
+      summary: "Cleared the layout of the Skill tree",
+      changes: [],
+    });
+  });
+
   it("says when an author clears a players' present whose event was lost", () => {
     const world = (playersNowSet: boolean) => ({
       name: "Saltmere",

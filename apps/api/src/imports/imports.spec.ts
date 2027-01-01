@@ -1,6 +1,8 @@
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { getQueueToken } from "@nestjs/bullmq";
 import { ForbiddenException, INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type {
@@ -8,10 +10,12 @@ import type {
   ImportState,
   WorldImport,
 } from "@loreum/types";
+import type { Queue } from "bullmq";
 import { strToU8, zipSync } from "fflate";
 import sharp from "sharp";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -20,26 +24,34 @@ import {
   vi,
 } from "vitest";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
-import {
-  pauseWorld,
-  resumeWorld,
-  WORLD_PAUSED_MESSAGE,
-} from "../audit/world-pause";
+import { WORLD_PAUSED_MESSAGE } from "../audit/world-pause";
 import {
   EntitlementsService,
   PLAN_LIMITS,
 } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
+import { Clock } from "../common/clock";
 import { ChangedMeanwhile } from "../common/database-conflicts";
 import { LoreService } from "../lore/lore.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
+import { latestChange, restoresOf, setPause } from "../test/restores";
 import { worldMembersFixture, type Session } from "../test/world-members";
 import { ImportStopped } from "./import-run";
 import { ImportsService } from "./imports.service";
 import { PART_SIZE } from "./plan/import-plan";
 import { UPLOAD_FOLDER } from "./upload-folder";
+
+/** Uploads of other test runs on this machine go to the same folder otherwise. */
+vi.mock("./upload-folder", async (importOriginal) => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  return {
+    ...(await importOriginal<typeof import("./upload-folder")>()),
+    UPLOAD_FOLDER: mkdtempSync(`${tmpdir()}/loreum-imports-`),
+  };
+});
 
 type Files = Record<string, string | Uint8Array>;
 
@@ -80,8 +92,12 @@ describe("Imports (integration)", () => {
   afterAll(async () => {
     await cleanDatabase(prisma);
     await app.close();
+    await rm(UPLOAD_FOLDER, { recursive: true, force: true });
     vi.unstubAllEnvs();
   });
+
+  // A job that a test leaves behind would work in the next one's world.
+  afterEach(() => jobsEnd());
 
   beforeEach(async () => {
     vi.restoreAllMocks();
@@ -104,19 +120,40 @@ describe("Imports (integration)", () => {
     return request;
   }
 
+  /**
+   * Resolves once the queues have no job left, of one import or of any. Only
+   * the time limit of the test ends the wait, however slow the machine is.
+   */
+  async function jobsEnd(importId?: string): Promise<void> {
+    for (;;) {
+      const jobs = await Promise.all(
+        ["imports", "import-saves"].map((name) =>
+          module
+            .get<Queue>(getQueueToken(name))
+            .getJobs(["waiting", "active", "delayed", "prioritized"]),
+        ),
+      );
+      const left = jobs
+        .flat()
+        // One that ended since it was listed is undefined.
+        .filter((job) => job && (!importId || job.data.importId === importId));
+      if (!left.length) return;
+      await sleep(50);
+    }
+  }
+
   /** The import once no job works on it. */
   async function settled(id: string, by = owner): Promise<WorldImport> {
-    return vi.waitFor(
-      async () => {
-        const { body } = await people
-          .as(by, "get", `/v1/me/imports/${id}`)
-          .expect(200);
-        const busy: ImportState[] = ["READING", "SAVING", "UNDOING"];
-        if (busy.includes(body.state)) throw new Error(body.state);
-        return body;
-      },
-      { timeout: 20_000, interval: 100 },
-    );
+    const busy: ImportState[] = ["READING", "SAVING", "UNDOING"];
+    for (;;) {
+      await jobsEnd(id);
+      const { body } = await people
+        .as(by, "get", `/v1/me/imports/${id}`)
+        .expect(200);
+      if (!busy.includes(body.state)) return body;
+      // A job that failed for good is given up just after it ends.
+      await sleep(50);
+    }
   }
 
   async function start(files: Files, fields = { projectSlug: "saltmere" }) {
@@ -137,6 +174,9 @@ describe("Imports (integration)", () => {
       .as(owner, "get", `/v1/projects/saltmere/entities/${slug}`)
       .expect(200)
       .then(({ body }) => body);
+
+  /** The end of a pause that lasts until the test ends it. */
+  const NEVER = new Date("2999-01-01");
 
   const undo = (historyEntryId: string) =>
     people.as(
@@ -544,18 +584,101 @@ describe("Imports (integration)", () => {
     expect((await entity("tam")).summary).toBe("After.");
   }, 90_000);
 
+  describe("whose world is restored between two of its parts", () => {
+    const STOPPED = {
+      state: "READY",
+      error: "This import stopped because the world was restored.",
+      result: { created: 0, updated: 0, parts: [{ undo: "done" }] },
+    };
+    let restore: () => Promise<unknown>;
+    let read: WorldImport;
+
+    beforeEach(async () => {
+      vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+      const { restoreBefore } = restoresOf((method, path, body) => {
+        const call = people.as(owner, method, `/v1/projects/saltmere${path}`);
+        return body ? call.send(body) : call;
+      });
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/entities")
+        .send({ type: "CHARACTER", name: "Mara", summary: "Before." })
+        .expect(201);
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/lore")
+        .send({ title: "Tides", content: "Text." })
+        .expect(201);
+      const change = await latestChange(prisma, projectId);
+      restore = () => restoreBefore(change);
+      // The first part updates Mara.
+      read = await start({
+        "people.csv": `Name,Summary\nMara,After.\n${Array.from({ length: PART_SIZE }, (_, n) => `P${n},x`).join("\n")}`,
+      });
+    });
+
+    it("stops, and saves all of it when its author starts it again", async () => {
+      beforeBatch(2, restore);
+
+      expect(await save(read.id)).toMatchObject(STOPPED);
+      expect(await countPeople()).toBe(1);
+      const done = await save(read.id);
+
+      expect(done).toMatchObject({
+        state: "DONE",
+        error: null,
+        result: {
+          created: PART_SIZE,
+          updated: 1,
+          parts: [{ undo: "done" }, { undo: "possible" }, { undo: "possible" }],
+        },
+      });
+      expect(await countPeople()).toBe(1 + PART_SIZE);
+      expect((await entity("mara")).summary).toBe("After.");
+      await people
+        .as(owner, "post", `/v1/me/imports/${read.id}/undo`)
+        .expect(202);
+      expect((await settled(read.id)).error).toBeNull();
+      expect(await countPeople()).toBe(1);
+      expect((await entity("mara")).summary).toBe("Before.");
+    }, 120_000);
+
+    it("goes on after a restore that was before its author started it again, also when its job fails and runs again", async () => {
+      beforeBatch(2, () => Promise.reject(new ImportStopped("Not now.")));
+      expect((await save(read.id)).error).toBe("Not now.");
+      await restore();
+      vi.restoreAllMocks();
+      beforeBatch(1, () => Promise.reject(new Error("The server stopped")));
+
+      expect(await save(read.id)).toMatchObject({
+        state: "DONE",
+        error: null,
+        result: { created: PART_SIZE, updated: 1 },
+      });
+      expect(await countPeople()).toBe(1 + PART_SIZE);
+    }, 120_000);
+
+    it("stops also when its job had failed just then and runs again", async () => {
+      beforeBatch(2, async () => {
+        await restore();
+        throw new Error("The server stopped");
+      });
+
+      expect(await save(read.id)).toMatchObject(STOPPED);
+      expect(await countPeople()).toBe(1);
+    }, 120_000);
+  });
+
   describe("undoing an import", () => {
     const undoImport = (id: string, by = owner) =>
       people.as(by, "post", `/v1/me/imports/${id}/undo`);
 
-    /** Runs `meanwhile` before the ledger's undo with this number, from 1. */
-    function beforeUndo(number: number, meanwhile: () => Promise<unknown>) {
+    /** Runs `meanwhile` before each of the ledger's undos, numbered from 1. */
+    function beforeUndos(meanwhile: (number: number) => Promise<unknown>) {
       const ledger = module.get(AuditLedgerService);
       const undoEntry = ledger.undo.bind(ledger);
       let calls = 0;
       vi.spyOn(ledger, "undo").mockImplementation(async (...given) => {
         calls += 1;
-        if (calls === number) await meanwhile();
+        await meanwhile(calls);
         return undoEntry(...given);
       });
     }
@@ -563,18 +686,36 @@ describe("Imports (integration)", () => {
     it("takes back every part in a job, the newest first", async () => {
       const read = await start(twoParts);
       await save(read.id);
+      const coAuthor = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      const history = async (by: Session) => {
+        const { body } = await people
+          .as(by, "get", "/v1/projects/saltmere/history")
+          .expect(200);
+        return (body as HistoryListResponse).entries.flatMap(
+          ({ undoing, import: data }) =>
+            data && !data.isUndo ? [{ undoing, ...data }] : [],
+        );
+      };
+      const inHistory: unknown[] = [];
       const atSecond: unknown[] = [];
-      beforeUndo(2, async () => {
+      let showAnswer!: () => void;
+      const isAnswered = new Promise<void>((resolve) => (showAnswer = resolve));
+      beforeUndos(async (number) => {
+        // The answer shows the import as it is by then.
+        if (number === 1) return isAnswered;
         const { body } = await people.as(
           owner,
           "get",
           `/v1/me/imports/${read.id}`,
         );
         atSecond.push(body.state, body.progress, await countPeople());
+        inHistory.push(...(await history(owner)), ...(await history(coAuthor)));
       });
 
-      const { body } = await undoImport(read.id).expect(202);
+      const { status, body } = await undoImport(read.id);
+      showAnswer();
 
+      expect(status).toBe(202);
       expect(body).toMatchObject({
         state: "UNDOING",
         progress: { done: 0, total: 2 },
@@ -584,6 +725,14 @@ describe("Imports (integration)", () => {
         "UNDOING",
         { done: 1, total: 2, secondsLeft: expect.any(Number) },
         PART_SIZE,
+      ]);
+      const partly = { undoing: true, undone: "partly", canUndo: false };
+      expect(inHistory).toEqual([
+        expect.objectContaining({ ...partly, hasProgress: true }),
+        expect.objectContaining({ ...partly, hasProgress: false }),
+      ]);
+      expect(await history(owner)).toEqual([
+        expect.objectContaining({ undoing: false, undone: "all" }),
       ]);
       expect(undone).toMatchObject({
         state: "DONE",
@@ -619,7 +768,9 @@ describe("Imports (integration)", () => {
         where: { projectId, operation: "UPDATE", operationId: null },
       });
       await undo(change.id).expect(200);
-      await undoImport(read.id).expect(202);
+      const { body: again } = await undoImport(read.id).expect(202);
+      // Only what is left counts, as when the history undoes the rest.
+      expect(again.progress.total).toBe(1);
       expect((await settled(read.id)).error).toBeNull();
       expect(await countPeople()).toBe(0);
     }, 90_000);
@@ -656,6 +807,7 @@ describe("Imports (integration)", () => {
         undone: "none",
         canUndo: true,
         left: [],
+        hasProgress: false,
       };
       const edit = {
         summary: "Added description",
@@ -732,6 +884,7 @@ describe("Imports (integration)", () => {
         isUndo: false,
         records: PART_SIZE + 20,
         undone: "partly",
+        hasProgress: false,
       };
 
       await undo(newest!.id).expect(200);
@@ -810,16 +963,11 @@ describe("Imports (integration)", () => {
 
       await undoImport(body.id, author).expect(202);
 
-      const ended = await vi.waitFor(
-        async () => {
-          const row = await prisma.worldImport.findUniqueOrThrow({
-            where: { id: body.id },
-          });
-          expect(row.state).toBe("DONE");
-          return row;
-        },
-        { timeout: 20_000, interval: 100 },
-      );
+      await jobsEnd(body.id);
+      const ended = await prisma.worldImport.findUniqueOrThrow({
+        where: { id: body.id },
+      });
+      expect(ended.state).toBe("DONE");
       expect(ended.error).toContain("Only 1 of 2 parts");
       expect(await countPeople()).toBe(PART_SIZE);
       await undoImport(body.id, author).expect(404);
@@ -879,15 +1027,11 @@ describe("Imports (integration)", () => {
       .as(author, "post", `/v1/me/imports/${body.id}/save`)
       .expect(202);
 
-    await vi.waitFor(
-      async () => {
-        const row = await prisma.worldImport.findUniqueOrThrow({
-          where: { id: body.id },
-        });
-        expect(row.state).toBe("READY");
-      },
-      { timeout: 20_000, interval: 100 },
-    );
+    await jobsEnd(body.id);
+    const { state } = await prisma.worldImport.findUniqueOrThrow({
+      where: { id: body.id },
+    });
+    expect(state).toBe("READY");
     expect(await countPeople()).toBe(PART_SIZE);
   }, 60_000);
 
@@ -926,12 +1070,14 @@ describe("Imports (integration)", () => {
     const files = { "a.csv": "Name\nMara" };
     const first = await start(files);
     const second = await start(files);
+    const now = new Date();
+    vi.spyOn(module.get(Clock), "now").mockReturnValue(now);
     await prisma.worldImport.update({
       where: { id: first.id },
       data: {
         state: "SAVING",
         savingRun: "r1",
-        savingSince: new Date(Date.now() - 10_000),
+        savingSince: new Date(now.getTime() - 10_000),
         savingFrom: 100,
         progressDone: 200,
         progressTotal: 400,
@@ -948,9 +1094,7 @@ describe("Imports (integration)", () => {
       "get",
       `/v1/me/imports/${first.id}`,
     );
-    expect(body.progress).toMatchObject({ done: 200, total: 400 });
-    expect(body.progress.secondsLeft).toBeGreaterThanOrEqual(20);
-    expect(body.progress.secondsLeft).toBeLessThan(25);
+    expect(body.progress).toEqual({ done: 200, total: 400, secondsLeft: 20 });
   }, 40_000);
 
   describe("in a world whose plan keeps little history", () => {
@@ -1056,7 +1200,8 @@ describe("Imports (integration)", () => {
   it("refuses a fourth import before its files are sent, and keeps no upload on the server", async () => {
     const files = { "a.csv": "Name\nMara" };
     for (let n = 0; n < 3; n += 1) await start(files);
-    expect(await readdir(UPLOAD_FOLDER)).toEqual([]);
+    // They are deleted beside the answer to the upload, which doesn't wait.
+    while ((await readdir(UPLOAD_FOLDER)).length) await sleep(50);
 
     if (!app.getHttpServer().listening) await app.listen(0);
     const { port } = app.getHttpServer().address() as AddressInfo;
@@ -1129,7 +1274,7 @@ describe("Imports (integration)", () => {
     const lore = module.get(LoreService);
     const create = lore.create.bind(lore);
     vi.spyOn(lore, "create").mockImplementationOnce(async (...given) => {
-      await pauseWorld(prisma, projectId, new Date(Date.now() + 60_000));
+      await setPause(prisma, projectId, NEVER);
       return create(...given);
     });
 
@@ -1140,10 +1285,59 @@ describe("Imports (integration)", () => {
     });
     expect(await prisma.loreArticle.count()).toBe(0);
 
-    await resumeWorld(prisma, projectId);
+    await setPause(prisma, projectId, null);
     expect((await save(read.id)).state).toBe("DONE");
     expect(await prisma.loreArticle.count()).toBe(1);
   }, 40_000);
+
+  it("goes on after a restore between two of its parts, and saves what is left", async () => {
+    vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+    const restores = restoresOf((method, path, body) => {
+      const call = people.as(owner, method, `/v1/projects/saltmere${path}`);
+      return body ? call.send(body) : call;
+    });
+    const lore = module.get(LoreService);
+    await people
+      .as(owner, "post", "/v1/projects/saltmere/lore")
+      .send({ title: "Tides", content: "Old." })
+      .expect(201);
+    await people
+      .as(owner, "patch", "/v1/projects/saltmere/lore/tides")
+      .send({ content: "New." })
+      .expect(200);
+    const change = await latestChange(prisma, projectId);
+    const count = PART_SIZE + 1;
+    const read = await start({
+      "a.zip": vault(
+        Object.fromEntries(
+          Array.from({ length: count }, (_, at) => [`Note ${at}.md`, "Text"]),
+        ),
+      ),
+    });
+    // The restore starts before the second part, and takes the first back.
+    const create = lore.create.bind(lore);
+    let created = 0;
+    vi.spyOn(lore, "create").mockImplementation(async (...given) => {
+      created += 1;
+      if (created === count) await setPause(prisma, projectId, NEVER);
+      return create(...given);
+    });
+    expect(await save(read.id)).toMatchObject({
+      state: "READY",
+      error: WORLD_PAUSED_MESSAGE,
+    });
+    await setPause(prisma, projectId, null);
+    await restores.restoreBefore(change);
+    expect(
+      await prisma.loreArticle.findMany({ select: { content: true } }),
+    ).toEqual([{ content: "Old." }]);
+
+    vi.mocked(lore.create).mockRestore();
+    expect((await save(read.id)).state).toBe("DONE");
+
+    // What the restore took back is saved again, each of them once.
+    expect(await prisma.loreArticle.count()).toBe(1 + count);
+  }, 120_000);
 
   it("puts what it saves into the search, and an undo takes it out again", async () => {
     const found = async (words: string) => {

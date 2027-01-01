@@ -6,14 +6,8 @@ import { useRouter } from "next/navigation";
 import type { WorldImport } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { useAuth } from "@/lib/auth-context";
-import {
-  IMPORT_SOURCES,
-  isBusy,
-  timeLeftLabel,
-  useImport,
-} from "@/lib/imports";
+import { IMPORT_SOURCES, isBusy, undoingLabel, useImport } from "@/lib/imports";
 import { useRouteParams } from "@/lib/use-route-params";
-import { cn } from "@/lib/utils";
 import {
   filesLabel,
   RemoveImportDialog,
@@ -23,6 +17,7 @@ import { ImportReviewForm } from "@/components/imports/import-review-form";
 import { LoadFailure } from "@/components/load-failure";
 import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
+import { WorkProgress } from "@/components/work-progress";
 
 export default function ImportDetailPage() {
   const { importId } = useRouteParams<{ importId: string }>();
@@ -106,13 +101,13 @@ function ImportSteps({ id }: { id: string }) {
       )}
 
       {data.state === "READING" && (
-        <Progress
+        <WorkProgress
           title="Reading the files"
           note="You can leave this page and come back later."
         />
       )}
       {data.state === "SAVING" && (
-        <Progress
+        <WorkProgress
           title={
             data.progress.total > 0
               ? `Importing: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
@@ -123,8 +118,8 @@ function ImportSteps({ id }: { id: string }) {
         />
       )}
       {data.state === "UNDOING" && (
-        <Progress
-          title={undoingLabel(data)}
+        <WorkProgress
+          title={undoingLabel(data.progress)}
           progress={data.progress}
           note="You can leave this page. The undo will continue."
         />
@@ -149,54 +144,3 @@ function ImportSteps({ id }: { id: string }) {
     </PageContainer>
   );
 }
-
-function undoingLabel({ progress: { done, total } }: WorldImport): string {
-  if (total < 2) return "Undoing the import";
-  return `Undoing part ${Math.min(done + 1, total)} of ${total}`;
-}
-
-function Progress({
-  title,
-  note,
-  progress: { done, total, secondsLeft } = NO_PROGRESS,
-}: {
-  title: string;
-  note: string;
-  progress?: WorldImport["progress"];
-}) {
-  // With one step or an unknown number, the bar only shows that work goes on.
-  const isMeasured = total > 1;
-  return (
-    <div role="status" className="mt-10 space-y-3">
-      <p className="text-sm font-medium">
-        {title}
-        {secondsLeft === null ? "..." : `, ${timeLeftLabel(secondsLeft)}`}
-      </p>
-      <div
-        role="progressbar"
-        aria-label={title}
-        {...(isMeasured && {
-          "aria-valuemin": 0,
-          "aria-valuemax": total,
-          "aria-valuenow": done,
-        })}
-        className="h-2 w-full max-w-md overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className={cn(
-            "h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none",
-            !isMeasured && "animate-pulse opacity-60",
-          )}
-          style={{ width: isMeasured ? `${(done / total) * 100}%` : "100%" }}
-        />
-      </div>
-      <p className="text-sm text-muted-foreground">{note}</p>
-    </div>
-  );
-}
-
-const NO_PROGRESS: WorldImport["progress"] = {
-  done: 0,
-  total: 0,
-  secondsLeft: null,
-};

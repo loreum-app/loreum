@@ -47,11 +47,7 @@ const TOO_LARGE =
 export async function readFiles(
   job: ReadJob,
   keepPicture: (picture: number, contents: Uint8Array) => Promise<void>,
-  {
-    workMs = WORK_MS,
-    totalMs = TOTAL_MS,
-    signal,
-  }: { workMs?: number; totalMs?: number; signal?: AbortSignal } = {},
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<ReadResult> {
   signal?.throwIfAborted();
   const worker = startThread(join(__dirname, "read-files-worker"), {
@@ -64,9 +60,9 @@ export async function readFiles(
   try {
     return await new Promise<ReadResult>((resolve, reject) => {
       const giveUp = () => reject(new FileRefusal(TOO_LARGE));
-      total = setTimeout(giveUp, totalMs);
+      total = setTimeout(giveUp, TOTAL_MS);
       signal?.addEventListener("abort", () => reject(signal.reason));
-      let left = workMs;
+      let left = WORK_MS;
       let since = 0;
       const work = () => {
         since = performance.now();

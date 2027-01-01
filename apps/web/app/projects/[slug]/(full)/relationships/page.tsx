@@ -268,7 +268,9 @@ export default function RelationshipsPage() {
   const newRelationship = !readOnly && (
     <Button className="pointer-coarse:h-11" onClick={() => setCreating({})}>
       <Plus />
-      <span className="max-sm:sr-only">New relationship</span>
+      <span className="max-sm:sr-only @max-[40rem]:sr-only">
+        New relationship
+      </span>
     </Button>
   );
   const treeLink = (
@@ -280,7 +282,9 @@ export default function RelationshipsPage() {
       )}
     >
       <Workflow />
-      <span className="max-sm:sr-only">{treeName(null)}</span>
+      <span className="max-sm:sr-only @max-[40rem]:sr-only">
+        {treeName(null)}
+      </span>
     </Link>
   );
   const toolbar = (
@@ -293,7 +297,7 @@ export default function RelationshipsPage() {
         )}
       >
         <Users />
-        <span className="max-sm:sr-only">Family tree</span>
+        <span className="max-sm:sr-only @max-[40rem]:sr-only">Family tree</span>
       </Link>
       <GalaxyViewToggle view={view} onChange={writeAddressView} />
       {treeLink}

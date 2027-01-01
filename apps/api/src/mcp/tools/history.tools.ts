@@ -7,8 +7,8 @@ import type { WorldAccessService } from "../../world-access/world-access.service
 
 type DescribedEntry = Omit<
   Awaited<ReturnType<AuditLedgerService["findById"]>>,
-  // No read returns it.
-  "sequence"
+  // Not every read returns them.
+  "sequence" | "restoreId"
 >;
 
 /** A history entry without its raw snapshots, which can be very large. */

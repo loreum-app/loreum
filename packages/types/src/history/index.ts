@@ -90,6 +90,8 @@ export interface HistoryEntry {
   undoes: number | null;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
+  /** An undo that takes the entry back is running now. */
+  undoing: boolean;
   /** False for entries recorded before undo existed, and for project creation. */
   reversible: boolean;
   actorType: string;
@@ -118,6 +120,22 @@ export interface HistoryEntry {
    * record is gone, and always for a player.
    */
   restorableTexts: HistoryText[];
+  /**
+   * The restore of the world to an earlier moment that wrote the entry. Its
+   * first entry, which `opens` it, stands for all of them in the list.
+   */
+  restore: {
+    id: string;
+    at: string;
+    opens: boolean;
+    /** The moment of the restore that it took back, if it took one back. */
+    undoes: string | null;
+  } | null;
+  /**
+   * Whether the world can be restored to just before the entry. Always false
+   * for someone who can't restore it.
+   */
+  canRestoreBefore: boolean;
   /** Flat display snapshots of the record before and after the change. */
   beforeData: Record<string, unknown> | null;
   afterData: Record<string, unknown> | null;
@@ -153,6 +171,8 @@ export interface HistoryImport {
    * partly undone import that `canUndo` is false for. Empty on others.
    */
   left: string[];
+  /** An undo runs whose progress the reader can see on the import's own page. */
+  hasProgress: boolean;
 }
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */

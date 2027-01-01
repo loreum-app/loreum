@@ -11,7 +11,7 @@ export const WORLD_BUSY_MESSAGE =
  * another rename in it, holds. whenWorldIsFree runs the transaction again.
  */
 export class WorldBusy extends Error {
-  constructor() {
+  constructor(readonly projectId: string) {
     super(WORLD_BUSY_MESSAGE);
   }
 }
@@ -85,6 +85,23 @@ export async function whenWorldIsFree<T>(
       await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
     }
   }
+}
+
+/**
+ * Whether a transaction was rolled back because it took longer than it may.
+ * Running it again would take as long.
+ */
+export function isTransactionTimeout(err: unknown): boolean {
+  if (!(err instanceof PrismaClientKnownRequestError)) return false;
+  // 57014: canceled by statement_timeout.
+  if (originalSqlState(err) === "57014") return true;
+  // P2028 is also given when no connection was free to start one.
+  return err.code === "P2028" && !err.message.includes("Unable to start");
+}
+
+/** Whether a transaction gave up waiting for a lock that others hold. */
+export function isLockTimeout(err: unknown): boolean {
+  return err instanceof WorldBusy || originalSqlState(err) === "55P03";
 }
 
 /** Postgres's own SQLSTATE for a failed query, or null for another error. */

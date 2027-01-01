@@ -50,6 +50,13 @@ const whoIsWhere = () =>
   within(screen.getByRole("region", { name: "Who is where" }));
 
 describe("MapViewer", () => {
+  it("names no era, nor a gap between eras, in a world without eras", () => {
+    const view = mapFixture();
+    renderViewer(undefined, { ...view, eras: [] });
+    expect(screen.getByText("19 BBY")).toBeTruthy();
+    expect(screen.queryByText("Between eras")).toBeNull();
+  });
+
   it("opens at the start of the timeline with travelers at their places", () => {
     renderViewer();
 

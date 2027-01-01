@@ -604,6 +604,7 @@ html[data-mode-lock] [data-mode-switch] {
 
 [data-project-theme="console"]
   [data-slot="galaxy-label"]:is(
+    [data-kind="landmark"],
     [data-kind="connection"],
     [data-kind="hover"]
   ):not(

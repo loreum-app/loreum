@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { Entity, GalleryImage } from "@loreum/types";
+import type { EntityListItem, GalleryImage } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -25,7 +25,7 @@ export function RecordIconDialog({
   onChoose,
   onClose,
 }: {
-  entity: Entity;
+  entity: EntityListItem;
   onChoose: (icon: string) => void;
   onClose: () => void;
 }) {
@@ -58,7 +58,7 @@ export function RecordImageDialog({
   onClose,
 }: {
   projectSlug: string;
-  entity: Entity;
+  entity: EntityListItem;
   /** Called after each change, which is saved by then. */
   onChanged: () => void;
   onClose: () => void;

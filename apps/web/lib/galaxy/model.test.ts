@@ -8,6 +8,7 @@ import {
   hasEndedAt,
   hasStartedAt,
   isActiveAt,
+  lineLook,
   otherEnd,
   pairKey,
 } from "./model";
@@ -276,6 +277,22 @@ describe("relationship time rules", () => {
 
   it("keeps an open-ended relationship active far in the future", () => {
     expect(connectionState(model, rel("r1"), 1000)).toBe("active");
+  });
+
+  it("draws a line dashed while only memberships hold, solid while anything else does, and not at all otherwise", () => {
+    // Leia leads the Rebel Alliance from -2 to 4, and is its founder from 0 to 2.
+    const membership = rel("r4");
+    const founding = {
+      ...membership,
+      id: "founding",
+      kind: "general" as const,
+      period: { start: 0, end: 2 },
+    };
+    const looks = (pair: (typeof membership)[]) =>
+      [-3, -1, 1, 3, 5].map((year) => lineLook(model, pair, year));
+    const both = [null, "dashed", "solid", "dashed", null];
+    expect(looks([membership, founding])).toEqual(both);
+    expect(looks([founding, membership])).toEqual(both);
   });
 
   it("counts only the relationships active at the slider year", () => {

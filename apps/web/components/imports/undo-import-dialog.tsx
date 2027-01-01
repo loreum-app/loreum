@@ -12,12 +12,18 @@ export function UndoImportDialog({
   onOpenChange,
   parts,
   onUndo,
+  pendingLabel = "Starting...",
+  children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   parts: readonly ImportPart[];
-  /** Starts the undo; rejects with the reason when it can't. */
+  /** Starts the undo, or does it; rejects with the reason when it can't. */
   onUndo: () => Promise<void>;
+  /** On the button until `onUndo` is done. */
+  pendingLabel?: string;
+  /** How far an undo is that runs while the dialog is open. */
+  children?: React.ReactNode;
 }) {
   /** Records that an undo of the import can't reach. */
   const outOfReach = parts
@@ -37,8 +43,10 @@ export function UndoImportDialog({
         .filter(Boolean)
         .join(" ")}
       confirmLabel="Undo"
-      pendingLabel="Starting..."
+      pendingLabel={pendingLabel}
       onConfirm={onUndo}
-    />
+    >
+      {children}
+    </ConfirmDeleteDialog>
   );
 }

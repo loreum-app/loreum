@@ -30,8 +30,9 @@ const EDGE_LABEL_GAP_X = 8;
 const EDGE_LABEL_GAP_Y = 0.5;
 
 /**
- * Labels in the order they claim screen space: the focus, its connections, the
- * hovered entity, then everything else. Within each group the entity with more
+ * Labels in the order they claim screen space: the focus, the hovered entity,
+ * the connections (of the focus, or of the hovered entity while nothing is
+ * focused), then everything else. Within each group the entity with more
  * relationships comes first, then by name and id when `nameOf` is given, and
  * otherwise in input order.
  */
@@ -49,9 +50,9 @@ export function orderLabelCandidates(
   const group = (id: string) =>
     id === ctx.focusId
       ? 0
-      : ctx.connectionIds.has(id)
+      : id === ctx.hoverId
         ? 1
-        : id === ctx.hoverId
+        : ctx.connectionIds.has(id)
           ? 2
           : 3;
   return ids
@@ -69,7 +70,7 @@ export function orderLabelCandidates(
     .map(({ id }) => id);
 }
 
-function overlaps(a: LabelBox, b: LabelBox): boolean {
+export function overlaps(a: LabelBox, b: LabelBox): boolean {
   return (
     a.x < b.x + b.width &&
     b.x < a.x + a.width &&
@@ -78,7 +79,7 @@ function overlaps(a: LabelBox, b: LabelBox): boolean {
   );
 }
 
-function intersectsViewport(box: LabelBox, viewport: Viewport): boolean {
+export function intersectsViewport(box: LabelBox, viewport: Viewport): boolean {
   return (
     box.x + box.width > 0 &&
     box.y + box.height > 0 &&

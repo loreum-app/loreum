@@ -67,7 +67,7 @@ local.file_match "pm2" {
   }]
 }
 
-// Labels: app (loreum-api, loreum-web), slot (blue, green; absent for a
+// Labels: app (loreum-api, loreum-world-restore, loreum-web), slot (blue, green; absent for a
 // process outside the slots), and stream (out, error) from the file name, and
 // the host. Nothing from a log line becomes a label.
 discovery.relabel "pm2" {

@@ -47,6 +47,8 @@ export const UNRECORDED_TABLES: Readonly<Record<string, string>> = {
   search_fills: DERIVED,
   text_documents: DERIVED,
   imports: "a person's upload; the records it saves are recorded",
+  world_restores: "restores themselves; what they change is recorded",
+  world_restore_records: "the preview of a restore",
   field_export_names:
     "names of fields in the game data export, which stay once given",
   image_variants: "belongs to an image",

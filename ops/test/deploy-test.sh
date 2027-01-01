@@ -19,7 +19,7 @@ ln -sf "$here/fake-pm2" /tmp/bin/pm2
 export PATH="/tmp/bin:$PATH"
 export LOREUM_SHARED=/opt/loreum-shared LOREUM_BASE=/opt
 export PROXY_START_CMD="caddy start --config /etc/caddy/Caddyfile --adapter caddyfile"
-export HEALTH_TIMEOUT=5 WORKER_PAUSE_TIMEOUT=10 MIN_FREE_MB=0
+export HEALTH_TIMEOUT=5 WORKER_PAUSE_TIMEOUT=10 WORKER_STEADY_SECONDS=2 MIN_FREE_MB=0
 mkdir -p /etc/caddy "$LOREUM_SHARED/env"
 cp "$repo/ops/deploy/Caddyfile" /etc/caddy/Caddyfile
 # Each slot is a clone of a repository with one commit, so deploy can fetch.
@@ -136,8 +136,41 @@ rm -f /tmp/unhealthy-blue
 "$deploy" stop-idle
 sleep 1
 expect_eq "stop-idle stops blue" 0 "$(pm2 pid loreum-api-blue)"
+expect_eq "stop-idle stops blue's restore worker" 0 "$(pm2 pid loreum-world-restore-blue)"
 "$deploy" rollback
 expect_eq "rollback starts the stopped slot and sends traffic to it" blue "$(slot_header 3020)"
+if [[ $(pm2 pid loreum-world-restore-blue) != 0 ]]; then
+  pass "rollback starts the slot's restore worker"
+else
+  fail "rollback starts the slot's restore worker"
+fi
+
+# --- a slot whose restore worker doesn't stay up gets no traffic ------------
+for kind in broken crashing; do
+  "$deploy" stop-idle
+  touch "/tmp/$kind-restore-green"
+  if "$deploy" rollback 2>/tmp/switch-err; then
+    fail "switching to a slot with a $kind restore worker fails"
+  else
+    pass "switching to a slot with a $kind restore worker fails"
+  fi
+  if grep -q "green restore worker does not stay up" /tmp/switch-err; then
+    pass "the failure names the $kind restore worker"
+  else
+    fail "the failure names the $kind restore worker: $(cat /tmp/switch-err)"
+  fi
+  expect_eq "blue keeps the traffic" blue "$(slot_header 3020)"
+  rm -f "/tmp/$kind-restore-green"
+done
+
+# --- rollback to a release that has no restore worker -----------------------
+touch /tmp/no-restore-green
+"$deploy" stop-idle
+"$deploy" rollback 2>/dev/null
+expect_eq "a release without a restore worker gets the traffic" green "$(slot_header 3020)"
+expect_eq "nothing is left of the worker that the slot had" 0 "$(pm2 pid loreum-world-restore-green)"
+rm -f /tmp/no-restore-green
+"$deploy" rollback 2>/dev/null
 
 # --- a current link that can't be written doesn't stop the switch ----------
 saves_before=$(saves)

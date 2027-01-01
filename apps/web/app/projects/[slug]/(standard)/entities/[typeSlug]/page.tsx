@@ -23,7 +23,7 @@ import {
   isEmptyFieldValue,
   orderFieldsBySection,
 } from "@/lib/field-values";
-import type { Entity, ItemType as SharedItemType } from "@loreum/types";
+import type { EntityListItem, ItemType as SharedItemType } from "@loreum/types";
 
 type ItemType = Pick<
   SharedItemType,
@@ -44,7 +44,7 @@ const ROW_FACTS = 3;
  * Short facts for a row: the first filled values in display order, skipping
  * long text and entity references, e.g. "Ammo: 240 rounds".
  */
-function rowFacts(itemType: ItemType, entity: Entity): string[] {
+function rowFacts(itemType: ItemType, entity: EntityListItem): string[] {
   const values = entity.item?.fields ?? {};
   return orderFieldsBySection(itemType.fieldSchema)
     .filter((f) => f.type !== "textarea" && f.type !== "entity_ref")
@@ -79,7 +79,7 @@ export default function CustomTypePage() {
   const itemType: ItemType | null = untyped
     ? UNTYPED_TYPE
     : (types?.find((t) => t.slug === params.typeSlug) ?? null);
-  const [entities, setEntities] = useState<Entity[]>([]);
+  const [entities, setEntities] = useState<EntityListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -94,7 +94,7 @@ export default function CustomTypePage() {
 
   useEffect(() => {
     let stale = false;
-    api<Entity[]>(
+    api<EntityListItem[]>(
       `/projects/${params.slug}/entities?type=ITEM&itemType=${
         untyped ? "none" : encodeURIComponent(params.typeSlug)
       }`,
@@ -118,7 +118,7 @@ export default function CustomTypePage() {
     };
   }, [params.slug, params.typeSlug, untyped, attempt]);
 
-  const handleCreated = (entity: Entity) => {
+  const handleCreated = (entity: EntityListItem) => {
     setEntities((prev) =>
       [...prev, entity].sort((a, b) => a.name.localeCompare(b.name)),
     );
