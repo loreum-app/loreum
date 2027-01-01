@@ -312,25 +312,34 @@ const DAY_MS = 86_400_000;
 const YEAR_MS = DAY_MS * 365.2425;
 const MONTH_MS = YEAR_MS / 12;
 
+/** The units a writer can choose for drags, from large to small. */
+export function dragSteps(calendar: ChartCalendar): SnapUnit[] {
+  return hasUnits(calendar) ? ["year", "month", "day"] : ["whole", "tenth"];
+}
+
 /**
- * The unit a drag snaps to. Calendars with months use years while the chart
- * shows more than three years, months down to three months, and days below
- * that. `finer` (the Alt key) takes the next smaller unit.
+ * The unit a drag snaps to: the one the writer chose, or one that follows the
+ * zoom. Calendars with months then use years while the chart shows more than
+ * three years, months down to three months, and days below that. `finer` (the
+ * Alt key) takes the next smaller unit.
  */
 export function snapUnit(
   calendar: ChartCalendar,
   visibleSpan: number,
   finer: boolean,
+  chosen: SnapUnit | null = null,
 ): SnapUnit {
-  if (!hasUnits(calendar)) return finer ? "tenth" : "whole";
-  const unit: SnapUnit =
-    visibleSpan > unitWidth("year", calendar) * 3
-      ? "year"
-      : visibleSpan > unitWidth("month", calendar) * 3
-        ? "month"
-        : "day";
-  if (!finer) return unit;
-  return unit === "year" ? "month" : "day";
+  const steps = dragSteps(calendar);
+  // A choice made before the world got or lost its months no longer applies.
+  const unit =
+    chosen && steps.includes(chosen) ? chosen : zoomUnit(calendar, visibleSpan);
+  return finer ? (steps[steps.indexOf(unit) + 1] ?? unit) : unit;
+}
+
+function zoomUnit(calendar: ChartCalendar, visibleSpan: number): SnapUnit {
+  if (!hasUnits(calendar)) return "whole";
+  if (visibleSpan > unitWidth("year", calendar) * 3) return "year";
+  return visibleSpan > unitWidth("month", calendar) * 3 ? "month" : "day";
 }
 
 function roundTenths(value: number): number {

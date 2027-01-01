@@ -1,11 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { CALENDAR_LIMITS } from "@loreum/references";
+import { useRef, useState } from "react";
+import { CALENDAR_LIMITS, type WorldCalendar } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import { SignalPanel } from "@/components/signal-panel";
-import { FIRST_ANSWERS, type FirstAnswers } from "@/lib/calendar-draft";
+import {
+  answersOf,
+  realCalendar,
+  withAnswer,
+  type CalendarDraft,
+  type FirstAnswers,
+} from "@/lib/calendar-draft";
 import { NumberField } from "./fields";
 
 const QUESTIONS: {
@@ -16,77 +22,80 @@ const QUESTIONS: {
 }[] = [
   {
     key: "months",
-    label: "How many months are in a year?",
+    label: "Months in a year",
     min: 1,
     max: CALENDAR_LIMITS.parts,
   },
-  {
-    key: "daysInMonth",
-    label: "How many days are in a month?",
-    min: 1,
-    max: 100,
-  },
+  { key: "daysInMonth", label: "Days in a month", min: 1, max: 100 },
   {
     key: "weekdays",
-    label: "How many days are in a week? 0 for none",
+    label: "Days in a week (0 for none)",
     min: 0,
     max: CALENDAR_LIMITS.weekdays,
   },
 ];
 
-/** The three questions that make a first calendar. */
+/** Three numbers that fill in the rest of a first calendar's form. */
 export function CalendarStart({
-  onAnswer,
-  onUseReal,
+  draft,
+  current,
+  onChange,
 }: {
-  onAnswer: (answers: FirstAnswers) => void;
-  onUseReal: () => void;
+  draft: CalendarDraft;
+  /** The calendar that the world's dates are in now. */
+  current: WorldCalendar | null;
+  onChange: (draft: CalendarDraft) => void;
 }) {
-  const [answers, setAnswers] = useState(FIRST_ANSWERS);
+  const answers = answersOf(draft);
+  // While a number is typed, each keystroke starts from the draft as it was
+  // before, so going from 12 to 10 over 1 keeps the names of the months.
+  const before = useRef(draft);
+  const [typed, setTyped] = useState<Partial<FirstAnswers>>({});
   const problem = QUESTIONS.find(({ key, min, max }) => {
-    const answer = answers[key];
+    const answer = typed[key] ?? answers[key];
     return !Number.isInteger(answer) || answer < min || answer > max;
   });
   return (
-    <SignalPanel label="Start your calendar" className="max-w-xl">
-      <form
-        className="space-y-5 p-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!problem) onAnswer(answers);
-        }}
-      >
-        <p className="text-sm text-muted-foreground">
-          You can name and change everything on the next screen.
-        </p>
-        {QUESTIONS.map(({ key, label, min, max }) => (
-          <div key={key} className="space-y-1.5">
-            <Label htmlFor={`calendar-${key}`}>{label}</Label>
-            <NumberField
-              id={`calendar-${key}`}
-              min={min}
-              max={max}
-              value={answers[key]}
-              onChange={(answer) =>
-                setAnswers((current) => ({ ...current, [key]: answer }))
-              }
-            />
-          </div>
-        ))}
-        <p role="status" className="text-sm">
-          {problem
-            ? `Give a whole number from ${problem.min} to ${problem.max} for "${problem.label}"`
-            : `A year has ${answers.months * answers.daysInMonth} days.`}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={!!problem}>
-            Make this calendar
-          </Button>
-          <Button type="button" variant="outline" onClick={onUseReal}>
-            Start from January to December
-          </Button>
+    <SignalPanel label="Start your calendar">
+      <div className="space-y-4 p-4">
+        <div className="flex flex-wrap gap-x-6 gap-y-4">
+          {QUESTIONS.map(({ key, label, min, max }) => (
+            <div key={key} className="space-y-1.5">
+              <Label htmlFor={`calendar-${key}`}>{label}</Label>
+              <NumberField
+                id={`calendar-${key}`}
+                min={min}
+                max={max}
+                value={typed[key] ?? answers[key]}
+                onBlur={() => setTyped({})}
+                onChange={(answer) => {
+                  if (typed[key] === undefined) before.current = draft;
+                  setTyped({ [key]: answer });
+                  if (
+                    Number.isInteger(answer) &&
+                    answer >= min &&
+                    answer <= max
+                  )
+                    onChange(withAnswer(before.current, key, answer, current));
+                }}
+              />
+            </div>
+          ))}
         </div>
-      </form>
+        {problem && (
+          <p role="status" className="text-sm text-destructive">
+            Choose {problem.min} to {problem.max}.
+          </p>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onChange(realCalendar())}
+        >
+          Use January to December
+        </Button>
+      </div>
     </SignalPanel>
   );
 }

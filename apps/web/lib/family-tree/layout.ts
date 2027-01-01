@@ -62,6 +62,19 @@ export interface TreeLayout {
 
 type Side = "both" | "left" | "right";
 
+/**
+ * Where someone's partners go. With siblings beside them, all partners go on
+ * the side away from the siblings, so that the partner's own family has room
+ * above and the two families' lines don't cross.
+ */
+interface PartnerPlaces {
+  first: "left" | "right";
+  others: "left" | "right";
+}
+const AROUND: PartnerPlaces = { first: "right", others: "left" };
+const TO_LEFT: PartnerPlaces = { first: "left", others: "left" };
+const TO_RIGHT: PartnerPlaces = { first: "right", others: "right" };
+
 /** Cards placed relative to each other, by the x of their left edge. */
 class Block {
   readonly cards = new Map<string, number>();
@@ -161,6 +174,9 @@ class TreeBuilder {
   /** Every card, by key; a repeat's key holds its row. */
   readonly drawn = new Map<string, { personId: string; row: number }>();
 
+  /** The side of the tree that each partner's own family is drawn on. */
+  private readonly sides = new Map<string, "left" | "right">();
+
   constructor(
     private readonly graph: FamilyGraph,
     private readonly open: OpenBranches,
@@ -215,25 +231,38 @@ class TreeBuilder {
 
   place(focus: string): Block {
     this.claim(focus, 0);
-    const main = this.descend(focus, 0);
+    const besideSiblings =
+      this.open.up.has(focus) &&
+      (this.graph.familiesAsChild.get(focus) ?? []).some(
+        (family) => family.children.length > 1 && this.showsChildren(family),
+      );
+    const main = this.descend(focus, 0, besideSiblings ? TO_RIGHT : AROUND);
     this.ascend(main, focus, "both");
     // What was opened from the cards of partners and other relatives. A Map
     // visits the people added while it is iterated, so theirs is added too.
     for (const [personId, row] of this.rows) {
-      this.ascend(main, personId, "right");
-      this.addOtherFamilies(main, personId, row, "right");
+      const side = this.sides.get(personId) ?? "right";
+      this.ascend(main, personId, side);
+      this.addOtherFamilies(main, personId, row, side);
     }
     return main;
   }
 
   private readonly ascended = new Set<string>();
 
+  /** Whether a family's children are drawn when one of them opens upwards. */
+  private showsChildren(family: Family): boolean {
+    return (
+      family.parents.length === 0 ||
+      family.parents.some((parent) => this.open.down.has(parent))
+    );
+  }
+
   /** A person whose card is claimed, with their open partners and children. */
-  private descend(id: string, row: number): Block {
+  private descend(id: string, row: number, places: PartnerPlaces): Block {
     if (!this.open.down.has(id)) return Block.row([id], row, id);
     const keys = [id];
-    // The first partner goes on the right, the second on the left, and any
-    // partner of an opened partner next to them.
+    // A partner of an opened partner goes on the same side as that partner.
     const couples = [id];
     for (const one of couples) {
       if (one !== id && !this.open.down.has(one)) continue;
@@ -241,10 +270,18 @@ class TreeBuilder {
         this.coupledWith(one),
         row,
       )) {
-        const left = one === id && keys.length === 2 && keys[0] === id;
-        if (left) keys.unshift(key);
+        const side =
+          one !== id
+            ? this.sides.get(one)!
+            : keys.length === 2
+              ? places.others
+              : places.first;
+        if (side === "left") keys.unshift(key);
         else keys.push(key);
-        if (key === personId) couples.push(personId);
+        if (key === personId) {
+          couples.push(personId);
+          this.sides.set(personId, side);
+        }
       }
     }
     const block = Block.row(keys, row, id);
@@ -272,11 +309,12 @@ class TreeBuilder {
       families.flatMap((family) => family.children.map((child) => child.id)),
       row,
     );
-    const blocks = claimed.map(({ personId, key }) =>
-      key === personId
-        ? this.descend(personId, row)
-        : Block.row([key], row, key),
-    );
+    const blocks = claimed.map(({ personId, key }, index) => {
+      if (key !== personId) return Block.row([key], row, key);
+      const places =
+        claimed.length === 1 ? AROUND : index === 0 ? TO_LEFT : TO_RIGHT;
+      return this.descend(personId, row, places);
+    });
     const [first, ...rest] = blocks;
     if (!first) return null;
     const block = new Block(first.anchor);
@@ -299,10 +337,9 @@ class TreeBuilder {
     ).entries()) {
       const outward = side === "left" ? "left" : "right";
       const parentKeys = this.claimRow(family.parents, row - 1);
-      const showSiblings =
-        family.parents.length === 0 ||
-        family.parents.some((parent) => this.open.down.has(parent));
-      if (showSiblings) this.addSiblings(main, family, id, row, side);
+      if (this.showsChildren(family)) {
+        this.addSiblings(main, family, id, row, side);
+      }
       if (parentKeys.length === 0) continue;
 
       const shown = family.children.flatMap(
@@ -341,7 +378,10 @@ class TreeBuilder {
     }
   }
 
-  /** Older siblings to the left and younger ones to the right, or one side. */
+  /**
+   * Older siblings to the left and younger ones to the right, or all on one
+   * side: the left when the person's partner is on the right.
+   */
   private addSiblings(
     main: Block,
     family: Family,
@@ -351,21 +391,27 @@ class TreeBuilder {
   ) {
     const order = family.children.map((child) => child.id);
     const own = order.indexOf(id);
-    const claimed = this.claimRow(order, row).map(({ personId, key }) => ({
-      block:
-        key === personId
-          ? this.descend(personId, row)
-          : Block.row([key], row, key),
-      older: order.indexOf(personId) < own,
-    }));
-    const toLeft = (older: boolean) =>
-      side === "left" || (side === "both" && older);
+    const hasPartner =
+      this.open.down.has(id) &&
+      this.coupledWith(id).some((other) => this.cardAt(other, row) !== null);
+    const claimed = this.claimRow(order, row).map(({ personId, key }) => {
+      const left =
+        side === "left" ||
+        (side === "both" && (hasPartner || order.indexOf(personId) < own));
+      return {
+        left,
+        block:
+          key === personId
+            ? this.descend(personId, row, left ? TO_LEFT : TO_RIGHT)
+            : Block.row([key], row, key),
+      };
+    });
     // The nearest in age is placed first, so it ends up closest.
-    for (const { block, older } of [...claimed].reverse()) {
-      if (toLeft(older)) main.addBeside(block, "left");
+    for (const { block, left } of [...claimed].reverse()) {
+      if (left) main.addBeside(block, "left");
     }
-    for (const { block, older } of claimed) {
-      if (!toLeft(older)) main.addBeside(block, "right");
+    for (const { block, left } of claimed) {
+      if (!left) main.addBeside(block, "right");
     }
   }
 
@@ -804,6 +850,35 @@ export function openBranch(
   direction: "up" | "down",
 ): OpenBranches {
   return { ...open, [direction]: new Set([...open[direction], id]) };
+}
+
+/**
+ * Opens the branches where people who were already in the tree have relatives
+ * they didn't have before, so that someone just added is drawn.
+ */
+export function openNewRelatives(
+  before: FamilyGraph,
+  after: FamilyGraph,
+  open: OpenBranches,
+): OpenBranches {
+  const above = (graph: FamilyGraph, id: string) => [
+    ...(graph.parentsOf.get(id) ?? []).map((link) => link.parentId),
+    ...(graph.siblingsOf.get(id) ?? []),
+  ];
+  const below = (graph: FamilyGraph, id: string) => [
+    ...(graph.partnersOf.get(id) ?? []).map((link) => link.partnerId),
+    ...childrenOf(graph, id),
+  ];
+  const withNew = (relatives: typeof above) =>
+    [...after.people.keys()].filter((id) => {
+      if (!before.people.has(id)) return false;
+      const known = new Set(relatives(before, id));
+      return relatives(after, id).some((relative) => !known.has(relative));
+    });
+  return {
+    up: new Set([...open.up, ...withNew(above)]),
+    down: new Set([...open.down, ...withNew(below)]),
+  };
 }
 
 /**

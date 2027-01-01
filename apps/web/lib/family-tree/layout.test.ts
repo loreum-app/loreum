@@ -7,6 +7,7 @@ import {
   initialBranches,
   layoutFamilyTree,
   openBranch,
+  openNewRelatives,
   type OpenBranches,
   type TreeLayout,
 } from "./layout";
@@ -97,7 +98,7 @@ function sharedStretches(tree: TreeLayout, across: 0 | 1 = 1): string[] {
 }
 
 describe("layoutFamilyTree", () => {
-  it("puts parents above, siblings beside, and children below", () => {
+  it("puts parents above, siblings and partners on either side, and children below", () => {
     const tree = layout(
       [
         "Ada parent Cleo",
@@ -111,7 +112,7 @@ describe("layoutFamilyTree", () => {
       ],
       "cleo",
     );
-    expect(rows(tree)).toEqual(["ada bram", "cleo finn dov", "edda"]);
+    expect(rows(tree)).toEqual(["ada bram", "dov cleo finn", "edda"]);
     expect(linesOf(tree)).toEqual([
       "family: ada bram cleo dov",
       "family: cleo finn edda",
@@ -119,6 +120,50 @@ describe("layoutFamilyTree", () => {
       "partner: cleo finn",
     ]);
     expectSound(tree);
+  });
+
+  it("puts a partner on the side away from the siblings, so each family branches out on its own", () => {
+    const tree = layout(
+      [
+        "Tessa parent Ilsa",
+        "Tessa parent Songa",
+        "Ilsa partner Drog",
+        "Lass parent Drog",
+        "Lass parent Wren",
+        "Ilsa parent Bless",
+        "Drog parent Bless",
+      ],
+      "ilsa",
+    );
+    expect(rows(tree)).toEqual(["tessa lass", "songa ilsa drog wren", "bless"]);
+    // The stretches from side to side of the two families don't overlap.
+    const reach = (parent: string) => {
+      const xs = tree.lines
+        .filter(
+          ({ kind, personIds }) =>
+            kind === "family" && personIds.includes(parent),
+        )
+        .flatMap(({ paths }) =>
+          paths.flatMap(({ points }) => points.map(([x]) => x)),
+        );
+      return [Math.min(...xs), Math.max(...xs)] as const;
+    };
+    expect(reach("tessa")[1]).toBeLessThan(reach("lass")[0]);
+  });
+
+  it("puts the partners of the first and last child on the outside", () => {
+    const tree = layout(
+      [
+        "Ada parent Cleo",
+        "Ada parent Dov",
+        "Cleo partner Hugo",
+        "Dov partner Iris",
+        "Gale parent Hugo",
+        "Jon parent Iris",
+      ],
+      "ada",
+    );
+    expect(rows(tree)).toEqual(["gale ada jon", "hugo cleo dov iris"]);
   });
 
   it("keeps the ancestors of each parent on that parent's side", () => {
@@ -323,6 +368,54 @@ describe("layoutFamilyTree", () => {
       "finn ivo",
       "gerd",
     ]);
+  });
+
+  it("draws a child added to a parent who joined the tree after it opened", () => {
+    const grow = (from: TieLine[], to: TieLine[], open: OpenBranches) =>
+      openNewRelatives(
+        buildFamilyGraph(familyOf(from)),
+        buildFamilyGraph(familyOf(to)),
+        open,
+      );
+    const couple: TieLine[] = ["Ilsa partner Drog"];
+    const withTessa: TieLine[] = [...couple, "Tessa parent Ilsa"];
+    const withSonga: TieLine[] = [...withTessa, "Tessa parent Songa"];
+    const withBless: TieLine[] = [...withSonga, "Songa parent Bless"];
+    let open = initialBranches(buildFamilyGraph(familyOf(couple)), "ilsa");
+    open = grow(couple, withTessa, open);
+    open = grow(withTessa, withSonga, open);
+    open = grow(withSonga, withBless, open);
+
+    const tree = layout(withBless, "ilsa", open);
+    expect(tree.cards.map(({ personId }) => personId).sort()).toEqual([
+      "bless",
+      "drog",
+      "ilsa",
+      "songa",
+      "tessa",
+    ]);
+    expect(
+      tree.cards.filter((card) => card.hiddenAbove + card.hiddenBelow > 0),
+    ).toEqual([]);
+  });
+
+  it("keeps a branch closed when nobody is added to it", () => {
+    const graph = (lines: TieLine[]) => buildFamilyGraph(familyOf(lines));
+    const before = graph(["Ada parent Cleo", "Cleo parent Dov"]);
+    const after = graph([
+      "Ada parent Cleo",
+      "Cleo parent Dov",
+      "Ada partner Bram",
+    ]);
+    const closed = closeBranch(
+      before,
+      initialBranches(before, "ada"),
+      "cleo",
+      "down",
+    );
+    expect(openNewRelatives(before, after, closed).down.has("cleo")).toBe(
+      false,
+    );
   });
 
   it("closes the children of a couple from either parent's card", () => {

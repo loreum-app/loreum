@@ -80,15 +80,22 @@ const inWorld =
 
 function renderEditor(config: TimelineConfig, kind: WorldKind = "TABLETOP") {
   const onSaved = vi.fn();
-  render(
-    <CalendarEditor
-      projectId="p1"
-      projectSlug="emberfall"
-      config={config}
-      onSaved={onSaved}
-    />,
-    { wrapper: inWorld(kind) },
-  );
+  // The page keeps the saved settings and passes them back.
+  function Page() {
+    const [current, setCurrent] = useState(config);
+    return (
+      <CalendarEditor
+        projectId="p1"
+        projectSlug="emberfall"
+        config={current}
+        onSaved={(saved) => {
+          onSaved(saved);
+          setCurrent(saved);
+        }}
+      />
+    );
+  }
+  render(<Page />, { wrapper: inWorld(kind) });
   return { onSaved };
 }
 
@@ -106,10 +113,9 @@ describe("making a first calendar", () => {
   it("makes one from three answers and moves the world off the real calendar by itself", async () => {
     const saves = serve(standardWorld, [nothing]);
     const { onSaved } = renderEditor(standardWorld);
-    type("How many months are in a year?", "2");
-    type("How many days are in a month?", "40");
-    expect(screen.getByRole("status")).toHaveTextContent("A year has 80 days.");
-    click("Make this calendar");
+    type("Months in a year", "2");
+    type("Days in a month", "40");
+    expect(screen.getByText("80 days")).toBeVisible();
     type("Name of month 1", "Thaw");
     click("Save calendar");
 
@@ -128,15 +134,46 @@ describe("making a first calendar", () => {
     ]);
   });
 
-  it("asks for a number that a calendar can have", () => {
+  it("keeps the months' names and own lengths while the number of months is typed", () => {
     renderEditor(standardWorld);
-    type("How many months are in a year?", "0");
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Give a whole number from 1 to 60",
-    );
+    type("Name of month 2", "Thaw");
+    type("Days of Thaw", "12");
+    // Going from 12 to 10 passes over 1.
+    type("Months in a year", "1");
+    type("Months in a year", "10");
+    type("Days in a month", "20");
+
     expect(
-      screen.getByRole("button", { name: "Make this calendar" }),
-    ).toBeDisabled();
+      screen
+        .getAllByLabelText(/^Name of month/)
+        .map((field) => (field as HTMLInputElement).value),
+    ).toEqual([
+      "Month 1",
+      "Thaw",
+      ...[3, 4, 5, 6, 7, 8, 9, 10].map((number) => `Month ${number}`),
+    ]);
+    expect(screen.getByLabelText("Days of Thaw")).toHaveValue(12);
+    expect(screen.getByLabelText("Days of Month 10")).toHaveValue(20);
+  });
+
+  it("asks for a number that a calendar can have, and keeps the months", () => {
+    renderEditor(standardWorld);
+    type("Months in a year", "0");
+    expect(screen.getByText("Choose 1 to 60.")).toBeVisible();
+    expect(screen.getAllByLabelText(/^Name of month/)).toHaveLength(12);
+    fireEvent.blur(screen.getByLabelText("Months in a year"));
+    expect(screen.getByLabelText("Months in a year")).toHaveValue(12);
+  });
+
+  it("can be saved without changing anything first", async () => {
+    const saves = serve(standardWorld, [nothing]);
+    renderEditor(standardWorld);
+    expect(
+      screen.queryByRole("button", { name: "Start over" }),
+    ).not.toBeInTheDocument();
+    click("Save calendar");
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]!.timelineCalendar!.parts).toHaveLength(12);
   });
 });
 

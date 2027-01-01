@@ -10,6 +10,7 @@ import {
   calendarFromAnswers,
   currentMonths,
   dateChanges,
+  FIRST_ANSWERS,
   realCalendar,
   removedParts,
   type CalendarDraft,
@@ -99,10 +100,12 @@ export function CalendarEditor({
   // Kept while someone else saves another calendar, whose months can have the
   // ids of this draft's.
   const [base, setBase] = useState(() => baseOf(config));
-  const savedDraft: CalendarDraft | null = saved && {
-    calendar: saved,
-    moves: {},
-  };
+  /** The saved calendar, or a first one for a world that has none. */
+  const opening = (from: typeof base, calendar = saved): CalendarDraft =>
+    calendar
+      ? { calendar, moves: {} }
+      : calendarFromAnswers(FIRST_ANSWERS, from.months);
+  const unchanged = opening(base);
 
   const storageKey = draftKey(projectId, "timeline-calendar");
   const [restored] = useState(() => {
@@ -110,22 +113,18 @@ export function CalendarEditor({
     if ((readDraftOpened(storageKey) ?? null) !== base.version) {
       return undefined;
     }
-    // A first calendar has nothing saved to compare its draft with, so the
-    // real calendar gives its shape.
+    // The real calendar has every part that a first calendar can have.
     return restoreDraft<CalendarDraft>(
       storageKey,
-      savedDraft ?? realCalendar(),
-      savedDraft ? sameValues : () => false,
+      saved ? unchanged : realCalendar(),
+      sameValues,
     );
   });
-  const [draft, setDraft] = useState(restored ?? savedDraft);
+  const [draft, setDraft] = useState(restored ?? unchanged);
   // The last calendar without problems, which the preview and the date fields
   // use while a name or a number is half typed.
   const [valid, setValid] = useState(
-    () =>
-      (draft && checkCalendar(draft.calendar).calendar) ??
-      saved ??
-      (draft && realCalendar().calendar),
+    () => checkCalendar(draft.calendar).calendar ?? opening(base).calendar,
   );
   const [pending, setPending] = useState<PendingReview | null>(null);
   const [saving, setSaving] = useState(false);
@@ -134,12 +133,14 @@ export function CalendarEditor({
   // changes. Saving would then mix up their months and these.
   const [outdated, setOutdated] = useState(false);
 
-  const dirty = draft !== null && !sameValues(draft, savedDraft);
+  const dirty = !sameValues(draft, unchanged);
   const reset = () => {
     clearDraft(storageKey);
-    setDraft(savedDraft);
-    setValid(saved);
-    setBase(baseOf(config));
+    const from = baseOf(config);
+    const next = opening(from);
+    setDraft(next);
+    setValid(next.calendar);
+    setBase(from);
     setError(null);
     setOutdated(false);
   };
@@ -163,8 +164,8 @@ export function CalendarEditor({
           // The author never chooses this: months need a timeline of the
           // world's own.
           timelineMode: "custom",
-          timelineCalendar: checkCalendar(draft!.calendar).calendar,
-          dateChanges: dateChanges(base.months, draft!),
+          timelineCalendar: checkCalendar(draft.calendar).calendar,
+          dateChanges: dateChanges(base.months, draft),
         }),
   });
 
@@ -172,10 +173,11 @@ export function CalendarEditor({
   const showSaved = (config: TimelineConfig) => {
     clearDraft(storageKey);
     setPending(null);
-    const calendar = config.timelineCalendar ?? null;
-    setDraft(calendar && { calendar, moves: {} });
-    setValid(calendar);
-    setBase(baseOf(config));
+    const from = baseOf(config);
+    const next = opening(from, config.timelineCalendar ?? null);
+    setDraft(next);
+    setValid(next.calendar);
+    setBase(from);
     onSaved(config);
   };
 
@@ -252,39 +254,6 @@ export function CalendarEditor({
     }
   };
 
-  const dialog = (
-    <CalendarReviewDialog
-      review={pending?.review ?? null}
-      isRemoval={pending?.isRemoval ?? false}
-      saving={saving}
-      error={error}
-      onConfirm={() => void confirm()}
-      onClose={() => {
-        setPending(null);
-        setError(null);
-      }}
-    />
-  );
-
-  if (!draft || !valid) {
-    return (
-      <>
-        <CalendarStart
-          onAnswer={(answers) =>
-            change(calendarFromAnswers(answers, base.months))
-          }
-          onUseReal={() => change(realCalendar())}
-        />
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {dialog}
-      </>
-    );
-  }
-
   const { problems } = checkCalendar(draft.calendar);
   const dates = chartCalendar({
     ...config,
@@ -293,15 +262,22 @@ export function CalendarEditor({
   });
   const setCalendar = (calendar: CalendarDraft["calendar"]) =>
     change({ ...draft, calendar });
+  const removed = removedParts(base.months, draft.calendar);
+  const moves = (
+    <MovesSection removed={removed} draft={draft} onChange={change} />
+  );
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="min-w-0 space-y-6">
+        {!saved && (
+          <CalendarStart
+            draft={draft}
+            current={base.months}
+            onChange={change}
+          />
+        )}
         <YearSection draft={draft} onChange={change} />
-        <MovesSection
-          removed={removedParts(base.months, draft.calendar)}
-          draft={draft}
-          onChange={change}
-        />
+        {saved && moves}
         <WeekSection
           calendar={draft.calendar}
           dates={dates}
@@ -313,6 +289,14 @@ export function CalendarEditor({
           dates={dates}
           onChange={setCalendar}
         />
+        {!saved && removed.length > 0 && (
+          <details className="text-sm">
+            <summary className="w-fit cursor-pointer">
+              Choose where the dates you already have go
+            </summary>
+            <div className="mt-3">{moves}</div>
+          </details>
+        )}
       </div>
       <div className="min-w-0 lg:sticky lg:top-6">
         <CalendarPreview calendar={dates} year={openingYear(config)} />
@@ -338,7 +322,12 @@ export function CalendarEditor({
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            disabled={!dirty || saving || outdated || problems !== null}
+            disabled={
+              (saved !== null && !dirty) ||
+              saving ||
+              outdated ||
+              problems !== null
+            }
             onClick={() => void review(false)}
           >
             {saving ? "Checking dates..." : "Save calendar"}
@@ -364,7 +353,17 @@ export function CalendarEditor({
           )}
         </div>
       </div>
-      {dialog}
+      <CalendarReviewDialog
+        review={pending?.review ?? null}
+        isRemoval={pending?.isRemoval ?? false}
+        saving={saving}
+        error={error}
+        onConfirm={() => void confirm()}
+        onClose={() => {
+          setPending(null);
+          setError(null);
+        }}
+      />
     </div>
   );
 }

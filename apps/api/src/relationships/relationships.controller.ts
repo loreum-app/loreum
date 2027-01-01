@@ -328,12 +328,14 @@ export class RelationshipsController {
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.relationshipsService.delete(
+    const historyEntryId = await this.relationshipsService.delete(
       project.id,
       id,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
   }
 }

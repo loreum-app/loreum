@@ -43,14 +43,15 @@ export default function TimelineDocsPage() {
         <Ui>New event</Ui>, to add an event, then name it in the card that
         opens. Drag an event to move it, and drag the ends of a span to change
         its start and end. A selected point has a handle you can drag right to
-        make it a span. Moves snap to whole years, or to finer steps while you
-        hold <Ui>Alt</Ui>. Choose <Ui>Edit</Ui> in the card to change the name,
-        dates, era, significance, the entities under <Ui>Involved</Ui>, and the
-        description, then <Ui>Save</Ui> or <Ui>Cancel</Ui>. While the card is
-        open for editing, its event cannot be dragged. <Ui>Ctrl</Ui> +{" "}
-        <Ui>Z</Ui> undoes moves, saved edits, and deletes, and <Ui>Ctrl</Ui> +{" "}
-        <Ui>Shift</Ui> + <Ui>Z</Ui> redoes them. Events also appear on the pages
-        of the entities linked to them.
+        make it a span. <Ui>Drag by</Ui> sets how far each step of a drag goes,
+        such as days or months, and holding <Ui>Alt</Ui> takes finer steps.
+        Choose <Ui>Edit</Ui> in the card to change the name, dates, era,
+        significance, the entities under <Ui>Involved</Ui>, and the description,
+        then <Ui>Save</Ui> or <Ui>Cancel</Ui>. While the card is open for
+        editing, its event cannot be dragged. <Ui>Ctrl</Ui> + <Ui>Z</Ui> undoes
+        moves, saved edits, and deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> +{" "}
+        <Ui>Z</Ui> redoes them. Events also appear on the pages of the entities
+        linked to them.
       </P>
 
       <H2 id="views">Views</H2>
@@ -85,11 +86,11 @@ export default function TimelineDocsPage() {
       </P>
       <P>
         To move an era and all its events together, drag its header row or its
-        band along the top of the chart. Moves snap to whole years, or to finer
-        steps while you hold <Ui>Alt</Ui>, and a label shows the new range and
-        how far it moves. Press <Ui>Esc</Ui> to cancel a move. Clicking the
-        header opens the era&apos;s settings, and <Ui>Ctrl</Ui> + <Ui>Z</Ui>{" "}
-        moves the era and its events back in one step.
+        band along the top of the chart. It moves by the unit chosen in{" "}
+        <Ui>Drag by</Ui>, and a label shows the new range and how far it moves.
+        Press <Ui>Esc</Ui> to cancel a move. Clicking the header opens the
+        era&apos;s settings, and <Ui>Ctrl</Ui> + <Ui>Z</Ui> moves the era and
+        its events back in one step.
       </P>
 
       <H2 id="calendars">Calendars</H2>
@@ -113,10 +114,10 @@ export default function TimelineDocsPage() {
       <H3 id="months">Months, weeks, and moons</H3>
       <P>
         A world can have a calendar of its own. Choose <Ui>Calendar</Ui> on the
-        timeline page and answer three questions: how many months a year has,
-        how many days a month has, and how many days a week has. The calendar
-        works right away. You can also start from January to December and change
-        that.
+        timeline page and enter how many months a year has, how many days a
+        month has, and how many days a week has. The months are listed below,
+        where you can name each one and give it its own number of days. You can
+        also start from January to December and change that.
       </P>
       <List
         items={[

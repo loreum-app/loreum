@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 const releases = [
   {
     version: "0.21.0",
-    date: "December 2026",
+    date: "January 2027",
     title: "Go back in time, and a clearer map",
     highlights: [
       "Restore a whole world to an earlier time, after a preview of everything that changes",
@@ -19,7 +19,7 @@ const releases = [
   },
   {
     version: "0.20.0",
-    date: "December 2026",
+    date: "January 2027",
     title: "Your own calendar and family trees",
     highlights: [
       "Give your world its own months, festivals, leap years, weekdays, seasons, and moons",

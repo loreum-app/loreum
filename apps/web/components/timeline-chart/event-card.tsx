@@ -133,7 +133,7 @@ export function EventCard({
   return (
     <aside
       aria-label="Event details"
-      className="absolute inset-x-4 bottom-3 z-20 flex h-[62%] flex-col overflow-hidden rounded-xl border bg-card shadow-xl sm:inset-x-auto sm:inset-y-3 sm:right-4 sm:h-auto sm:w-[360px]"
+      className="absolute inset-x-4 bottom-3 z-20 flex h-[62%] flex-col overflow-hidden rounded-xl border bg-card shadow-xl sm:inset-x-auto sm:inset-y-3 sm:right-4 sm:h-auto sm:w-[min(560px,60%)] sm:min-w-[360px]"
     >
       {editing ? (
         <LiveRecordForm model="TimelineEvent" id={event.id} opensToRead>

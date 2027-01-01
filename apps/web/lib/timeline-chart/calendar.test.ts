@@ -146,6 +146,22 @@ describe("snapUnit", () => {
       "day",
     ]);
   });
+
+  it("moves events by the chosen unit at every zoom, one unit finer with Alt", () => {
+    const spans = [YEAR_MS * 10, YEAR_MS / 12];
+    expect(
+      spans.map((span) => snapUnit(standard, span, false, "month")),
+    ).toEqual(["month", "month"]);
+    expect(
+      spans.map((span) => snapUnit(standard, span, true, "month")),
+    ).toEqual(["day", "day"]);
+    expect(snapUnit(starWars, 70, false, "tenth")).toBe("tenth");
+  });
+
+  it("follows the zoom when the calendar has no such unit", () => {
+    expect(snapUnit(starWars, 70, false, "day")).toBe("whole");
+    expect(snapUnit(standard, YEAR_MS, false, "tenth")).toBe("month");
+  });
 });
 
 describe("shiftDate", () => {

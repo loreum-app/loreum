@@ -26,6 +26,13 @@ import {
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
 import { cn } from "@/lib/utils";
 import { DEFAULT_ERA_COLOR } from "@/lib/timeline-style";
 import {
@@ -35,6 +42,7 @@ import {
 } from "@/lib/timeline-dates";
 import {
   chartCalendar,
+  dragSteps,
   eventPlacement,
   formatPlacement,
   placementEnd,
@@ -45,6 +53,7 @@ import {
   snapUnit,
   stretchedEraRange,
   type Placement,
+  type SnapUnit,
   valueToEraYear,
   type Range,
 } from "@/lib/timeline-chart/calendar";
@@ -118,6 +127,14 @@ interface TimelineChartProps {
 }
 
 /** Width of the event list beside the chart in the Rows layout. */
+const STEP_NAMES: Record<SnapUnit, string> = {
+  year: "Years",
+  month: "Months",
+  day: "Days",
+  whole: "Whole numbers",
+  tenth: "Tenths",
+};
+
 const LIST_WIDTH = 260;
 /** A press that moves less than this many pixels is a click. */
 const CLICK_SLOP = 4;
@@ -222,6 +239,8 @@ export function TimelineChart({
   const [drag, setDrag] = useState<DragPreview | null>(null);
   const [eraDrag, setEraDrag] = useState<EraDragPreview | null>(null);
   const [panning, setPanning] = useState(false);
+  /** How far a drag moves a date; null follows the zoom. */
+  const [dragStep, setDragStep] = useState<SnapUnit | null>(null);
   const [fullWindow, setFullWindow] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -426,6 +445,13 @@ export function TimelineChart({
     const middle = (view.start + view.end) / 2;
     animateTo(zoomAround(view, factor, middle));
   };
+  const steps = dragSteps(calendar);
+  const shownStep =
+    dragStep && steps.includes(dragStep) ? dragStep : ("auto" as const);
+  const stepNames = {
+    ...STEP_NAMES,
+    auto: `${STEP_NAMES[snapUnit(calendar, span, false)]} (auto)`,
+  };
   /** Window edges in the toolbar, as exact as the ticks between them. */
   const edgeLabel = (value: number) =>
     dateLabel(
@@ -587,7 +613,7 @@ export function TimelineChart({
 
   const addEventAt = (value: number, eraId: string | null) => {
     if (!editing) return;
-    const unit = snapUnit(calendar, span, false);
+    const unit = snapUnit(calendar, span, false, dragStep);
     unlessCardUnsaved(async () => {
       const created = await editing.create(
         placementOf(snapDate(value, unit, calendar), null),
@@ -782,7 +808,7 @@ export function TimelineChart({
     if (!current.moved && Math.abs(dx) <= CLICK_SLOP) return;
     current.moved = true;
     const distance = (dx / chartWidth) * span;
-    const unit = snapUnit(calendar, span, event.altKey);
+    const unit = snapUnit(calendar, span, event.altKey, dragStep);
     if (current.kind === "era") {
       setPanning(true);
       setEraDrag((prev) => ({
@@ -1133,6 +1159,27 @@ export function TimelineChart({
             {allCollapsed ? "Expand all" : "Collapse all"}
           </Button>
         </div>
+        {editing && (
+          <Select
+            items={stepNames}
+            value={shownStep}
+            onValueChange={(value) =>
+              setDragStep(steps.find((step) => step === value) ?? null)
+            }
+          >
+            <SelectTrigger size="sm" aria-label="Drag by">
+              <span className="text-muted-foreground">Drag by</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(["auto", ...steps] as const).map((step) => (
+                <SelectItem key={step} value={step}>
+                  {stepNames[step]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <div className="ml-auto flex items-center gap-1">
           {editing && fullWindow && (
             <Button

@@ -14,7 +14,7 @@ import { LabelMeaningsDialog } from "@/components/family-tree/label-meanings-dia
 import type { FamilyEditing } from "@/components/family-tree/person-panel";
 import { StartFamily } from "@/components/family-tree/start-family";
 import { LoadFailure } from "@/components/load-failure";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
 import { loadPerson, undoEntries } from "@/lib/family-tree/api";
 import { isFamilyTie } from "@/lib/family-tree/graph";
 import { countOf } from "@/lib/family-tree/words";
@@ -117,6 +117,29 @@ export default function FamilyTreePage() {
             }
             setAlert(
               `The relationship couldn't open. ${failureMessage(error)}`,
+            );
+          },
+        );
+      },
+      onRemove: (id, relative, person) => {
+        apiWithHistoryEntry(`/projects/${slug}/relationships/${id}`, {
+          method: "DELETE",
+        }).then(
+          ({ historyEntryId }) => {
+            setChange({
+              text: `Removed ${relative.name} from the family of ${person.name}.`,
+              entryIds: historyEntryId === null ? [] : [historyEntryId],
+            });
+            void reload();
+          },
+          (error: unknown) => {
+            // Deleted elsewhere: the reload takes it out of the tree.
+            if (error instanceof ApiError && error.status === 404) {
+              void reload();
+              return;
+            }
+            setAlert(
+              `${relative.name} couldn't be removed. ${failureMessage(error)}`,
             );
           },
         );

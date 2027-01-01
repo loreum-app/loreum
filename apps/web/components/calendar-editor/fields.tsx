@@ -42,6 +42,7 @@ export function PlainSelect({
 export function NumberField({
   value,
   onChange,
+  onBlur,
   className,
   ...props
 }: {
@@ -65,7 +66,10 @@ export function NumberField({
         const next = Number(event.target.value);
         onChange(Number.isFinite(next) ? next : 0);
       }}
-      onBlur={() => setText(String(value))}
+      onBlur={(event) => {
+        setText(String(value));
+        onBlur?.(event);
+      }}
       className={cn("h-8 w-20 text-sm", className)}
     />
   );

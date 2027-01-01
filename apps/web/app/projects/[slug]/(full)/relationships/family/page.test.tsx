@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FamilyTreePayload } from "@loreum/types";
 import { WorldProvider } from "@/components/quests/test-world";
 import { api, ApiError } from "@/lib/api";
-import { familyOf } from "@/lib/family-tree/test-family";
+import { familyOf, type TieLine } from "@/lib/family-tree/test-family";
 import { tellChanged } from "@/lib/testing/live-connection";
 import FamilyTreePage from "./page";
 
@@ -49,6 +49,8 @@ const ADA = { ...CLEO, id: "ada", slug: "ada", name: "Ada" };
 /** What the relationship is saved with, besides its two characters. */
 let savedAs: object;
 let family: FamilyTreePayload;
+/** The family after an undo. */
+let undone: TieLine[];
 let requests: { path: string; method: string; body: unknown }[];
 
 beforeEach(() => {
@@ -61,6 +63,7 @@ beforeEach(() => {
     family: null,
   };
   family = familyOf([]);
+  undone = [];
   localStorage.clear();
   window.history.replaceState(
     null,
@@ -84,7 +87,11 @@ beforeEach(() => {
         body: init.body ? JSON.parse(String(init.body)) : undefined,
       });
       if (path.endsWith("/undo")) {
-        family = familyOf([]);
+        family = familyOf(undone);
+        return undefined;
+      }
+      if (init.method === "DELETE") {
+        family = familyOf(["Bram parent Cleo"]);
         return undefined;
       }
       family = familyOf(["Ada parent Cleo"]);
@@ -176,6 +183,42 @@ describe("the workspace's family tree", () => {
     expect(
       screen.queryByText("Added Ada to the family of Cleo."),
     ).not.toBeInTheDocument();
+  });
+
+  it("removes one parent from the panel, and undoes it", async () => {
+    undone = ["Ada parent Cleo", "Bram parent Cleo"];
+    family = familyOf(undone);
+    await open("&person=cleo");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the family of Cleo" }),
+    );
+    const parents = () =>
+      within(screen.getByRole("region", { name: "Parents" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent);
+    expect(parents()).toEqual(["Ada", "Bram"]);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Remove Ada from the family of Cleo",
+        }),
+      );
+    });
+    expect(requests).toEqual([
+      {
+        path: "/projects/reach/relationships/tie-0",
+        method: "DELETE",
+        body: undefined,
+      },
+    ]);
+    expect(parents()).toEqual(["Bram"]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    });
+    expect(requests.at(-1)?.path).toBe("/projects/reach/history/entry-1/undo");
+    expect(parents()).toEqual(["Ada", "Bram"]);
   });
 
   it("starts the first family from a character chosen on the empty page", async () => {
