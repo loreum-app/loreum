@@ -38,6 +38,7 @@ export const OPEN_TEXTS: Partial<Record<Table, readonly string[]>> = {
   plotline: ["description", "thematicStatement"],
   plotPoint: ["label", "description"],
   quest: ["summary", "reward"],
+  treeLevel: ["name"],
 };
 
 /** A world's words for its dates, which it keeps or restores together. */
@@ -49,7 +50,7 @@ export const CALENDAR_WORDS = [
   "timelineBeforeZeroSuffix",
 ] as const;
 
-/** The names of things that can be secret. */
+/** The names of things that can be secret, and of what can be named after one. */
 export const OPEN_NAMES: Partial<Record<Table, string>> = {
   entity: "name",
   entityName: "name",
@@ -57,6 +58,7 @@ export const OPEN_NAMES: Partial<Record<Table, string>> = {
   timelineEvent: "name",
   era: "name",
   quest: "name",
+  treeLevel: "name",
 };
 
 /** The texts that only authors read. */

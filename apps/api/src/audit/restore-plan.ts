@@ -83,6 +83,7 @@ import {
   type OwnerRef,
   ownerKey,
   ownerOf,
+  partKey,
   partsNamedBy,
   type Row,
   type RowChange,
@@ -217,6 +218,19 @@ function openWords(rows: readonly { table: Table; row: Row }[]): OpenWords {
       ),
     ],
   };
+}
+
+/** Whether readers would find one of these passages in a row. */
+function showsAny(
+  table: Table,
+  row: Row | null,
+  passages: readonly string[],
+): boolean {
+  if (!row) return false;
+  const { names, texts } = openWords([{ table, row }]);
+  return [...names, ...texts.flatMap((text) => sentencesOf(text))].some(
+    (each) => passages.includes(each),
+  );
 }
 
 /** Changes every string in a value, those inside stored JSON included. */
@@ -671,7 +685,7 @@ class Planner {
           const comesBack = owned.headingOf(ref) === "back";
           exposures.push({ record: ref, passages, comesBack });
           if (keepTexts.has(ownerKey(ref))) {
-            if (comesBack) this.bringBackHidden(ref, owned);
+            if (comesBack) this.bringBackHidden(ref, owned, passages);
             else this.keepTexts(ref, owned, now, passages, relink);
           }
         }
@@ -875,8 +889,24 @@ class Planner {
   }
   private sectionsGone: Map<string, Row[]> | undefined;
 
-  /** Leaves a record that returns secret, or without its open texts. */
-  private bringBackHidden(ref: OwnerRef, owned: RecordRows): void {
+  /**
+   * Leaves a record that returns secret, or without its open texts, or a tree
+   * without the level lines that have these words.
+   */
+  private bringBackHidden(
+    ref: OwnerRef,
+    owned: RecordRows,
+    passages: readonly string[],
+  ): void {
+    if (ref.model === "TreeLayout") {
+      for (const { table, change } of owned.changesOf(ref)) {
+        if (table === "treeLevel" && showsAny(table, change.after, passages)) {
+          // dropUnchanged takes it out of the plan.
+          change.after = null;
+        }
+      }
+      return;
+    }
     const table = MAIN_TABLE[ref.model];
     const { change } = owned
       .changesOf(ref)
@@ -897,7 +927,8 @@ class Planner {
   /**
    * Leaves the name and the texts of a record, with their sections, as they
    * are now. Another name or status change that returns with secret words is
-   * secret, and a picture's caption with them is left out.
+   * secret, and a picture's caption with them is left out. A tree stays as it
+   * is, because its level lines have to rise together.
    */
   private keepTexts(
     { model, targetId }: OwnerRef,
@@ -906,15 +937,17 @@ class Planner {
     passages: readonly string[],
     relink: (text: string) => string,
   ): void {
+    if (model === "TreeLayout") {
+      this.keepTree(targetId, owned);
+      return;
+    }
     for (const { table, change } of owned.changesOf({ model, targetId })) {
       const columns = [
         ...(OPEN_TEXTS[table] ?? []),
-        ...(table === MAIN_TABLE[model] && OPEN_NAMES[table]
-          ? [OPEN_NAMES[table]]
-          : []),
+        ...(OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
       ];
       const { before, after } = change;
-      if (!after || (!columns.length && !OPEN_NAMES[table])) continue;
+      if (!after || !columns.length) continue;
       if (before) {
         const keepsCalendar =
           table === "project" &&
@@ -936,18 +969,12 @@ class Planner {
         change.after = {
           ...after,
           ...keeps,
-          ...(table === MAIN_TABLE[model] &&
-            OPEN_NAMES[table] &&
+          ...(OPEN_NAMES[table] &&
             "slug" in before && { slug: this.freeSlug(table, before, after) }),
         };
         continue;
       }
-      const words = openWords([{ table, row: after }]);
-      const shows = [
-        ...words.names,
-        ...words.texts.flatMap((text) => sentencesOf(text)),
-      ].some((each) => passages.includes(each));
-      if (!shows) continue;
+      if (!showsAny(table, after, passages)) continue;
       change.after = SECRET_TABLES.has(table)
         ? { ...after, secret: true }
         : {
@@ -957,6 +984,20 @@ class Planner {
     }
     if (isSectionModel(model)) {
       this.keepSections({ model, targetId }, owned, now, relink);
+    }
+  }
+
+  /** Leaves a tree as it is now, but without the cards of records that go away. */
+  private keepTree(targetId: string, owned: RecordRows): void {
+    const entities = new Set(this.goneIds("entity"));
+    for (const { table, change } of owned.changesOf({
+      model: "TreeLayout",
+      targetId,
+    })) {
+      const goesAway =
+        table === "treePlace" && entities.has(String(change.before?.entityId));
+      // dropUnchanged takes it out of the plan.
+      if (!goesAway) change.after = change.before;
     }
   }
 
@@ -1463,6 +1504,36 @@ export class RecordRows {
     }
     return out;
   }
+
+  /**
+   * overlay for a snapshot, which reads dates by the calendar of its side: rows
+   * that only the calendar changes are as that calendar places them.
+   */
+  snapshotRows(
+    ref: OwnerRef,
+    rows: TableRows,
+    side: "before" | "after",
+  ): TableRows {
+    this.placedByKey ??= new Map(
+      this.placedAgain.map(({ table, key, change }) => [
+        partKey(table, key),
+        change,
+      ]),
+    );
+    const placed = this.placedByKey;
+    const out = this.overlay(ref, rows, side);
+    if (!placed.size) return out;
+    return Object.fromEntries(
+      (Object.entries(out) as [Table, Row[]][]).map(([table, list]) => [
+        table,
+        list.map(
+          (row) =>
+            placed.get(partKey(table, rowKey(table, row)))?.[side] ?? row,
+        ),
+      ]),
+    );
+  }
+  private placedByKey: ReadonlyMap<string, RowChange> | undefined;
 
   headingOf(ref: OwnerRef): RestoreHeading {
     const table = MAIN_TABLE[ref.model];

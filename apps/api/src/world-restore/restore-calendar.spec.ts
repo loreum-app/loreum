@@ -160,6 +160,31 @@ describe("Restoring a world's calendar (integration)", () => {
     expect(differences(afterwards, await storedWorlds(prisma))).toEqual([]);
   });
 
+  it("places the dates of a record again that was also changed otherwise", async () => {
+    await world.entity("CHARACTER", "Mira", {
+      names: [{ name: "The Diver", start: SIEGE }],
+    });
+    const complete = await storedWorlds(prisma);
+    const from = await useCalendar(LONG_THAW);
+    await save("patch", "/entities/mira", { summary: "Dives." });
+    const afterwards = await storedWorlds(prisma);
+
+    const preview = await previewBefore(from);
+    const { body: listed } = await world
+      .call("get", `/restores/${preview.id}/records?q=Mira`)
+      .expect(200);
+    expect(
+      listed.records.map(({ changes }: RestoreRecord) =>
+        changes.map(({ field }) => field),
+      ),
+    ).toEqual([["summary"]]);
+    await confirm(preview);
+    expect(differences(complete, await storedWorlds(prisma))).toEqual([]);
+
+    await restoreBefore(await latestChange(prisma, world.projectId));
+    expect(differences(afterwards, await storedWorlds(prisma))).toEqual([]);
+  });
+
   it("keeps who knows what and the story cutoff, at the same dates of the restored calendar", async () => {
     await world.entity("CHARACTER", "Mira", { secret: true });
     const from = await useCalendar(LONG_THAW);

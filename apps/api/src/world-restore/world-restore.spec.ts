@@ -425,6 +425,54 @@ describe("Restoring a world (integration)", () => {
       ]);
     });
 
+    it("lists trees that change, go away and come back", async () => {
+      const { body: type } = await save("post", "/entity-types", {
+        name: "Skill",
+      });
+      const item = { itemTypeId: type.id };
+      const spark = await world.entity("ITEM", "Spark", { item });
+      const arrange = (side: number, tree: string | null = "skill") =>
+        change("put", "/relationships/tree/places", {
+          type: tree,
+          link: null,
+          moved: [{ entityId: spark.id, forward: 0, side }],
+          others: [],
+        });
+      const first = await arrange(0);
+      await save("post", "/relationships/tree/levels", {
+        type: "skill",
+        link: null,
+        level: 5,
+        forward: 100,
+        others: [],
+      });
+      await arrange(0, null);
+      const moved = await arrange(40);
+      const deleted = await change(
+        "delete",
+        "/entity-types/skill?entities=delete",
+      );
+      const treesOf = async (entryId: string) => {
+        const preview = await previewBefore(entryId);
+        const records = await recordsOf(preview.id);
+        await save("delete", `/restores/${preview.id}`);
+        return records
+          .filter(({ record }) => record.kind === "tree")
+          .map(({ heading, record, parts }) => [heading, record.name, parts]);
+      };
+
+      expect(await treesOf(deleted)).toEqual([
+        ["back", "Skill", "1 card in a tree and 1 level line"],
+        ["changed", null, null],
+      ]);
+      await restoreBefore(deleted);
+      expect(await treesOf(moved)).toEqual([["changed", "Skill", null]]);
+      expect(await treesOf(first)).toEqual([
+        ["away", "Skill", "1 card in a tree and 1 level line"],
+        ["away", null, "1 card in a tree"],
+      ]);
+    });
+
     it("names the player of a character that goes away", async () => {
       const vela = await world.join("PLAYER", "Vela");
       const kael = await world.entity("CHARACTER", "Kael");

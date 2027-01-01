@@ -145,6 +145,48 @@ export function randomChanges(
     ])!;
   };
 
+  const skillType = async () =>
+    pick(await prisma.itemType.findMany({ where, orderBy }));
+  /** A tree that has a layout, and how requests name it. */
+  const tree = async () => {
+    const layout = pick(
+      await prisma.treeLayout.findMany({
+        where,
+        orderBy,
+        include: {
+          itemType: true,
+          places: {
+            orderBy: { entity: { createdAt: "asc" } },
+            select: { entityId: true, forward: true, side: true },
+          },
+          levels: { orderBy: { forward: "asc" } },
+        },
+      }),
+    );
+    if (!layout) return undefined;
+    const { itemType, linkField: field, linkEntityId: entityId } = layout;
+    const view = {
+      type: itemType?.slug ?? null,
+      link: field && entityId ? { field, entityId } : null,
+    };
+    const query = new URLSearchParams({
+      ...(itemType && { type: itemType.slug }),
+      ...(field && entityId && { linkField: field, linkEntityId: entityId }),
+    });
+    return { ...layout, view, query };
+  };
+  /** Changes one line of a tree, when there is a tree with lines. */
+  const line = async (
+    change: (
+      found: NonNullable<Awaited<ReturnType<typeof tree>>>,
+      id: string,
+    ) => Promise<boolean>,
+  ) => {
+    const found = await tree();
+    const one = found && pick(found.levels);
+    return !!one && change(found, one.id);
+  };
+
   const kinds: Record<string, () => Promise<boolean>> = {
     "a new character": async () => {
       const at = await event();
@@ -296,10 +338,6 @@ export function randomChanges(
         title: fresh("Article"),
         content: `About ${await link()} and ${await link()}.`,
       }),
-    "a deleted article": async () => {
-      const one = await article();
-      return !!one && save("delete", `/lore/${one.slug}`);
-    },
     "a sitting": async () => {
       const one = await article();
       if (!one) return false;
@@ -334,6 +372,10 @@ export function randomChanges(
         );
       }
       return true;
+    },
+    "a deleted article": async () => {
+      const one = await article();
+      return !!one && save("delete", `/lore/${one.slug}`);
     },
     "many changes together": async () => {
       const one = await entity();
@@ -400,6 +442,161 @@ export function randomChanges(
       return (
         !!shown &&
         save("delete", `/entities/${shown.entity.slug}/images/${shown.imageId}`)
+      );
+    },
+    "an icon": async () => {
+      const one = await entity();
+      return (
+        !!one &&
+        save("patch", `/entities/${one.slug}`, {
+          icon: pick(["flame", "sword"]),
+        })
+      );
+    },
+    "no icon": async () => {
+      const one = pick(
+        await prisma.entity.findMany({
+          where: { ...where, icon: { not: null } },
+          orderBy,
+        }),
+      );
+      return !!one && save("patch", `/entities/${one.slug}`, { icon: null });
+    },
+    "a type with skills": async () => {
+      const { body: type } = await world
+        .call("post", "/entity-types", {
+          name: fresh("Skills"),
+          fieldSchema: [{ key: "school", label: "School", type: "entity_ref" }],
+        })
+        .expect(201);
+      for (let skill = 0; skill < 3; skill++) {
+        await save("post", "/entities", {
+          type: "ITEM",
+          name: fresh("Skill"),
+          item: { itemTypeId: type.id },
+        });
+      }
+      return true;
+    },
+    "an arranged tree": async () => {
+      const [type, school] = [await skillType(), await entity("LOCATION")];
+      const ofType = type && below(4) > 0;
+      const skills = await prisma.entity.findMany({
+        where: ofType ? { ...where, item: { itemTypeId: type.id } } : where,
+        orderBy,
+        take: 5,
+      });
+      const places = skills.map(({ id }) => ({
+        entityId: id,
+        forward: below(4) * 228,
+        side: below(500),
+      }));
+      return save("put", "/relationships/tree/places", {
+        type: ofType ? type.slug : null,
+        link:
+          ofType && school && below(3) === 0
+            ? { field: "school", entityId: school.id }
+            : null,
+        moved: places.slice(0, 1),
+        others: places.slice(1),
+      });
+    },
+    "a tidied tree": async () => {
+      const found = await tree();
+      return (
+        !!found?.places.length &&
+        save("put", "/relationships/tree/places", {
+          ...found.view,
+          moved: found.places.map((place) => ({
+            ...place,
+            side: place.side + 10,
+          })),
+          others: [],
+          seen: found.places,
+          levels: found.levels.map(({ id, forward }) => ({
+            id,
+            forward: forward + 5,
+          })),
+        })
+      );
+    },
+    "a tree that reads another way": async () => {
+      const found = await tree();
+      return (
+        !!found &&
+        save("put", "/relationships/tree/direction", {
+          ...found.view,
+          direction: pick(["down", "up", "across"]),
+        })
+      );
+    },
+    "a level line": async () => {
+      const found = await tree();
+      const level = 1 + below(50);
+      return (
+        !!found &&
+        save("post", "/relationships/tree/levels", {
+          ...found.view,
+          ...(below(3) ? { level } : { name: fresh("Age") }),
+          forward: level * 100,
+          others: [],
+        })
+      );
+    },
+    "another level line": () =>
+      line(({ view }, id) =>
+        save("patch", `/relationships/tree/levels/${id}`, {
+          ...view,
+          name: fresh("Age"),
+          forward: below(50) * 100,
+        }),
+      ),
+    "a tree without a level line": () =>
+      line(({ query }, id) =>
+        save("delete", `/relationships/tree/levels/${id}?${query}`),
+      ),
+    "a skill dropped on a tree": async () => {
+      const found = await tree();
+      const near = found?.itemTypeId
+        ? pick(
+            await prisma.entity.findMany({
+              where: { ...where, item: { itemTypeId: found.itemTypeId } },
+              orderBy,
+            }),
+          )
+        : undefined;
+      return (
+        !!near &&
+        save("post", "/relationships/new-entity", {
+          entity: {
+            type: "ITEM",
+            name: fresh("Dropped"),
+            item: { itemTypeId: found!.itemTypeId },
+          },
+          otherEntitySlug: near.slug,
+          newEntityIs: "source",
+          label: "Needs",
+          targetLabel: "Needed by",
+          meaning: "needs",
+          place: { ...found!.view, forward: 456, side: 90, others: [] },
+        })
+      );
+    },
+    "a tree without places": async () => {
+      const found = await tree();
+      return (
+        !!found && save("delete", `/relationships/tree/places?${found.query}`)
+      );
+    },
+    "a deleted type": async () => {
+      const [type, other] = [await skillType(), await skillType()];
+      const skills =
+        type && other && type.id !== other.id
+          ? `move&to=${other.slug}`
+          : "delete";
+      return (
+        !!type &&
+        save("delete", `/entity-types/${type.slug}?entities=${skills}`)
       );
     },
     "a map with pins": async () => {
@@ -577,6 +774,35 @@ export function randomChanges(
           { id: clientId(`path${made}`), fromNodeId: first, toNodeId: last },
         ],
       });
+    },
+    "a bent line between cards": async () => {
+      const one = await quest();
+      const path =
+        one &&
+        pick(
+          await prisma.questPath.findMany({
+            where: { questId: one.id },
+            orderBy: { id: "asc" },
+          }),
+        );
+      return (
+        !!path &&
+        save("patch", `/quests/${one.slug}/flow`, {
+          paths: [
+            {
+              id: path.id,
+              points: pick([
+                [{ x: below(90), y: 100 }],
+                [
+                  { x: 10, y: 50 },
+                  { x: 20, y: below(90) },
+                ],
+                [],
+              ]),
+            },
+          ],
+        })
+      );
     },
     "a quest without a card": async () => {
       const one = await quest();

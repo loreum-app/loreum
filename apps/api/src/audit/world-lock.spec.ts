@@ -315,6 +315,46 @@ describe("The lock on a world (integration)", () => {
     await holder.commit();
   });
 
+  it("refuses a change to a tree at once while a restore has written the tree", async () => {
+    const tree = { type: null, link: null };
+    await world
+      .call("put", "/relationships/tree/places", {
+        ...tree,
+        moved: [{ entityId: mira.id, forward: 0, side: 0 }],
+        others: [],
+      })
+      .expect(200);
+    await setPause(prisma, world.projectId, new Date(Date.now() + 5 * MINUTE));
+    const restore = await heldTransaction(prisma, async (tx) => {
+      await lockWorldForRestore(tx, world.projectId);
+      await tx.treeLayout.updateMany({ data: { direction: "up" } });
+    });
+
+    const changes = Promise.all([
+      world.call("put", "/relationships/tree/places", {
+        ...tree,
+        moved: [{ entityId: kael.id, forward: 0, side: 200 }],
+        others: [],
+      }),
+      world.call("put", "/relationships/tree/direction", {
+        ...tree,
+        direction: "down",
+      }),
+      world.call("post", "/relationships/tree/levels", {
+        ...tree,
+        level: 5,
+        forward: 100,
+        others: [],
+      }),
+    ]).then((all) => all.map(({ status, body }) => [status, body.message]));
+    const meanwhile = await Promise.race([changes, sleep(3000, "no answer")]);
+    await restore.commit();
+    await changes;
+
+    expect(meanwhile).toEqual([1, 2, 3].map(() => [409, WORLD_PAUSED_MESSAGE]));
+    expect(await prisma.treeLevel.count()).toBe(0);
+  });
+
   it("gives the transaction its own lock timeout back", async () => {
     const [before, after] = await prisma.$transaction(async (tx) => {
       const timeout = async () =>

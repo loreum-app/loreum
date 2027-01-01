@@ -2412,6 +2412,11 @@ const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
   TreeLayout: ["treePlace"],
 };
 
+/** Whether an update's views name only the parts that differ; see updateViews. */
+export function hasPartialViews(model: LedgerModel): boolean {
+  return model in PART_TABLES;
+}
+
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
 function changedParts(
   before: RecordSnapshot,

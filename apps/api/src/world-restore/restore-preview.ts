@@ -79,6 +79,8 @@ const PARTS: readonly Table[] = [
   "questPath",
   "conversationLine",
   "scriptText",
+  "treePlace",
+  "treeLevel",
 ];
 
 const STORY_KINDS = ["Work", "Chapter", "Scene", "Plotline", "PlotPoint"];
@@ -132,7 +134,8 @@ export async function writePreview(
         projectId,
         some.map(({ ref, rows }) => ({
           ref,
-          rows: side === "before" ? rows : records.overlay(ref, rows, side),
+          rows:
+            side === "before" ? rows : records.snapshotRows(ref, rows, side),
         })),
         plan.changes,
         side,

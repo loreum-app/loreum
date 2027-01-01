@@ -85,6 +85,8 @@ These newer kinds are in history, and are restored with everything else:
 - **Voice scripts and translations** (`script_tracks`, `script_texts`): the marks of what was recorded or translated, and the uploaded translations. They have to match the lines, or a sheet would call a restored line unchanged.
 - **Ready-made types** and the link from a character's species to its record, which is a custom field.
 - **What a relationship means** (`relationships.meaning`), which the skill tree and the game data export read.
+- **Skill trees** (`tree_layouts`, `tree_places`, `tree_levels`): the direction of a tree, where its cards are, and its level lines.
+- **The bends of the lines between quest cards** (`quest_paths.points`) and **the icons of records** (`entities.icon`).
 
 The Project row is recorded, but some of its fields are left at their current values: the address (slug), visibility, story cutoff, the players' present, and the credit. The name, description, calendar and map range are restored.
 
@@ -165,7 +167,7 @@ The `world-restore` queue runs the jobs, one at a time per server, in a process 
 
 `assertProjectWritable` checks `restoringUntil`, so the ledger, undo, plain settings and image uploads are all refused with a 409. Automatic saves keep what was typed and try again.
 
-The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). It does the same when a restore or a change of the calendar holds the calendar's lock, which every write takes first. While the world is restored it refuses the change at once. So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
+The lock is the one that `lockRecords` takes on the world with every record lock: shared for up to 200 records, exclusive above that, and exclusive for a restore (`lockWorldForRestore`). A change that locks no record, such as a creation, takes it shared when it records its entry. A change to a skill tree takes it before it locks the layout of the tree, which a restore may have written. A change that finds its world held doesn't wait in the database: the ledger rolls it back and runs it again after a pause, for up to 10 seconds, and then refuses it with a 409 (`whenWorldIsFree`). It does the same when a restore or a change of the calendar holds the calendar's lock, which every write takes first. While the world is restored it refuses the change at once. So a long restore of one world doesn't use up the connections that other worlds need. The lock covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work. Neither does removing a member, which deletes what the member knew themselves; the restore has to expect that such a grant is gone.
 
 `restoringUntil` passes by itself, so a crash can't leave a world closed. A restore keeps the time it set in its own row (`pausedUntil`) and ends only that pause, so a canceled restore can't open a world that another one has closed. A job without progress for 30 minutes is ended as failed. So is a restore that no job of the queue works on for a minute: when a worker is killed twice during one job, BullMQ fails the job, and only a worker that runs at that moment is told.
 
@@ -174,6 +176,7 @@ The lock is the one that `lockRecords` takes on the world with every record lock
 - The changes are written per table with set-based SQL, in the order of `INSERT_ORDER`.
 - A record that stays is updated and never deleted and inserted again. Deleting it would delete its player and other rows that refer to it.
 - Unique values (slugs, names, positions) can be exchanged between records. Changed ones first get a temporary value based on the row's id, then their final value.
+- Layouts of trees that go away are deleted first. A tree has one layout at a time, and the one that returns can have another id.
 - Pointers between records are written after all records exist.
 - Links between records are indexed again in the same transaction, for the changed texts only.
 - Conditions and outcomes are restored from `story_fact_uses`. The words of them that cards, paths and lines also hold (`onlyIf`, `makesTrue`) are written again with `refreshWords`, because a renamed fact changes them in records that get no entry.
@@ -247,6 +250,7 @@ Further rules, because a restore reverses many changes whose authors aren't ther
    - Texts are compared by sentence. A sentence counts when a run of up to six of its words is in a secret, so a sentence that was edited on its way into the secret is still found.
    - A sentence of one or two words counts only when a secret of the same record has it as a sentence. Compared with the whole world, "She dives." would bring up every record.
    - A name counts only when it is the name of something secret.
+   - The name of a level line in a skill tree counts like a name and like a text, because players can read the lines of every tree. An author who keeps the current texts there keeps the whole tree as it is now, since its lines have to rise together. A tree that was deleted comes back without the lines that have such words. Where a card is doesn't count: it is a pair of numbers, and nobody gets the place of a record that is hidden from them.
    - The names and labels of a calendar count as words of the world. An author who keeps the current texts there keeps today's calendar, and it places the dates that return.
    - Words that readers can still read in the same record now don't count.
 4. **The story cutoff and the players' present** keep their current values. The restored calendar places them when it has their month, and otherwise they keep their number. When the restore goes from the standard calendar to one of the world's own or back, a cutoff may mean another day, so a world with a cutoff becomes private until the author sets it again. The preview says so.

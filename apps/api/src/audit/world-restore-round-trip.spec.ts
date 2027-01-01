@@ -15,6 +15,7 @@ import { omit } from "../common/utils/omit";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
+  allowIncompleteEntries,
   differences,
   placeOf,
   type StoredWorld,
@@ -24,6 +25,7 @@ import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
 import { AuditLedgerService } from "./audit-ledger.service";
 import { recordedTables } from "./record-snapshot";
 import { historyMark, planRestore } from "./restore-plan";
+import { MomentTooFar, RESTORE_LIMITS } from "./world-moments";
 
 const TRIANGLE = [
   { x: 0.1, y: 0.1 },
@@ -128,7 +130,7 @@ describe("A world restored to an earlier moment (integration)", () => {
     });
   }
 
-  const planOf = (after: bigint) =>
+  const planOf = (after: bigint, limits = RESTORE_LIMITS) =>
     prisma.$transaction(
       async (tx) => ({
         mark: await historyMark(tx, world.projectId),
@@ -137,6 +139,7 @@ describe("A world restored to an earlier moment (integration)", () => {
           world.projectId,
           { after },
           { beforeSittings: [], keepTexts: new Set() },
+          limits,
         ),
       }),
       { timeout: 60_000 },
@@ -324,6 +327,154 @@ describe("A world restored to an earlier moment (integration)", () => {
     );
   }
 
+  /** Changes to skill trees: their direction, cards, and level lines. */
+  async function changeTheTrees() {
+    const type = { type: "skill", link: null };
+    const place = (id: string, forward: number) => ({
+      entityId: id,
+      forward,
+      side: 0,
+    });
+    const lineOf = async (name: string) =>
+      (await prisma.treeLevel.findFirstOrThrow({ where: { name } })).id;
+    const remove = (path: string) =>
+      save("delete", `/relationships/tree/${path}type=skill`);
+    let skill = "";
+    let school = { id: "", slug: "" };
+    const [spark, ember, frost] = ["", "", ""].map((id) => ({ id }));
+    await step("a type with three skills and a school", async () => {
+      const { body } = await save("post", "/entity-types", {
+        name: "Skill",
+        fieldSchema: [{ key: "school", label: "School", type: "entity_ref" }],
+      });
+      skill = body.id;
+      school = await world.entity("ORGANIZATION", "Fire");
+      for (const [one, name] of [
+        [spark!, "Spark"],
+        [ember!, "Ember"],
+        [frost!, "Frost"],
+      ] as const) {
+        one.id = (
+          await world.entity("ITEM", name, { item: { itemTypeId: skill } })
+        ).id;
+      }
+    });
+    const arrange = (moved: object[], others: object[], more: object = type) =>
+      save("put", "/relationships/tree/places", { ...more, moved, others });
+    await step("an arranged tree", () =>
+      arrange([place(ember!.id, 228)], [place(spark!.id, 0)]),
+    );
+    await step("the undo of that", undoLast);
+    await step("the same tree arranged anew", () =>
+      arrange([place(ember!.id, 300)], [place(spark!.id, 0)]),
+    );
+    await step("another direction", () =>
+      save("put", "/relationships/tree/direction", {
+        ...type,
+        direction: "up",
+      }),
+    );
+    await step("two level lines", async () => {
+      for (const line of [
+        { level: 10, forward: 200 },
+        { name: "Bronze Age", forward: 400 },
+      ]) {
+        await save("post", "/relationships/tree/levels", {
+          ...type,
+          ...line,
+          others: [place(frost!.id, 456)],
+        });
+      }
+    });
+    await step("a level line with another name and place", async () =>
+      save(
+        "patch",
+        `/relationships/tree/levels/${await lineOf("Bronze Age")}`,
+        {
+          ...type,
+          name: "Iron Age",
+          forward: 500,
+        },
+      ),
+    );
+    await step("a skill dropped on the tree", () =>
+      save("post", "/relationships/new-entity", {
+        entity: { type: "ITEM", name: "Blaze", item: { itemTypeId: skill } },
+        otherEntitySlug: "ember",
+        newEntityIs: "source",
+        label: "Needs",
+        targetLabel: "Needed by",
+        meaning: "needs",
+        place: { ...type, forward: 528, side: 160, others: [] },
+      }),
+    );
+    await step("a tidied tree, with a line that moves along", async () => {
+      const places = await prisma.treePlace.findMany({
+        select: { entityId: true, forward: true, side: true },
+      });
+      await save("put", "/relationships/tree/places", {
+        ...type,
+        moved: places.map((one) => ({ ...one, side: one.side + 40 })),
+        others: [],
+        seen: places,
+        levels: [{ id: await lineOf("Iron Age"), forward: 480 }],
+      });
+    });
+    await step("the trees of a school and of everything", async () => {
+      const link = { field: "school", entityId: school.id };
+      await arrange([place(ember!.id, 1)], [], { type: "skill", link });
+      await save("post", "/relationships/tree/levels", {
+        type: "skill",
+        link,
+        level: 3,
+        forward: 9,
+        others: [],
+      });
+      await arrange([place(school.id, 2)], [], { type: null, link: null });
+    });
+    await step("a skill with an icon", () =>
+      save("patch", "/entities/ember", { icon: "flame" }),
+    );
+    await step("a skill without it again", () =>
+      save("patch", "/entities/ember", { icon: null }),
+    );
+    await step("a deleted skill", () => save("delete", "/entities/ember"));
+    await step("a deleted school", () =>
+      save("delete", `/entities/${school.slug}`),
+    );
+    await step("a level line taken away", async () =>
+      remove(`levels/${await lineOf("Iron Age")}?`),
+    );
+    await step("the places forgotten", async () => {
+      const { id } = await prisma.treeLevel.findFirstOrThrow();
+      await remove(`levels/${id}?`);
+      await remove("places?");
+    });
+    await step("a deleted type", () =>
+      save("delete", "/entity-types/skill?entities=delete"),
+    );
+  }
+
+  /** A type with two skills, and a way to move them in its tree. */
+  async function twoSkills() {
+    const { body: type } = await save("post", "/entity-types", {
+      name: "Skill",
+    });
+    const item = { itemTypeId: type.id };
+    const spark = await world.entity("ITEM", "Spark", { item });
+    const ember = await world.entity("ITEM", "Ember", { item });
+    const move = (label: string, { id }: { id: string }, side: number) =>
+      step(label, () =>
+        save("put", "/relationships/tree/places", {
+          type: "skill",
+          link: null,
+          moved: [{ entityId: id, forward: 0, side }],
+          others: [],
+        }),
+      );
+    return { spark, ember, move };
+  }
+
   /** Changes to works, quests, conversations, story facts and scripts. */
   async function changeTheStory() {
     const [ARRIVE, LEAVE] = [clientId("cardarrive"), clientId("cardleave")];
@@ -387,6 +538,18 @@ describe("A world restored to an earlier moment (integration)", () => {
       });
       factId = (await prisma.storyFact.findFirstOrThrow()).id;
     });
+    const bend = (points: object[]) =>
+      save("patch", "/quests/relay/flow", {
+        paths: [{ id: clientId("pathout"), points }],
+      });
+    await step("a bent line between the cards", () =>
+      bend([
+        { x: 40, y: 100 },
+        { x: -40, y: 120 },
+      ]),
+    );
+    await step("the line bent elsewhere", () => bend([{ x: 9, y: 90 }]));
+    await step("a straight line again", () => bend([]));
     await step("lines marked as recorded", async () => {
       const { body } = await world.call("get", "/script-sheets").expect(200);
       await save("post", "/script-sheets/marks", { version: body.version });
@@ -415,6 +578,116 @@ describe("A world restored to an earlier moment (integration)", () => {
     await changeTheWorld();
     await expectAllCanReturn();
   }, 180_000);
+
+  it("has every row of its skill trees", async () => {
+    await changeTheTrees();
+    await expectAllCanReturn();
+  }, 180_000);
+
+  it("puts one layout of a tree in the place of another", async () => {
+    await changeTheTrees();
+    const stateOf = (name: string) =>
+      states.find(({ label }) => label === name)!;
+    const [first, second] = [
+      stateOf("an arranged tree"),
+      stateOf("the same tree arranged anew"),
+    ];
+
+    for (const state of [second, first, second]) {
+      await restoreTo(state);
+      await expectState(state);
+    }
+  }, 120_000);
+
+  it.each([
+    ["of this release", true],
+    ["of an earlier release", false],
+  ])(
+    "undoes a moved card %s once a restore was undone",
+    async (_, hasDigest) => {
+      const { spark, ember, move } = await twoSkills();
+      await move("Spark placed", spark, 0);
+      await move("Ember placed", ember, 300);
+      await move("Spark moved", spark, 100);
+      const { id: sparkMoved } = await newest();
+      if (!hasDigest) {
+        allowIncompleteEntries();
+        await prisma.$executeRaw`
+        UPDATE "ledger_entries" SET "replacedRows" = "replacedRows" - 'left'
+        WHERE "id" = ${sparkMoved}`;
+      }
+      await restoreTo(states[1]!);
+      await restoreTo(states[2]!);
+
+      await save("post", `/history/${sparkMoved}/undo`);
+
+      expect(
+        await prisma.treePlace.findMany({
+          orderBy: { side: "asc" },
+          select: { entityId: true, side: true },
+        }),
+      ).toEqual([
+        { entityId: spark.id, side: 0 },
+        { entityId: ember.id, side: 300 },
+      ]);
+    },
+  );
+
+  it("counts a tree, and what it holds, towards what a restore may change", async () => {
+    const { spark, ember, move } = await twoSkills();
+    await move("Spark placed", spark, 0);
+    await move("Spark moved", spark, 100);
+    await move("Ember placed", ember, 300);
+    const { after } = states[0]!;
+    const tooMuch = (limits: Partial<typeof RESTORE_LIMITS>) =>
+      expect(planOf(after, { ...RESTORE_LIMITS, ...limits })).rejects.toThrow(
+        MomentTooFar,
+      );
+
+    const { plan } = await planOf(after, { ...RESTORE_LIMITS, records: 1 });
+
+    // Two cards of one record.
+    expect(
+      [...plan.changes].map(([table, rows]) => [table, rows.size]),
+    ).toEqual([["treePlace", 2]]);
+    await tooMuch({ records: 0 });
+    await tooMuch({ bytes: 100 });
+  });
+
+  it("doesn't undo a moved card when another card was moved between two restores", async () => {
+    const { spark, ember, move } = await twoSkills();
+    await move("Spark placed", spark, 0);
+    await move("Ember placed", ember, 300);
+    await move("Spark moved", spark, 100);
+    const { id: sparkMoved } = await newest();
+    await restoreTo(states[1]!);
+    await move("Ember moved", ember, 500);
+    await move("Spark moved again", spark, 100);
+    await move("Spark moved on", spark, 200);
+    await restoreTo(states[4]!);
+
+    const undo = await world.call("post", `/history/${sparkMoved}/undo`);
+
+    expect(undo.status).toBe(409);
+    await expectState(states[4]!);
+  });
+
+  it("can't be worked out while a tree's card was moved without the history knowing", async () => {
+    await changeTheTrees();
+    const bare = states.find(({ label }) => label === "two level lines")!;
+    await restoreTo(bare);
+    const moved = await prisma.treePlace.findFirstOrThrow();
+    await prisma.treePlace.updateMany({
+      where: { entityId: moved.entityId },
+      data: { side: 777 },
+    });
+
+    const { plan } = await planOf(states[0]!.after);
+
+    expect(plan.unexplained).toEqual([
+      { model: "TreeLayout", targetId: moved.layoutId },
+    ]);
+  }, 120_000);
 
   it("has every row of its works, quests, conversations, facts and scripts", async () => {
     await changeTheStory();

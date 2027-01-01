@@ -26,7 +26,7 @@ import { historyMark, planRestore } from "./restore-plan";
 
 /** Each seed is a world of its own. */
 const SEEDS = [1, 2, 3];
-const STEPS = 100;
+const STEPS = 115;
 /** How many of the moments the world goes to and is compared at. */
 const RETURNS = 12;
 

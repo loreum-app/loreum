@@ -217,6 +217,140 @@ describe("Words that were moved into a secret since the moment (integration)", (
     ).toEqual([{ name: "Mira", slug: "mira" }]);
   });
 
+  it("keeps today's other name when the earlier one is the name of a secret now", async () => {
+    const event = await world
+      .call("post", "/timeline", { name: "Landing", date: "1200-04-02" })
+      .expect(201);
+    const start = { eventId: event.body.id as string };
+    await world.entity("CHARACTER", "Mira", {
+      names: [{ name: "The Gull", start }],
+    });
+    const { id } = await prisma.entityName.findFirstOrThrow();
+    const from = await save("patch", "/entities/mira", {
+      names: [{ id, name: "The Diver", start }],
+    });
+    await world.entity("CHARACTER", "The Gull", { secret: true });
+
+    const preview = await previewBefore(from);
+    expect(asked(preview)).toMatchObject([
+      { name: "Mira", passages: ["The Gull"] },
+    ]);
+    await choose(preview, "keep");
+
+    expect(
+      await prisma.entityName.findMany({ select: { name: true, slug: true } }),
+    ).toEqual([{ name: "The Diver", slug: "the-diver" }]);
+  });
+
+  describe("that name a level line of a skill tree", () => {
+    const tree = { type: "skill", link: null };
+    let spark = "";
+    const lines = () =>
+      prisma.treeLevel.findMany({
+        orderBy: { forward: "asc" },
+        select: { forward: true, level: true, name: true },
+      });
+    const addLine = (line: object) =>
+      save("post", "/relationships/tree/levels", {
+        ...tree,
+        ...line,
+        others: [{ entityId: spark, forward: 0, side: 0 }],
+      });
+    const moveSpark = (side: number) =>
+      save("put", "/relationships/tree/places", {
+        ...tree,
+        moved: [{ entityId: spark, forward: 0, side }],
+        others: [],
+      });
+
+    beforeEach(async () => {
+      const { body } = await world
+        .call("post", "/entity-types", { name: "Skill" })
+        .expect(201);
+      ({ id: spark } = await world.entity("ITEM", "Spark", {
+        item: { itemTypeId: body.id },
+      }));
+      await addLine({ level: 5, forward: 100 });
+      await addLine({ name: "The Gull", forward: 200 });
+    });
+
+    /** Gives the line another name, and its first name to a secret record. */
+    const renameLine = async () => {
+      const { id } = await prisma.treeLevel.findFirstOrThrow({
+        where: { name: "The Gull" },
+      });
+      const from = await save("patch", `/relationships/tree/levels/${id}`, {
+        ...tree,
+        name: "Bronze Age",
+      });
+      await world.entity("CHARACTER", "The Gull", { secret: true });
+      return from;
+    };
+
+    it("leaves the tree as it is now when the author keeps them from readers", async () => {
+      const from = await renameLine();
+      await addLine({ name: "Iron Age", forward: 300 });
+      await moveSpark(40);
+
+      const preview = await previewBefore(from);
+      expect(asked(preview)).toEqual([
+        { name: "Skill", passages: ["The Gull"], comesBack: false },
+      ]);
+      await choose(preview, "keep");
+
+      expect(await lines()).toEqual([
+        { forward: 100, level: 5, name: null },
+        { forward: 200, level: null, name: "Bronze Age" },
+        { forward: 300, level: null, name: "Iron Age" },
+      ]);
+      expect((await prisma.treePlace.findFirstOrThrow()).side).toBe(40);
+    });
+
+    it("takes a card out of the kept tree when its record goes away", async () => {
+      const from = await renameLine();
+      const { itemTypeId } = await prisma.item.findFirstOrThrow();
+      const ember = await world.entity("ITEM", "Ember", {
+        item: { itemTypeId },
+      });
+      await save("put", "/relationships/tree/places", {
+        ...tree,
+        moved: [{ entityId: ember.id, forward: 150, side: 0 }],
+        others: [],
+      });
+
+      await choose(await previewBefore(from), "keep");
+
+      expect(
+        await prisma.treePlace.findMany({ select: { entityId: true } }),
+      ).toEqual([{ entityId: spark }]);
+    });
+
+    it("shows them again when the author says so", async () => {
+      const from = await renameLine();
+
+      await choose(await previewBefore(from), "restore");
+
+      expect((await lines()).map(({ name }) => name)).toEqual([
+        null,
+        "The Gull",
+      ]);
+    });
+
+    it("brings a deleted tree back without them when the author keeps them from readers", async () => {
+      const from = await save("delete", "/entity-types/skill?entities=delete");
+      await world.entity("CHARACTER", "The Gull", { secret: true });
+
+      const preview = await previewBefore(from);
+      expect(asked(preview)).toEqual([
+        { name: "Skill", passages: ["The Gull"], comesBack: true },
+      ]);
+      await choose(preview, "keep");
+
+      expect(await lines()).toEqual([{ forward: 100, level: 5, name: null }]);
+      expect(await prisma.treePlace.count()).toBe(1);
+    });
+  });
+
   it("leaves the texts as they are now when the author says so", async () => {
     await world.entity("CHARACTER", "Mira", {
       summary: WORDS,
@@ -334,7 +468,7 @@ describe("Words that were moved into a secret since the moment (integration)", (
       ...Object.entries(OPEN_NAMES).map(([each, name]) => [each, [name]]),
     ] as [keyof typeof OPEN_TEXTS, string[]][]) {
       // The index leaves these out.
-      if (table === "project" || table === "entityImage") continue;
+      if (["project", "entityImage", "treeLevel"].includes(table)) continue;
       const row = Object.fromEntries(
         columns.map((column) => [
           column,

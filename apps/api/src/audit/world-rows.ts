@@ -82,8 +82,17 @@ export async function storedRows(
   return found;
 }
 
-/** The record that a row of these tables is part of, and the column with its id. */
-const RECORD_COLUMN: Partial<Record<Table, [LedgerModel, string]>> = {
+/** The tables whose rows name their record in another way; see below. */
+type NamedOtherwise =
+  | "image"
+  | "textSection"
+  | "knowledgeGrant"
+  | "questNodeCharacter"
+  | "storyFactUse";
+
+/** The record that a row of every other table is part of, and the column with its id. */
+const RECORD_COLUMN: Partial<Record<Table, [LedgerModel, string]>> &
+  Record<Exclude<Table, NamedOtherwise>, [LedgerModel, string]> = {
   project: ["Project", "id"],
   styleGuide: ["StyleGuide", "projectId"],
   entityFieldSchema: ["EntityFieldSchema", "entityType"],
@@ -108,6 +117,9 @@ const RECORD_COLUMN: Partial<Record<Table, [LedgerModel, string]>> = {
   mapPlacement: ["Map", "mapId"],
   mapRoute: ["Map", "mapId"],
   relationship: ["Relationship", "id"],
+  treeLayout: ["TreeLayout", "id"],
+  treePlace: ["TreeLayout", "layoutId"],
+  treeLevel: ["TreeLayout", "layoutId"],
   timelineEvent: ["TimelineEvent", "id"],
   timelineEventEntity: ["TimelineEvent", "timelineEventId"],
   loreCategory: ["LoreCategory", "id"],
@@ -324,6 +336,14 @@ export async function writeWorldChanges(
       [...of(table, "update"), ...of(table, "delete")].map((r) => r.before),
     );
   }
+  // A tree has one layout at a time, and the one that returns can have another
+  // id. Nothing but its own places and level lines refers to it.
+  await deleteRows(
+    tx,
+    projectId,
+    "treeLayout",
+    of("treeLayout", "delete").map((r) => r.before),
+  );
   for (const [name, columns] of Object.entries(UNIQUE_TEXTS)) {
     const table = name as Table;
     for (const column of columns) {

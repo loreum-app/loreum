@@ -133,6 +133,7 @@ import {
   existingRecords,
   isOutlineModel,
   grantsOfDeleted,
+  hasPartialViews,
   LedgerModel,
   legacyMembershipSet,
   captureEntitiesDeletedWith,
@@ -185,7 +186,7 @@ import {
   type Reach,
   reachOf,
 } from "./world-moments";
-import { leftDigest } from "./left-rows";
+import { isComparable, leftDigest } from "./left-rows";
 import { assertNotPaused, stopStatementsAfter } from "./world-pause";
 import {
   type GainedReading,
@@ -299,6 +300,12 @@ export interface LedgerWriter {
    * such as the notice to open pages. record and recordAll say it themselves.
    */
   writesEntriesOf(projectId: string): void;
+  /**
+   * Shares the world like every change does, for one that locks or writes rows
+   * before it captures their record. A change that holds the world can have
+   * written the same rows, and would otherwise be waited for in the database.
+   */
+  shareWorld(projectId: string): Promise<void>;
   /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
@@ -729,6 +736,10 @@ export class AuditLedgerService {
       },
       writesEntriesOf: (projectId) => {
         touchedProjects.add(projectId);
+      },
+      shareWorld: async (projectId) => {
+        await assertWritable(projectId);
+        await assertWorldShared(projectId);
       },
       capture: async (projectId, model, targetId, purpose, options) => {
         await assertWritable(projectId);
@@ -3125,15 +3136,23 @@ async function changedSince(
     }
   }
   const found = new Map<string, LaterChange>();
-  const restored: { entryId: string; first: string; last: string }[] = [];
+  const restored: RestoredSince[] = [];
   for (const entry of entries) {
-    const changes = later.get(keyOf(entry)) ?? [];
-    const first = changes.find((change) => isLater(change, entry));
+    const changes = (later.get(keyOf(entry)) ?? []).filter((change) =>
+      isLater(change, entry),
+    );
+    const [first] = changes;
     if (!first) continue;
     const last = changes.at(-1)!;
     found.set(entry.id, { byRestore: last.restoreId !== null });
     if (first.restoreId && last.restoreId && first !== last) {
-      restored.push({ entryId: entry.id, first: first.id, last: last.id });
+      restored.push({
+        entryId: entry.id,
+        model: entry.targetModel as LedgerModel,
+        first: first.id,
+        last: last.id,
+        isPair: changes.length === 2,
+      });
     }
   }
   for (const entryId of await takenBackAgain(tx, restored)) {
@@ -3148,30 +3167,63 @@ interface LaterChange {
   byRestore: boolean;
 }
 
+/** An entry with the first and the last change of its record since, both restores. */
+interface RestoredSince {
+  entryId: string;
+  model: LedgerModel;
+  first: string;
+  last: string;
+  /** Nothing else changed the record since. */
+  isPair: boolean;
+}
+
 /**
  * Of these entries, those whose record was changed by a restore of the world
- * that was undone: the last restore left it as the first one found it. Who
- * knows its secrets can differ, which an undo leaves as it is.
+ * that was undone: the last restore left it as the entry did. Who knows its
+ * secrets can differ, which an undo leaves as it is.
  */
 async function takenBackAgain(
   tx: Tx,
-  restored: readonly { entryId: string; first: string; last: string }[],
+  restored: readonly RestoredSince[],
 ): Promise<string[]> {
   const same: string[] = [];
+  const lefts = new Map<string, string | null>();
+  for (const ids of inBatches(
+    restored.flatMap(({ entryId, last }) => [entryId, last]),
+  )) {
+    const rows = await tx.$queryRaw<{ id: string; left: string | null }[]>`
+      SELECT "id", "replacedRows"->>'left' AS "left" FROM "ledger_entries"
+      WHERE "id" = ANY(${ids}::text[])`;
+    for (const { id, left } of rows) lefts.set(id, left);
+  }
+  const withoutDigest: RestoredSince[] = [];
+  for (const each of restored) {
+    const was = lefts.get(each.entryId) ?? undefined;
+    const is = lefts.get(each.last) ?? undefined;
+    if (!isComparable(was) || !isComparable(is)) withoutDigest.push(each);
+    else if (was === is) same.push(each.entryId);
+  }
+
+  // An entry of an earlier release, or a record that is gone.
   const contentOf = (view: unknown) => {
     if (!view) return canonical(null);
     return canonical(omit(view as Record<string, unknown>, "knownBy"));
   };
-  for (const some of inRewriteBatches(restored)) {
+  for (const some of inRewriteBatches(withoutDigest)) {
     const read = await tx.ledgerEntry.findMany({
       where: { id: { in: some.flatMap(({ first, last }) => [first, last]) } },
       select: { id: true, beforeData: true, afterData: true },
     });
     const byId = new Map(read.map((entry) => [entry.id, entry]));
-    for (const { entryId, first, last } of some) {
-      const found = byId.get(first)?.beforeData;
-      const left = byId.get(last)?.afterData;
-      if (contentOf(found) === contentOf(left)) same.push(entryId);
+    for (const { entryId, model, first, last, isPair } of some) {
+      const [one, other] = [byId.get(first), byId.get(last)];
+      const isSame = contentOf(one?.beforeData) === contentOf(other?.afterData);
+      // Views that leave out other parts say enough only when the second
+      // restore takes back just what the first one changed.
+      const isCertain =
+        !hasPartialViews(model) ||
+        (isPair && contentOf(one?.afterData) === contentOf(other?.beforeData));
+      if (isSame && isCertain) same.push(entryId);
     }
   }
   return same;

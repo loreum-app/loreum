@@ -233,7 +233,7 @@ async function writeEntries(
       projectId,
       refs.map((ref, index) => ({
         ref,
-        rows: records.overlay(ref, after[index]?.rows ?? {}, "before"),
+        rows: records.snapshotRows(ref, after[index]?.rows ?? {}, "before"),
       })),
       plan.changes,
       "before",

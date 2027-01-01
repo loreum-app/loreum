@@ -31,7 +31,7 @@ import type { Member } from "../test/world-members";
 
 /** Each seed is a world of its own. */
 const SEEDS = [1, 2, 3];
-const STEPS = 90;
+const STEPS = 105;
 /** How many restores each world has, each of them undone or not. */
 const RESTORES = 6;
 
@@ -243,10 +243,15 @@ describe("A world with secrets restored to random moments (integration)", () => 
     return found;
   }
 
-  /** The words made for secrets that are in the open, and those that are not. */
+  /**
+   * The words made for secrets that are in the open, those that are not, and
+   * the names that open texts link to. An author can link to a secret record
+   * in an open text, and readers then read its name there.
+   */
   function wordsOf(rows: StoredWorld) {
     const open = new Set<string>();
     const secret = new Set<string>();
+    const linked = new Set<string>();
     const secretIds = new Set(
       [...rows.values()].filter((row) => row?.secret).map((row) => row?.id),
     );
@@ -256,13 +261,13 @@ describe("A world with secrets restored to random moments (integration)", () => 
         row?.secret === true ||
         tableOf(place) === "text_sections" ||
         secretIds.has(row?.entityId);
-      for (const [word] of JSON.stringify(row).matchAll(
-        /Hush \d+|Hidden \d+|Plan \d+/g,
-      )) {
+      const text = JSON.stringify(row);
+      for (const [word] of text.matchAll(/Hush \d+|Hidden \d+|Plan \d+/g)) {
         (isSecret ? secret : open).add(word);
+        if (!isSecret && text.includes(`[[${word}]]`)) linked.add(word);
       }
     }
-    return { open, secret };
+    return { open, secret, linked };
   }
 
   /** For each row, whether it was secret when it was last there. */
@@ -362,7 +367,8 @@ describe("A world with secrets restored to random moments (integration)", () => 
     ).toEqual([]);
 
     // Players can read words that they couldn't only when these were in the
-    // open then and are no secret now, or when the author was asked.
+    // open then and are no secret now, when an open text linked to them then,
+    // or when the author was asked.
     const were = wordsOf(moment.rows);
     const are = wordsOf(now);
     for (const [index, player] of players.entries()) {
@@ -370,6 +376,7 @@ describe("A world with secrets restored to random moments (integration)", () => 
         (word) =>
           !read[index]!.has(word) &&
           !(were.open.has(word) && !are.secret.has(word)) &&
+          !were.linked.has(word) &&
           !shown.some((passage) => passage.includes(word)),
       );
       expect(learned, `${label}, player ${index}`).toEqual([]);
@@ -445,15 +452,19 @@ describe("A world with secrets restored to random moments (integration)", () => 
       }
 
       for (let round = 0; round < RESTORES; round++) {
-        const moment = pick(moments)!;
-        const label = `seed ${seed}, before step ${moment.step}`;
         const now = await storedNow();
-        const gone = [...moment.rows]
-          .filter(
-            ([place]) =>
-              tableOf(place) === "conversation_lines" && !now.has(place),
-          )
-          .map(([, row]) => String(row?.id));
+        const goneSince = ({ rows }: Moment) =>
+          [...rows]
+            .filter(
+              ([place]) =>
+                tableOf(place) === "conversation_lines" && !now.has(place),
+            )
+            .map(([, row]) => String(row?.id));
+        // The first one brings lines back, when any were deleted.
+        const withGone = moments.filter((each) => goneSince(each).length);
+        const moment = (round === 0 && pick(withGone)) || pick(moments)!;
+        const label = `seed ${seed}, before step ${moment.step}`;
+        const gone = goneSince(moment);
         if (gone.length) {
           met.taken++;
           const id = pick(gone)!;
