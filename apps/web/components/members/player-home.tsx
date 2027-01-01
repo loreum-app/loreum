@@ -17,7 +17,7 @@ import { SessionNotesSection } from "@/components/notes/session-notes-section";
  */
 export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
   return (
-    <div className="mx-auto max-w-3xl space-y-8 p-4 md:p-6">
+    <div className="mx-auto max-w-3xl space-y-8">
       <WorldIntro membership={membership} />
       <MyCharacters membership={membership} />
       {playedAtTable(membership.world.kind) && (

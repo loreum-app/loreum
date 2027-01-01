@@ -710,7 +710,7 @@ async function targetsMatching(
   return byKey;
 }
 
-function entityTarget(e: EntityTargetRow): TargetInfo {
+export function entityTarget(e: EntityTargetRow): TargetInfo {
   return {
     model: "Entity",
     id: e.id,
@@ -728,7 +728,7 @@ function entityTarget(e: EntityTargetRow): TargetInfo {
   };
 }
 
-function loreTarget(a: {
+export function loreTarget(a: {
   id: string;
   title: string;
   slug: string;
@@ -748,7 +748,7 @@ function loreTarget(a: {
   };
 }
 
-function eventTarget(ev: {
+export function eventTarget(ev: {
   id: string;
   name: string;
   description: string | null;
@@ -775,7 +775,7 @@ interface QuestTargetRow {
   summary: string | null;
 }
 
-function questTarget(quest: QuestTargetRow): TargetInfo {
+export function questTarget(quest: QuestTargetRow): TargetInfo {
   return {
     model: "Quest",
     id: quest.id,

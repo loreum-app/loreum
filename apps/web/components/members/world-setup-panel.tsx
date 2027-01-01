@@ -71,16 +71,16 @@ export function WorldSetupPanel() {
   const canAdminister = isAdmin && canAuthor;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div>
-        <h1>{setupLabel(project.kind)}</h1>
+        <h2 className="text-lg font-semibold">{setupLabel(project.kind)}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          What your {players} can see and do. Changes save as you make them.
+          Choose what your {players} can see and do. Changes save right away.
         </p>
         {!canAdminister && (
           <p className="mt-2 text-sm text-muted-foreground">
             {project.readOnlySince !== null
-              ? "This world is read-only, so only each person's switches at the bottom can change."
+              ? "This world is read-only. You can only change the switches at the bottom."
               : "Only the owner and members with admin rights can change everything here."}
           </p>
         )}
@@ -112,11 +112,12 @@ export function WorldSetupPanel() {
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">
-            {game
-              ? "In a story or a video game, readers see the same sheets as the public wiki, NPCs' included."
-              : "In a tabletop game, you also choose whether players see the party's sheets and NPCs' sheets."}
-          </p>
+          {game && (
+            <p className="text-xs text-muted-foreground">
+              If you change this to a story or a video game, readers can see NPC
+              sheets too.
+            </p>
+          )}
           <SaveError message={kind.error} />
         </div>
       </SignalPanel>
@@ -127,13 +128,13 @@ export function WorldSetupPanel() {
             <SettingSwitch
               setting="playersSeePartySheets"
               label="Each other's character sheets"
-              hint="Players always see their own. This is for the other characters in the party."
+              hint="Players always see their own."
               disabled={!canAdminister}
             />
             <SettingSwitch
               setting="playersSeeNpcSheets"
               label="NPC sheets"
-              hint="When this is off, players see an NPC's page and summary but not their stats. When it's on, they see the stats too. To hide an NPC completely until the party meets them, mark them secret on their page."
+              hint="When this is off, players still see an NPC's page and summary. To hide an NPC completely, mark them secret on their page."
               disabled={!canAdminister}
             />
           </div>
@@ -144,7 +145,7 @@ export function WorldSetupPanel() {
         <SettingSwitch
           setting="playersSeeStoryboard"
           label={`${player}s can see the storyboard`}
-          hint={`When this is on, ${players} can read your plotlines, works, chapters, and scene summaries, the same as the public wiki shows them. Secrets and anything past the story cutoff stay hidden. They can read a scene's text only if you publish the manuscript, and they never see your notes or drafts.`}
+          hint="They can read your plotlines, chapters, and scene summaries, but not your notes, drafts, or secrets. They can read a scene's text only if you publish the manuscript."
           disabled={!canAdminister}
         />
       </SignalPanel>
@@ -323,11 +324,7 @@ function TypeSheets({
       }
     >
       <p className="border-b px-4 py-3 text-sm text-muted-foreground">
-        {game
-          ? "Players and the public wiki both follow these switches, so turn off a type such as monsters to keep its stats to the GM."
-          : `Your ${players} and the public wiki see the same sheets.`}
-        {!published &&
-          ` This world is private, so only your ${players} are affected now.`}
+        Turn a type off to hide its sheets from {players} and the public wiki.
       </p>
       {hiddenButOnWiki && (
         <p role="note" className="border-b px-4 py-3 text-sm text-warning">
@@ -422,12 +419,8 @@ function HiddenThings({ players }: { players: string }) {
         <div className="space-y-0.5 px-4 py-3">
           <div className="font-medium">Secrets</div>
           <p className="text-xs text-muted-foreground">
-            Edit a character, place, lore article, event, era, or relationship
-            and set &ldquo;Who knows this?&rdquo; to Secret. Your {players} and
-            the public wiki don&apos;t see it
-            {playedAtTable(project.kind)
-              ? " unless you say who knows it."
-              : "."}
+            To hide something from {players} and the public wiki, edit it and
+            set &ldquo;Who knows this?&rdquo; to Secret.
           </p>
         </div>
         <div className="flex items-start justify-between gap-6 px-4 py-3">
@@ -584,15 +577,10 @@ function PlayerSwitches({
           </div>
           <div className="border-t px-4 py-3 text-xs text-muted-foreground">
             <SaveError message={error} />
-            <p className="mb-1">
+            <p>
               AI apps lets a {player.toLowerCase()} connect an assistant such as
               Claude. It sees only what they see.
             </p>
-            Assign characters and invite people from{" "}
-            <Link href={membersPath} className="underline underline-offset-4">
-              Members
-            </Link>
-            .
           </div>
         </>
       )}

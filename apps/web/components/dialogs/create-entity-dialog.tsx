@@ -12,6 +12,8 @@ import type {
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useSpeciesLinkField } from "@/lib/use-species-link-field";
+import { singularTypeName } from "@/lib/type-noun";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";
 import {
@@ -70,10 +72,17 @@ interface CreateEntityDialogProps {
    * the dialog a new `key` when it changes.
    */
   initialName?: string;
+  /** Values the type's fields start with. Read on mount only, as the name is. */
+  initialFields?: FieldValues;
+  /** Said under the title, in place of the usual line. */
+  description?: string;
+  /** Saves the entity, for a caller that saves something else with it. */
+  create?: (body: CreateEntityRequest) => Promise<Entity>;
   onCreated: (entity: Entity) => void;
 }
 
 const NO_FIELDS: FieldDefinition[] = [];
+const NO_VALUES: FieldValues = {};
 /** Fields that take the dialog's full width; the others share a row. */
 const WIDE_FIELDS: FieldType[] = ["textarea", "table"];
 
@@ -84,6 +93,9 @@ export function CreateEntityDialog({
   defaultType,
   itemTypeId,
   initialName,
+  initialFields = NO_VALUES,
+  description: dialogDescription = "Add to your world",
+  create,
   onCreated,
 }: CreateEntityDialogProps) {
   const [name, setName] = useState(initialName ?? "");
@@ -105,7 +117,7 @@ export function CreateEntityDialog({
   // "New starship" for a Starships type, matching its list page's button.
   const noun =
     type === "ITEM" && customType
-      ? customType.name.toLowerCase().replace(/s$/, "")
+      ? singularTypeName(customType.name)
       : defaultType
         ? (ENTITY_TYPES.find(
             (t) => t.value === defaultType,
@@ -113,10 +125,17 @@ export function CreateEntityDialog({
         : "entity";
   const typeFields =
     type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
-  const [itemValues, setItemValues] = useState<FieldValues>({});
+  const [itemValues, setItemValues] = useState<FieldValues>(initialFields);
+  // A world with ready-made species links a character to a record.
+  const speciesField = useSpeciesLinkField(
+    projectSlug,
+    open && type === "CHARACTER",
+  );
+  const [speciesId, setSpeciesId] = useState<unknown>(null);
+  const linkFields = speciesField ? [speciesField] : NO_FIELDS;
   const { entities: entityOptions } = useEntityOptions(
     projectSlug,
-    open ? typeFields : NO_FIELDS,
+    !open ? NO_FIELDS : type === "CHARACTER" ? linkFields : typeFields,
   );
   const requiredFields = typeFields.filter((f) => f.required);
   const optionalFields = typeFields.filter((f) => !f.required);
@@ -148,6 +167,7 @@ export function CreateEntityDialog({
     setName(initialName ?? "");
     setSummary("");
     setCharSpecies("");
+    setSpeciesId(null);
     setCharAge("");
     setCharRole("");
     setLocRegion("");
@@ -157,7 +177,7 @@ export function CreateEntityDialog({
     setDescription(EMPTY_SECTIONED_TEXT);
     setSecrets("");
     setNotes(EMPTY_SECTIONED_TEXT);
-    setItemValues({});
+    setItemValues(initialFields);
     setKnowledge(KNOWN_TO_EVERYONE);
     setShowMore(false);
     setError(null);
@@ -181,7 +201,12 @@ export function CreateEntityDialog({
       orgTerritory,
       orgIdeology,
     ].some((value) => value !== "") ||
-    Object.values(itemValues).some((value) => !isEmptyFieldValue(value));
+    !isEmptyFieldValue(speciesId) ||
+    Object.entries(itemValues).some(
+      ([key, value]) =>
+        value !== initialFields[key] &&
+        !(isEmptyFieldValue(value) && isEmptyFieldValue(initialFields[key])),
+    );
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -218,7 +243,11 @@ export function CreateEntityDialog({
 
     if (type === "CHARACTER") {
       body.character = {
-        species: charSpecies || undefined,
+        ...(speciesField
+          ? !isEmptyFieldValue(speciesId) && {
+              customFields: { [speciesField.key]: speciesId },
+            }
+          : { species: charSpecies || undefined }),
         age: charAge.trim() || undefined,
         role: charRole || undefined,
       };
@@ -245,10 +274,12 @@ export function CreateEntityDialog({
     }
 
     try {
-      const entity = await api<Entity>(`/projects/${projectSlug}/entities`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const entity = create
+        ? await create(body)
+        : await api<Entity>(`/projects/${projectSlug}/entities`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
       resetFields();
       onCreated(entity);
     } catch (err) {
@@ -271,7 +302,7 @@ export function CreateEntityDialog({
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New {noun}</DialogTitle>
-            <DialogDescription>Add to your world</DialogDescription>
+            <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
 
           <div className="mt-4 space-y-4">
@@ -402,15 +433,27 @@ export function CreateEntityDialog({
             {type === "CHARACTER" && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
-                  <Label htmlFor="new-entity-species">Species</Label>
-                  <SuggestedValuePicker
-                    id="new-entity-species"
-                    label="Species"
-                    options={CHARACTER_SPECIES_OPTIONS}
-                    value={charSpecies}
-                    onValueChange={setCharSpecies}
-                    placeholder="Species"
-                  />
+                  {speciesField ? (
+                    <FieldInput
+                      field={speciesField}
+                      value={speciesId}
+                      entities={entityOptions}
+                      idPrefix="new-entity"
+                      onChange={setSpeciesId}
+                    />
+                  ) : (
+                    <>
+                      <Label htmlFor="new-entity-species">Species</Label>
+                      <SuggestedValuePicker
+                        id="new-entity-species"
+                        label="Species"
+                        options={CHARACTER_SPECIES_OPTIONS}
+                        value={charSpecies}
+                        onValueChange={setCharSpecies}
+                        placeholder="Species"
+                      />
+                    </>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <Label>Age</Label>

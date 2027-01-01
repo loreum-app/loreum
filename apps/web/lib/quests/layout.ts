@@ -2,21 +2,23 @@ import type { Quest, QuestNode } from "@loreum/types";
 import { CARD_GAP, cardHeight, COLUMN_STEP, pathRows } from "./flow";
 
 /*
- * Places a quest's cards in columns from left to right, each card in a
- * column after every card that leads to it. Paths back to an earlier card
- * are left out while the columns are chosen.
+ * Places the cards of a flowchart in columns from left to right, each card in
+ * a column after every card that leads to it. Lines back to an earlier card
+ * are left out while the columns are chosen. Quests and the relationship
+ * chart both use it.
  */
 
-/** Space between two parts of a quest that no path connects. */
+/** Space between two parts that no line connects. */
 const PART_GAP = 80;
 
-/** How many cards without any path stand side by side in one row. */
+/** How many cards without any line stand side by side in one row. */
 const LOOSE_PER_ROW = 5;
 
-interface Link {
+/** A line from one card to another. */
+export interface Link {
   from: string;
   to: string;
-  /** Where on the card the path leaves, from 0 (top) to 1 (bottom). */
+  /** Where on the card the line leaves, from 0 (top) to 1 (bottom). */
   height: number;
 }
 
@@ -38,8 +40,14 @@ function linksOf(quest: Quest): Link[] {
   });
 }
 
-function groupBy(links: Link[], key: "from" | "to"): Map<string, Link[]> {
-  const groups = new Map<string, Link[]>();
+/** The two cards that a line of any kind joins. */
+type Ends = Pick<Link, "from" | "to">;
+
+function groupBy<T extends Ends>(
+  links: readonly T[],
+  key: "from" | "to",
+): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
   for (const link of links) {
     const group = groups.get(link[key]);
     if (group) group.push(link);
@@ -54,21 +62,23 @@ function byPlace(a: QuestNode, b: QuestNode): number {
 }
 
 /** The links without those that lead back to a card already on the way. */
-function withoutLoops(quest: Quest, links: Link[]): Link[] {
+export function withoutLoops<T extends Ends>(
+  ids: readonly string[],
+  links: readonly T[],
+): T[] {
   const leaving = groupBy(links, "from");
   const entered = new Set(links.map((link) => link.to));
-  const nodes = [...quest.nodes].sort(byPlace);
   const starts = [
-    ...nodes.filter((node) => !entered.has(node.id)),
-    // A loop with no way in starts at its leftmost card.
-    ...nodes,
+    ...ids.filter((id) => !entered.has(id)),
+    // A loop with no way in starts at its first card.
+    ...ids,
   ];
   const state = new Map<string, "open" | "done">();
-  const forward: Link[] = [];
+  const forward: T[] = [];
   for (const start of starts) {
-    if (state.has(start.id)) continue;
-    state.set(start.id, "open");
-    const stack = [{ id: start.id, next: 0 }];
+    if (state.has(start)) continue;
+    state.set(start, "open");
+    const stack = [{ id: start, next: 0 }];
     while (stack.length > 0) {
       const top = stack.at(-1)!;
       const link = leaving.get(top.id)?.[top.next++];
@@ -88,15 +98,16 @@ function withoutLoops(quest: Quest, links: Link[]): Link[] {
 }
 
 /** Each card's column: one more than the furthest card that leads to it. */
-function columnsOf(quest: Quest, forward: Link[]): Map<string, number> {
+function columnsOf(
+  ids: readonly string[],
+  forward: Link[],
+): Map<string, number> {
   const leaving = groupBy(forward, "from");
   const waiting = new Map(
     [...groupBy(forward, "to")].map(([id, links]) => [id, links.length]),
   );
-  const columns = new Map(quest.nodes.map((node) => [node.id, 0]));
-  const ready = quest.nodes
-    .map((node) => node.id)
-    .filter((id) => !waiting.has(id));
+  const columns = new Map(ids.map((id) => [id, 0]));
+  const ready = ids.filter((id) => !waiting.has(id));
   for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
     for (const { to } of leaving.get(id) ?? []) {
       columns.set(to, Math.max(columns.get(to)!, columns.get(id)! + 1));
@@ -108,25 +119,107 @@ function columnsOf(quest: Quest, forward: Link[]): Map<string, number> {
   return columns;
 }
 
-/** Groups of cards that paths connect, each group in the author's order. */
-function connectedParts(quest: Quest, links: Link[]): QuestNode[][] {
+/** Groups of cards that lines connect, each group in the given order. */
+export function connectedParts(
+  ids: readonly string[],
+  links: readonly Ends[],
+): string[][] {
   const neighbors = new Map<string, string[]>();
+  for (const id of ids) neighbors.set(id, []);
   for (const { from, to } of links) {
-    neighbors.set(from, [...(neighbors.get(from) ?? []), to]);
-    neighbors.set(to, [...(neighbors.get(to) ?? []), from]);
+    neighbors.get(from)?.push(to);
+    neighbors.get(to)?.push(from);
   }
-  const nodes = [...quest.nodes].sort(byPlace);
+  const position = new Map(ids.map((id, i) => [id, i]));
   const seen = new Set<string>();
-  return nodes.flatMap((start) => {
-    if (seen.has(start.id)) return [];
-    const part = new Set([start.id]);
+  return ids.flatMap((start) => {
+    if (seen.has(start)) return [];
+    const part = new Set([start]);
     // Iterating a Set also visits what is added on the way.
     for (const id of part) {
       for (const other of neighbors.get(id) ?? []) part.add(other);
     }
     part.forEach((id) => seen.add(id));
-    return [nodes.filter((node) => part.has(node.id))];
+    return [[...part].sort((a, b) => position.get(a)! - position.get(b)!)];
   });
+}
+
+/**
+ * Where every card goes. `ids` gives the cards in the order in which cards
+ * of one column, and cards without lines, are placed.
+ */
+export function flowLayout({
+  ids,
+  links,
+  heightOf,
+  columnStep = COLUMN_STEP,
+}: {
+  ids: readonly string[];
+  links: Link[];
+  heightOf: (id: string) => number;
+  columnStep?: number;
+}): Map<string, { x: number; y: number }> {
+  const forward = withoutLoops(ids, links);
+  const columns = columnsOf(ids, forward);
+  const arriving = groupBy(forward, "to");
+  const layout = new Map<string, { x: number; y: number }>();
+  const parts = connectedParts(ids, links);
+  let top = 0;
+
+  for (const part of parts.filter((cards) => cards.length > 1)) {
+    const placed = new Map<string, number>();
+    const lastColumn = Math.max(...part.map((id) => columns.get(id)!));
+    for (let column = 0; column <= lastColumn; column++) {
+      // Each card aims to be level with the lines that lead to it.
+      const cards = part
+        .filter((id) => columns.get(id) === column)
+        .map((id) => {
+          const sources = (arriving.get(id) ?? []).map(
+            (link) =>
+              placed.get(link.from)! + link.height * heightOf(link.from),
+          );
+          const middle =
+            sources.length === 0
+              ? 0
+              : sources.reduce((sum, y) => sum + y, 0) / sources.length;
+          return { id, middle, aim: middle - heightOf(id) / 2, y: 0 };
+        })
+        .sort((a, b) => a.middle - b.middle);
+      let free = -Infinity;
+      for (const entry of cards) {
+        entry.y = Math.max(entry.aim, free);
+        free = entry.y + heightOf(entry.id) + CARD_GAP;
+      }
+      // Cards pushed down by the ones above share the difference.
+      const shift =
+        cards.reduce((sum, entry) => sum + entry.aim - entry.y, 0) /
+        cards.length;
+      for (const entry of cards) placed.set(entry.id, entry.y + shift);
+    }
+    const highest = Math.min(...placed.values());
+    let bottom = top;
+    for (const id of part) {
+      const y = Math.round(top + placed.get(id)! - highest);
+      layout.set(id, { x: columns.get(id)! * columnStep, y });
+      bottom = Math.max(bottom, y + heightOf(id));
+    }
+    top = Math.round(bottom + PART_GAP);
+  }
+
+  const loose = parts.filter((cards) => cards.length === 1).flat();
+  for (let start = 0; start < loose.length; start += LOOSE_PER_ROW) {
+    const row = loose.slice(start, start + LOOSE_PER_ROW);
+    row.forEach((id, index) =>
+      layout.set(id, { x: index * columnStep, y: top }),
+    );
+    top = Math.round(top + Math.max(...row.map(heightOf)) + CARD_GAP);
+  }
+  return layout;
+}
+
+/** A quest's cards by where the author left them. */
+function idsByPlace(quest: Quest): string[] {
+  return [...quest.nodes].sort(byPlace).map((node) => node.id);
 }
 
 /**
@@ -137,67 +230,12 @@ export function tidyLayout(
   quest: Quest,
   heights: ReadonlyMap<string, number> = new Map(),
 ): Map<string, { x: number; y: number }> {
-  const heightOf = (node: QuestNode) =>
-    heights.get(node.id) ?? cardHeight(quest, node);
   const nodeById = new Map(quest.nodes.map((node) => [node.id, node]));
-  const links = linksOf(quest);
-  const forward = withoutLoops(quest, links);
-  const columns = columnsOf(quest, forward);
-  const arriving = groupBy(forward, "to");
-  const layout = new Map<string, { x: number; y: number }>();
-  const parts = connectedParts(quest, links);
-  let top = 0;
-
-  for (const part of parts.filter((nodes) => nodes.length > 1)) {
-    const placed = new Map<string, number>();
-    const lastColumn = Math.max(...part.map((node) => columns.get(node.id)!));
-    for (let column = 0; column <= lastColumn; column++) {
-      // Each card aims to be level with the paths that lead to it.
-      const cards = part
-        .filter((node) => columns.get(node.id) === column)
-        .map((node) => {
-          const sources = (arriving.get(node.id) ?? []).map(
-            (link) =>
-              placed.get(link.from)! +
-              link.height * heightOf(nodeById.get(link.from)!),
-          );
-          const middle =
-            sources.length === 0
-              ? 0
-              : sources.reduce((sum, y) => sum + y, 0) / sources.length;
-          return { node, middle, aim: middle - heightOf(node) / 2, y: 0 };
-        })
-        .sort((a, b) => a.middle - b.middle);
-      let free = -Infinity;
-      for (const entry of cards) {
-        entry.y = Math.max(entry.aim, free);
-        free = entry.y + heightOf(entry.node) + CARD_GAP;
-      }
-      // Cards pushed down by the ones above share the difference.
-      const shift =
-        cards.reduce((sum, entry) => sum + entry.aim - entry.y, 0) /
-        cards.length;
-      for (const entry of cards) placed.set(entry.node.id, entry.y + shift);
-    }
-    const highest = Math.min(...placed.values());
-    let bottom = top;
-    for (const node of part) {
-      const y = Math.round(top + placed.get(node.id)! - highest);
-      layout.set(node.id, { x: columns.get(node.id)! * COLUMN_STEP, y });
-      bottom = Math.max(bottom, y + heightOf(node));
-    }
-    top = Math.round(bottom + PART_GAP);
-  }
-
-  const loose = parts.filter((nodes) => nodes.length === 1).flat();
-  for (let start = 0; start < loose.length; start += LOOSE_PER_ROW) {
-    const row = loose.slice(start, start + LOOSE_PER_ROW);
-    row.forEach((node, index) =>
-      layout.set(node.id, { x: index * COLUMN_STEP, y: top }),
-    );
-    top = Math.round(top + Math.max(...row.map(heightOf)) + CARD_GAP);
-  }
-  return layout;
+  return flowLayout({
+    ids: idsByPlace(quest),
+    links: linksOf(quest),
+    heightOf: (id) => heights.get(id) ?? cardHeight(quest, nodeById.get(id)!),
+  });
 }
 
 /**
@@ -205,7 +243,8 @@ export function tidyLayout(
  * are, then from top to bottom, with the endings last.
  */
 export function readingOrder(quest: Quest): QuestNode[] {
-  const columns = columnsOf(quest, withoutLoops(quest, linksOf(quest)));
+  const ids = idsByPlace(quest);
+  const columns = columnsOf(ids, withoutLoops(ids, linksOf(quest)));
   return [...quest.nodes].sort(
     (a, b) =>
       Number(a.kind === "ENDING") - Number(b.kind === "ENDING") ||

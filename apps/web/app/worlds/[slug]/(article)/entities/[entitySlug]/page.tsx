@@ -21,6 +21,8 @@ import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiComments } from "@/components/comments/wiki-comments";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
+import { RefRow } from "@/components/wiki/ref-row";
+import { WikiSpeciesCharacters } from "@/components/wiki/species-characters";
 import { StatusHistory } from "@/components/wiki/status-history";
 import { RichText } from "@/components/wiki/rich-text";
 import { RelationshipChart } from "@/components/wiki/relationship-chart";
@@ -50,6 +52,7 @@ import {
   optionLabel,
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
+import { showsSpeciesText } from "@/lib/species";
 import { namePeriod } from "@/lib/entity-names";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 
@@ -99,34 +102,6 @@ function typeLabel(entity: WikiEntityArticle) {
 
 function sceneLabel(scene: WikiSceneRef) {
   return scene.title ?? `Scene ${scene.sequenceNumber}`;
-}
-
-function RefRow({
-  entity,
-  children,
-}: {
-  entity: WikiEntityRef;
-  children?: React.ReactNode;
-}) {
-  return (
-    <li className="flex items-center gap-3 py-2.5">
-      <EntityThumb
-        imageUrl={entity.imageUrl}
-        imageCrop={entity.imageCrop}
-        type={entity.type}
-        size="xs"
-      />
-      <div className="min-w-0 flex-1">
-        <EntityLink
-          slug={entity.slug}
-          className="font-medium underline decoration-signal/60 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal"
-        >
-          {entity.name}
-        </EntityLink>
-        {children}
-      </div>
-    </li>
-  );
 }
 
 /**
@@ -215,10 +190,13 @@ export default async function EntityArticlePage({ params }: Props) {
   // The API sends null while the world doesn't use pronouns.
   push("Pronouns", entity.character?.pronouns);
   push("Role", optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role));
-  push(
-    "Species",
-    optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
-  );
+  // A linked species is a row of the custom fields.
+  if (showsSpeciesText(entity.fieldSchema, entity.character)) {
+    push(
+      "Species",
+      optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
+    );
+  }
   push("Age", entity.character?.age);
   if (entity.statuses.length > 0) {
     builtIn.push({
@@ -505,6 +483,14 @@ export default async function EntityArticlePage({ params }: Props) {
           </WikiSection>
         )}
 
+        {entity.speciesCharacters && (
+          <WikiSpeciesCharacters
+            worldSlug={slug}
+            entitySlug={entity.slug}
+            first={entity.speciesCharacters}
+          />
+        )}
+
         {appearances.length > 0 && (
           <WikiSection
             id="appearances"
@@ -638,6 +624,7 @@ export default async function EntityArticlePage({ params }: Props) {
           sheetFields.length === 0 &&
           !entity.backstory &&
           relationships.length === 0 &&
+          !entity.speciesCharacters &&
           appearances.length === 0 &&
           events.length === 0 && (
             <p className="pb-10 text-muted-foreground">

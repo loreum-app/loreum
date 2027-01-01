@@ -13,6 +13,7 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { lockRecord, Tx } from "../audit/record-snapshot";
 import { CATEGORY_NAME_MAX } from "./dto/lore-category.dto";
+import { sameText } from "../common/utils/same-text";
 
 const categorySelect = { id: true, name: true, sortOrder: true } as const;
 
@@ -252,7 +253,7 @@ function cleanName(name: string): string {
 
 function findByName(db: Tx, projectId: string, name: string) {
   return db.loreCategory.findFirst({
-    where: { projectId, name: { equals: name, mode: "insensitive" } },
+    where: { projectId, name: sameText(name) },
     select: { id: true, name: true },
   });
 }

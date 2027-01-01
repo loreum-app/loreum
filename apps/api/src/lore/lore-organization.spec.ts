@@ -126,6 +126,17 @@ describe("Lore organization: categories, hierarchy, and infobox (integration)", 
       );
     });
 
+    it("accepts names that differ only where a search pattern has a wildcard", async () => {
+      await call("post", "/lore-categories", { name: "Old-lore" }).expect(201);
+      await call("post", "/lore-categories", { name: "Old_lore" }).expect(201);
+      await call("post", "/lore-categories", { name: "50%" }).expect(201);
+      expect((await categories()).map(({ name }) => name)).toEqual([
+        "Old-lore",
+        "Old_lore",
+        "50%",
+      ]);
+    });
+
     it("shows a renamed category on every article filed in it", async () => {
       const created = await call("post", "/lore-categories", {
         name: "Histroy",

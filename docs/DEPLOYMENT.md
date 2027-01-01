@@ -343,6 +343,126 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.19.0, imports:** Two expand-only migrations, no environment variables
+  or backfills, and no maintenance window. `20270411000000_imports` adds the
+  `imports` table, and `20270411000100_import_history` the nullable `importId`
+  to `ledger_entries`. Each gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <migration>` with
+  its name, and then the migrations again. Importing is available where `COLLABORATION_ENABLED` and
+  `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
+  in front of `/v1/me/imports` must allow request bodies of that size. The API
+  writes an upload to `loreum-imports` in the server's temporary folder until
+  it is in the image bucket, so that folder needs a few hundred MB free. Files
+  are read in one thread of each API process, which can use 512 MB, and
+  planned in up to three, which can use 384 MB each. At worst that is about
+  1.7 GB of heap, and twice as much while two releases run during a deploy. They
+  rarely need that much, but leave the host room for it. There are two new
+  queues, `imports` and `import-saves`. Uploaded files are kept under
+  `imports/` in the image bucket until the import is saved, cancelled, or 7
+  days old. After a rollback, unfinished imports wait, and their files stay,
+  until this release runs again. Meanwhile 0.18.0 logs "Unknown maintenance job:
+  import-sweep" every hour, which does no harm.
+
+- **0.19.0, unlinked names:** Expand-only, with no environment variables,
+  backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
+  adds a table. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270410000000_unlinked_name_dismissals`
+  and then the migrations again. The previous release ignores the table, and
+  reads and undoes the links as it does any other change.
+
+- **0.19.0, bent lines in quests:** Expand only, and no maintenance window.
+  `20270413000000_quest_path_points` adds the empty column `points` to
+  `quest_paths`. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270413000000_quest_path_points`
+  and then the migrations again. While the previous release still serves
+  requests, and after a rollback to it, it can't undo a delete or a change of a
+  quest's path that this release saved, and a path that it deletes and brings
+  back itself loses its points.
+
+- **0.19.0, icons of records:** Expand only, and no maintenance window.
+  `20270414000000_entity_icon` adds the empty column `icon` to `entities`. It
+  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
+  fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000000_entity_icon`
+  and then the migrations again. While the previous release still serves
+  requests, and after a rollback to it, it can't undo a delete or a change of
+  any entity that this release saved: the undo fails and changes nothing. An
+  entity that it deletes and brings back itself loses its icon.
+
+- **0.19.0, skill tree layouts:** Expand only, and no maintenance window.
+  `20270414000100_tree_layouts` adds the `tree_layouts`, `tree_places`, and
+  `tree_levels` tables, which the previous release doesn't read. It gives up
+  after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270414000100_tree_layouts`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a change of a layout or of its level lines there. An entity or custom
+  type that it deletes and brings back itself loses its places in the trees,
+  and the tree of that type, or of what links to that entity, loses its
+  arrangement and level lines. Its pages and game data export don't say which
+  level a record needs, and its full export leaves the layouts and level lines
+  out.
+
+- **0.19.0, characters of a species:** Expand only, and no maintenance
+  window. `20270412000000_characters_species_index` builds an index with
+  `CREATE INDEX CONCURRENTLY`. If it fails, run
+  `DROP INDEX CONCURRENTLY IF EXISTS "characters_species_idx";` and
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270412000000_characters_species_index`,
+  and then the migrations again.
+
+- **0.19.0, ready-made types and the relationship chart:** Expand only, and
+  no maintenance window. `20270403000000_ready_made_types_and_meanings` adds
+  `readyMade` to `item_types` and `meaning` to `relationships`, both empty in
+  every row. It gives up after waiting 5 seconds for a lock, and then changes
+  nothing. If it fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270403000000_ready_made_types_and_meanings`
+  and then the migrations again.
+
+  While the previous release still serves requests, and after a rollback to it,
+  it can't undo a delete or a change of a relationship or a custom type that
+  this release saved: the undo fails and changes nothing. A relationship or type
+  that it deletes and brings back itself loses the new value. So do the
+  relationships of an entity that it deletes and brings back: they lose their
+  meaning, such as "needs" or "strong against". It shows a
+  character's species record in their fields, and not beside their role.
+
+- **0.19.0, voice scripts and translations:** Expand only, and no
+  maintenance window. `20270401000000_script_sheets` adds the `script_tracks`
+  and `script_texts` tables, which the previous release doesn't read. It gives
+  up after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270401000000_script_sheets`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a mark or an upload there. After a rollback, its full export leaves
+  these records out, and an incremental export fails for a world whose marks or
+  translations changed after its cursor.
+
+- **0.19.0, complete history:** An expand-only migration and no
+  maintenance window. `20270402000000_complete_history` adds `replacedRows`,
+  `rowsVersion`, `rowsXactId`, and `restoreId` to `ledger_entries` and
+  `historyCompleteFrom` and `restoringUntil` to `projects`, without rewriting
+  either table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270402000000_complete_history`
+  and then the migrations again.
+
+  The columns prepare restoring a world to an earlier moment. History written
+  by an earlier release, during the deploy or after a rollback, is marked as
+  incomplete by itself. After a rollback, once this release runs again and
+  the backfills above that the rollback calls for have run, also mark what
+  they and that release may have deleted or changed without a history entry:
+
+  ```sql
+  UPDATE "projects" SET "historyCompleteFrom" =
+    (SELECT "last_value" FROM "ledger_entries_sequence_seq");
+  ```
+
 - **0.18.0, workspace search:** Expand-only migrations and no maintenance
   window. The first migration creates the `pg_trgm` and `btree_gin`
   extensions, which a database role may do when it has `CREATE` on the

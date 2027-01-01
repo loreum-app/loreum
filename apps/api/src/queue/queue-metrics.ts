@@ -38,10 +38,18 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
     @InjectQueue("notifications") private readonly notifications: Queue,
     @InjectQueue("search-index") private readonly searchIndex: Queue,
     @InjectQueue("maintenance") private readonly maintenance: Queue,
+    @InjectQueue("imports") private readonly imports: Queue,
+    @InjectQueue("import-saves") private readonly importSaves: Queue,
   ) {}
 
   private get queues(): Queue[] {
-    return [this.notifications, this.searchIndex, this.maintenance];
+    return [
+      this.notifications,
+      this.searchIndex,
+      this.maintenance,
+      this.imports,
+      this.importSaves,
+    ];
   }
 
   onModuleInit() {

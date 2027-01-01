@@ -117,6 +117,7 @@ describe("MCP quest tools (integration)", () => {
               fromNodeId: "talk",
               toNodeId: "peace",
               endingLineId: lineIds.agrees,
+              points: [{ x: 40, y: 160 }],
             },
           ],
         },
@@ -185,6 +186,7 @@ describe("MCP quest tools (integration)", () => {
           toNodeId: ids.peace,
           label: "Agrees",
           endingLineId: lineIds.agrees,
+          points: [{ x: 40, y: 160 }],
         },
       ],
     });

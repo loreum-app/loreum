@@ -2,52 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  WORK_FORMAT_RULES,
-  type Backlink,
-  type ReferenceSource,
-  type ReferenceTargetModel,
-} from "@loreum/types";
+import type { Backlink, ReferenceTargetModel } from "@loreum/types";
+import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { Link2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { appHrefForSource } from "@/lib/references";
-
-const FIELD_LABEL: Record<string, string> = {
-  summary: "Summary",
-  description: "Description",
-  backstory: "Backstory",
-  notes: "Notes",
-  secrets: "Secrets",
-  voiceNotes: "Voice notes",
-  content: "Content",
-  thematicStatement: "Thematic statement",
-  synopsis: "Synopsis",
-  styleNotes: "Style notes",
-  infobox: "Infobox",
-  card: "Card",
-  line: "Line",
-};
-
-const MODEL_LABEL: Record<string, string> = {
-  Entity: "Entity",
-  LoreArticle: "Lore",
-  TimelineEvent: "Event",
-  Plotline: "Plotline",
-  PlotPoint: "Plot point",
-  Work: "Work",
-  Scene: "Scene",
-  Quest: "Quest",
-  Conversation: "Conversation",
-};
-
-/** What a source is; a work's format names its chapters. */
-function sourceLabel({ model, parent }: ReferenceSource): string {
-  if (model === "Chapter") {
-    return WORK_FORMAT_RULES[parent?.format ?? "NOVEL"].part;
-  }
-  return MODEL_LABEL[model] ?? model;
-}
 
 /**
  * Records whose text links here with [[...]]. `reloadKey` refetches, e.g.
@@ -117,9 +77,7 @@ export function LinkedFromSection({
               {mentions.map((mention, i) => (
                 <p key={i} className="mt-1 text-sm text-muted-foreground">
                   <span className="mr-1.5 text-xs font-medium text-foreground/70">
-                    {/* One of several texts is indexed as "card.<id>". */}
-                    {FIELD_LABEL[mention.field.split(".")[0]!] ?? mention.field}
-                    :
+                    {fieldLabel(mention.field)}:
                   </span>
                   {mention.snippet}
                 </p>

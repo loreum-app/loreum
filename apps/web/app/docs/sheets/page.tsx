@@ -32,7 +32,8 @@ export default function SheetsDocsPage() {
         Every type has a designer page where you add its fields, arrange them,
         and preview the sheet. To open it, go to the type&apos;s list, such as{" "}
         <Ui>Characters</Ui> or one of your custom types, and choose{" "}
-        <Ui>Fields and sheet</Ui>. On a record&apos;s page,{" "}
+        <Ui>Fields and sheet</Ui>, or choose the type under <Ui>Settings</Ui>,
+        then <Ui>Custom fields</Ui>. On a record&apos;s page,{" "}
         <Ui>Edit fields and sheet</Ui> opens the designer of that record&apos;s
         type. Only authors and GMs see these buttons; players can fill in their
         own characters&apos; sheets but can&apos;t change the fields.
@@ -409,9 +410,10 @@ export default function SheetsDocsPage() {
       <P>
         On a record&apos;s page, each section of the sheet has its own{" "}
         <Ui>Edit</Ui> button and opens on its own, and its <Ui>Save</Ui> saves
-        only that section&apos;s values. A record whose sheet is still blank
-        shows one line with <Ui>Fill in the sheet</Ui>, so records that never
-        need a sheet take no room.
+        only that section&apos;s values. A character, location, or organization
+        whose sheet is still blank shows one line with{" "}
+        <Ui>Fill in the sheet</Ui>, so records that never need a sheet take no
+        room.
       </P>
       <P>
         In a table, <Ui>Add row</Ui> adds a row, and each row&apos;s menu has{" "}
@@ -459,19 +461,20 @@ export default function SheetsDocsPage() {
 
       <H2 id="template">The 5e campaign template</H2>
       <P>
-        Loreum ships one ready-made sheet, in the 5e campaign template. A new
-        world made from it gets character and creature sheets with score boxes
-        and calculated modifiers for the six abilities, hit points as a bar,
-        tick boxes for spell slots, death saves, and exhaustion, an attacks
+        A new world made from it gets character and creature sheets with score
+        boxes and calculated modifiers for the six abilities, hit points as a
+        bar, tick boxes for spell slots, death saves, and exhaustion, an attacks
         table, and a calculated Proficiency bonus, Spell save DC, and Passive
         Perception. You can open its designer to see how each formula is built,
         and change anything in it.
       </P>
       <P>
-        Every other sheet is yours to build. With the field types above you
-        could lay out a skirmish game&apos;s unit profile with rolls to beat, a
-        strategy game&apos;s unit with damage per second, or a spaceship&apos;s
-        loadout of hardpoints and cargo.
+        <DocLink href="/docs/worlds#ready-made-types">Ready-made types</DocLink>{" "}
+        such as spells and technologies also come with a sheet that you can
+        change. With the field types above you could lay out a skirmish
+        game&apos;s unit profile with rolls to beat, a strategy game&apos;s unit
+        with damage per second, or a spaceship&apos;s loadout of hardpoints and
+        cargo.
       </P>
 
       <H2 id="read-only">Read-only worlds</H2>

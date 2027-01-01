@@ -172,12 +172,12 @@ export default function MapsDocsPage() {
         In the workspace, you put characters in places through timeline events,
         scenes, and journeys. In a timeline event&apos;s form, add them under{" "}
         <Ui>Involved</Ui> and set its <Ui>Location</Ui>. In a scene&apos;s form
-        on the storyboard, add them under <Ui>POV characters</Ui> or{" "}
-        <Ui>Characters</Ui>, set the scene&apos;s <Ui>Locations</Ui>, and choose
-        its <Ui>Timeline event</Ui>. When you record a journey on a map, the app
-        makes its travelers take part in the journey&apos;s event and in its
-        arrival event. An AI client or script sets who takes part with the{" "}
-        <Code>timeline</Code> tool&apos;s <Code>entitySlugs</Code>.
+        on the storyboard, add them under <Ui>Characters</Ui>, set the
+        scene&apos;s <Ui>Locations</Ui>, and choose its <Ui>Timeline event</Ui>.
+        When you record a journey on a map, the app makes its travelers take
+        part in the journey&apos;s event and in its arrival event. An AI client
+        or script sets who takes part with the <Code>timeline</Code> tool&apos;s{" "}
+        <Code>entitySlugs</Code>.
       </P>
 
       <H3 id="follow">Follow a character</H3>
@@ -511,7 +511,8 @@ export default function MapsDocsPage() {
         <DocLink href="/docs/change-history">change history</DocLink>.{" "}
         <Ui>Undo</Ui> at the top of the map, or <Ui>Ctrl</Ui> + <Ui>Z</Ui>,
         undoes your changes from this visit one at a time, most recent first.
-        Older changes can be undone from <Ui>History</Ui> in the world sidebar.
+        Older changes can be undone from <Ui>History</Ui>, under <Ui>Tools</Ui>{" "}
+        in the world sidebar.
       </P>
       <P>
         <Ui>Delete map</Ui> (the bin) removes the map with its layers, regions,

@@ -10,15 +10,27 @@ export interface WorkFormatRules {
   /** What one part (a Chapter) is called, and several of them. */
   part: string;
   parts: string;
+  /** Whether authors mark whose point of view a scene is told from. */
+  pov: boolean;
 }
 
-/** What a work's format changes: names only. The API and web app both read it. */
+/** What a work's format changes. The API and web app both read it. */
 export const WORK_FORMAT_RULES: Record<WorkFormat, WorkFormatRules> = {
-  NOVEL: { label: "Novel", part: "Chapter", parts: "Chapters" },
-  FILM: { label: "Film", part: "Act", parts: "Acts" },
-  TV_SEASON: { label: "TV season", part: "Episode", parts: "Episodes" },
-  GAME: { label: "Game", part: "Mission", parts: "Missions" },
-  CAMPAIGN: { label: "Campaign", part: "Adventure", parts: "Adventures" },
+  NOVEL: { label: "Novel", part: "Chapter", parts: "Chapters", pov: true },
+  FILM: { label: "Film", part: "Act", parts: "Acts", pov: false },
+  TV_SEASON: {
+    label: "TV season",
+    part: "Episode",
+    parts: "Episodes",
+    pov: false,
+  },
+  GAME: { label: "Game", part: "Mission", parts: "Missions", pov: false },
+  CAMPAIGN: {
+    label: "Campaign",
+    part: "Adventure",
+    parts: "Adventures",
+    pov: false,
+  },
 };
 
 /** One part and several, as written inside a sentence: "episode", "episodes". */

@@ -10,6 +10,7 @@ import type {
   WikiWorkArticle,
 } from "@loreum/types";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { SignalDot } from "@/components/signal-panel";
 import { api, ApiError } from "@/lib/api";
@@ -208,11 +209,7 @@ function StoryPage<T>({
         </div>
       );
     case "shown":
-      return (
-        <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
-          {children(loaded.page)}
-        </div>
-      );
+      return <PageContainer>{children(loaded.page)}</PageContainer>;
   }
 }
 

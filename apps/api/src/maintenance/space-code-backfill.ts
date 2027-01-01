@@ -1,6 +1,7 @@
 import { countWords } from "@loreum/references";
 import { SPACE_CODE, withoutEdgeSpaceCodes } from "@loreum/rich-text";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import { markHistoryIncomplete } from "../audit/history-rows";
 import { whenWorldIsFree } from "../common/database-conflicts";
 import {
   lockRecord,
@@ -96,7 +97,8 @@ const TIMEOUT_MS = 60_000;
  * so they have to change alike. It adds no entry, because an entry newer than
  * the ones there would keep them from being undone. The record's newest entry
  * gets this transaction's id, as when an automatic save extends it, so that
- * incremental exports send the record again.
+ * incremental exports send the record again. The world can't be restored to a
+ * moment before the change.
  *
  * Secret sections stay as they are: the history has only digests of their
  * words, which would no longer match them.
@@ -213,6 +215,7 @@ async function cleanRecord(
       SELECT "id" FROM "ledger_entries"
       WHERE "targetModel" = ${model} AND "targetId" = ${targetId}
       ORDER BY "createdAt" DESC, "sequence" DESC LIMIT 1)`;
+  await markHistoryIncomplete(tx, [projectId]);
   return true;
 }
 

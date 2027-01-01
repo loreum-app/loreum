@@ -12,11 +12,13 @@ import {
 } from "@/lib/drafts";
 import { entityTypeLabel } from "@/lib/entity-label";
 import { useProject } from "@/lib/project-context";
+import { MEANING_LABELS } from "@/lib/relationship-meaning";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import type {
   CreateRelationshipRequest,
   Relationship,
   RelationshipKind,
+  RelationshipMeaning,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -69,6 +71,8 @@ interface CreateRelationshipDialogProps {
   initialTargetSlug?: string;
   /** Opens as a membership with its labels pre-filled. */
   initialKind?: RelationshipKind;
+  /** Opens with this meaning and its labels, for a line of a skill or tech tree. */
+  initialMeaning?: RelationshipMeaning;
 }
 
 /** The new relationship as the form holds it, and as its draft is stored. */
@@ -82,15 +86,21 @@ function initialForm(
   sourceSlug: string | undefined,
   targetSlug: string | undefined,
   kind: RelationshipKind | undefined,
+  meaning: RelationshipMeaning | undefined,
 ): CreateForm {
-  const membership = kind === "membership";
+  const labels =
+    kind === "membership"
+      ? { label: "Member of", targetLabel: "Has member" }
+      : meaning
+        ? MEANING_LABELS[meaning]
+        : { label: "", targetLabel: "" };
   return {
     sourceSlug: sourceSlug ?? "",
     targetSlug: targetSlug ?? "",
     draft: {
-      label: membership ? "Member of" : "",
-      targetLabel: membership ? "Has member" : "",
+      ...labels,
       kind: kind ?? "general",
+      meaning: meaning ?? null,
       description: "",
       start: OPEN,
       end: OPEN,
@@ -102,6 +112,13 @@ function initialForm(
 
 function swapEnds(form: CreateForm): CreateForm {
   return { ...form, sourceSlug: form.targetSlug, targetSlug: form.sourceSlug };
+}
+
+/** The meaning in a stored draft, whose shape isn't checked yet. */
+function storedMeaning({ draft }: Record<string, unknown>): unknown {
+  return draft && typeof draft === "object" && "meaning" in draft
+    ? draft.meaning
+    : undefined;
 }
 
 /** Whether the form's membership runs from the organization, which the API refuses. */
@@ -124,6 +141,7 @@ export function CreateRelationshipDialog({
   initialSourceSlug,
   initialTargetSlug,
   initialKind,
+  initialMeaning,
 }: CreateRelationshipDialogProps) {
   const { project } = useProject();
   const key = draftKey(project.id, "new-relationship", "relationship");
@@ -135,7 +153,7 @@ export function CreateRelationshipDialog({
       <DialogContent className="sm:max-w-lg">
         {open && (
           <CreateRelationshipForm
-            key={`${initialSourceSlug}/${initialTargetSlug}/${initialKind}`}
+            key={`${initialSourceSlug}/${initialTargetSlug}/${initialKind}/${initialMeaning}`}
             storageKey={key}
             projectSlug={projectSlug}
             onCreated={onCreated}
@@ -143,6 +161,7 @@ export function CreateRelationshipDialog({
             initialSourceSlug={initialSourceSlug}
             initialTargetSlug={initialTargetSlug}
             initialKind={initialKind}
+            initialMeaning={initialMeaning}
           />
         )}
       </DialogContent>
@@ -159,6 +178,7 @@ function CreateRelationshipForm({
   initialSourceSlug,
   initialTargetSlug,
   initialKind,
+  initialMeaning,
 }: {
   storageKey: string;
   projectSlug: string;
@@ -167,16 +187,24 @@ function CreateRelationshipForm({
   initialSourceSlug?: string;
   initialTargetSlug?: string;
   initialKind?: RelationshipKind;
+  initialMeaning?: RelationshipMeaning;
 }) {
   // The values the form opened with, for the dirty check.
   const [baseline, setBaseline] = useState(() =>
-    initialForm(initialSourceSlug, initialTargetSlug, initialKind),
+    initialForm(
+      initialSourceSlug,
+      initialTargetSlug,
+      initialKind,
+      initialMeaning,
+    ),
   );
-  // A draft for another pair than the one the dialog opened with is dropped.
+  // A draft for another pair or meaning than the dialog opened with is
+  // dropped.
   const [restored] = useState(() =>
     restoreDraftOf<CreateForm>(storageKey, (stored) =>
       (initialSourceSlug && stored.sourceSlug !== initialSourceSlug) ||
-      (initialTargetSlug && stored.targetSlug !== initialTargetSlug)
+      (initialTargetSlug && stored.targetSlug !== initialTargetSlug) ||
+      (initialMeaning && storedMeaning(stored) !== initialMeaning)
         ? undefined
         : baseline,
     ),

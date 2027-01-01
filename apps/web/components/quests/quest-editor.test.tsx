@@ -10,7 +10,13 @@ import type { Quest } from "@loreum/types";
 import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
 import { WorldProvider } from "@/components/quests/test-world";
 import { applyChange } from "@/lib/quests/changes";
-import { listedFact, quietRelay, yesNo } from "@/lib/quests/test-fixtures";
+import {
+  listedFact,
+  path,
+  questOf,
+  quietRelay,
+  yesNo,
+} from "@/lib/quests/test-fixtures";
 import { QuestEditor } from "./quest-editor";
 
 const push = vi.hoisted(() => vi.fn());
@@ -271,7 +277,7 @@ describe("a quest on a phone", () => {
   it("opens the path that leads nowhere yet, and connects it to a card", async () => {
     await renderEditor();
     fireEvent.click(button("1 path leads nowhere yet"));
-    fireEvent.click(await screen.findByRole("button", { name: "Leads to" }));
+    fireEvent.click(await screen.findByLabelText("Leads to"));
     fireEvent.click(
       await screen.findByRole("button", { name: /^Relay restored/ }),
     );
@@ -372,6 +378,13 @@ describe("a quest's flowchart", () => {
         disconnect() {}
       },
     );
+    // The canvas reads its zoom when a card's paths change.
+    vi.stubGlobal(
+      "DOMMatrixReadOnly",
+      class {
+        m22 = 1;
+      },
+    );
   });
 
   /** Renders the quest and waits for the canvas, which loads by itself. */
@@ -411,11 +424,74 @@ describe("a quest's flowchart", () => {
         "Actions for Fenn asks for help",
       ),
     );
-    expect(await menuItems()).toEqual(["Open conversation", "Delete card"]);
+    expect(await menuItems()).toEqual([
+      "Open conversation",
+      "Add outcome",
+      "Delete card",
+    ]);
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Open conversation" }),
     );
     expect(push.mock.calls).toEqual([[TALK]]);
+  });
+
+  it("asks for a name and adds the outcome to an empty conversation's card", async () => {
+    const [fenn, fly] = quietRelay().nodes;
+    const talk = {
+      ...fenn!,
+      conversation: { ...fenn!.conversation!, takesOutcomes: true },
+    };
+    const before = questOf([talk, fly!], [path("plain", "fenn", "fly")]);
+    stored = before;
+    await renderFlowchart();
+    fireEvent.click(within(card("fenn")).getByLabelText("Add outcome"));
+    fireEvent.change(await screen.findByLabelText("Name"), {
+      target: { value: "Agrees" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      newOutcomes: [{ nodeId: "fenn", name: "Agrees" }],
+      paths: [{ fromNodeId: "fenn", toNodeId: "fly" }],
+      deletePathIds: ["plain"],
+    });
+    expect(within(card("fenn")).getByText("Agrees")).toBeInTheDocument();
+
+    const request = vi.fn<typeof fetch>(async () => {
+      stored = before;
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    fireEvent.click(button("Undo"));
+    await waitFor(() =>
+      expect(within(card("fenn")).queryByText("Agrees")).toBeNull(),
+    );
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringMatching(/\/projects\/reach\/history\/entry-1\/undo$/),
+    ]);
+  });
+
+  it("opens a conversation with lines where nothing follows yet, to add an outcome", async () => {
+    await renderFlowchart();
+    fireEvent.click(
+      within(cardOf("Sable on the channel")).getByLabelText("Add outcome"),
+    );
+    expect(push.mock.calls).toEqual([
+      [
+        "/projects/reach/quests/conversations/sable-on-the-channel?part=line-threat",
+      ],
+    ]);
+    fireEvent.click(
+      within(cardOf("Fenn asks for help")).getByLabelText("Add outcome"),
+    );
+    expect(push).toHaveBeenLastCalledWith(TALK);
+    expect(sent).toEqual([]);
+  });
+
+  it("offers no outcome to add in a read-only world", async () => {
+    await renderFlowchart({ readOnly: true });
+    expect(screen.queryByLabelText("Add outcome")).toBeNull();
   });
 
   it("offers the kinds of card to add on a right click of empty space", async () => {

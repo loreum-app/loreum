@@ -7,6 +7,7 @@ import {
   readFieldSchema,
   type FieldDefinition,
 } from "../../entity-field-schemas/field-schema";
+import { speciesLinkOf, withSpeciesNames } from "../../entities/species-link";
 import { loadLinkedRecords } from "../../entity-field-schemas/linked-records";
 import { withinWorld } from "../../quests/quest-view";
 import { conversationOutlines } from "../../quests/conversation-outlines";
@@ -21,7 +22,10 @@ import {
   GAME_DATA_VERSION,
   namesByAge,
   RECORDS,
+  RECORD_LINKS,
+  RECORD_REQUIREMENTS,
   tableSchema,
+  translationsTable,
   type GameRow,
   type GameTable,
 } from "./game-data-tables";
@@ -42,8 +46,10 @@ import {
   type StoryRows,
 } from "./game-data-story";
 import { loadFieldNames } from "./field-export-names";
+import { recordLinkRows, recordRequirementRows } from "./record-links";
 import { pages } from "./pages";
 import { exportedText, plainLinks } from "./plain-text";
+import { loadSources, readStoryTexts } from "../../script-sheets/story-texts";
 import type { ZipFile, ZipStream } from "./zip-stream";
 
 type Tx = Prisma.TransactionClient;
@@ -227,6 +233,10 @@ export async function writeGameData(
         table,
         recordRows(tx, projectId, { types, secrets, prefixes }),
       );
+    } else if (table === RECORD_LINKS) {
+      await writeTable(table, recordLinkRows(tx, projectId, story));
+    } else if (table === RECORD_REQUIREMENTS) {
+      await writeTable(table, recordRequirementRows(tx, projectId, story));
     } else if (table !== FIELDS) {
       await writeTable(table, storyRows(tx, projectId, table, facts, story));
     }
@@ -264,6 +274,19 @@ export async function writeGameData(
     FIELDS,
     sheets.map(({ fields }) => fields.filter((row) => isWritten(row.Table))),
   );
+  const languages = await tx.scriptTrack.findMany({
+    where: { projectId, language: { not: "" } },
+    distinct: ["language"],
+    orderBy: { language: "asc" },
+    select: { language: true },
+  });
+  for (const { language } of languages) {
+    await writeTable(
+      translationsTable(language),
+      translationRows(tx, projectId, language),
+      { language },
+    );
+  }
   for (const { type, clashes: columns } of sheets) {
     // Without secrets, the older type is mentioned only if it is there too.
     const hasOlder =
@@ -413,7 +436,7 @@ async function* storyRows(
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
-        { endings: true },
+        { paths: true },
       );
       yield batch.flatMap((quest) =>
         rowsOf(questRows(withinWorld(quest), outlines, facts, context)),
@@ -434,6 +457,34 @@ async function* storyRows(
         rowsOf(conversationRows(conversation, facts, context)),
       );
     }
+  }
+}
+
+/** The translations of the texts the world has now. */
+async function* translationRows(
+  tx: Tx,
+  projectId: string,
+  language: string,
+): AsyncGenerator<GameRow[]> {
+  const sources = await loadSources(tx, projectId);
+  // By id, as every table, so that a rename moves no rows.
+  sources.sort((a, b) => (a.id < b.id ? -1 : 1));
+  for await (const { texts } of readStoryTexts(tx, projectId, {
+    language,
+    sources,
+  })) {
+    yield texts.flatMap(({ id, table, rowId, column, text, stored }) =>
+      stored?.translation == null
+        ? []
+        : {
+            Name: id,
+            Table: table,
+            RowId: rowId,
+            Column: column,
+            Text: stored.translation,
+            UpToDate: stored.translatedFrom === text,
+          },
+    );
   }
 }
 
@@ -538,7 +589,13 @@ async function* sheetRows(
       },
       Visibility.all(),
     );
-    yield batch.flatMap((row) => {
+    const withSpecies = await withSpeciesNames(
+      tx,
+      project.id,
+      batch,
+      Visibility.all(),
+    );
+    yield withSpecies.flatMap((row) => {
       const fields = fieldsForKind(type.schema, row.kind);
       const stored = values.get(row.id)!;
       const record: SheetRecord = {
@@ -572,8 +629,9 @@ function ownValues(
   isLeftOut: (id: string) => boolean,
 ): Record<string, string> {
   if (character) {
+    const species = speciesLinkOf(character.customFields);
     return {
-      Species: character.species ?? "",
+      Species: species && isLeftOut(species) ? "" : (character.species ?? ""),
       Age: character.age ?? "",
       Role: character.role ?? "",
       Gender: character.gender ?? "",

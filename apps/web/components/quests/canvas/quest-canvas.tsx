@@ -16,18 +16,18 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
-  useViewport,
   type OnConnect,
   type OnConnectEnd,
   type OnEdgesChange,
   type OnNodesChange,
 } from "@xyflow/react";
-import { Maximize, Minus, Plus } from "lucide-react";
 import {
   QUEST_LIMITS,
   type Quest,
   type QuestFlowChange,
+  type QuestNode,
   type QuestNodeKind,
+  type QuestPoint,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -42,9 +42,15 @@ import {
   type CardNodeType,
 } from "@/components/quests/canvas/card-node";
 import {
-  PathEdge,
-  type PathEdgeType,
-} from "@/components/quests/canvas/path-edge";
+  BentEdge,
+  LineActions,
+  type BentEdgeType,
+} from "@/components/quests/canvas/bent-edge";
+import {
+  duration,
+  FIT,
+  ZoomButtons,
+} from "@/components/quests/canvas/view-buttons";
 import {
   DeadEndButton,
   toolbarClass,
@@ -53,12 +59,15 @@ import {
 } from "@/components/quests/edit-buttons";
 import { CARD_KINDS } from "@/components/quests/icons";
 import {
+  bend,
   CARD_WIDTH,
   cardHeight,
   cardTitle,
   moveCards,
+  movedPoints,
   pathLabel,
   pathRows,
+  tidyCards,
   type PathKey,
   type PathRow,
 } from "@/lib/quests/flow";
@@ -66,13 +75,7 @@ import { tidyLayout } from "@/lib/quests/layout";
 import { openPathOf, type Selection } from "@/lib/quests/selection";
 
 const nodeTypes = { card: CardNode };
-const edgeTypes = { path: PathEdge };
-
-/** Keeps the whole quest clear of the toolbars. */
-const FIT = {
-  maxZoom: 1,
-  padding: { top: "84px", right: "36px", bottom: "84px", left: "36px" },
-} as const;
+const edgeTypes = { path: BentEdge };
 
 interface Point {
   x: number;
@@ -99,6 +102,7 @@ export interface QuestCanvasProps {
   onPickCard: (nodeId: string) => void;
   onOpenConversation: (slug: string) => void;
   onAddOption: (nodeId: string) => void;
+  onAddOutcome: (nodeId: string) => void;
   onSelectPath: (path: PathKey) => void;
   onOpenPath: (path: PathKey) => void;
   onClear: () => void;
@@ -121,10 +125,6 @@ export interface QuestCanvasProps {
   children?: ReactNode;
 }
 
-/** How long a view change takes: none for people who asked for less motion. */
-const duration = () =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250;
-
 /** Whether a key press belongs to a field, a menu, or a dialog. */
 function typing(target: EventTarget | null): boolean {
   return (
@@ -146,6 +146,7 @@ function Canvas({
   onPickCard,
   onOpenConversation,
   onAddOption,
+  onAddOutcome,
   onSelectPath,
   onOpenPath,
   onClear,
@@ -161,7 +162,7 @@ function Canvas({
   coveredWidth,
   children,
 }: QuestCanvasProps) {
-  const flow = useReactFlow<CardNodeType, PathEdgeType>();
+  const flow = useReactFlow<CardNodeType, BentEdgeType>();
   const container = useRef<HTMLDivElement>(null);
   const [locals, setLocals] = useState<LocalCards>(new Map());
   /**
@@ -216,30 +217,52 @@ function Canvas({
     [quest.nodes, locals, cards, selectedIds],
   );
 
-  const edges = useMemo(
+  const boxes = useMemo(
     () =>
-      quest.nodes.flatMap((node) =>
-        cards.get(node.id)!.rows.flatMap((row): PathEdgeType[] => {
-          const target = cards.get(row.toNodeId ?? "")?.node;
-          if (!target) return [];
-          const isOpen = open?.nodeId === node.id && open.key === row.key;
-          const label = row.label && `, ${pathLabel(row)}`;
-          return [
-            {
-              id: `${node.id}:${row.key}`,
-              type: "path",
-              source: node.id,
-              sourceHandle: row.key,
-              target: target.id,
-              data: { open: isOpen },
-              selected: isOpen && selection.kind === "path",
-              ariaLabel: `From ${cardTitle(node)}${label}, to ${cardTitle(target)}`,
-            },
-          ];
-        }),
-      ),
-    [quest.nodes, cards, open, selection.kind],
+      nodes.map(({ position: { x, y }, measured, data }) => ({
+        left: x,
+        top: y,
+        right: x + CARD_WIDTH,
+        bottom: y + (measured?.height ?? cardHeight(quest, data.node)),
+      })),
+    [nodes, quest],
   );
+
+  const edges = useMemo(() => {
+    /** How far a card is from where it is saved, while someone moves it. */
+    const stepOf = ({ id, x, y }: QuestNode) => {
+      const moved = locals.get(id)?.moved;
+      return moved && { x: moved.x - x, y: moved.y - y };
+    };
+    return quest.nodes.flatMap((node) =>
+      cards.get(node.id)!.rows.flatMap((row): BentEdgeType[] => {
+        const target = cards.get(row.toNodeId ?? "")?.node;
+        if (!target) return [];
+        const isOpen = open?.nodeId === node.id && open.key === row.key;
+        const name = row.label && `, ${pathLabel(row)}`;
+        const label = `From ${cardTitle(node)}${name}, to ${cardTitle(target)}`;
+        const points = movedPoints(row.points, stepOf(node), stepOf(target));
+        return [
+          {
+            id: `${node.id}:${row.key}`,
+            type: "path",
+            source: node.id,
+            sourceHandle: row.key,
+            target: target.id,
+            data: {
+              row: { ...row, points },
+              open: isOpen,
+              readOnly,
+              cards: boxes,
+              label,
+            },
+            selected: isOpen && selection.kind === "path",
+            ariaLabel: label,
+          },
+        ];
+      }),
+    );
+  }, [quest.nodes, cards, locals, boxes, open, selection.kind, readOnly]);
 
   const handleNodesChange: OnNodesChange<CardNodeType> = (changes) => {
     setLocals((before) => {
@@ -266,7 +289,7 @@ function Canvas({
     if (toggled.length > 0) onToggleCards(toggled);
   };
 
-  const handleEdgesChange: OnEdgesChange<PathEdgeType> = (changes) => {
+  const handleEdgesChange: OnEdgesChange<BentEdgeType> = (changes) => {
     const picked = changes
       .getByType("select")
       .filter((change) => change.selected)
@@ -406,11 +429,7 @@ function Canvas({
         measured?.height ? [[id, measured.height] as const] : [],
       ),
     );
-    const places = tidyLayout(quest, heights);
-    const change = moveCards(
-      quest,
-      Array.from(places, ([id, place]) => ({ id, ...place })),
-    );
+    const change = tidyCards(quest, tidyLayout(quest, heights));
     if (change) onChange(change);
     setTidied((count) => count + 1);
   };
@@ -432,8 +451,23 @@ function Canvas({
     [onPickCard],
   );
   const actions = useMemo(
-    () => ({ openPath: onOpenPath, addNext: onAddNext, openMenu }),
-    [onOpenPath, onAddNext, openMenu],
+    () => ({
+      openPath: onOpenPath,
+      addNext: onAddNext,
+      addOutcome: onAddOutcome,
+      openMenu,
+    }),
+    [onOpenPath, onAddNext, onAddOutcome, openMenu],
+  );
+  const lineActions = useMemo(
+    () => ({
+      bend: (row: PathRow, points: QuestPoint[]) => {
+        const change = bend(row, points);
+        if (change) onChange(change);
+      },
+      unselect: onClear,
+    }),
+    [onChange, onClear],
   );
   const menuCard = cards.get(menu.nodeId);
 
@@ -451,55 +485,59 @@ function Canvas({
   return (
     <div ref={container} className="relative size-full overflow-hidden">
       <CardActions.Provider value={actions}>
-        <ReactFlow
-          className="quest-flow"
-          aria-label="Flowchart"
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onNodeDragStop={(_event, _node, moved) => saveMoves(moved)}
-          onSelectionDragStop={(_event, moved) => saveMoves(moved)}
-          onConnect={handleConnect}
-          onConnectEnd={handleConnectEnd}
-          isValidConnection={({ source, target }) => source !== target}
-          onPaneClick={onClear}
-          onNodeContextMenu={(event, node) =>
-            handleCardContextMenu(event, node.id)
-          }
-          onSelectionContextMenu={(event, selected) =>
-            handleCardContextMenu(event, selected[0]?.id)
-          }
-          onPaneContextMenu={(event) => {
-            if (readOnly || full) return;
-            event.preventDefault();
-            setAdding({ point: { x: event.clientX, y: event.clientY } });
-          }}
-          onNodeDoubleClick={(event, node) => {
-            const { conversation } = node.data.node;
-            // Two quick clicks on a button in the card are for the button.
-            const onButton = (event.target as Element).closest("button");
-            if (conversation && !onButton)
-              onOpenConversation(conversation.slug);
-          }}
-          nodesDraggable={!readOnly}
-          nodesConnectable={!readOnly}
-          deleteKeyCode={null}
-          zoomOnDoubleClick={false}
-          minZoom={0.25}
-          maxZoom={2}
-          fitView
-          fitViewOptions={FIT}
-          attributionPosition="top-right"
-        >
-          <Background
-            variant={BackgroundVariant.Lines}
-            gap={36}
-            color="var(--grid-line)"
-          />
-        </ReactFlow>
+        <LineActions.Provider value={lineActions}>
+          <ReactFlow
+            className="quest-flow"
+            aria-label="Flowchart"
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onNodeDragStop={(_event, _node, moved) => saveMoves(moved)}
+            onSelectionDragStop={(_event, moved) => saveMoves(moved)}
+            onConnect={handleConnect}
+            onConnectEnd={handleConnectEnd}
+            isValidConnection={({ source, target }) => source !== target}
+            onPaneClick={onClear}
+            onNodeContextMenu={(event, node) =>
+              handleCardContextMenu(event, node.id)
+            }
+            onSelectionContextMenu={(event, selected) =>
+              handleCardContextMenu(event, selected[0]?.id)
+            }
+            onPaneContextMenu={(event) => {
+              if (readOnly || full) return;
+              event.preventDefault();
+              setAdding({ point: { x: event.clientX, y: event.clientY } });
+            }}
+            onNodeDoubleClick={(event, node) => {
+              const { conversation } = node.data.node;
+              // Two quick clicks on a button in the card are for the button.
+              const onButton = (event.target as Element).closest("button");
+              if (conversation && !onButton)
+                onOpenConversation(conversation.slug);
+            }}
+            nodesDraggable={!readOnly}
+            nodesConnectable={!readOnly}
+            // A path pulled past the edge would move the flowchart forever.
+            autoPanOnConnect={false}
+            deleteKeyCode={null}
+            zoomOnDoubleClick={false}
+            minZoom={0.25}
+            maxZoom={2}
+            fitView
+            fitViewOptions={FIT}
+            attributionPosition="top-right"
+          >
+            <Background
+              variant={BackgroundVariant.Lines}
+              gap={36}
+              color="var(--grid-line)"
+            />
+          </ReactFlow>
+        </LineActions.Provider>
       </CardActions.Provider>
       <AddCardMenuAt
         point={adding?.point ?? null}
@@ -525,6 +563,7 @@ function Canvas({
         onOpenConversation={onOpenConversation}
         onAddNext={onAddNext}
         onAddOption={onAddOption}
+        onAddOutcome={onAddOutcome}
         onDelete={onDelete}
       />
       {!readOnly && (
@@ -556,7 +595,7 @@ function Canvas({
               <Separator />
             </>
           )}
-          <ZoomButtons onFit={fit} />
+          <ZoomButtons fitLabel="Fit the whole quest" onFit={fit} />
           {!readOnly && (
             <>
               <Separator />
@@ -579,42 +618,6 @@ function Canvas({
 
 function Separator() {
   return <span aria-hidden className="mx-1 h-[18px] w-px bg-border" />;
-}
-
-function ZoomButtons({ onFit }: { onFit: () => void }) {
-  const flow = useReactFlow();
-  const { zoom } = useViewport();
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Zoom out"
-        onClick={() => void flow.zoomOut({ duration: duration() })}
-      >
-        <Minus />
-      </Button>
-      <span className="w-[42px] text-center text-[13px] tabular-nums">
-        {Math.round(zoom * 100)}%
-      </span>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Zoom in"
-        onClick={() => void flow.zoomIn({ duration: duration() })}
-      >
-        <Plus />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Fit the whole quest"
-        onClick={onFit}
-      >
-        <Maximize />
-      </Button>
-    </>
-  );
 }
 
 /** The flowchart. Loaded on demand, since only this needs the library. */

@@ -128,10 +128,23 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "conversations.edit_lines",
   "DELETE projects/:projectSlug/conversations/:conversationSlug":
     "delete.conversation",
+  "POST projects/:projectSlug/ready-made-types": "entity_types.add_ready_made",
   "POST projects/:projectSlug/story-facts": "story_facts.create",
   "PATCH projects/:projectSlug/story-facts/:factId": "story_facts.update",
   "POST projects/:projectSlug/story-facts/:factId/merge": "story_facts.merge",
   "DELETE projects/:projectSlug/story-facts/:factId": "delete.story_fact",
+  "PUT projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "POST projects/:projectSlug/relationships/tree/levels":
+    "relationships.arrange_tree",
+  "PATCH projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
+  "PUT projects/:projectSlug/relationships/tree/direction":
+    "relationships.arrange_tree",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",
@@ -154,6 +167,12 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 
 /** Write routes with no MCP tool, and why. */
 const EXCLUDED_ROUTES: Record<string, string> = {
+  "POST projects/:projectSlug/relationships/new-entity":
+    "Saves a record dragged from a card, with its line; an AI app calls entities and then relationships.",
+  "POST projects/:slug/references/unlinked/link":
+    "Links names an author picked from a list in the web app; an AI app writes [[links]] with the text it edits.",
+  "PUT projects/:slug/references/unlinked/dismissals":
+    "Remembers what an author said no to in that list; MCP doesn't show it.",
   "PUT projects/:projectSlug/members/:memberId/preview":
     "Starts a picture preview in the author's browser; MCP has no browser.",
   "DELETE projects/:projectSlug/members/preview":
@@ -178,8 +197,28 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Not a write: it downloads a work as a file, and MCP clients read the text with get_scene_manuscript.",
   "POST projects/:slug/export/image-links":
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/marks":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/translations/review":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/translations":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "DELETE projects/:projectSlug/script-sheets/recorded":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "DELETE projects/:projectSlug/script-sheets/languages/:language":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
   "PUT me/profile": "Account-level: the owner's public profile.",
+  "POST me/imports":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "PUT me/imports/:importId/choices":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "POST me/imports/:importId/save":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "POST me/imports/:importId/undo":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "DELETE me/imports/:importId":
+    "Cancels an import and deletes its files; it changes no world.",
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
   "DELETE auth/sessions": "Account-level: sign-in sessions.",
   "POST auth/logout": "Account-level: sign-in sessions.",

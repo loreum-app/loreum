@@ -80,6 +80,7 @@ export type ReaderAudience = "author" | "player" | "public";
 const AUTHOR_ONLY_KEYS = new Set([
   "voiceNotes",
   "restoreData",
+  "replacedRows",
   // The players' present says that prepared reveals are waiting, and may name
   // a hidden event.
   "playersNowSet",
@@ -394,6 +395,7 @@ async function loadWorldHiding(
     quests,
     conversations,
     storyFacts,
+    scriptTracks,
   ] = await Promise.all([
     hiddenEntityList.length
       ? db.relationship.findMany({
@@ -420,6 +422,7 @@ async function loadWorldHiding(
     }),
     db.conversation.findMany({ where: { projectId }, select: { id: true } }),
     db.storyFact.findMany({ where: { projectId }, select: { id: true } }),
+    db.scriptTrack.findMany({ where: { projectId }, select: { id: true } }),
   ]);
   return {
     cutoff,
@@ -458,6 +461,7 @@ async function loadWorldHiding(
         ids(quests.filter((quest) => !quest.shownToPlayers)),
         ids(conversations),
         ids(storyFacts),
+        ids(scriptTracks),
       ),
     },
   };

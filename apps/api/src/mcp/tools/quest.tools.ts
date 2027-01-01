@@ -8,6 +8,7 @@ import {
   type Conversation,
   type Quest,
 } from "@loreum/types";
+import { omit } from "../../common/utils/omit";
 import {
   CheckOutcome,
   ConversationLineKind,
@@ -183,13 +184,13 @@ async function withNames<T>(
 }
 
 /** A quest without its flowchart, for the result of a write. */
-function questWritten({ nodes: _, paths: __, ...quest }: Quest) {
-  return quest;
+function questWritten(quest: Quest) {
+  return omit(quest, "nodes", "paths");
 }
 
 /** A conversation without its lines, for the result of a write. */
-function conversationWritten({ lines: _, ...conversation }: Conversation) {
-  return conversation;
+function conversationWritten(conversation: Conversation) {
+  return omit(conversation, "lines");
 }
 
 /**
@@ -525,6 +526,18 @@ export function registerQuestTools(
               sortOrder: sortOrder.describe(
                 "Its place among the card's options; last when left out",
               ),
+              points: z
+                .array(
+                  z.object({
+                    x: position("left").unwrap(),
+                    y: position("top").unwrap(),
+                  }),
+                )
+                .max(QUEST_LIMITS.points)
+                .optional()
+                .describe(
+                  "Points its line passes through, in order, to lead it around cards; replaces the whole list",
+                ),
               endingLineId: idArg(
                 "ENDING line a path from a CONVERSATION card continues",
               ).optional(),

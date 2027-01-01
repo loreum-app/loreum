@@ -12,7 +12,9 @@ import { FENN, questOf } from "@/lib/quests/test-fixtures";
 import { QuestsSection } from "./quests-section";
 
 const push = vi.hoisted(() => vi.fn());
+const address = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(address.query),
   useRouter: () => ({ replace: vi.fn(), push }),
   usePathname: () => "/projects/reach/quests",
 }));
@@ -31,6 +33,7 @@ const quest = (name: string, status: QuestStatus): QuestSummary =>
   });
 
 beforeEach(() => {
+  address.query = "";
   push.mockReset();
   vi.mocked(api).mockReset();
 });
@@ -74,6 +77,23 @@ describe("the Quests section", () => {
     }
   });
 
+  it("shows only the quests without a giver when the address asks for them", async () => {
+    address.query = "missing=giver";
+    vi.mocked(api).mockResolvedValue([
+      { ...quest("Cold harbor", "ACTIVE"), giver: FENN },
+      { ...quest("Old lights", "PLANNED"), giver: null },
+    ]);
+    section();
+
+    expect(
+      await screen.findByRole("link", { name: /Old lights/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Cold harbor/ })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Show all quests" }),
+    ).toHaveAttribute("href", "/projects/reach/quests");
+  });
+
   it("creates a quest and opens it", async () => {
     vi.mocked(api).mockImplementation(async (_path, options) =>
       options?.method === "POST"
@@ -110,6 +130,19 @@ describe("the Quests section", () => {
     ).toHaveTextContent("Odo Fenn");
     expect(screen.queryByRole("link", { name: "Conversations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New quest" })).toBeNull();
+  });
+
+  it("tells a player who opens the conversations that only authors read them, and asks the server for nothing", () => {
+    render(
+      <WorldProvider role="PLAYER">
+        <QuestsSection tab="conversations" />
+      </WorldProvider>,
+    );
+
+    expect(
+      screen.getByText("Only authors can read the conversations."),
+    ).toBeVisible();
+    expect(api).not.toHaveBeenCalled();
   });
 
   it("offers nothing to create in a read-only world", async () => {

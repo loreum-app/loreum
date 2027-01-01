@@ -16,6 +16,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 
+/** Whether the server has importing turned on. */
+const imports = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/use-imports-available", () => ({
+  useImportsAvailable: () => imports.on,
+}));
+
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user, loading: false, refresh }),
 }));
@@ -61,6 +67,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
+  imports.on = true;
   worldsFailure.current = null;
   refresh.mockClear();
 });
@@ -80,6 +87,20 @@ describe("ProjectsPage", () => {
     expect(
       await screen.findByRole("link", { name: /Saltmarsh/ }),
     ).toBeInTheDocument();
+  });
+
+  it("links to the import only while the server has it turned on", async () => {
+    const { unmount } = render(<ProjectsPage />);
+    expect(await screen.findByRole("link", { name: "Import" })).toHaveAttribute(
+      "href",
+      "/import",
+    );
+    unmount();
+
+    imports.on = false;
+    render(<ProjectsPage />);
+    await screen.findByRole("link", { name: "New world" });
+    expect(screen.queryByRole("link", { name: "Import" })).toBeNull();
   });
 
   it("checks the sign-in again when the session has ended", async () => {

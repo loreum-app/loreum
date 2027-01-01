@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
@@ -9,9 +10,19 @@ import pg from "pg";
  */
 const WRITES_STORY_FACTS = "-c loreum.story_facts=on";
 
+/**
+ * Tells the database that this connection's writer can undo changes to voice
+ * scripts and translations. A trigger refuses it to every other connection,
+ * which is the previous release (migration 20270401000000_script_sheets). Goes
+ * away with that trigger.
+ */
+const KNOWS_SCRIPT_TRACKS = "-c loreum.script_tracks=on";
+
 const poolConfig = (config: pg.PoolConfig): pg.PoolConfig => ({
   ...config,
-  options: [config.options, WRITES_STORY_FACTS].filter(Boolean).join(" "),
+  options: [config.options, WRITES_STORY_FACTS, KNOWS_SCRIPT_TRACKS]
+    .filter(Boolean)
+    .join(" "),
   Client: SerializedQueryClient,
 });
 
@@ -55,6 +66,11 @@ interface ConnectionQueue {
   busy: boolean;
   /** Sends a waiting query; run in the order the queries were made. */
   waiting: Array<() => void>;
+}
+
+/** Adds a query that is sent later, in the async context that made it. */
+function wait(queue: ConnectionQueue, send: () => void): void {
+  queue.waiting.push(AsyncLocalStorage.bind(send));
 }
 
 const queues = new WeakMap<pg.Client, ConnectionQueue>();
@@ -140,7 +156,7 @@ SerializedQueryClient.prototype.query = function serializedQuery(
     return sent;
   }
   return new Promise((resolve, reject) => {
-    queue.waiting.push(() => {
+    wait(queue, () => {
       let sent: Promise<unknown>;
       try {
         sent = sendWith(args) as Promise<unknown>;
@@ -168,7 +184,7 @@ function dispatch(
   reportQueued: (error: unknown) => void,
 ): void {
   if (queue.busy) {
-    queue.waiting.push(() => {
+    wait(queue, () => {
       try {
         sendNow();
       } catch (error) {

@@ -86,6 +86,7 @@ model User {
 
   notificationSettings NotificationSetting[]
   worldVisits          WorldVisit[]
+  imports              WorldImport[]
 
   @@index([email])
   @@index([lastActiveAt])
@@ -383,6 +384,14 @@ model Project {
   /// PlanLimitsService); every write to the world is refused while it is set.
   readOnlySince DateTime?
 
+  /// The newest history entry that a change without an entry may have followed,
+  /// or that was deleted, as a `sequence`. The world can only be restored by
+  /// reversing entries after it. Null when there is none.
+  historyCompleteFrom BigInt?
+  /// While this is in the future, the world is being restored to an earlier
+  /// moment and takes no changes.
+  restoringUntil      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -403,8 +412,12 @@ model Project {
   maps           Map[]
   images         Image[]
 
+  /// Places the authors don't want linked; see UnlinkedNameDismissal.
+  unlinkedNameDismissals UnlinkedNameDismissal[]
+
   /// Slugs entities had before a rename, so their old addresses still resolve.
   entityFormerSlugs EntityFormerSlug[]
+  treeLayouts       TreeLayout[]
 
   // Storyboard
   plotlines       Plotline[]
@@ -419,11 +432,15 @@ model Project {
   storyFactUses   StoryFactUse[]
 
   fieldExportNames FieldExportName[]
+  scriptTracks     ScriptTrack[]
 
   dismissedProblems DismissedProblem[]
 
   // Style guide
   styleGuide StyleGuide?
+
+  /// Files being brought into this world.
+  imports WorldImport[]
 
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
@@ -473,6 +490,9 @@ model Entity {
   secrets        String?            @db.Text
   notes          String?            @db.Text
   imageUrl       String?
+  /// The record's own icon, by its name in the web app's icon picker. Shown
+  /// when it has no image; null shows its type's icon.
+  icon           String?
   /// A kind the world defines for this built-in type (EntityFieldSchema.kinds),
   /// such as "Droid". Fields of that kind apply to the entity.
   kind           String?
@@ -516,6 +536,8 @@ model Entity {
 
   // Maps
   mapPlacements MapPlacement[]
+  treePlaces    TreePlace[]
+  treesOfLink   TreeLayout[]    @relation("TreeLink")
   mapRegions    MapRegion[]
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
@@ -657,6 +679,8 @@ model EntityFormerSlug {
 
 // ── Extension tables ──
 
+/// An index over an expression, which Prisma can't write here, finds the
+/// characters of a species by customFields' `species` (characters_species_idx).
 model Character {
   entityId     String  @id
   /// Deprecated: replaced by EntityStatus. Kept for existing API callers and
@@ -727,29 +751,125 @@ model Item {
   @@map("items")
 }
 
+/// The types Loreum can add to any world (see templates/ready-made-types.ts).
+enum ReadyMadeType {
+  species
+  culture
+  language
+  magic_system
+  spell
+  technology
+}
+
 model ItemType {
-  id              String  @id @default(cuid())
+  id              String         @id @default(cuid())
   projectId       String
   name            String
   slug            String
-  description     String? @db.Text
+  description     String?        @db.Text
   icon            String?
   color           String?
-  fieldSchema     Json    @default("[]")
+  fieldSchema     Json           @default("[]")
   /// Whether the public wiki shows the type's sheet fields and calculated values.
-  showSheetOnWiki Boolean @default(true)
+  showSheetOnWiki Boolean        @default(true)
   /// Whether its records are characters, such as droids: they can speak in
   /// conversations, give quests, and appear on a quest's cards.
-  actsAsCharacter Boolean @default(false)
+  actsAsCharacter Boolean        @default(false)
+  /// Which ready-made type it is, kept when it is renamed. The oldest type
+  /// counts when several say the same.
+  readyMade       ReadyMadeType?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   items   Item[]
+  trees   TreeLayout[]
 
   @@unique([projectId, slug])
   @@map("item_types")
+}
+
+/// Which way a skill tree or tech tree reads: "down" has what is needed first
+/// at the top, "up" at the bottom, and "across" on the left.
+enum TreeDirection {
+  down
+  up
+  across
+}
+
+/// How one tree on the relationship chart is laid out. A tree shows one custom
+/// type, or everything with a line when itemTypeId is null; with a link, only
+/// the entries whose link field holds that record, such as the spells of one
+/// school. Its changes, and those of its places, are recorded as changes of
+/// the layout in the audit ledger. A tree without a row has the usual
+/// direction, and the app arranges its cards.
+///
+/// The unique key is NULLS NOT DISTINCT, which Prisma can't express, so the
+/// tree of everything has one row per world too. Only the migration
+/// 20270414000100_tree_layouts says so: a generated migration must keep that
+/// index as it is.
+model TreeLayout {
+  id           String         @id @default(cuid())
+  projectId    String
+  itemTypeId   String?
+  /// The key of the type's link field, and the record it holds.
+  linkField    String?
+  linkEntityId String?
+  /// Null until an author chooses one.
+  direction    TreeDirection?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  itemType   ItemType?   @relation(fields: [itemTypeId], references: [id], onDelete: Cascade)
+  linkEntity Entity?     @relation("TreeLink", fields: [projectId, linkEntityId], references: [projectId, id], onDelete: Cascade)
+  places     TreePlace[]
+  levels     TreeLevel[]
+
+  @@unique([projectId, itemTypeId, linkField, linkEntityId])
+  /// Target of the composite foreign key that keeps places inside one world.
+  @@unique([projectId, id])
+  @@index([itemTypeId])
+  @@index([linkEntityId])
+  @@map("tree_layouts")
+}
+
+/// Where a card is in a tree, in pixels, whichever way the tree reads. forward
+/// grows from what is needed first to what comes later, and side to the right,
+/// or downwards in a tree that reads across. The app arranges a tree without
+/// any places.
+model TreePlace {
+  projectId String
+  layoutId  String
+  entityId  String
+  forward   Int
+  side      Int
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+  entity Entity     @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([layoutId, entityId])
+  @@index([entityId])
+  @@map("tree_places")
+}
+
+/// A line across a tree. Every card past it needs its level or its name, of
+/// which exactly one is set. See packages/references/src/tree-levels.ts.
+model TreeLevel {
+  id        String  @id @default(cuid())
+  projectId String
+  layoutId  String
+  /// Where the line is, like a place's forward.
+  forward   Int
+  level     Int?
+  name      String?
+
+  layout TreeLayout @relation(fields: [projectId, layoutId], references: [projectId, id], onDelete: Cascade)
+
+  @@index([layoutId])
+  @@map("tree_levels")
 }
 
 // ── Entity Field Schemas (custom fields per built-in type) ──
@@ -827,17 +947,26 @@ enum RelationshipKind {
   membership
 }
 
+/// What a relationship says of its source and target, for the chart and the
+/// game data export. The source needs the target, or beats it.
+enum RelationshipMeaning {
+  needs
+  strong_against
+}
+
 model Relationship {
-  id                   String           @id @default(cuid())
+  id                   String               @id @default(cuid())
   /// Hidden from players and the public wiki; authors see it.
-  secret               Boolean          @default(false)
+  secret               Boolean              @default(false)
   projectId            String
   sourceEntityId       String
   targetEntityId       String
   label                String
-  description          String?          @db.Text
+  description          String?              @db.Text
   metadata             Json?
-  kind                 RelationshipKind @default(general)
+  kind                 RelationshipKind     @default(general)
+  /// Null for a relationship that only its labels describe.
+  meaning              RelationshipMeaning?
   /// The target side's label; null for a one-way relationship.
   targetLabel          String?
   /// A period, with the same rules as EntityName: each end is a timeline
@@ -1252,6 +1381,26 @@ model Plotline {
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
   @@map("plotlines")
+}
+
+/// A place where a record's name is written and no link is wanted, or a name
+/// that is never to be offered for the record. targetId has no foreign key: it
+/// is an entity, lore article, event, or quest, and a deleted one that an undo
+/// brings back keeps its rows.
+model UnlinkedNameDismissal {
+  projectId   String
+  targetModel String
+  targetId    String
+  /// A hash of the place (its text's address and the words around it), or of
+  /// the name. The words themselves are never stored.
+  hash        String
+
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, targetModel, targetId, hash])
+  @@map("unlinked_name_dismissals")
 }
 
 /// A structure the writer made, which a plotline can start from. Plotlines
@@ -1848,6 +1997,9 @@ model QuestPath {
   /// key, so undoing the deletion of an ending connects its path again; a
   /// path whose line is gone is left out of reads.
   endingLineId String?
+  /// The points its line on the flowchart passes through, in order, as a list
+  /// of { x, y } in pixels at 100% zoom. Null for a line drawn by itself.
+  points       Json?
 
   quest Quest      @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
   from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)
@@ -1925,6 +2077,66 @@ model ConversationLine {
   @@index([conversationId, goesToId])
   @@index([speakerId])
   @@map("conversation_lines")
+}
+
+enum ScriptSource {
+  QUEST
+  CONVERSATION
+}
+
+/// What was last recorded, or last sent to translators in one language, from
+/// one quest or conversation, and its translations. Its texts are part of its
+/// state, as a conversation's lines are. For authors only.
+model ScriptTrack {
+  id        String       @id @default(cuid())
+  projectId String
+  source    ScriptSource
+  /// The quest's or conversation's id. Has no foreign key: after a deletion,
+  /// the next sheet lists the texts as removed, and undoing the deletion
+  /// connects them again.
+  sourceId  String
+  /// Its name when the track was last written, for after it is deleted.
+  name      String
+  /// A BCP 47 code such as "pt-BR", or empty for the voice recordings.
+  language  String       @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  texts   ScriptText[]
+
+  @@unique([projectId, language, sourceId])
+  @@map("script_tracks")
+}
+
+/// One text of a track. A row whose line or other text is gone is kept until
+/// the next mark that covers it, and only the sheets read it.
+model ScriptText {
+  trackId        String
+  /// As the game data export names it: a line's id, or the id of a quest,
+  /// step, or path with its column, such as "<id>_Summary".
+  textId         String
+  /// Who says it: a record's id, "narrator", "player", or empty for a text
+  /// nobody says. Also empty when the line went to another speaker and only
+  /// the first one's script was marked since.
+  speakerKey     String    @default("")
+  /// The speaker's name when it was last sent.
+  speaker        String    @default("")
+  direction      String    @default("") @db.Text
+  /// The original as it was last recorded or sent to translators. A text that
+  /// was translated without a mark counts as sent then.
+  sentText       String    @db.Text
+  sentAt         DateTime
+  translation    String?   @db.Text
+  /// The original that the translation was made from.
+  translatedFrom String?   @db.Text
+  translatedAt   DateTime?
+
+  track ScriptTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, textId])
+  @@map("script_texts")
 }
 
 enum StoryFactType {
@@ -2121,6 +2333,25 @@ model LedgerEntry {
   /// Everyone whose changes a sitting holds, each once, actorUserId included.
   /// Empty on every other entry, whose one author is actorUserId.
   contributorUserIds String[]  @default([])
+
+  /// Rows the change replaced or added that restoreData doesn't name, for
+  /// restoring a world to an earlier moment (see audit/history-rows.ts). For
+  /// authors only, like restoreData.
+  replacedRows Json?
+  /// Which recorded tables and columns the entry covers. Null when it doesn't
+  /// hold every row its change replaced, as in entries of releases before
+  /// the column.
+  rowsVersion  Int?
+  /// The transaction that last wrote replacedRows. It differs from xactId when
+  /// a release that doesn't know the column extended the entry since.
+  rowsXactId   BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  /// The restore of the world that wrote the entry. Its entries count as one
+  /// in the plan's history limit and are deleted together.
+  restoreId    String?
+  /// The import (WorldImport) that wrote the entry, or whose undo did. The
+  /// history shows its entries as one. It is no foreign key, because an import
+  /// is deleted long before its history.
+  importId     String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -3054,4 +3285,74 @@ model SearchFill {
   finishedAt DateTime?
 
   @@map("search_fills")
+}
+
+enum ImportState {
+  /// A job is reading the files.
+  READING
+  /// The author reviews what was found.
+  READY
+  /// A job is saving it.
+  SAVING
+  DONE
+  /// A job is taking back what was saved. Afterwards it is DONE again.
+  UNDOING
+  /// The files couldn't be read.
+  FAILED
+}
+
+/// Files that a person brings into a world, from the upload to the result.
+/// The files, their pictures, and what was read from them are private objects
+/// in storage (importObjectKeys lists them). The row is deleted together with
+/// them, never before, so the user and the world only clear their columns when
+/// they are deleted, and the import sweep does the rest.
+model WorldImport {
+  id            String      @id @default(cuid())
+  userId        String?
+  /// The world it is saved into. Null until a new world is made.
+  projectId     String?
+  /// The name for a new world; null when the import goes into an existing one.
+  newWorldName  String?
+  state         ImportState @default(READING)
+  /// An ImportSource, once the files are read.
+  source        String?
+  /// [{ name, byteSize }], in the order of the stored files.
+  files         Json
+  /// How many pictures may be stored: room is counted before they are.
+  pictureCount  Int         @default(0)
+  /// The author's ImportChoices.
+  choices       Json        @default("{}")
+  /// The choices of the last review, while the files are read again for new ones.
+  readyChoices  Json?
+  /// The ImportTables of a spreadsheet.
+  tables        Json        @default("[]")
+  /// What the author confirmed, by record, while it is being saved.
+  confirmed     Json?
+  /// The records that are saved, by their key in the proposal.
+  saved         Json        @default("{}")
+  /// A StoredResult, from the first saved part.
+  result        Json?
+  /// Records while it is being saved, and parts while it is being undone.
+  progressDone  Int         @default(0)
+  progressTotal Int         @default(0)
+  /// The run of the save or undo job that may write. A later run takes it over.
+  savingRun     String?
+  /// When that run started, and how much was done before it.
+  savingSince   DateTime?
+  savingFrom    Int         @default(0)
+  /// Why the last read, save, or undo stopped, in words for the author.
+  error         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the sweep deletes it.
+  expiresAt DateTime
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId])
+  @@index([expiresAt])
+  @@map("imports")
 }

@@ -5,20 +5,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { SessionLoading } from "@/components/session-loading";
+import { EmptyList } from "@/components/empty-list";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { api, ApiError } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
 import { roleLabel } from "@/lib/members";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { LostTexts } from "@/components/co-editing/kept-texts-notice";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
-import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
+import { FileUp, Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
   const { user, loading: authLoading, refresh } = useAuth();
   const router = useRouter();
+  const canImport = useImportsAvailable();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
   // Worlds others own that the user is a member of; the API answers 404
@@ -99,16 +103,27 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Worlds</h1>
           <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
-        <Link href="/projects/new" className={buttonVariants()}>
-          <Plus className="mr-1 h-4 w-4" />
-          New world
-        </Link>
+        <div className="flex gap-3">
+          {canImport && (
+            <Link
+              href="/import"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <FileUp className="mr-1 h-4 w-4" />
+              Import
+            </Link>
+          )}
+          <Link href="/projects/new" className={buttonVariants()}>
+            <Plus className="mr-1 h-4 w-4" />
+            New world
+          </Link>
+        </div>
       </div>
 
       {user && (
@@ -145,17 +160,17 @@ export default function ProjectsPage() {
       {billing?.overLimit && <OverLimitBanner notice={billing.overLimit} />}
 
       {projects.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No worlds yet</p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Create your first world to get started
-          </p>
-          <Link href="/projects/new" className={buttonVariants()}>
-            <Plus className="mr-1 h-4 w-4" />
-            New world
-          </Link>
-        </div>
+        <EmptyList
+          icon={FolderOpen}
+          title="No worlds yet"
+          hint="Create your first world to get started."
+          action={
+            <Link href="/projects/new" className={buttonVariants()}>
+              <Plus className="mr-1 h-4 w-4" />
+              New world
+            </Link>
+          }
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => (
@@ -213,6 +228,6 @@ export default function ProjectsPage() {
           </div>
         </section>
       )}
-    </div>
+    </PageContainer>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, Link2, Plus, RefreshCw, Undo2 } from "lucide-react";
+import { Copy, Link2, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import {
@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
+import { CopyButton } from "@/components/copy-button";
 import { SignalPanel } from "@/components/signal-panel";
 import { useAuth } from "@/lib/auth-context";
 import { CURRENT_VERSION, generatorAt } from "@/lib/generators";
@@ -303,47 +304,6 @@ function RerollButton({
       onClick={onClick}
     >
       <RefreshCw aria-hidden />
-    </Button>
-  );
-}
-
-function CopyButton({
-  label,
-  icon: Icon,
-  onOutcome,
-  children: text,
-}: {
-  label: string;
-  icon: typeof Copy;
-  /** Told whether it was copied, to read it out. */
-  onOutcome: (outcome: string) => void;
-  /** Read when the button is pressed. */
-  children: () => string;
-}) {
-  const [state, setState] = useState<"ready" | "copied" | "failed">("ready");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text());
-      setState("copied");
-      onOutcome("Copied");
-    } catch {
-      setState("failed");
-      onOutcome("Couldn't copy");
-    }
-    // Emptied so that copying again is read out again.
-    setTimeout(() => {
-      setState("ready");
-      onOutcome("");
-    }, 1600);
-  };
-  return (
-    <Button variant="outline" onClick={copy}>
-      {state === "copied" ? <Check aria-hidden /> : <Icon aria-hidden />}
-      {state === "copied"
-        ? "Copied"
-        : state === "failed"
-          ? "Couldn't copy"
-          : label}
     </Button>
   );
 }

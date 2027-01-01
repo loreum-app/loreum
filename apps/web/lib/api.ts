@@ -29,11 +29,19 @@ function getCsrfToken(): string | undefined {
 export class ApiError extends Error {
   status: number;
   body: unknown;
-  constructor(status: number, body: unknown, message: string) {
+  /** How long the API asks to wait before another try, if it says so. */
+  retryAfterSeconds: number | null;
+  constructor(
+    status: number,
+    body: unknown,
+    message: string,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -63,13 +71,13 @@ export async function send<T>(
 /**
  * Saves a file the API sends under `filename`. It is saved only once the
  * whole file has arrived, so a download that is cut off throws and leaves
- * no broken file behind.
+ * no broken file behind. Returns the headers of the response.
  */
 export async function downloadFile(
   path: string,
   filename: string,
   options?: RequestInit,
-): Promise<void> {
+): Promise<Headers> {
   const res = await request(path, options);
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
@@ -77,6 +85,7 @@ export async function downloadFile(
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+  return res.headers;
 }
 
 /**
@@ -192,7 +201,13 @@ async function request(path: string, options?: RequestInit): Promise<Response> {
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, body, message);
+    const retryAfter = Number(res.headers.get("Retry-After") ?? NaN);
+    throw new ApiError(
+      res.status,
+      body,
+      message,
+      Number.isFinite(retryAfter) ? retryAfter : null,
+    );
   }
   return res;
 }

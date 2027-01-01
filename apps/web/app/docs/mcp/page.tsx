@@ -31,7 +31,7 @@ export default function McpDocsPage() {
       <H2 id="how-it-works">How it works</H2>
       <P>
         Every world has its own MCP URL, shown under <Ui>Settings</Ui>, then{" "}
-        <Ui>Connect AI</Ui>, in the app:
+        <Ui>Connect AI and API keys</Ui>, in the app:
       </P>
       <CodeBlock label="MCP URL" code={EXAMPLE_MCP_URL} />
       <P>

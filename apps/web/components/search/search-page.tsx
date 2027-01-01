@@ -85,7 +85,7 @@ export function SearchPage() {
   });
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <h1>Search</h1>
       <div className="relative mt-5">
         <Search
@@ -117,7 +117,7 @@ export function SearchPage() {
         search={search}
         onShowEverything={() => changeKind(null)}
       />
-    </div>
+    </>
   );
 }
 

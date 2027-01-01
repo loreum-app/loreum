@@ -68,6 +68,12 @@ export const docSections: DocSection[] = [
         href: "/docs/style-guide",
         summary: "Voice, tone, POV, tense, and per-character voice notes.",
       },
+      {
+        title: "Import",
+        href: "/docs/import",
+        summary:
+          "Bring in spreadsheets, Markdown notes, and World Anvil exports.",
+      },
     ],
   },
   {
@@ -100,6 +106,12 @@ export const docSections: DocSection[] = [
         href: "/docs/export",
         summary:
           "Download a backup, readable files, or data for Unreal Engine, Unity, and Godot.",
+      },
+      {
+        title: "Voice scripts and translations",
+        href: "/docs/voice-and-translation",
+        summary:
+          "Spreadsheets for recording voices and for translation, and translations back in.",
       },
     ],
   },

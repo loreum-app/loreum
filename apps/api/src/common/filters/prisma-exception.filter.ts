@@ -10,6 +10,7 @@ import {
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
 import { Request, Response } from "express";
+import { WORLD_BUSY } from "@loreum/types";
 import {
   isRetryableConflict,
   WORLD_BUSY_MESSAGE,
@@ -45,6 +46,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       this.logger.warn(`Request gave way to a concurrent change [${code}]`);
       response.status(HttpStatus.CONFLICT).json({
         statusCode: HttpStatus.CONFLICT,
+        code: WORLD_BUSY,
         message: WORLD_BUSY_MESSAGE,
       });
       return;

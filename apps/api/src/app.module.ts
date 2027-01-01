@@ -41,6 +41,7 @@ import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
+import { ScriptSheetsModule } from "./script-sheets/script-sheets.module";
 import { StoryFactsModule } from "./story-facts/story-facts.module";
 import { WorldBibleModule } from "./world-bible/world-bible.module";
 import { ConsistencyModule } from "./consistency/consistency.module";
@@ -48,6 +49,7 @@ import { KnowledgeModule } from "./knowledge/knowledge.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AccessChangesModule } from "./collab/access-changes";
 import { CollabModule } from "./collab/collab.module";
+import { ImportsModule } from "./imports/imports.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
 
@@ -100,12 +102,14 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     StoryFactsModule,
     WorldBibleModule,
     ConsistencyModule,
+    ScriptSheetsModule,
     KnowledgeModule,
     MembersModule,
     CommentsModule,
     NotesModule,
     NotificationsModule,
     CollabModule,
+    ImportsModule,
   ],
   controllers: [AppController],
   providers: [

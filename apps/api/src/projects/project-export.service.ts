@@ -244,6 +244,17 @@ const SECTIONS: Section[] = [
         take: ROW_BATCH,
       }),
   },
+  {
+    key: "treeLayouts",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.treeLayout.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { places: AS_STORED, levels: AS_STORED },
+      }),
+  },
   // Not in the world's history, so every export sends them whole.
   {
     key: "fieldExportNames",
@@ -439,6 +450,17 @@ const SECTIONS: Section[] = [
         include: { lines: { orderBy: byId } },
       }),
   },
+  {
+    key: "scriptTracks",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.scriptTrack.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { texts: { orderBy: { textId: "asc" } } },
+      }),
+  },
   // The database makes facts and their uses without a history entry when it
   // reads a condition that the previous release stored in words, so every
   // export sends both whole.
@@ -533,7 +555,9 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Quest: "quests",
   Conversation: "conversations",
   StoryFact: null,
+  ScriptTrack: "scriptTracks",
   ItemType: null,
+  TreeLayout: null,
   StyleGuide: null,
   EntityFieldSchema: null,
   BuiltInTypeAppearance: null,
@@ -588,6 +612,9 @@ const ROW_HOLDER: Record<
   entityFieldSchema: null,
   builtInTypeAppearance: null,
   itemType: null,
+  treeLayout: null,
+  treePlace: null,
+  treeLevel: null,
   map: { section: "maps", column: "id" },
   mapLayer: { section: "maps", column: "mapId" },
   mapRegion: { section: "maps", column: "mapId" },
@@ -606,6 +633,8 @@ const ROW_HOLDER: Record<
   conversationLine: { section: "conversations", column: "conversationId" },
   storyFact: null,
   storyFactUse: null,
+  scriptTrack: { section: "scriptTracks", column: "id" },
+  scriptText: { section: "scriptTracks", column: "trackId" },
   image: null,
   knowledgeGrant: null,
   textSection: null,
@@ -1759,6 +1788,12 @@ export class ProjectExportService {
         _count: true,
         _max: { updatedAt: true },
       }),
+      // A change to a tree's places writes its layout's updatedAt.
+      treeLayouts: await tx.treeLayout.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
       // A name never changes, and none is ever removed.
       fieldExportNames: await tx.fieldExportName.count({ where: inProject }),
       entityFieldSchemas: await tx.entityFieldSchema.aggregate({
@@ -1836,6 +1871,11 @@ export class ProjectExportService {
         _max: { updatedAt: true },
       }),
       storyFacts: await tx.storyFact.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      scriptTracks: await tx.scriptTrack.aggregate({
         where: inProject,
         _count: true,
         _max: { updatedAt: true },

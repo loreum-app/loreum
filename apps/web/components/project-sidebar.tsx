@@ -4,14 +4,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
-import { api, ApiError } from "@/lib/api";
-import { confirmDiscard } from "@/lib/unsaved-changes";
-import { SignalDot } from "@/components/signal-panel";
+import { api } from "@/lib/api";
+import { usePageParent } from "@/lib/breadcrumb-labels";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
@@ -20,8 +20,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@loreum/ui/sidebar";
-import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
 import {
   Collapsible,
   CollapsibleContent,
@@ -34,19 +32,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { SidebarTools } from "@/components/sidebar-tools";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
-import { roleLabel, setupLabel, useMembership } from "@/lib/members";
+import { roleLabel, useMembership } from "@/lib/members";
 import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
 import { QuestIcon } from "@/components/quests/icons";
+import { AddEntityTypeDialog } from "@/components/dialogs/add-entity-type-dialog";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
 } from "@/components/dialogs/edit-entity-type-dialog";
 import {
+  House,
   Users,
   MapPin,
   Building2,
@@ -57,17 +58,10 @@ import {
   MapPinned,
   ChevronRight,
   Plus,
-  Printer,
-  Check,
-  X,
   Settings,
-  History,
-  ListChecks,
-  BookOpen,
   MoreHorizontal,
   PackageOpen,
   Pencil,
-  SlidersHorizontal,
   Trash2,
   NotebookPen,
   type LucideIcon,
@@ -87,6 +81,34 @@ function BuiltInTypeIcon({
       className="h-4 w-4"
       style={color ? { color } : undefined}
     />
+  );
+}
+
+/** One of the sidebar's links to a page of the world. */
+function PageLink({
+  icon: Icon,
+  label,
+  href,
+  active,
+  onNavigate,
+}: {
+  icon: LucideIcon;
+  label: string;
+  href: string;
+  active: boolean;
+  onNavigate: () => void;
+}) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={active}
+        aria-current={active ? "page" : undefined}
+        render={<Link href={href} onClick={onNavigate} />}
+      >
+        <Icon className="h-4 w-4" />
+        {label}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
@@ -139,7 +161,7 @@ const otherNav = [
     label: "Quests",
     href: "quests",
     quests: true,
-    otherPages: ["story-facts", "story-checker"],
+    otherPages: ["story-facts", "story-checker", "script-sheets"],
   },
 ];
 
@@ -163,14 +185,11 @@ export function ProjectSidebar({
   const { colors: builtInColors } = useBuiltInTypeColors();
   const itemTypes = types ?? [];
   const [addingType, setAddingType] = useState(false);
-  const [newTypeName, setNewTypeName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [editingType, setEditingType] = useState<ItemType | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(false);
 
   const [untypedCount, setUntypedCount] = useState(0);
-  const [addTypeError, setAddTypeError] = useState<string | null>(null);
 
   // Items with no custom type belong to no type's page, so the sidebar offers
   // a way in whenever any exist.
@@ -184,40 +203,11 @@ export function ProjectSidebar({
     if (isMobile) setOpenMobile(false);
   };
 
-  const closeAddType = () => {
-    setAddingType(false);
-    setNewTypeName("");
-    setAddTypeError(null);
-  };
-
-  const handleAddType = async () => {
-    if (!newTypeName.trim() || submitting) return;
-    setSubmitting(true);
-    setAddTypeError(null);
-    try {
-      const created = await api<ItemTypeWithCount>(
-        `/projects/${projectSlug}/entity-types`,
-        {
-          method: "POST",
-          body: JSON.stringify({ name: newTypeName.trim() }),
-        },
-      );
-      upsert(created);
-      setNewTypeName("");
-      setAddingType(false);
-    } catch (err) {
-      // Swallowing this left the input sitting there with no explanation.
-      setAddTypeError(
-        err instanceof ApiError ? err.message : "Could not create the type",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
+  const pageParent = usePageParent();
   const isActive = (href: string) => {
     const fullPath = `${basePath}/${href}`;
-    return pathname === fullPath || pathname.startsWith(`${fullPath}/`);
+    const page = pageParent ?? pathname;
+    return page === fullPath || page.startsWith(`${fullPath}/`);
   };
 
   const openEdit = (type: ItemType, confirmDelete = false) => {
@@ -251,44 +241,51 @@ export function ProjectSidebar({
     <Sidebar className="top-14 h-[calc(100svh-3.5rem)]">
       {/* The collapse control lives in the workspace header, which stays put
           while content scrolls; a second one here was just a spare bar. */}
-      {/* The whole sidebar scrolls as one, from the world's name to Game setup. */}
+      {/* The whole sidebar scrolls as one, from the world's name to Settings. */}
       <SidebarContent>
         <SidebarHeader>
+          <div className="px-2 pt-1 pb-1.5">
+            <p className="truncate font-display text-base font-semibold tracking-[-0.02em]">
+              {projectName}
+            </p>
+            {membership?.role === "PLAYER" && (
+              <span className="mt-1 inline-block rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
+                {roleLabel(membership.world.kind, membership.role)}
+              </span>
+            )}
+          </div>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link href={basePath} onClick={handleNavClick} />}
-                className="h-auto flex-col items-start gap-1 py-2"
-              >
-                <span className="eyebrow flex items-center gap-2 text-muted-foreground">
-                  <SignalDot />
-                  World
-                </span>
-                <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
-                  {projectName}
-                </span>
-                {membership?.role === "PLAYER" && (
-                  <span className="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
-                    {roleLabel(membership.world.kind, membership.role)}
-                  </span>
-                )}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <PageLink
+              icon={House}
+              label="Dashboard"
+              href={basePath}
+              active={pathname === basePath}
+              onNavigate={handleNavClick}
+            />
           </SidebarMenu>
         </SidebarHeader>
         {/* Entities group with collapsible */}
         <SidebarGroup>
           <Collapsible defaultOpen className="group/entities">
             <SidebarGroupLabel
-              className="eyebrow"
+              className="eyebrow w-fit hover:text-sidebar-foreground aria-[current=page]:text-sidebar-foreground"
+              aria-current={
+                pathname === `${basePath}/entities` ? "page" : undefined
+              }
               render={
-                <CollapsibleTrigger className="flex w-full items-center justify-between" />
+                <Link href={`${basePath}/entities`} onClick={handleNavClick} />
               }
             >
               Entities
-              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-data-open/entities:rotate-90" />
             </SidebarGroupLabel>
-            <CollapsibleContent>
+            <SidebarGroupAction
+              aria-label="Entity types"
+              render={<CollapsibleTrigger />}
+            >
+              <ChevronRight className="transition-transform duration-200 group-data-open/entities:rotate-90" />
+            </SidebarGroupAction>
+            {/* The padding leaves room for focus rings. */}
+            <CollapsibleContent className="-m-1 p-1">
               <SidebarMenu>
                 {builtInTypes.map((item) => (
                   <SidebarMenuItem key={item.href}>
@@ -374,63 +371,10 @@ export function ProjectSidebar({
                 )}
                 {!readOnly && (
                   <SidebarMenuItem>
-                    {addingType ? (
-                      <div className="px-2 py-1">
-                        <div className="flex items-center gap-1">
-                          <Input
-                            value={newTypeName}
-                            onChange={(e) => {
-                              setNewTypeName(e.target.value);
-                              setAddTypeError(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") handleAddType();
-                              if (e.key !== "Escape") return;
-                              // Escape asks before dropping a typed name; the
-                              // X button is the field's Cancel.
-                              if (!newTypeName.trim()) closeAddType();
-                              else
-                                void confirmDiscard().then(
-                                  (discard) => discard && closeAddType(),
-                                );
-                            }}
-                            placeholder="Type name..."
-                            className="h-7 text-sm"
-                            autoFocus
-                            disabled={submitting}
-                            aria-invalid={addTypeError !== null}
-                          />
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={handleAddType}
-                            disabled={!newTypeName.trim() || submitting}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={closeAddType}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                        {addTypeError && (
-                          <p
-                            role="alert"
-                            className="mt-1 text-xs text-destructive"
-                          >
-                            {addTypeError}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <SidebarMenuButton onClick={() => setAddingType(true)}>
-                        <Plus className="h-4 w-4" />
-                        Add new type
-                      </SidebarMenuButton>
-                    )}
+                    <SidebarMenuButton onClick={() => setAddingType(true)}>
+                      <Plus className="h-4 w-4" />
+                      Add new type
+                    </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
               </SidebarMenu>
@@ -452,144 +396,67 @@ export function ProjectSidebar({
                   ) &&
                   (hasQuests || !item.quests),
               )
-              .map((item) => {
-                const fullPath = `${basePath}/${item.href}`;
-                return (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton
-                      isActive={
-                        isActive(item.href) ||
-                        (item.otherPages?.some(isActive) ?? false)
-                      }
-                      render={<Link href={fullPath} onClick={handleNavClick} />}
-                    >
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
+              .map((item) => (
+                <PageLink
+                  key={item.href}
+                  icon={item.icon}
+                  label={item.label}
+                  href={`${basePath}/${item.href}`}
+                  active={
+                    isActive(item.href) ||
+                    (item.otherPages?.some(isActive) ?? false)
+                  }
+                  onNavigate={handleNavClick}
+                />
+              ))}
           </SidebarMenu>
         </SidebarGroup>
         {/* At the bottom while there is room, and after the rest otherwise. */}
         <SidebarFooter className="mt-auto">
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                isActive={isActive("history")}
-                render={
-                  <Link href={`${basePath}/history`} onClick={handleNavClick} />
-                }
-              >
-                <History className="h-4 w-4" />
-                History
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                isActive={isActive("world-bible")}
-                render={
-                  <Link
-                    href={`${basePath}/world-bible`}
-                    onClick={handleNavClick}
-                  />
-                }
-              >
-                <Printer className="h-4 w-4" />
-                World bible
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            {!playerView && (
-              <>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("style-guide")}
-                    render={
-                      <Link
-                        href={`${basePath}/style-guide`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    Style Guide
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("consistency")}
-                    render={
-                      <Link
-                        href={`${basePath}/consistency`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <ListChecks className="h-4 w-4" />
-                    Consistency
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={isActive("settings")}
-                    render={
-                      <Link
-                        href={`${basePath}/settings`}
-                        onClick={handleNavClick}
-                      />
-                    }
-                  >
-                    <Settings className="h-4 w-4" />
-                    Settings
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </>
-            )}
             {membership && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("notes")}
-                  render={
-                    <Link href={`${basePath}/notes`} onClick={handleNavClick} />
-                  }
-                >
-                  <NotebookPen className="h-4 w-4" />
-                  Notes
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              <PageLink
+                icon={NotebookPen}
+                label="Notes"
+                href={`${basePath}/notes`}
+                active={isActive("notes")}
+                onNavigate={handleNavClick}
+              />
             )}
-            {membership && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("members")}
-                  render={
-                    <Link
-                      href={`${basePath}/members`}
-                      onClick={handleNavClick}
-                    />
-                  }
-                >
-                  <Users className="h-4 w-4" />
-                  Members
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-            {membership && !playerView && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={isActive("setup")}
-                  render={
-                    <Link href={`${basePath}/setup`} onClick={handleNavClick} />
-                  }
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  {setupLabel(project.kind)}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+            <SidebarTools
+              projectSlug={projectSlug}
+              onNavigate={handleNavClick}
+            />
+            {/* Players have no Settings to find the members under. */}
+            {playerView ? (
+              <PageLink
+                icon={Users}
+                label="Members"
+                href={`${basePath}/members`}
+                active={isActive("members")}
+                onNavigate={handleNavClick}
+              />
+            ) : (
+              <PageLink
+                icon={Settings}
+                label="Settings"
+                href={`${basePath}/settings`}
+                active={["settings", "members", "setup", "fields"].some(
+                  isActive,
+                )}
+                onNavigate={handleNavClick}
+              />
             )}
           </SidebarMenu>
         </SidebarFooter>
       </SidebarContent>
+      <AddEntityTypeDialog
+        open={addingType}
+        onOpenChange={setAddingType}
+        projectSlug={projectSlug}
+        hasQuests={hasQuests}
+        onNavigate={handleNavClick}
+      />
       <EditEntityTypeDialog
         open={editOpen}
         onOpenChange={setEditOpen}

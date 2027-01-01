@@ -119,6 +119,8 @@ export interface Entity {
   imageUrl: string | null;
   /** How frames crop the profile image; null when `imageUrl` is not a gallery image. */
   imageCrop: import("../images").ImageCrop | null;
+  /** The record's own icon, shown when it has no image; null shows its type's. */
+  icon: string | null;
   createdAt: string;
   updatedAt: string;
   character?: Character | null;
@@ -157,6 +159,19 @@ export interface EntityHub extends Entity {
   formerSlugs: FormerSlug[];
   /** The values of the entity's calculated fields, computed on this read. */
   calculated: import("../entity-types").CalculatedValues;
+  /** What it needs because of the level lines in skill and tech trees. */
+  requirement: import("../relationships").LevelRequirement | null;
+  /** Null for a record that no character's species links to. */
+  speciesCharacters: SpeciesCharacters | null;
+}
+
+/**
+ * Characters whose species links to a record, by name: 50 of them. Only those
+ * whose species the reader sees are listed and counted.
+ */
+export interface SpeciesCharacters {
+  total: number;
+  characters: import("../wiki").WikiEntityRef[];
 }
 
 /** A relationship on an entity's record page: the core fields and the record fields. */

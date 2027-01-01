@@ -67,7 +67,7 @@ describe("ProjectDetailsPanel", () => {
 
     const toggle = screen.getByRole("switch", { name: "Use pronouns" });
     expect(toggle).toHaveAccessibleDescription(
-      "Show a pronouns field on characters, on the public wiki, and to AI clients.",
+      "Give characters a pronouns field.",
     );
     expect(toggle).not.toBeChecked();
 

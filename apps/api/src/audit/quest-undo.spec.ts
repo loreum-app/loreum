@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import { omit } from "../common/utils/omit";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
@@ -147,8 +148,7 @@ describe("Undoing changes to quests and conversations (integration)", () => {
   /** A record as its page reads it; a restore may change when it was edited. */
   async function read(path: string) {
     const res = await world.call("get", path).expect(200);
-    const { updatedAt: _, ...record } = res.body;
-    return record as Record<string, unknown>;
+    return omit(res.body as Record<string, unknown>, "updatedAt");
   }
 
   async function latestSummary() {
@@ -214,14 +214,16 @@ describe("Undoing changes to quests and conversations (integration)", () => {
     async (_what, change) => {
       const before = await read("/quests/relay");
 
-      for (const _round of [1, 2]) {
+      const changeAndUndo = async () => {
         const changed = await world
           .call("patch", "/quests/relay/flow", change)
           .expect(200);
         await world.undo(changed).expect(200);
+        return read("/quests/relay");
+      };
 
-        expect(await read("/quests/relay")).toEqual(before);
-      }
+      expect(await changeAndUndo()).toEqual(before);
+      expect(await changeAndUndo()).toEqual(before);
     },
   );
 
@@ -517,6 +519,12 @@ describe("Undoing changes to quests and conversations (integration)", () => {
         "/quests/relay/flow",
         { nodes: [{ id: ARRIVE, x: 40 }] },
         "Moved cards",
+      ],
+      [
+        "bending a line",
+        "/quests/relay/flow",
+        { paths: [{ id: clientId("pathtalk"), points: [{ x: 9, y: 90 }] }] },
+        "Bent a line",
       ],
       [
         "changing a card's characters",

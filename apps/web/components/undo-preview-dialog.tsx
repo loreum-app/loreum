@@ -94,6 +94,13 @@ function UndoPreviewContent({
         <DialogDescription>{consequence(entry)}</DialogDescription>
       </DialogHeader>
 
+      {entry.undoes !== null && entry.undoes > 1 && (
+        <p className="text-sm font-medium">
+          These {entry.undoes.toLocaleString("en")} records were changed
+          together, so this undoes all of them.
+        </p>
+      )}
+
       {entry.operation === "UPDATE" && entry.changes.length > 0 && (
         <ChangeList changes={entry.changes} />
       )}

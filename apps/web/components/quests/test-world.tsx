@@ -8,11 +8,14 @@ export function WorldProvider({
   kind = "TABLETOP",
   role = "OWNER",
   readOnly = false,
+  liveUpdates = false,
   children,
 }: {
   kind?: WorldKind;
   role?: MyWorldMembership["role"];
   readOnly?: boolean;
+  /** The server tells open pages what others change. */
+  liveUpdates?: boolean;
   children: ReactNode;
 }) {
   const project: Project = {
@@ -32,6 +35,7 @@ export function WorldProvider({
     creditName: null,
     creditUrl: null,
     grandfathered: false,
+    ...(liveUpdates && { liveUpdates }),
     readOnlySince: readOnly ? "2026-12-01T00:00:00.000Z" : null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",

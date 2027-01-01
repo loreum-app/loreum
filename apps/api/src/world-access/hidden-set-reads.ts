@@ -85,6 +85,7 @@ export const HIDDEN_SET_READS = {
     "id",
     "kind",
     "label",
+    "meaning",
     "projectId",
     "secret",
     "sourceEntity",
@@ -98,6 +99,7 @@ export const HIDDEN_SET_READS = {
     "targetLabel",
   ],
   Scene: ["chapter", "id", "projectId", "timelineEventId"],
+  ScriptTrack: ["id", "projectId"],
   StoryFact: ["id", "projectId"],
   TimelineEvent: [
     "date",

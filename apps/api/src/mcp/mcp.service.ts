@@ -15,11 +15,13 @@ import { ProjectsService } from "../projects/projects.service";
 import { EntitiesService } from "../entities/entities.service";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
+import { ReadyMadeService } from "../templates/ready-made.service";
 import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
 import { ReaderStoryService } from "../storyboard/reader-story.service";
 import { PlotStructuresService } from "../storyboard/plot-structures.service";
 import { RelationshipsService } from "../relationships/relationships.service";
+import { TreeLayoutsService } from "../relationships/tree-layouts.service";
 import { LoreService } from "../lore/lore.service";
 import { LoreCategoriesService } from "../lore/lore-categories.service";
 import { TimelineService } from "../timeline/timeline.service";
@@ -100,11 +102,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private entitiesService: EntitiesService,
     private entityFieldSchemasService: EntityFieldSchemasService,
     private entityTypesService: EntityTypesService,
+    private readyMadeService: ReadyMadeService,
     private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private plotStructuresService: PlotStructuresService,
     private readerStoryService: ReaderStoryService,
     private relationshipsService: RelationshipsService,
+    private treeLayouts: TreeLayoutsService,
     private loreService: LoreService,
     private loreCategoriesService: LoreCategoriesService,
     private timelineService: TimelineService,
@@ -292,6 +296,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
+      readyMade: this.readyMadeService,
       tags: this.tagsService,
       worldAccess: this.worldAccess,
     });
@@ -309,7 +314,12 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       gallery: this.galleryService,
       remoteImages: this.remoteImageFetcher,
     });
-    registerRelationshipTools(reg, ctx, this.relationshipsService);
+    registerRelationshipTools(
+      reg,
+      ctx,
+      this.relationshipsService,
+      this.treeLayouts,
+    );
     registerLoreTools(reg, ctx, this.loreService, this.loreCategoriesService);
     registerTimelineTools(reg, ctx, {
       timeline: this.timelineService,

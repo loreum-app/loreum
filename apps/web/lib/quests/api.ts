@@ -158,6 +158,9 @@ export const storyFactsHref = (projectSlug: string) =>
 export const storyCheckerHref = (projectSlug: string) =>
   `/projects/${encodeURIComponent(projectSlug)}/story-checker`;
 
+export const scriptSheetsHref = (projectSlug: string) =>
+  `/projects/${encodeURIComponent(projectSlug)}/script-sheets`;
+
 export const conversationHref = (
   projectSlug: string,
   conversationSlug: string,

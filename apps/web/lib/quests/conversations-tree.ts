@@ -541,13 +541,13 @@ export function deletionOf(tree: LineTree, id: string): Deletion {
 const COUNT_WORDS: Record<ConversationLineKind, [one: string, many: string]> = {
   REPLY: ["reply", "replies"],
   LINE: ["line", "lines"],
-  ENDING: ["ending", "endings"],
+  ENDING: ["outcome", "outcomes"],
   JUMP: ["jump", "jumps"],
   CHECK: ["check", "checks"],
   SECTION: ["section", "sections"],
 };
 
-/** "1 reply, 2 lines, and 1 ending"; empty when nothing goes. */
+/** "1 reply, 2 lines, and 1 outcome"; empty when nothing goes. */
 export function countLines(
   counts: Record<ConversationLineKind, number>,
 ): string {

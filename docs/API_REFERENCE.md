@@ -107,14 +107,14 @@ An error body has `statusCode` and `message`. Refusals a client may need to act 
 
 ### Prisma Exception Mapping
 
-| Prisma Code         | HTTP Status               | Meaning                                                                                                      |
-| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| P2002               | 409 Conflict              | Unique constraint violation                                                                                  |
-| P2025               | 404 Not Found             | Record not found                                                                                             |
-| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                               |
-| P2018               | 400 Bad Request           | Required relation not found                                                                                  |
-| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; the message says to try again |
-| Other               | 500 Internal Server Error | Unexpected database error                                                                                    |
+| Prisma Code         | HTTP Status               | Meaning                                                                                                                                                                          |
+| ------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P2002               | 409 Conflict              | Unique constraint violation                                                                                                                                                      |
+| P2025               | 404 Not Found             | Record not found                                                                                                                                                                 |
+| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                                                                                                   |
+| P2018               | 400 Bad Request           | Required relation not found                                                                                                                                                      |
+| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; nothing was saved, and the body has `"code": "WORLD_BUSY"`, so the same request can be sent again |
+| Other               | 500 Internal Server Error | Unexpected database error                                                                                                                                                        |
 
 ### Validation
 
@@ -358,6 +358,21 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret. For every member, the two responses hold `liveUpdates: true` while an open page can [hear of changes](#post-projectsprojectslugcollabpage-tickets---built).
 
+#### `GET /projects/:slug/summary` - Built
+
+The world's name, settings, and calendar, with counts of what the caller may see. Anyone with a role in the world can read it.
+
+| Field                 | Description                                                                                                                                                                                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `counts.entities`     | Records by built-in type, such as `{ "CHARACTER": 12 }`. A type without records is absent. `ITEM` holds the records of every custom type, and the items without one                                            |
+| `counts.entityTypes`  | Each custom type, by name, as `{ id, slug, name, icon, color, count }`. Authors get every type; anyone else gets the types that `GET /projects/:projectSlug/entity-types` lists for them                       |
+| `counts.untypedItems` | Items without a custom type                                                                                                                                                                                    |
+| Other `counts`        | `relationships`, `loreArticles`, `timelineEvents`, `eras`, `plotlines`, `works`, `tags`, `quests`, and `maps`. `plotlines` and `works` are 0 for a caller who can't open the storyboard                        |
+| `writing`             | `{ words, scenes, scenesByDraftStatus }`. `words` adds up the scenes' manuscript text, without summaries and notes. `scenesByDraftStatus` always has `outline`, `drafting`, `revising`, and `final`            |
+| `attention`           | For authors only: `{ charactersWithoutDescription, questsWithoutGiver }`. The first counts characters whose `description` is empty, whatever their other texts hold; the second is 0 in a world without quests |
+
+`writing` is absent for a player or reader who can't open the storyboard. One who can gets no `scenesByDraftStatus`, only the scenes that [the player routes](#the-storyboard-for-players) show, and only the words of works that publish their manuscript. An author viewing the world as a player gets that player's answer.
+
 #### `GET /projects/:projectSlug/world-bible` - Built
 
 One part of the world as a document to print. Anyone with a role in the world can read it. Query:
@@ -373,7 +388,7 @@ The answer has `available` (what the audience's bible could hold, with counts), 
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `containsSecrets` (always `true`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `fieldExportNames` (the permanent names of custom fields in the [game data export](GAME_DATA_EXPORT.md#names)), `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `storyFacts`, `storyFactUses` (each condition and outcome with its `factId` and the card, path, or line it belongs to), `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, `unsavedTexts`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. `unsavedTexts` holds each text written together whose latest words are kept but not saved, such as one over the length limit: its `model`, `recordId` and `field`, the `reason` and `message` its authors got, all its words as plain `text`, and its Yjs document as `state` in base64. Every export sends all of them. Secret sections that were removed are not in the export. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `containsSecrets` (always `true`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `fieldExportNames` (the permanent names of custom fields in the [game data export](GAME_DATA_EXPORT.md#names)), `builtInTypeAppearances`, `relationships`, `treeLayouts` (each with its `places`), `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `storyFacts`, `storyFactUses` (each condition and outcome with its `factId` and the card, path, or line it belongs to), `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `scriptTracks` (what was last [recorded or sent to translators](#voice-scripts-and-translations), and translations, each with its `texts`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, `unsavedTexts`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. `unsavedTexts` holds each text written together whose latest words are kept but not saved, such as one over the length limit: its `model`, `recordId` and `field`, the `reason` and `message` its authors got, all its words as plain `text`, and its Yjs document as `state` in base64. Every export sends all of them. Secret sections that were removed are not in the export. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -525,6 +540,7 @@ Create an entity.
 | `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
 | `notes`        | string   | no       | For the owner and Authors/GMs only; left out for players and on the public wiki                                                       |
 | `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
+| `icon`         | string   | no       | The record's own icon, by its Lucide name, shown when it has no image; null shows its type's icon                                     |
 | `tags`         | string[] | no       | Tag names; a tag that doesn't exist is created, with its own history entry                                                            |
 | `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
 | `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
@@ -563,9 +579,17 @@ Get entity with all connected data: relationships, timeline events, lore article
 
 `sourceRelationships` lists the relationships where the entity is the source, each with `targetEntity`, and `targetRelationships` those where it is the target, each with `sourceEntity`. Both other entities are `{ id, name, slug, type }`. Each item has the [relationship](#relationships) fields except `sourceEntity` and `targetEntity` on its own side, and keeps `projectId`, `sourceEntityId`, `targetEntityId`, `metadata`, and `createdAt`. A character's memberships are among its `sourceRelationships`, and an organization's members among its `targetRelationships`, with `kind: "membership"`.
 
+`speciesCharacters` lists the characters whose [species](#a-characters-species) links to this record, as `{ total, characters }` with the first 50 in name order, each with `id`, `name`, `slug`, `type`, `summary`, `imageUrl`, and `imageCrop`. It is null when there are none. A character the caller can't see, or whose species the caller doesn't see on its sheet, is neither listed nor counted.
+
+#### `GET /projects/:projectSlug/entities/:slug/species-characters` - Built
+
+The same list, 50 characters from `?offset=` (0 by default). `characters` is empty past the end.
+
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
 Update an entity. Same body shape as create, all fields optional. A player may update only their assigned characters, and only the fields listed in [What players see](#what-players-see), and can send [`shownTexts`](#secret-sections) with them. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
+
+An author's update without relabels names its history entry in the `Loreum-History-Entry` header.
 
 #### Relabels with a gender change
 
@@ -631,6 +655,27 @@ Secret names (`secret: true`) work the same way for the owner and Authors/GMs, t
 Requests may send a name's `id` (from the entity's `names`) to update that name in place and keep its id, even when it is renamed. A name sent without an `id` updates the stored name with the same text, ignoring case and spacing; an `id` the entity doesn't have is ignored.
 
 When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again, unless the author has since moved that end to another date, opened it, or linked it to an event; sending the same date back (in any form that names the same day or value), also with a new name, keeps it linkable. Changes to other names are recorded in the entity's history and undo with it.
+
+#### Names without a link
+
+Only authors reach these routes; a player gets `403`. A request that reads every text of the world is limited to 20 a minute, and one that names its records to 60. One such request of a person, and of a world, runs at a time; others wait, and get `503` when too many do.
+
+| Method | Path                                             | Description                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/projects/:slug/references/unlinked`            | Records whose names are written without a link, most places first, names several records share, and the names authors said no to                                                                                                                     |
+| GET    | `/projects/:slug/references/unlinked/places`     | The first 100 places for `targetModel` and `targetId` (one record's names), for `source=LoreArticle:<id>` (the names in that record's texts; up to 20), or for both; `name` keeps one name, and `dismissed=true` lists the places authors said no to |
+| POST   | `/projects/:slug/references/unlinked/link`       | Links places and answers `{ linked, gone, remaining, left, changed, historyEntryId, places }`; `all` links up to 20 records, and `left` names the next ones                                                                                          |
+| PUT    | `/projects/:slug/references/unlinked/dismissals` | `{ targets, place, dismissed }` says no to a place, `{ targets, name, dismissed }` to a name everywhere; `dismissed: false` takes it back; answers `{ places }`                                                                                      |
+
+`link` takes `{ places: [{ id, target: { model, id } }], warningsSeen }`, at most 100 places in at most 20 records, or `{ all: { target, sources, sharedName, firstInEachText } }`. `all` links the sure places without a warning. It changes at most 20 records a request. `remaining` counts the places left, and `left` names the first 1,000 records they are in, for the next requests' `sources`. Every link of a request is in one operation of the history, so undoing `historyEntryId` takes them all back. `gone` counts chosen places whose sentence changed since they were read; they are left as they are. `changed` names the records whose texts changed.
+
+A client that shows a list from `unlinked/places` can send it along with a change, as `shown`: `{ target, sharedName, name, dismissed }`, the same as the list was asked for with. For `dismissals`, `shown` also needs `sources`, the up to 20 records to answer for; `link` answers for the `changed` records. `places` in the answer is then what `GET unlinked/places` with those records as `source` would answer, so the list needs no other search. It is `null` without `shown`, and when the change was saved but the places couldn't be read.
+
+`refused` in the answer for the whole world lists every name that authors said no to: `{ target, name, never, places }`. `never` is true when the name isn't suggested anywhere, and such a name is listed even when no text has it (`places` is 0). Otherwise `places` counts the refused places. A refusal of a name that its record no longer has, or of a sentence that has changed, applies to nothing and isn't listed.
+
+Saying no to a place covers every place of the text that reads the same; the place's `alike` counts them. A name that many records share has the first 50 as `candidates`, the record that was asked about always among them, and `moreCandidates` counts the others. A dismissal takes up to 50 `targets`, so it can cover all that a place offers.
+
+A place has a `warning` for a record when readers may be able to read the text and the record, or the name the link uses, is hidden from them. Linking such a place without `warningsSeen: true` gets `409`. A candidate without a `link` says why in `noLink`: `shared`, `brackets`, or `hidden` (a link would say whose secret name the words are).
 
 #### Status changes
 
@@ -762,6 +807,30 @@ Wherever a response includes an entity's `imageUrl` (entity lists and records, r
 
 ---
 
+### Imports
+
+**Prefix:** `/me/imports`
+
+Signed-in sessions only. Every route is a 404 unless members and secret sections are turned on. An import belongs to the person who uploaded it, and is a 404 to everyone else. The world it goes to needs that person as its owner or an author, which is checked at the upload, in the review, and while saving. The types are in `packages/types/src/imports`.
+
+| Route                         | Effect                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /`                      | Upload `files` (`multipart/form-data`, at most 200 files and 50 MB together) with either `projectSlug` or `worldName`. A job reads them: `state` is `READING`, then `READY` or `FAILED`                                                                                                                                                                                                                              |
+| `GET /`                       | Your imports, newest first, without their reviews                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /template`               | A blank spreadsheet to fill in and import (`.xlsx`): instructions, and a sheet for each built-in type. `?projectSlug=` adds the types and custom fields of that world, and is refused where an upload into it would be                                                                                                                                                                                               |
+| `GET /:importId`              | The import. While `READY`, `review` has every record, the counts, the warnings, why it can't be saved now (`refusal`), what saving does to the world's history (`history`), who can read the world (`audience`), and how many of the records to save won't be hidden from them (`open`). `result` has what was saved and the history entries. While `SAVING` or `UNDOING`, `progress.secondsLeft` estimates the rest |
+| `GET /:importId/records/:key` | What one record will hold                                                                                                                                                                                                                                                                                                                                                                                            |
+| `PUT /:importId/choices`      | Replace the choices: kinds, column uses, names, `skip`, `update`, or `another` for a clash, what is secret, and `allSecret` to hide every record. Another way to read the columns sends the import back to `READING`; when that fails, the earlier choices are back. 409 if that needs the files while another import of yours is `READING`                                                                          |
+| `POST /:importId/save`        | Save what the review shows. `state` is `SAVING`, then `DONE`, or `READY` with `error` when saving stopped. 202, or 409 while another import of yours is being saved or undone                                                                                                                                                                                                                                        |
+| `POST /:importId/undo`        | Take a `DONE` import back, its newest part first. `state` is `UNDOING`, with `progress` in parts, then `DONE` again, with `error` when it stopped partway. 202, or 409 while another import of yours is being saved or undone, or when nothing can be undone                                                                                                                                                         |
+| `DELETE /:importId`           | Cancel, and delete the files. Records that were saved stay in the world. 409 while it is being saved or undone                                                                                                                                                                                                                                                                                                       |
+
+A person can have three unfinished imports; a fourth upload is a 409, and so is an upload while another import of theirs is `READING`. An unfinished one is deleted after 7 days. A save that makes no progress for ten minutes goes back to `READY`, and an undo to `DONE`.
+
+`undo` of a part in `result` is `possible`, `done`, `expired` when the history no longer holds it, or `beyond` when undoing the newer parts first pushes it out of the history.
+
+---
+
 ### Entity Types (Custom Item Types)
 
 **Prefix:** `/projects/:projectSlug/entity-types`
@@ -844,6 +913,31 @@ List all entity types for a project.
 
 **Response:** 204 No Content
 
+### Ready-made types
+
+**Prefix:** `/projects/:projectSlug/ready-made-types`
+
+Loreum has six types ready to add to any world: `species`, `culture`, `language`, `magic_system`, `spell`, and `technology`. Once added, each is an ordinary custom type, and its `readyMade` field still names it after a rename. A world has at most one of each.
+
+#### `GET /projects/:projectSlug/ready-made-types` - Built
+
+For the owner and Authors/GMs. `types` has each type's `key`, `name`, `description`, `icon`, `color`, and the labels of its `fields`. `added` is the world's type that already is this one, and `uses` is a type of the world's own, such as "Spells", that adding this one would use. `speciesAsText` counts the characters whose species is text and gives up to 20 of the `names`. `skipped` counts the characters whose text can't name a record: over 100 characters, with `[[`, `]]`, or `|`, or on a character whose kind doesn't have the species field.
+
+#### `POST /projects/:projectSlug/ready-made-types` - Built
+
+| Field         | Type     | Required | Notes                                                                                    |
+| ------------- | -------- | -------- | ---------------------------------------------------------------------------------------- |
+| `types`       | string[] | yes      | The keys to add. One that the world has is left as it is                                 |
+| `linkSpecies` | boolean  | no       | Makes a species record from each species written as text, and links the characters to it |
+
+Adding `species` or `culture` also gives characters a link field with that key. A link between two ready-made types is added once the world has both. `linkSpecies` needs the world to have `species`, and links up to 200 characters in one request. A species that the public wiki shows on no character becomes a secret record.
+
+**Response:** 201 with `types` (`key`, `id`, `name`, and `slug` of each one asked for), `linkedCharacters`, `remainingCharacters` (left for another request), `skippedCharacters` (see `skipped` above), and `historyEntryId`, whose undo reverses the whole request. The undo is refused with 409 when it would delete a species that other characters were linked to later, or remove the species field while a character uses it.
+
+#### A character's species
+
+While a character's `species` custom field links to a record, `character.species` in every response is that record's name, or null for a reader who can't see the record. Writing other text to it is refused with 400, and writing an empty text clears the link. The `species` field can't be removed or changed to another type while a character links to a species with it (400). Without the link, `character.species` is the text you write.
+
 ### Kinds
 
 Characters, locations, and organizations can be grouped into kinds the world defines, such as Droid or Clone for characters and Superweapon for locations. An entity has at most one kind (`kind`, `null` for none), and keeps every built-in feature of its type. A custom field with a `kind` applies only to entities of that kind; a field without one applies to every entity of the type.
@@ -864,7 +958,7 @@ MCP: the `entities` tool's `create` and `update` take `kind`, `list_entities` ta
 
 **Prefix:** `/projects/:projectSlug/relationships`
 
-A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). Both are required on a new relationship. Relationships saved before each side had a label can have a null `targetLabel`. Each relationship has a `kind`, `general` or `membership`, and an optional period.
+A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). Both are required on a new relationship. Relationships saved before each side had a label can have a null `targetLabel`. Each relationship has a `kind`, `general` or `membership`, and an optional period. Its `meaning` is `needs` when the source needs the target (a spell that needs another spell), `strong_against` when the source beats the target, and otherwise null. The chart and the [game data export](GAME_DATA_EXPORT.md) read the meaning, and not the labels.
 
 Every route returns relationships in this shape:
 
@@ -872,6 +966,7 @@ Every route returns relationships in this shape:
 {
   "id": "cm...",
   "kind": "general",
+  "meaning": null,
   "label": "Father of",
   "targetLabel": "Son of",
   "bidirectional": false,
@@ -934,6 +1029,7 @@ Create a relationship between two entities.
 | `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"                  |
 | `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways |
 | `kind`             | enum           | no       | `general` (default) or `membership`                                                    |
+| `meaning`          | enum or null   | no       | `needs` or `strong_against`; null (default) for none                                   |
 | `description`      | string or null | no       |                                                                                        |
 | `metadata`         | object         | no       | Arbitrary JSON                                                                         |
 | `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open          |
@@ -946,21 +1042,63 @@ Create a relationship between two entities.
 
 #### `GET /projects/:projectSlug/relationships` - Built
 
-| Query Param | Type   | Notes                 |
-| ----------- | ------ | --------------------- |
-| `entity`    | string | Filter by entity slug |
+| Query Param | Type   | Notes                                                                |
+| ----------- | ------ | -------------------------------------------------------------------- |
+| `entity`    | string | Filter by entity slug                                                |
+| `meaning`   | enum   | `needs`, `strong_against`, or `any` for every one that has a meaning |
 
 #### `GET /projects/:projectSlug/relationships/:id` - Built
 
 #### `PATCH /projects/:projectSlug/relationships/:id` - Built
 
-Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side.
+Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side. `swapEnds: true` makes the source the target and the target the source, and keeps the labels, the meaning, and everything else.
 
 **Response:** the relationship.
 
 #### `DELETE /projects/:projectSlug/relationships/:id` - Built
 
 **Response:** 204 No Content. The delete is recorded in the world's history, and undoing it restores the relationship.
+
+#### `POST /projects/:projectSlug/relationships/new-entity` - Built
+
+Create an entity together with its relationship to an existing one, as one history entry. The body has `entity` (as for a new entity), `otherEntitySlug`, `newEntityIs` (`source` or `target`), and the relationship's `label`, `targetLabel`, and `meaning`. The optional `place` also puts the new card in a [tree](#skill-tree-layouts): `type`, `link`, `forward`, `side`, and `others`, as in `PUT tree/places`.
+
+**Response:** 201, the entity.
+
+#### Skill tree layouts
+
+A tree is named by `type`, a custom type's slug or null for everything that has a meaning, and `link`, null or `{ field, entityId }` for the entries of the type whose link field holds that record. In a query these are `type`, `linkField`, and `linkEntityId`. Every route answers with the layout:
+
+```json
+{
+  "direction": "down",
+  "places": [{ "entityId": "cm...", "forward": 228, "side": -40 }],
+  "levels": [{ "id": "cm...", "forward": 186, "level": 10, "name": null }],
+  "requirements": [{ "entityId": "cm...", "level": 10, "name": null }]
+}
+```
+
+`direction` is `down`, `up`, or `across`. A narrowed tree without one has its type's; null means that no author chose one. A tree has the same places whichever way it reads, in whole pixels up to 1,000,000 either way. `forward` grows from what is needed first to what comes later: down, up, or to the right. `side` grows to the right, or downwards in a tree that reads across. A card is 144 by 144. The web app arranges a tree without places. A reader gets only the places of records they can see.
+
+`levels` are the level lines across the tree, each with a `level` from 1 to 1,000,000 or a `name` of up to 60 characters. A card whose middle, `forward` plus 72, is at or past a line needs what the line says; of several, the last level and the last name count. `requirements` lists what records need because of the lines of all the world's trees:
+
+- A record in several trees needs the highest level. Of several names it needs the one furthest forward: a name comes after another when a tree has it further forward, and names that no tree puts in order go by the alphabet.
+- A record needs at least what each record it needs does, also when its own card is before the line.
+- A level that comes from a record the reader can't see is listed without naming that record. Lines in the tree of a link whose record they can't see don't count for them.
+
+| Route                     | Permission | Body or query                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tree`               | `read`     | The tree                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `PUT /tree/places`        | `author`   | The tree, `moved` (1 to 5000 places), and `others`: where the remaining cards are shown. One of `others` is stored only if it has no place yet, so nothing shifts when a card is moved. The optional `seen` lists every stored place the change was worked out from; the answer is 409 when they have changed. `levels` moves level lines along (`id` and `forward`), and `seenLevels` is like `seen` for them |
+| `POST /tree/levels`       | `author`   | The tree, `level` or `name`, `forward`, and `others` as above. The cards have to have places, or get them from `others`. At most 50 lines                                                                                                                                                                                                                                                                      |
+| `PATCH /tree/levels/:id`  | `author`   | The tree, and any of `level` or `name`, `forward`, and `others`                                                                                                                                                                                                                                                                                                                                                |
+| `DELETE /tree/levels/:id` | `author`   | The tree                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `DELETE /tree/places`     | `author`   | The tree. Removes its places, so the web app arranges it again. Refused with 400 in a tree with level lines                                                                                                                                                                                                                                                                                                    |
+| `PUT /tree/direction`     | `author`   | The tree and `direction`                                                                                                                                                                                                                                                                                                                                                                                       |
+
+The answer is 400 when the lines of a tree wouldn't rise in the direction it reads, when two would be in one place, or when two would ask for the same.
+
+Each change is one history entry, whose id is in the `Loreum-History-Entry` header.
 
 #### Relationship rules
 
@@ -969,11 +1107,13 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 - A label the write changes is trimmed and must be 1 to 100 characters. A label sent exactly as stored is kept, even when it is longer: organization roles copied by the 0.9.0 migration keep their full length until they are changed.
 - A new relationship needs both `label` and `targetLabel`, and a write that changes either label must leave both set. A write that leaves both labels as they are, such as a new period or description, is accepted on a relationship whose `targetLabel` is null. A [relabel with a gender change](#relabels-with-a-gender-change) can change the `label` of such a relationship and leave `targetLabel` null, so a gender change never fails on older data.
 - `start` and `end` follow the period rules of [other names](#other-names): each is an event of the same world or a date that fits the world's calendar, not both, and the period can't end before it starts. When an event that bounds a period is deleted, the end keeps the event's date and `needsEvent` becomes true, and undoing the delete links the event again.
-- A `membership` runs from a character to an organization.
+- A `membership` runs from a character to an organization, and can't have a `meaning`.
+- A relationship of an entity with itself can't have a `meaning`.
+- Two relationships with the same source and target can't have the same `meaning`. A write that would make a second one, and an undo that would bring one back, are refused with 409.
 - Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. A create or update that would overlap another membership, and an undo that would write one back, are refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
 - A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label, which counts as sending it. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
 
-Every write is recorded in the world's history, and undo restores the labels, kind, and period.
+Every write is recorded in the world's history, and undo restores the labels, kind, meaning, and period. The response of a create names its history entry in the `Loreum-History-Entry` header.
 
 #### `GET /projects/:projectSlug/galaxy` - Built
 
@@ -982,7 +1122,7 @@ Everything the relationship map shows for a world, read in one snapshot: `{ worl
 - `world` is `{ name, slug, description }`, and `calendar` holds the world's timeline settings as in the [timeline config](#get-projectsslugtimeline-config---built), with the map's opening range as `mapRange` (`{ start, end }` or null) in place of `mapRangeStart` and `mapRangeEnd`.
 - `range` is `{ start, end }`, the smallest span holding the world's timeline bounds, eras, events, periods, lives, and status changes, widened by 1 each way when it is a single point. It is null when nothing can be placed on the timeline.
 - `entities` are ordered by name. Each has `id`, `slug`, `name`, `type`, `itemType` (`{ slug, name, color }` for a custom type, else null), `summary`, `imageUrl`, `imageCrop`, `tags`, `otherNames`, `gender`, `pronouns` (null while the world doesn't use pronouns), `life` (`{ start, end, endDate }`), and `statuses` (`{ status, position }` for each status change that can be placed, in timeline order).
-- `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
+- `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `meaning`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
 - `events` holds the events that can be placed, in timeline order, each with `id`, `name`, `start`, `end`, `significance`, `eraId`, and `entityIds` (the entities linked to it or with a status change at it).
 - `eras` are in their set order, each with `id`, `slug`, `name`, `color`, `start`, and `end`.
 
@@ -1219,7 +1359,7 @@ The view is `{ map, calendar, range, eras, layers, pins, routes, regions, events
 
 **Prefixes:** `/projects/:projectSlug/quests` and `/projects/:projectSlug/conversations`
 
-These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and backlinks leave quests and conversations out. Quests belong to tabletop and video game worlds: in a world whose `kind` is `STORY` every write answers 400, and quests written before the world became a story can still be read. Shapes are in `packages/types/src/quests`. Writes carry a `Loreum-History-Entry` header, and a request that changes nothing writes no entry and has none; a flowchart is part of its quest in the history, and lines are part of their conversation, so one request is one entry.
+These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and backlinks leave quests and conversations out. Quests belong to tabletop and video game worlds: in a world whose `kind` is `STORY` every write answers 400, and quests written before the world became a story can still be read. Shapes are in `packages/types/src/quests`. Writes carry a `Loreum-History-Entry` header, and a request that changes nothing writes no entry and has none; a flowchart is part of its quest in the history, and lines are part of their conversation, so one request is one entry. A flowchart change with `newOutcomes` also writes an entry for each conversation it adds to, and undoing the entry in the header undoes them all.
 
 | Method and path                    | Level      | Body or result                                                                                                        |
 | ---------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -1229,7 +1369,7 @@ These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and ba
 | `GET /quests/phrases`              | `read-all` | Every condition and outcome in words, with where it is used. `GET /story-facts` lists the facts                       |
 | `GET /quests/:questSlug`           | `read`     | `Quest` with its flowchart; `PlayerQuest` for a player                                                                |
 | `PATCH /quests/:questSlug`         | `author`   | Any of the fields above. A rename changes the slug and rewrites links to the quest                                    |
-| `PATCH /quests/:questSlug/flow`    | `author`   | `{ nodes?, paths?, deleteNodeIds?, deletePathIds? }`; returns the quest                                               |
+| `PATCH /quests/:questSlug/flow`    | `author`   | `{ newOutcomes?, nodes?, paths?, deleteNodeIds?, deletePathIds? }`; returns the quest                                 |
 | `DELETE /quests/:questSlug`        | `author`   | 204. Its conversations stay                                                                                           |
 | `GET /conversations`               | `read-all` | `ConversationSummary[]` by name, each with the quests that use it                                                     |
 | `POST /conversations`              | `author`   | `{ name, notes? }`                                                                                                    |
@@ -1246,7 +1386,9 @@ A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `nam
 
 - A `STEP` has at most one path, without a label or conditions. A `CHOICE` has one path per option, each with a `label`. An `ENDING` has none.
 - A `CONVERSATION` card needs `conversationId`. It has one path per `ENDING` line of the conversation, and a new path names its line in `endingLineId`. The path's label and conditions are read from the line. An ending that was never connected is returned with `id: null`. One path without an `endingLineId` is for a conversation that ends any other way; it is always returned while the conversation has no endings. Giving the card another conversation deletes the paths of the earlier one's endings.
+- A row in `newOutcomes`, `{ id, nodeId, name, replyId, firstLineId }`, adds an ending to the conversation of a card: a `REPLY` with the name under the first line, and an `ENDING` with the id `id` under that. An empty conversation first gets a `LINE` without text, with the id `firstLineId`. A path in the same change can name the new ending. It answers 409 unless the card's `conversation.takesOutcomes` is true, which it is while the conversation is empty or is one line whose replies each lead straight to an ending. In any other conversation, `openLineId` names a line that nothing follows yet.
 - A card's `kind`, a path's `fromNodeId`, and its `endingLineId` can't change.
+- `points` are the places a path's line passes through on the flowchart, in order: up to 50 of `{ x, y }` in whole pixels, like a card's `x` and `y`. A list replaces the earlier one. A path keeps them when it leads to another card, and has none while it leads nowhere.
 - `toNodeId: null` leads nowhere yet. Paths may lead back to an earlier card. Deleting a card deletes the paths that leave it, and paths that led to it lead nowhere. Deleting a row that is already gone is not an error.
 
 **Changing lines.** Rows in `lines` work the same way. The first line is a `LINE` without a `parentId`; several are alternatives in order. A `LINE` is followed by any number of `REPLY` lines, or by one `LINE`, `ENDING`, `JUMP`, or `CHECK`. A `REPLY` is followed by one `LINE`, `ENDING`, `JUMP`, or `CHECK`. Nothing follows an `ENDING` or a `JUMP`. Only a `LINE` has a `speakerId`, and a `JUMP` needs `goesToId`, a `LINE` or `SECTION` of the same conversation.
@@ -1282,6 +1424,26 @@ A story fact is something the story remembers, such as whether the player has th
 
 `GET /story-check` reads the world's quests and conversations and changes nothing. Each of its `problems` has a `kind` (`unreachable`, `never-true`, `dead-end`, `stuck`, `loop`, `never-changed`, or `never-checked`), a `message`, and the `place` to fix it. `certain` is false for something that is a problem only in some stories or games. `cutShort` is `story` when the world is too large to check in full, `problems` when there are more than the list holds, and otherwise null.
 
+#### Voice scripts and translations
+
+**Prefix:** `/projects/:projectSlug/script-sheets`
+
+Spreadsheets of the lines and quest texts for voice actors and translators. Every route needs the `author` level and answers 404 while `QUESTS_ENABLED` is off. The guide is at `/docs/voice-and-translation`.
+
+A set of texts is named by these optional fields, in the query of a `GET` and the body of a `POST`: `language` (a code such as `pt-BR`; without it, the voice script), `speaker` (a record's id, `narrator`, or `player`), `quest`, and `conversation` (ids).
+
+| Method and path               | Body or result                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                       | `ScriptSheetSummary`: the choices for each filter, the languages in use, how many texts of the set are new, changed, and removed since the last mark, and a `version` for marking the set                                                                                                                                                                              |
+| `GET /file`                   | The `.xlsx` file. `rows=changes` leaves out what didn't change, and `secrets=omit` leaves out the names of secret speakers and the notes on how characters speak. The `Loreum-Sheet-Version` header is the version of the set, for marking what the file holds, and `Loreum-Sheet-Texts` is the summary's `textsVersion`: the texts alone, whatever was marked of them |
+| `POST /marks`                 | The set, with the `version` of the summary or of a downloaded file. Marks it as recorded, or as sent to translators, and returns `{ saved }`. 409 when the set changed since                                                                                                                                                                                           |
+| `POST /translations/review`   | Multipart `file`, a filled sheet. Returns a `TranslationReview` of what saving it would do, and changes nothing. A person's files are read one at a time (429), and 503 means that too many others are being read                                                                                                                                                      |
+| `POST /translations`          | Multipart `file` with the review's `version`. `mismatched=include` also saves translations whose variables or marks differ from the original's. 409 when the story changed since the review                                                                                                                                                                            |
+| `DELETE /recorded`            | 204. Forgets what was marked as recorded                                                                                                                                                                                                                                                                                                                               |
+| `DELETE /languages/:language` | 204. Deletes a language with its translations                                                                                                                                                                                                                                                                                                                          |
+
+Each change is one entry in the history, whatever number of quests and conversations it covers. A sheet holds 20,000 rows and an upload 10 MB. An upload is refused with 400 and the number of the row when a cell of the `Id`, `Original`, or `Translation` column holds a formula, a number, or an error in place of text, or when two rows have one id.
+
 **Moving old quest records.** Worlds made from the 5e template before 0.14 keep quests as records of a custom type. `POST /quests/import` makes a quest of each record, points fields, table columns, and `[[links]]` that referred to the records at the quests, and deletes the type with its records. The type is recognised by its fields, so it can have been renamed. All of it is one history entry, and undoing that entry restores the world as it was.
 
 - The record's summary, description, and backstory become the quest's `summary`, and its secrets and notes become `notes`. Rumored becomes `PLANNED`, Active `ACTIVE`, Completed `COMPLETED`, Failed `FAILED`, and Abandoned `ABANDONED`; any other status becomes `PLANNED`. A quest is shown to players unless its record was secret.
@@ -1297,7 +1459,7 @@ What may be wrong in a world, for its authors: problems can tell secrets, so a p
 
 #### `GET /projects/:projectSlug/consistency` - Built
 
-Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. Limited to a few checks a minute, and 409 while a check of the world is running.
+Checks the world's data and changes nothing: `{ problems, entityCount, eventCount, cutShort }`. Each problem has a `key`, a `kind` (`before-birth`, `after-death`, `ends-before-start`, `outside-era`, `age`, `two-places`, `relationships`, `shared-name`, or `dead-link`), `likely` (false for what may be intended, such as two people with one name), a `message`, the `records` to open, and `dismissed`. A date that is missing or can't be placed on the timeline reports nothing. Appearances before birth or after death are never `likely` in a world whose names and summaries don't read as English, because the words that explain them, such as "funeral", are English. `cutShort` means there are more problems than the list holds. One check of a world runs at a time: a request that comes while one runs waits for the next, which reads the world after the request came and answers everyone who waits. Limited to a few checks a minute.
 
 #### `POST /projects/:projectSlug/consistency/dismissals` and `DELETE /projects/:projectSlug/consistency/dismissals/:key` - Built
 
@@ -1678,6 +1840,10 @@ Takes `name`, `description`, and `beats`, all optional. `beats` replaces the who
 
 Returns work with chapters array.
 
+##### `GET /projects/:projectSlug/storyboard/works/:slug/grid` - Built
+
+Needs `read-all`. Returns a `StoryGrid`: the work's chapters in reading order with their scenes, and in a world with quests the quests of each chapter. Scenes and quests name their characters, plotlines, and places by id, main first, and each of those records is listed once. `plotlines` has every plotline of the world.
+
 ##### `PATCH /projects/:projectSlug/storyboard/works/:slug` - Built
 
 | Field      | Type   | Notes                                                                              |
@@ -1740,6 +1906,8 @@ A scene can take place in several locations, advance several plotlines, and have
 
 Same fields, all optional. Nullable fields accept `null` to clear.
 
+`addCharacterSlugs`, `addPlotlineSlugs`, and `addLocationSlugs` add to a scene's lists, and `removeCharacterSlugs`, `removePlotlineSlugs`, and `removeLocationSlugs` take from them, so an edit made meanwhile is kept. An added plotline or location goes last, and removing the main one makes the next one the main one. Sending one with the field that replaces the same list is a 400, except an empty one, which counts as left out. A request that only adds what the scene has, or removes what it does not, records no history. The MCP `update_scenes` changes take the same fields. The `Loreum-History-Entry` header names the change, for undo.
+
 ##### `DELETE /projects/:projectSlug/storyboard/scenes/:id` - Built
 
 **Response:** 204 No Content
@@ -1752,7 +1920,11 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 #### `GET /projects/:projectSlug/history` - Built
 
-The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
+The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoes`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `contributors`, `lastChangedAt`, `restorableTexts`, `beforeData`, `afterData`, `record`, `summary`, `changes`, and `import`.
+
+An import is one entry of the list, however many records it saved, and so is its undo. `import` is then `{ id, isUndo, records, undone, canUndo, left }`, and null on every other entry. `records` counts the entities and lore articles, `undone` is `none`, `partly`, or `all`, and `canUndo` says that the caller can undo what is left with [`POST /me/imports/:importId/undo`](#imports). For a partly undone import that the caller can't undo that way, `left` lists the entries whose undo, in that order, takes back the rest. Such an entry has no `changes` or undo of its own. `?import=<id>` lists the entries of the import's records instead, each of which can be undone as usual. With `targetId`, and for a player, the list has the single entries.
+
+`undoes` is how many records one undo of the entry takes back. It is more than 1 for the first entry of an operation that changed several records, and null for a player.
 
 `person` is `{ id, name }`, the person who made the change: the signed-in user, or the user who created the API key or AI connection that made it. It is null for an entry written before 0.13.0 whose user, key, or connection was deleted before the operator's backfill ran (see docs/DEPLOYMENT.md). For a change to a quest or conversation, `beforeData` and `afterData` list only the cards, paths, and lines that changed, with digests of their texts. Changes to a table name its rows in `summary` and `changes`: rows added, removed, changed, or moved, and where a moved row went.
 
@@ -1992,7 +2164,13 @@ List public entities. Optional `?type=` filter. Each entity has `names`: its non
 
 Get a public entity with relationships, timeline events, lore articles, `names` (its non-secret other names in order), and `statuses` (its non-secret status changes in timeline order). Both use the shapes above without `secret`. `:entitySlug` may be another address of the entity, as in [Entity addresses](#entity-addresses), and `slug` in the response is the current one.
 
-`sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
+`sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `meaning`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
+
+`speciesCharacters` is as in the [workspace](#get-projectsprojectslugentitiesslug---built), with the characters the public can see.
+
+#### `GET /worlds/:slug/entities/:entitySlug/species-characters` - Built
+
+The same list, 50 characters from `?offset=`.
 
 #### `GET /worlds/:slug/relationships` - Built
 
@@ -2087,7 +2265,7 @@ Two credentials are accepted as `Authorization: Bearer …`:
 | Credential         | Prefix  | How you get it                                                                    | Notes                                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | OAuth access token | `lrma_` | The MCP client runs the OAuth 2.1 flow; the user approves in the web consent page | Bound to one project URL (RFC 8707). Rejected everywhere else, including `/v1/mcp`. |
-| Project API key    | `lrm_`  | Settings → API keys                                                               | For scripts / header-only clients. Must match the project in the URL.               |
+| Project API key    | `lrm_`  | Settings → Connect AI and API keys                                                | For scripts / header-only clients. Must match the project in the URL.               |
 
 Unauthenticated or invalid requests get `401` with
 
@@ -2154,12 +2332,13 @@ Read (all credentials):
 
 | Tool                                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_project`                        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                                              |
+| `get_project`                        | —                                          | The payload of `GET /projects/:slug/summary`                                                                                                                                                                                                                                                                                      |
 | `search_project`                     | `query`, `types?`, `limit?`                | Every kind of record in the world, best match first, with excerpts. See [Search](#search)                                                                                                                                                                                                                                         |
 | `list_entities`                      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                                            |
 | `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
 | `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
 | `get_world_templates`                | —                                          | The templates offered when a world is created, with their types, fields, and relationship labels                                                                                                                                                                                                                                  |
+| `get_ready_made_types`               | —                                          | The types Loreum can add, which of them the world has, and how many characters have a species written as text. Not offered to players                                                                                                                                                                                             |
 | `get_entity_types`                   | —                                          | Custom item types and field schemas, with `showSheetOnWiki`                                                                                                                                                                                                                                                                       |
 | `get_built_in_types`                 | —                                          | The built-in types with their colours                                                                                                                                                                                                                                                                                             |
 | `get_entity_type_deletion_impact`    | `slug`, `entities?`                        | What deleting a custom type with its entities would remove. Not offered to players                                                                                                                                                                                                                                                |
@@ -2167,6 +2346,7 @@ Read (all credentials):
 | `search`                             | `query`                                    | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                                                                                                                                                                                       |
 | `fetch`                              | `id`                                       | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` / `quest:` / `conversation:` ids                                                                                                                                                                                |
 | `list_relationships`                 | `entitySlug?`                              | Graph edges with both labels, kind, period, and each side's age at the start                                                                                                                                                                                                                                                      |
+| `get_tree`                           | `typeSlug?`, `link?`                       | Which way a skill tree or tech tree reads, where authors put its cards and level lines, and what records need because of those                                                                                                                                                                                                    |
 | `list_lore_articles`                 | `q?`, `category?`, `entitySlug?`           | Article summaries                                                                                                                                                                                                                                                                                                                 |
 | `get_lore_article`                   | `articleSlug`                              | Full article                                                                                                                                                                                                                                                                                                                      |
 | `list_lore_categories`               | —                                          | Lore categories in index order, with article counts                                                                                                                                                                                                                                                                               |
@@ -2189,18 +2369,18 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | Tool            | Lists, in the order a call runs them                                                                                                                                                                                                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `entities`      | `create`, `update`, `add_members`                                                                                                                                                                                                                                                                                              |
-| `relationships` | `create`, `update`                                                                                                                                                                                                                                                                                                             |
+| `relationships` | `create`, `update`, `arrange_tree`                                                                                                                                                                                                                                                                                             |
 | `timeline`      | `create_eras`, `update_eras`, `shift_eras`, `create_events`, `update_events`                                                                                                                                                                                                                                                   |
 | `lore`          | `create_categories`, `update_categories`, `reorder_categories` (one object), `create_articles`, `update_articles`                                                                                                                                                                                                              |
 | `story`         | `create_plotlines`, `update_plotlines`, `create_works`, `update_works`, `create_chapters`, `update_chapters`, `reorder_chapters`, `create_scenes`, `update_scenes`, `reorder_scenes`, `write_manuscripts`, `create_plot_points`, `update_plot_points`, `reorder_plot_points`, `save_plot_structures`, `update_plot_structures` |
 | `tags`          | `create`, `update`                                                                                                                                                                                                                                                                                                             |
-| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`                                                                                                                                                                                                                                                               |
+| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`, `add_ready_made`                                                                                                                                                                                                                                             |
 | `gallery`       | `add`, `update`, `reorder`                                                                                                                                                                                                                                                                                                     |
 | `maps`          | `create`, `update`, `set_layers`, `place_pins`, `set_routes`, `set_regions`                                                                                                                                                                                                                                                    |
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                                                                        |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                                                                             |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `meaning`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`; `update` also takes `swapEnds`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
 In `maps`, layers are named: `layer` on a pin, route, or region is a layer's name, and `set_layers` adds a layer or changes the one with that name (`newName` renames it), then applies `order`, the names of all the layers. `set_regions` draws regions, or changes the ones with the given `id`, with their `shapes` in the format of [the REST route](#map-layers-and-regions).
 
@@ -2218,10 +2398,10 @@ How a write or delete call runs:
 
 History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` needs a read-write credential:
 
-| Tool           | Input                                                      | Returns                                                                                                                                                                                                                                                                     |
-| -------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `lastChangedAt`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `contributors` (names), `summary`, `changes`, `operationId`, `batch`, but without the raw snapshots |
-| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                                                                 |
+| Tool           | Input                                                      | Returns                                                                                                                                                                                                                                                                               |
+| -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `lastChangedAt`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `contributors` (names), `summary`, `changes`, `operationId`, `batch`, `undoes`, but without the raw snapshots |
+| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                                                                           |
 
 Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules in [Quests and conversations](#quests-and-conversations):
 

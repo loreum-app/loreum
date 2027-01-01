@@ -1,3 +1,4 @@
+import { omit } from "../common/utils/omit";
 import { inShownNameOrder } from "../projects/story-cutoff";
 import {
   BadRequestException,
@@ -8,12 +9,14 @@ import {
 import { promoteAfterDelete } from "../storyboard/scene-lists";
 import {
   QUEST_REF_TARGET,
+  SPECIES_FIELD_KEY,
   type EntityLife,
   type FormerSlug,
   type RelabelInput,
 } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
+import { requirementOf } from "../relationships/tree-requirements";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   assertTextsAsShown,
@@ -37,7 +40,6 @@ import { resolveTagNames } from "../tags/tag-names";
 import {
   DescribedField,
   describeFields,
-  fieldsForKind,
   FieldDefinition,
   linkedIds,
   mapLinkValues,
@@ -48,7 +50,8 @@ import {
 import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import {
-  sheetSeenBy,
+  type EntityFieldsSource,
+  entitySheetSeenBy,
   type SheetSeen,
 } from "../entity-field-schemas/wiki-sheet";
 import { CreateEntityDto } from "./dto/create-entity.dto";
@@ -111,11 +114,19 @@ import {
   writeStatuses,
 } from "./entity-statuses";
 import {
+  characterFields,
+  charactersOfSpecies,
+  speciesField,
+  speciesLinkOf,
+  withSpeciesNames,
+} from "./species-link";
+import {
   ownerFormerSlugs,
   recordFormerSlug,
   resolveEntitySlug,
   uniqueEntitySlug,
 } from "./entity-slugs";
+import { sameText } from "../common/utils/same-text";
 
 const listInclude = {
   character: true,
@@ -295,26 +306,6 @@ function relabelsWithoutGenderChange() {
 
 type ExtensionKey = "character" | "location" | "organization";
 
-/** The parts of an entity its field values are read from. */
-interface EntityFieldsSource {
-  id: string;
-  type: EntityType;
-  kind: string | null;
-  character: { customFields: unknown } | null;
-  location: { customFields: unknown } | null;
-  organization: { customFields: unknown } | null;
-  item: {
-    fields: unknown;
-    itemType: { fieldSchema: unknown; showSheetOnWiki: boolean } | null;
-  } | null;
-}
-
-/** A built-in type's schema row, as fieldsFrom reads it. */
-interface BuiltInSchemaRow {
-  fieldSchema: unknown;
-  showSheetOnWiki: boolean;
-}
-
 /** An entity row as the workspace returns it, with its stored field values. */
 interface EntityWithSheet {
   character: { customFields: Prisma.JsonValue } | null;
@@ -324,47 +315,6 @@ interface EntityWithSheet {
     fields: Prisma.JsonValue;
     itemType: { fieldSchema: Prisma.JsonValue } | null;
   } | null;
-}
-
-/**
- * The part of an entity's sheet `reader` sees (see sheetSeenBy), from its
- * stored values and, for a built-in type, the type's schema row (null when
- * the world never saved one, or for an item).
- */
-export function fieldsFrom(
-  entity: EntityFieldsSource,
-  builtIn: BuiltInSchemaRow | null,
-  reader: Visibility,
-): SheetSeen {
-  let schema: FieldDefinition[];
-  let stored: unknown;
-  let sheetShown: boolean;
-  if (entity.type === "ITEM") {
-    schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
-    stored = entity.item?.fields;
-    sheetShown = entity.item?.itemType?.showSheetOnWiki ?? true;
-  } else {
-    schema = fieldsForKind(readFieldSchema(builtIn?.fieldSchema), entity.kind);
-    stored = (entity.character ?? entity.location ?? entity.organization)
-      ?.customFields;
-    sheetShown = builtIn?.showSheetOnWiki ?? true;
-  }
-  let values =
-    stored && typeof stored === "object" && !Array.isArray(stored)
-      ? (stored as Record<string, unknown>)
-      : {};
-  if (entity.type !== "ITEM") {
-    // Values kept from another kind stay stored but aren't returned.
-    const full = readFieldSchema(builtIn?.fieldSchema);
-    const kindKeys = new Set(schema.map((f) => f.key));
-    const otherKind = new Set(
-      full.filter((f) => !kindKeys.has(f.key)).map((f) => f.key),
-    );
-    values = Object.fromEntries(
-      Object.entries(values).filter(([key]) => !otherKind.has(key)),
-    );
-  }
-  return sheetSeenBy({ fields: schema, values }, reader, entity, sheetShown);
 }
 
 /** The entries of a stored JSON object whose keys are in `keys`. */
@@ -488,11 +438,27 @@ export class EntitiesService {
     const formerSlugs = visibility.restricted
       ? []
       : await ownerFormerSlugs(db, entity);
-    const [shown] = await withSectionsFor(visibility, db, "Entity", [entity]);
+    const [withSections] = await withSectionsFor(visibility, db, "Entity", [
+      entity,
+    ]);
+    const [shown] = await withSpeciesNames(
+      db,
+      entity.projectId,
+      [withSheetSeen(withSections!, sheet)],
+      visibility,
+    );
+    const speciesCharacters = await this.imageUrls.resolve(
+      await charactersOfSpecies(db, entity.projectId, entity.id, visibility),
+      db,
+    );
     return this.withGalleryView(
       withPronounsView(
         {
-          ...withSheetSeen(toHub(shown!, calendar, lives, formerSlugs), sheet),
+          ...toHub(shown!, calendar, lives, formerSlugs),
+          speciesCharacters,
+          requirement: await requirementOf(db, entity, (id) =>
+            visibility.hides(id),
+          ),
           calculated: sheet.whole
             ? calculatedValues(sheet.fields, sheet.values, { links })
             : {},
@@ -619,7 +585,7 @@ export class EntitiesService {
       where: {
         projectId,
         type,
-        name: { equals: name.trim(), mode: "insensitive" },
+        name: sameText(name.trim()),
         ...(excludeEntityId && { id: { not: excludeEntityId } }),
         ...(type === "ITEM" && { item: { is: { itemTypeId } } }),
       },
@@ -730,7 +696,7 @@ export class EntitiesService {
       );
     }
     const { gender, pronouns, ...rest } = fields;
-    const data = await this.extensionData(
+    const data: Record<string, unknown> = await this.extensionData(
       db,
       projectId,
       "character",
@@ -739,11 +705,59 @@ export class EntitiesService {
       kind,
       writer,
     );
+    // Emptying the text of a linked species clears the link, unless the same
+    // request sets one.
+    const clearsSpecies =
+      rest.species !== undefined &&
+      rest.species.trim() === "" &&
+      !speciesLinkOf(fields.customFields);
+    if (rest.species || clearsSpecies || data.customFields !== undefined) {
+      Object.assign(
+        data,
+        await this.speciesData(
+          db,
+          projectId,
+          clearsSpecies ? "" : rest.species || undefined,
+          data.customFields ?? currentCustomFields,
+        ),
+      );
+    }
     return {
       ...data,
       ...(gender !== undefined && { gender: gender?.trim() || null }),
       ...(pronouns !== undefined && { pronouns: pronouns?.trim() || null }),
     };
+  }
+
+  /**
+   * What a write stores as a character's species while their species field
+   * links to a record: no text (see species-link.ts). Empty text clears the
+   * link. Other words than the record's name are refused. A link to a deleted
+   * record is dropped for them.
+   */
+  private async speciesData(
+    db: Tx,
+    projectId: string,
+    text: string | undefined,
+    customFields: unknown,
+  ): Promise<{ species?: null; customFields?: Prisma.InputJsonValue }> {
+    const link = speciesLinkOf(customFields);
+    if (!link || !speciesField(await characterFields(db, projectId))) return {};
+    if (text === undefined) return { species: null };
+    const kept = omit(customFields as Prisma.JsonObject, SPECIES_FIELD_KEY);
+    const unlinked = { customFields: kept as Prisma.InputJsonObject };
+    if (text === "") return { species: null, ...unlinked };
+    const linked = await db.entity.findFirst({
+      where: { projectId, id: link },
+      select: { name: true },
+    });
+    if (!linked) return unlinked;
+    if (text.trim().toLowerCase() !== linked.name.trim().toLowerCase()) {
+      throw new BadRequestException(
+        `This character's species links to "${linked.name}". Change the link in customFields.${SPECIES_FIELD_KEY}, or clear it before writing other words.`,
+      );
+    }
+    return { species: null };
   }
 
   /**
@@ -854,160 +868,20 @@ export class EntitiesService {
     input: CreateEntityDto,
     audit?: AuditContext,
   ) {
-    this.assertFieldsMatchType(input.type, input);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const dto = await this.withItemTypeId(tx, projectId, input);
-      await this.assertReferences(tx, projectId, dto);
-      await this.assertNameAvailable(
-        tx,
-        projectId,
-        dto.type,
-        dto.name,
-        dto.item?.itemTypeId ?? null,
-      );
-      const names = dto.names
-        ? await prepareNames(tx, projectId, dto.name, dto.names)
-        : [];
-      const statuses = dto.statuses
-        ? await prepareStatuses(tx, projectId, null, dto.statuses)
-        : [];
-      const slug = await uniqueEntitySlug(tx, projectId, dto.name);
-      const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
-
-      const entity = await tx.entity.create({
-        data: {
-          projectId,
-          type: dto.type,
-          name: dto.name,
-          slug,
-          kind,
-          summary: dto.summary,
-          description: dto.description,
-          backstory: dto.backstory,
-          secrets: dto.secrets,
-          notes: dto.notes,
-          imageUrl: dto.imageUrl,
-          secret: secretFlag(this.config, dto.secret),
-        },
-      });
-
-      switch (dto.type) {
-        case "CHARACTER":
-          await tx.character.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.characterData(
-                tx,
-                projectId,
-                dto.character ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "LOCATION":
-          await tx.location.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.extensionData(
-                tx,
-                projectId,
-                "location",
-                dto.location ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "ORGANIZATION":
-          await tx.organization.create({
-            data: {
-              entityId: entity.id,
-              ...(await this.extensionData(
-                tx,
-                projectId,
-                "organization",
-                dto.organization ?? {},
-                {},
-                kind,
-                // Only authors create entities.
-                Visibility.all(),
-              )),
-            },
-          });
-          break;
-        case "ITEM":
-          await tx.item.create({
-            data: {
-              entityId: entity.id,
-              itemTypeId: dto.item?.itemTypeId,
-              fields: await this.itemFieldData(
-                tx,
-                projectId,
-                dto.item?.itemTypeId,
-                dto.item?.fields ?? {},
-                {},
-              ),
-            },
-          });
-          break;
-      }
-
-      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
-      if (tagIds.length) {
-        await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({
-            projectId,
-            entityId: entity.id,
-            tagId,
-          })),
-          skipDuplicates: true,
-        });
-      }
-      await writeNames(tx, entity.id, names);
-      await writeStatuses(tx, entity.id, statuses);
-      await createSections(
-        tx,
-        this.config,
-        { projectId, model: "Entity", sent: dto, sections: dto.sections },
-        entity,
-      );
-      await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
-      await writeListKnowledge(
-        tx,
-        projectId,
-        "name",
-        entity.id,
-        dto.names ?? [],
-      );
-      await writeListKnowledge(
-        tx,
-        projectId,
-        "status",
-        entity.id,
-        dto.statuses ?? [],
-      );
-
-      await ledger.record({
-        projectId,
-        operation: "CREATE",
-        model: "Entity",
-        targetId: entity.id,
-      });
-
+      const { id } = await this.insert(tx, ledger, projectId, input);
       const calendar = await loadStatusCalendar(tx, projectId);
-      const [created] = await withAuthorSections(tx, "Entity", [
-        await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
-          include: listInclude,
-        }),
-      ]);
+      const [created] = await withSpeciesNames(
+        tx,
+        projectId,
+        await withAuthorSections(tx, "Entity", [
+          await tx.entity.findUniqueOrThrow({
+            where: { id },
+            include: listInclude,
+          }),
+        ]),
+        Visibility.all(),
+      );
       return this.imageUrls.resolve(
         withPronounsView(
           withStatusViews(withNameViews(created!, calendar), calendar),
@@ -1016,6 +890,166 @@ export class EntitiesService {
         tx,
       );
     });
+  }
+
+  /** As create, for callers that make many and don't show them. */
+  async createUnseen(
+    projectId: string,
+    input: CreateEntityDto,
+    audit: AuditContext,
+  ): Promise<{ id: string; slug: string }> {
+    return this.auditLedger.transact(audit, (tx, ledger) =>
+      this.insert(tx, ledger, projectId, input),
+    );
+  }
+
+  private async insert(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    input: CreateEntityDto,
+  ): Promise<{ id: string; slug: string }> {
+    this.assertFieldsMatchType(input.type, input);
+    const dto = await this.withItemTypeId(tx, projectId, input);
+    await this.assertReferences(tx, projectId, dto);
+    await this.assertNameAvailable(
+      tx,
+      projectId,
+      dto.type,
+      dto.name,
+      dto.item?.itemTypeId ?? null,
+    );
+    const names = dto.names
+      ? await prepareNames(tx, projectId, dto.name, dto.names)
+      : [];
+    const statuses = dto.statuses
+      ? await prepareStatuses(tx, projectId, null, dto.statuses)
+      : [];
+    const slug = await uniqueEntitySlug(tx, projectId, dto.name);
+    const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
+
+    const entity = await tx.entity.create({
+      data: {
+        projectId,
+        type: dto.type,
+        name: dto.name,
+        slug,
+        kind,
+        summary: dto.summary,
+        description: dto.description,
+        backstory: dto.backstory,
+        secrets: dto.secrets,
+        notes: dto.notes,
+        imageUrl: dto.imageUrl,
+        icon: dto.icon || null,
+        secret: secretFlag(this.config, dto.secret),
+      },
+    });
+
+    switch (dto.type) {
+      case "CHARACTER":
+        await tx.character.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.characterData(
+              tx,
+              projectId,
+              dto.character ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "LOCATION":
+        await tx.location.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.extensionData(
+              tx,
+              projectId,
+              "location",
+              dto.location ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "ORGANIZATION":
+        await tx.organization.create({
+          data: {
+            entityId: entity.id,
+            ...(await this.extensionData(
+              tx,
+              projectId,
+              "organization",
+              dto.organization ?? {},
+              {},
+              kind,
+              // Only authors create entities.
+              Visibility.all(),
+            )),
+          },
+        });
+        break;
+      case "ITEM":
+        await tx.item.create({
+          data: {
+            entityId: entity.id,
+            itemTypeId: dto.item?.itemTypeId,
+            fields: await this.itemFieldData(
+              tx,
+              projectId,
+              dto.item?.itemTypeId,
+              dto.item?.fields ?? {},
+              {},
+            ),
+          },
+        });
+        break;
+    }
+
+    const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
+    if (tagIds.length) {
+      await tx.entityTag.createMany({
+        data: tagIds.map((tagId) => ({
+          projectId,
+          entityId: entity.id,
+          tagId,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    await writeNames(tx, entity.id, names);
+    await writeStatuses(tx, entity.id, statuses);
+    await createSections(
+      tx,
+      this.config,
+      { projectId, model: "Entity", sent: dto, sections: dto.sections },
+      entity,
+    );
+    await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
+    await writeListKnowledge(tx, projectId, "name", entity.id, dto.names ?? []);
+    await writeListKnowledge(
+      tx,
+      projectId,
+      "status",
+      entity.id,
+      dto.statuses ?? [],
+    );
+
+    await ledger.record({
+      projectId,
+      operation: "CREATE",
+      model: "Entity",
+      targetId: entity.id,
+    });
+    return { id: entity.id, slug };
   }
 
   /**
@@ -1040,7 +1074,7 @@ export class EntitiesService {
     if (filters?.kind === "none") {
       where.kind = null;
     } else if (filters?.kind) {
-      where.kind = { equals: filters.kind, mode: "insensitive" as const };
+      where.kind = sameText(filters.kind);
     }
 
     // "none" lists items that belong to no custom type; without it they would
@@ -1080,22 +1114,29 @@ export class EntitiesService {
     ]);
     const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
     const shown = inShownNameOrder(visibility.hidden, rows);
+    const withSections = await withSectionsFor(
+      visibility,
+      this.prisma,
+      "Entity",
+      shown,
+    );
+    const withSpecies = await withSpeciesNames(
+      this.prisma,
+      projectId,
+      withSections.map((row) =>
+        withSheetSeen(
+          row,
+          entitySheetSeenBy(row, builtIn.get(row.type) ?? null, visibility),
+        ),
+      ),
+      visibility,
+    );
     return this.imageUrls.resolve(
-      (await withSectionsFor(visibility, this.prisma, "Entity", shown)).map(
-        (row) =>
-          withPronounsView(
-            withStatusViews(
-              withNameViews(
-                withSheetSeen(
-                  row,
-                  fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
-                ),
-                calendar,
-              ),
-              calendar,
-            ),
-            usePronouns,
-          ),
+      withSpecies.map((row) =>
+        withPronounsView(
+          withStatusViews(withNameViews(row, calendar), calendar),
+          usePronouns,
+        ),
       ),
     );
   }
@@ -1153,6 +1194,29 @@ export class EntitiesService {
     return this.findByIdWithHub(projectId, id, visibility);
   }
 
+  /** More characters of a species; see charactersOfSpecies. */
+  async speciesCharacters(
+    projectId: string,
+    slug: string,
+    visibility: Visibility,
+    offset: number,
+  ) {
+    const id = await visibility.resolveEntityAddress(
+      this.prisma,
+      projectId,
+      slug,
+    );
+    if (!id) throw new NotFoundException("Entity not found");
+    const found = await charactersOfSpecies(
+      this.prisma,
+      projectId,
+      id,
+      visibility,
+      offset,
+    );
+    return this.imageUrls.resolve(found ?? { total: 0, characters: [] });
+  }
+
   /** The same entity, by its id. */
   async findByIdWithHub(projectId: string, id: string, visibility: Visibility) {
     const entity = visibility.hides(id)
@@ -1185,7 +1249,7 @@ export class EntitiesService {
             },
             select: { fieldSchema: true, showSheetOnWiki: true },
           });
-    return fieldsFrom(entity, builtIn, reader);
+    return entitySheetSeenBy(entity, builtIn, reader);
   }
 
   /**
@@ -1235,7 +1299,7 @@ export class EntitiesService {
     );
     const sheets = rows.map((row) => ({
       id: row.id,
-      ...fieldsFrom(row, builtIn.get(row.type) ?? null, reader),
+      ...entitySheetSeenBy(row, builtIn.get(row.type) ?? null, reader),
     }));
     const linked = sheets.map((sheet) => linkedIds(sheet.fields, sheet.values));
     const { links, entities } = await loadLinkedRecords(
@@ -1271,6 +1335,24 @@ export class EntitiesService {
     audit: AuditContext | undefined,
     writer: Visibility,
   ) {
+    const { entity } = await this.updateWithEntry(
+      projectId,
+      slug,
+      dto,
+      audit,
+      writer,
+    );
+    return entity;
+  }
+
+  /** Like `update`, and also names the history entry it recorded, if any. */
+  async updateWithEntry(
+    projectId: string,
+    slug: string,
+    dto: EntityChanges,
+    audit: AuditContext | undefined,
+    writer: Visibility,
+  ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const { id } = await this.applyUpdate(
         tx,
@@ -1281,7 +1363,7 @@ export class EntitiesService {
         writer,
         audit,
       );
-      return this.hubView(
+      const entity = await this.hubView(
         tx,
         await tx.entity.findUniqueOrThrow({
           where: { id },
@@ -1292,6 +1374,10 @@ export class EntitiesService {
         // name the character goes by.
         namesTheCharacter(dto) ? await writer.refreshed(tx) : writer,
       );
+      return {
+        entity,
+        historyEntryId: ledger.entryIdFor("Entity", id) ?? null,
+      };
     });
   }
 
@@ -1433,6 +1519,7 @@ export class EntitiesService {
         ? await this.checkedKind(tx, projectId, entity.type, dto.kind)
         : entity.kind;
     if (dto.kind !== undefined) data.kind = kind;
+    if (dto.icon !== undefined) data.icon = dto.icon || null;
     if (dto.summary !== undefined) data.summary = dto.summary;
     if (writer.restricted) await assertTextsAsShown(tx, id, dto, writer);
     const { texts, sectionsChanged } = await saveSections(tx, this.config, {

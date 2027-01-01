@@ -1,4 +1,11 @@
+import {
+  WORLD_KIND_RULES,
+  type ProjectSummaryAttention,
+  type ProjectSummaryWriting,
+} from "@loreum/types";
 import { shownTagWhere } from "../tags/tags.service";
+import { countItemsByType } from "../entity-types/entity-types.service";
+import { mapsShownTo } from "../maps/map-contents";
 import { statusCalendarOf } from "../entities/entity-statuses";
 import { momentView } from "../knowledge/moment-view";
 import { storedPlayersNow } from "../world-access/world-knowledge";
@@ -175,14 +182,23 @@ export class ProjectsService {
     private accessChanges: AccessChanges,
   ) {}
 
-  /** Without a `kind`, a world is a story. */
-  async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
+  /**
+   * Without a `kind`, a world is a story. A job that may run twice gives the
+   * new world's `id`, so that it can't make two.
+   */
+  async create(
+    userId: string,
+    dto: CreateProjectDto,
+    audit?: AuditContext,
+    id?: string,
+  ) {
     const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.planLimits.assertRoomForWorld(tx, userId);
       const created = await tx.project.create({
         data: {
+          id,
           name: dto.name,
           slug,
           description: dto.description?.trim() || null,
@@ -231,6 +247,10 @@ export class ProjectsService {
       works,
       tags,
       quests,
+      maps,
+      { entityTypes, untypedItems },
+      writing,
+      attention,
     ] = await Promise.all([
       this.prisma.entity.groupBy({
         by: ["type"],
@@ -257,6 +277,16 @@ export class ProjectsService {
       this.prisma.quest.count({
         where: { projectId, ...reader.where.quest() },
       }),
+      this.prisma.map.count({ where: { projectId, ...mapsShownTo(reader) } }),
+      countItemsByType(this.prisma, projectId, reader),
+      this.countWriting(projectId, reader),
+      reader.audience === "author"
+        ? this.countAttention(
+            projectId,
+            this.config.quests.enabled &&
+              WORLD_KIND_RULES[project.kind].hasQuests,
+          )
+        : undefined,
     ]);
     const entities: Record<string, number> = {};
     for (const row of byType) entities[row.type] = row._count._all;
@@ -289,6 +319,8 @@ export class ProjectsService {
       },
       counts: {
         entities,
+        entityTypes,
+        untypedItems,
         relationships,
         loreArticles: lore,
         timelineEvents: events,
@@ -297,8 +329,72 @@ export class ProjectsService {
         works,
         tags,
         quests,
+        maps,
       },
+      ...(writing && { writing }),
+      ...(attention && { attention }),
     };
+  }
+
+  /**
+   * Scenes and the words stored with them. A reader gets what the story pages
+   * show them: the scenes they may see, words of published works only, and no
+   * draft statuses. Undefined while they can't open the storyboard.
+   */
+  private async countWriting(
+    projectId: string,
+    reader: Visibility,
+  ): Promise<ProjectSummaryWriting | undefined> {
+    if (!reader.readsStoryboard) return undefined;
+    if (reader.restricted) {
+      const where = { projectId, ...reader.where.scene() };
+      const [scenes, published] = await Promise.all([
+        this.prisma.scene.count({ where }),
+        this.prisma.scene.aggregate({
+          where: { ...where, chapter: { work: { publishManuscript: true } } },
+          _sum: { wordCount: true },
+        }),
+      ]);
+      return { words: published._sum.wordCount ?? 0, scenes };
+    }
+    const byStatus = await this.prisma.scene.groupBy({
+      by: ["draftStatus"],
+      where: { projectId },
+      _count: { _all: true },
+      _sum: { wordCount: true },
+    });
+    const writing = {
+      words: 0,
+      scenes: 0,
+      scenesByDraftStatus: { outline: 0, drafting: 0, revising: 0, final: 0 },
+    };
+    for (const { draftStatus, _count, _sum } of byStatus) {
+      writing.words += _sum.wordCount ?? 0;
+      writing.scenes += _count._all;
+      writing.scenesByDraftStatus[draftStatus] = _count._all;
+    }
+    return writing;
+  }
+
+  /** What authors may want to finish; for authors only. */
+  private async countAttention(
+    projectId: string,
+    hasQuests: boolean,
+  ): Promise<ProjectSummaryAttention> {
+    const [charactersWithoutDescription, questsWithoutGiver] =
+      await Promise.all([
+        this.prisma.entity.count({
+          where: {
+            projectId,
+            type: "CHARACTER",
+            OR: [{ description: null }, { description: "" }],
+          },
+        }),
+        hasQuests
+          ? this.prisma.quest.count({ where: { projectId, giverId: null } })
+          : 0,
+      ]);
+    return { charactersWithoutDescription, questsWithoutGiver };
   }
 
   async findAllByUser(userId: string) {

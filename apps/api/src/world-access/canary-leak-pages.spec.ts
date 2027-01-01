@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import type { FieldDefinition, SpeciesCharacters } from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
@@ -600,9 +601,10 @@ describe("Canary leak test: pages and AI connections (integration)", () => {
       ownerCategories: ["Legends", "Zqxcanary Dossiers"],
       playerCategories: ["Legends"],
       publicCategories: ["Legends"],
-      ownerTypes: ["Creatures", "Weapons", "Zqxcanary Relics"],
-      playerTypes: ["Creatures", "Weapons"],
-      publicTypes: ["Creatures"],
+      ownerTypes: ["Creatures", "Species", "Weapons", "Zqxcanary Relics"],
+      // Species has a record that everyone may see, besides the secret one.
+      playerTypes: ["Creatures", "Species", "Weapons"],
+      publicTypes: ["Creatures", "Species"],
       playerTagCount: 0,
     });
   });
@@ -637,6 +639,117 @@ describe("Canary leak test: pages and AI connections (integration)", () => {
       giver: null,
       reward: "A lamp",
     });
+  });
+
+  it("names a species in lists only where the character's page does, and never a secret one", async () => {
+    const schemaPath = `/v1/projects/${slug}/entity-schemas/CHARACTER`;
+    const saved = (await as(owner, "get", schemaPath).expect(200))
+      .body as FieldDefinition[];
+    const readers: [string, Session | null, string][] = [
+      ["public", null, `/v1/worlds/${slug}/entities`],
+      ["player", player, `/v1/projects/${slug}/entities`],
+    ];
+    const seen = async () => {
+      const found: string[] = [];
+      for (const [who, session, path] of readers) {
+        const list = (await as(session, "get", path).expect(200)).body as {
+          slug: string;
+          character: { species: string | null } | null;
+        }[];
+        for (const name of ["kael", "orlan"]) {
+          const page = await as(session, "get", `${path}/${name}`).expect(200);
+          const row = list.find((entity) => entity.slug === name)!;
+          found.push(
+            `${who} ${name}: ${row.character!.species}, ${page.body.character.species}`,
+          );
+        }
+      }
+      return found;
+    };
+
+    expect(await seen()).toEqual([
+      "public kael: null, null",
+      "public orlan: Marshfolk, Marshfolk",
+      "player kael: null, null",
+      "player orlan: Marshfolk, Marshfolk",
+    ]);
+    await as(owner, "put", schemaPath)
+      .send({
+        fieldSchema: saved.map((field) =>
+          field.key === "species" ? { ...field, placement: "sheet" } : field,
+        ),
+        showSheetOnWiki: false,
+      })
+      .expect(200);
+    try {
+      expect(await seen()).toEqual([
+        "public kael: null, null",
+        "public orlan: null, null",
+        "player kael: null, null",
+        "player orlan: null, null",
+      ]);
+    } finally {
+      await as(owner, "put", schemaPath)
+        .send({ fieldSchema: saved, showSheetOnWiki: true })
+        .expect(200);
+    }
+  });
+
+  it("lists and counts on a species' page only the characters whose species the reader sees", async () => {
+    const schemaPath = `/v1/projects/${slug}/entity-schemas/CHARACTER`;
+    const saved = (await as(owner, "get", schemaPath).expect(200))
+      .body as FieldDefinition[];
+    const seen = async (session: Session | null, path: string) => {
+      const list = (await as(session, "get", `${path}/species-characters`))
+        .body as SpeciesCharacters;
+      const page = await as(session, "get", path).expect(200);
+      // The page has the first characters, or null for none.
+      expect(page.body.speciesCharacters).toEqual(list.total ? list : null);
+      return [list.total, ...list.characters.map(({ name }) => name)];
+    };
+    const everyone = async () => ({
+      owner: await seen(owner, `/v1/projects/${slug}/entities/marshfolk`),
+      player: await seen(player, `/v1/projects/${slug}/entities/marshfolk`),
+      public: await seen(null, `/v1/worlds/${slug}/entities/marshfolk`),
+    });
+    const forOwner = [3, "Orlan", "Zqxcanary Later", "Zqxcanary Marsh Spy"];
+
+    expect(await everyone()).toEqual({
+      owner: forOwner,
+      player: [2, "Early Name", "Orlan"],
+      public: [2, "Early Name", "Orlan"],
+    });
+    // A secret species has no page to list them on.
+    await as(
+      player,
+      "get",
+      `/v1/projects/${slug}/entities/zqxcanary-kin/species-characters`,
+    ).expect(404);
+    await as(
+      null,
+      "get",
+      `/v1/worlds/${slug}/entities/zqxcanary-kin/species-characters`,
+    ).expect(404);
+
+    await as(owner, "put", schemaPath)
+      .send({
+        fieldSchema: saved.map((field) =>
+          field.key === "species" ? { ...field, placement: "sheet" } : field,
+        ),
+        showSheetOnWiki: false,
+      })
+      .expect(200);
+    try {
+      expect(await everyone()).toEqual({
+        owner: forOwner,
+        player: [0],
+        public: [0],
+      });
+    } finally {
+      await as(owner, "put", schemaPath)
+        .send({ fieldSchema: saved, showSheetOnWiki: true })
+        .expect(200);
+    }
   });
 
   it("doesn't pass a secret linked record's values to the player's calculated sheet", async () => {

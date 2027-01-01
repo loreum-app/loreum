@@ -14,6 +14,7 @@ import {
 } from "../../images/edge-cache-purger";
 import { TextDocuments } from "../../collab/documents/text-documents";
 import { ladderBackoff } from "../retry-ladder";
+import { ImportsService } from "../../imports/imports.service";
 import { OAuthClientsService } from "../../oauth/oauth-clients.service";
 
 // Purges use the retry ladder; the scheduled jobs keep the queue's default.
@@ -36,6 +37,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private planLimits: PlanLimitsService,
     private complimentaryPlans: ComplimentaryPlansService,
     private textDocuments: TextDocuments,
+    private imports: ImportsService,
   ) {
     super();
   }
@@ -52,6 +54,12 @@ export class MaintenanceProcessor extends WorkerHost {
         case "image-sweep":
           await this.imageSweep.sweep();
           break;
+
+        case "import-sweep": {
+          const deleted = await this.imports.sweep();
+          if (deleted) this.logger.log(`Deleted ${deleted} old imports`);
+          break;
+        }
 
         case "purge-image-cache":
           await this.edgeCache.purge((job.data as PurgeImageCache).imageIds);

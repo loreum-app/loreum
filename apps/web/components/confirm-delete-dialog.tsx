@@ -23,6 +23,7 @@ export function ConfirmDeleteDialog({
   description,
   children,
   confirmLabel = "Delete",
+  pendingLabel = "Deleting...",
   confirmDisabled = false,
   onConfirm,
 }: {
@@ -33,6 +34,8 @@ export function ConfirmDeleteDialog({
   /** More about what the delete does, under the description. */
   children?: React.ReactNode;
   confirmLabel?: string;
+  /** On the button while `onConfirm` runs. */
+  pendingLabel?: string;
   /** Holds the delete back, such as while its effects are being loaded. */
   confirmDisabled?: boolean;
   onConfirm: () => Promise<void>;
@@ -92,7 +95,7 @@ export function ConfirmDeleteDialog({
             onClick={handleConfirm}
             disabled={pending || confirmDisabled}
           >
-            {pending ? "Deleting..." : confirmLabel}
+            {pending ? pendingLabel : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

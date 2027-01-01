@@ -7,6 +7,12 @@
 
 import { afterAll, afterEach } from "vitest";
 import {
+  checkHistoryCoverage,
+  closeHistoryCoverage,
+  installHistoryCoverage,
+  takeHistoryProblems,
+} from "./history-coverage";
+import {
   installOverlappingQueryGuard,
   takeOverlappingQueries,
 } from "./overlapping-query-guard";
@@ -54,6 +60,17 @@ for (const name of [
   process.env[name] = "";
 }
 
+// Fails any test that changes a world in a way its history doesn't hold.
+installHistoryCoverage();
+afterEach(failOnHistoryProblems);
+afterAll(async () => {
+  try {
+    await failOnHistoryProblems();
+  } finally {
+    await closeHistoryCoverage();
+  }
+});
+
 // Fails any test, or a file's afterAll hooks, that sends a query on a
 // connection still running another.
 installOverlappingQueryGuard();
@@ -75,6 +92,12 @@ function failOnStripeRequests(): void {
       blocked.map((error) => error.message).join("\n"),
     );
   }
+}
+
+async function failOnHistoryProblems(): Promise<void> {
+  await checkHistoryCoverage();
+  const problems = takeHistoryProblems();
+  if (problems.length > 0) throw new Error(problems.join("\n"));
 }
 
 function failOnOverlappingQueries(): void {

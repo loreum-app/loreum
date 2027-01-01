@@ -3,9 +3,10 @@ import type {
   StoryCondition,
   StoryOutcome,
 } from "@loreum/types";
+import { omit } from "../common/utils/omit";
 import type { Tx } from "../audit/record-snapshot";
 import { factUsesSelect, usesView } from "../story-facts/fact-uses";
-import { inReadingOrder } from "./line-rules";
+import { inReadingOrder, openLineIn, takesOutcomes } from "./line-rules";
 import { entityRef, entityRefSelect } from "./linked-records";
 
 /** An ending as the cards that use its conversation show it. */
@@ -18,12 +19,21 @@ export interface ConversationEnding {
   makesTrue: string[];
 }
 
+/** Where a conversation can lead a quest. */
+export interface ConversationPaths {
+  /** In the order they are read. */
+  endings: ConversationEnding[];
+  /** See QuestNode in @loreum/types. */
+  takesOutcomes: boolean;
+  openLineId: string | null;
+}
+
 export interface ConversationOutline {
   lineCount: number;
   /** Who speaks, each once, by their first line. */
   speakers: QuestEntityRef[];
-  /** In the order they are read; empty unless asked for. */
-  endings: ConversationEnding[];
+  /** Null unless asked for. */
+  paths: ConversationPaths | null;
 }
 
 /** Who speaks in lines given in reading order, each once, by first line. */
@@ -41,16 +51,16 @@ export function speakersOf(
 
 /**
  * What lists and flowcharts show of conversations, by conversation id. The
- * texts of lines are not loaded, apart from those of the endings with
- * `endings`. Where a line comes in the conversation depends on every line
- * above it, so the tree is loaded too, without texts, for the conversations
- * where there is an order to find: those with several speakers or endings.
+ * texts of lines are not loaded, apart from those of the endings with `paths`.
+ * Where a line comes in the conversation depends on every line above it, so
+ * the tree is loaded too, without texts: with `paths` for every conversation,
+ * and otherwise for those with several speakers to put in order.
  */
 export async function conversationOutlines(
   db: Tx,
   projectId: string,
   conversationIds: readonly string[],
-  { endings: withEndings = false }: { endings?: boolean } = {},
+  { paths: withPaths = false }: { paths?: boolean } = {},
 ): Promise<Map<string, ConversationOutline>> {
   const ids = [...new Set(conversationIds)];
   if (!ids.length) return new Map();
@@ -61,7 +71,7 @@ export async function conversationOutlines(
       where: ofThese,
       _count: { _all: true },
     }),
-    withEndings
+    withPaths
       ? db.conversationLine.findMany({
           where: { ...ofThese, kind: "ENDING" },
           select: {
@@ -90,9 +100,7 @@ export async function conversationOutlines(
     db.conversationLine.findMany({
       where: {
         conversationId: {
-          in: ids.filter(
-            (id) => speakerIdsOf(id).length > 1 || endingsOf(id).length > 1,
-          ),
+          in: ids.filter((id) => withPaths || speakerIdsOf(id).length > 1),
         },
       },
       select: {
@@ -100,6 +108,7 @@ export async function conversationOutlines(
         conversationId: true,
         parentId: true,
         sortOrder: true,
+        kind: true,
         speakerId: true,
       },
     }),
@@ -125,12 +134,20 @@ export async function conversationOutlines(
               speaker: personById.get(speakerId) ?? null,
             })),
           ),
-          endings: endingsOf(id)
-            .sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0))
-            .map(({ conversationId: _, factUses, ...ending }) => ({
-              ...ending,
-              ...usesView(factUses),
-            })),
+          paths: withPaths
+            ? {
+                endings: endingsOf(id)
+                  .sort(
+                    (a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0),
+                  )
+                  .map(({ factUses, ...ending }) => ({
+                    ...omit(ending, "conversationId"),
+                    ...usesView(factUses),
+                  })),
+                takesOutcomes: takesOutcomes(inOrder),
+                openLineId: openLineIn(inOrder),
+              }
+            : null,
         },
       ];
     }),

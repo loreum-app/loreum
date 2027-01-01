@@ -27,7 +27,8 @@ export default function WorldsDocsPage() {
         MCP URL. World-wide settings, including visibility, timeline
         configuration, connected AI apps, API keys, and{" "}
         <DocLink href="/docs/export">exports</DocLink>, are under{" "}
-        <Ui>Settings</Ui> in the world sidebar.
+        <Ui>Settings</Ui> in the world sidebar. Renaming a world changes its web
+        address, so old links to it stop working.
       </P>
 
       <H3 id="templates">Templates</H3>
@@ -140,13 +141,13 @@ export default function WorldsDocsPage() {
 
       <H2 id="custom-types">Custom types</H2>
       <P>
-        Use <Ui>Add new type</Ui> in the world sidebar to define types such as
-        weapons, spells, ships, or species. A type has a name, an icon chosen
-        from the icon picker, a colour, and its own list of fields. Open the
-        type&apos;s list page and choose <Ui>Fields</Ui> to define them, or use{" "}
-        <Ui>Edit fields</Ui> when editing the type. Deleting a type that still
-        holds entities asks whether to move those entities to another type or
-        delete them.
+        Use <Ui>Add new type</Ui> in the world sidebar and choose{" "}
+        <Ui>Your own</Ui> to define types such as weapons or ships. A type has a
+        name, an icon chosen from the icon picker, a colour, and its own list of
+        fields. Open the type&apos;s list page and choose <Ui>Fields</Ui> to
+        define them, or use <Ui>Edit fields</Ui> when editing the type. Deleting
+        a type that still holds entities asks whether to move those entities to
+        another type or delete them.
       </P>
       <P>
         Fields can describe game stats. A number field can have a unit such as
@@ -155,18 +156,41 @@ export default function WorldsDocsPage() {
         Fields marked as required are asked for when you create a new entry.
       </P>
 
+      <H3 id="ready-made-types">Ready-made types</H3>
+      <P>
+        Use <Ui>Add new type</Ui> in the world sidebar, or <Ui>Add a type</Ui>{" "}
+        on the Entities page, and choose <Ui>Ready-made</Ui> to add species,
+        cultures, languages, magic systems, spells and abilities, or
+        technologies with their fields and a stat sheet already set up. They
+        work like types you made yourself, so you can rename them and change or
+        delete their fields. If your world already has a type with the same
+        name, Loreum uses that type and adds only the links between the types.
+      </P>
+      <P>
+        With species added, a character&apos;s species links to a record of its
+        own instead of being plain text. Loreum can make those records from the
+        species you have already written on your characters. A species stays as
+        text if it is longer than 100 characters, contains <Code>[[ ]]</Code> or{" "}
+        <Code>|</Code>, or the character&apos;s kind has no species field. A
+        species&apos; page lists its characters. A species that is marked secret
+        stays hidden from players and the public wiki, also on the characters
+        that have it.
+      </P>
+
       <H2 id="custom-fields">Custom fields</H2>
       <P>
         Characters, locations, organizations, and your own types can carry extra
         fields you define for each world, such as a rank, hit points, or a table
         of weapons. Open the type&apos;s list page and choose{" "}
-        <Ui>Fields and sheet</Ui> to design them. Each field is shown either in
-        the summary, beside the page&apos;s text and in the wiki&apos;s infobox,
-        or on the sheet in the main column, grouped by section. Fields can hold
-        text, numbers, choices, dates, links, dice, pools, tables, and values
-        calculated from a formula. In the workspace, a record whose sheet is
-        blank shows one line with <Ui>Fill in the sheet</Ui>, and the wiki shows
-        only the sheet fields that have a value.
+        <Ui>Fields and sheet</Ui> to design them, or choose the type under{" "}
+        <Ui>Settings</Ui>, then <Ui>Custom fields</Ui>. Each field is shown
+        either in the summary, beside the page&apos;s text and in the
+        wiki&apos;s infobox, or on the sheet in the main column, grouped by
+        section. Fields can hold text, numbers, choices, dates, links, dice,
+        pools, tables, and values calculated from a formula. In the workspace, a
+        character, location, or organization whose sheet is blank shows one line
+        with <Ui>Fill in the sheet</Ui>, and the wiki shows only the sheet
+        fields that have a value.
       </P>
       <P>
         <DocLink href="/docs/sheets">Sheets and formulas</DocLink> explains each

@@ -140,7 +140,7 @@ export function WorldBible() {
   const busy = loading || preparing !== null;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
+    <>
       <h1>World bible</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Print the world, or save it as a PDF from the print window.
@@ -245,7 +245,7 @@ export function WorldBible() {
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 

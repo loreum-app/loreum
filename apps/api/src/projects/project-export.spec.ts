@@ -29,6 +29,7 @@ import {
   createTestApp,
   giveSubscription,
 } from "../test/helpers";
+import { allowIncompleteEntries } from "../test/history-coverage";
 import { blocksOf, paragraph, section } from "../test/shared-text";
 
 interface Session {
@@ -111,6 +112,7 @@ describe("Project export (integration)", () => {
    * becomes "sibling".
    */
   async function holdRelationshipEdit() {
+    allowIncompleteEntries();
     let commit!: () => void;
     const held = new Promise<void>((resolve) => (commit = resolve));
     let written!: () => void;
@@ -272,6 +274,7 @@ describe("Project export (integration)", () => {
         "entityFieldSchemas",
         "builtInTypeAppearances",
         "relationships",
+        "treeLayouts",
         "eras",
         "timelineEvents",
         "loreCategories",
@@ -283,6 +286,7 @@ describe("Project export (integration)", () => {
         "works",
         "chapters",
         "scenes",
+        "scriptTracks",
         "storyFacts",
         "storyFactUses",
         "quests",
@@ -664,6 +668,7 @@ describe("Project export (integration)", () => {
         "scenes",
         "quests",
         "conversations",
+        "scriptTracks",
       ];
       const WHOLE = [
         "project",
@@ -1185,6 +1190,7 @@ describe("Project export (integration)", () => {
               questId: quest.id,
               fromNodeId: "cardlaunch0000000000",
               toNodeId: "cardbriefing00000000",
+              points: [{ x: 120, y: 40 }],
             },
           });
         });
@@ -1201,7 +1207,9 @@ describe("Project export (integration)", () => {
                 { kind: "CONVERSATION" },
                 { title: "Launch", characters: [{ entityId: leia.id }] },
               ],
-              paths: [{ id: "pathlaunch0000000000" }],
+              paths: [
+                { id: "pathlaunch0000000000", points: [{ x: 120, y: 40 }] },
+              ],
             },
           ]);
           expect(res.body.conversations).toMatchObject([
@@ -1305,6 +1313,7 @@ describe("Project export (integration)", () => {
     });
 
     it("includes a change whose transaction was still open during the previous export, however old its timestamp", async () => {
+      allowIncompleteEntries();
       let commit!: () => void;
       const held = new Promise<void>((resolve) => (commit = resolve));
       let written!: () => void;

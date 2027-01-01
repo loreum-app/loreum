@@ -12,7 +12,10 @@ export interface ComboboxOption {
 }
 
 interface ComboboxProps {
-  /** The trigger's id, so a `<label htmlFor>` can name it. */
+  /**
+   * The trigger's id, so a `<label htmlFor>` can name it. Render the label
+   * together with the combobox: one that is added later isn't found.
+   */
   id?: string;
   options: ComboboxOption[];
   /** The selected option's value, or "" for no selection. */
@@ -24,6 +27,8 @@ interface ComboboxProps {
   emptyMessage?: string;
   /** Label of the row that clears the selection. The row shows while a value is set. */
   clearLabel?: string;
+  /** false leaves out the row that clears, where something must be selected. */
+  clearable?: boolean;
   /**
    * Enables a create row at the end of the list. Called with the trimmed
    * search text, which is "" when nothing was typed. The combobox closes; the
@@ -43,9 +48,12 @@ interface ComboboxProps {
   maxLength?: number;
   /**
    * Enter in the search field creates with the typed text, as the create row
-   * does. Enter on a focused row still activates that row.
+   * does, where it otherwise chooses the first match. Enter on a focused row
+   * still activates that row.
    */
   createOnEnter?: boolean;
+  /** Names the trigger where no visible label does. The value is added to it. */
+  "aria-label"?: string;
   /** Ids of elements that describe the trigger, such as a hint below it. */
   "aria-describedby"?: string;
   className?: string;
@@ -66,21 +74,41 @@ export function Combobox({
   searchPlaceholder = "Search...",
   emptyMessage = "No results found.",
   clearLabel = "Clear selection",
+  clearable = true,
   onCreate,
   createLabel = "New",
   createNeedsQuery = false,
   searchFromValue = false,
   maxLength,
   createOnEnter = false,
+  "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
   className,
   disabled,
   finalFocus,
 }: ComboboxProps) {
+  const ownId = React.useId();
+  const triggerId = id ?? ownId;
+  const valueId = `${ownId}-value`;
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
+  const [labelIds, setLabelIds] = React.useState("");
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const popupRef = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    const labels = Array.from(triggerRef.current?.labels ?? []);
+    labels.forEach((label, index) => {
+      label.id ||= `${ownId}-label-${index}`;
+    });
+    setLabelIds(labels.map((label) => label.id).join(" "));
+  }, [triggerId, ownId]);
+
+  // A label takes the place of a button's text, which would leave the value
+  // out of the name, so the name is put together from both. With aria-label,
+  // the trigger's own id stands for the aria-label.
+  const namedBy = ariaLabel ? triggerId : labelIds;
 
   const filtered = React.useMemo(() => {
     if (!query) return options;
@@ -94,6 +122,11 @@ export function Combobox({
 
   const selected = options.find((o) => o.value === value);
   const trimmedQuery = query.trim();
+  /** What Enter in the search field chooses. */
+  const firstMatch =
+    filtered.find(
+      (o) => o.label.toLowerCase() === trimmedQuery.toLowerCase(),
+    ) ?? filtered[0];
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -134,9 +167,12 @@ export function Combobox({
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>
       <PopoverPrimitive.Trigger
-        id={id}
+        ref={triggerRef}
+        id={triggerId}
         disabled={disabled}
         data-placeholder={selected ? undefined : ""}
+        aria-label={ariaLabel}
+        aria-labelledby={namedBy ? `${namedBy} ${valueId}` : undefined}
         aria-describedby={ariaDescribedBy}
         className={cn(
           "flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input-fill/30 dark:hover:bg-input-fill/50",
@@ -144,7 +180,7 @@ export function Combobox({
           className,
         )}
       >
-        <span className="min-w-0 truncate" title={selected?.label}>
+        <span id={valueId} className="min-w-0 truncate" title={selected?.label}>
           {selected ? selected.label : placeholder}
         </span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -173,15 +209,12 @@ export function Combobox({
                 onChange={(e) => setQuery(e.target.value)}
                 onFocus={(e) => e.currentTarget.select()}
                 onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    createOnEnter &&
-                    onCreate &&
-                    trimmedQuery
-                  ) {
-                    e.preventDefault();
-                    handleCreate();
-                  }
+                  // Enter that ends composing a character isn't a choice.
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  if (!trimmedQuery) return;
+                  e.preventDefault();
+                  if (createOnEnter && onCreate) handleCreate();
+                  else if (firstMatch) choose(firstMatch.value);
                 }}
                 maxLength={maxLength}
                 placeholder={searchPlaceholder}
@@ -190,7 +223,7 @@ export function Combobox({
                 autoFocus
               />
             </div>
-            {selected && (
+            {selected && clearable && (
               <div className="border-b p-1">
                 <button
                   type="button"

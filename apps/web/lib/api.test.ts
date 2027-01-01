@@ -47,6 +47,25 @@ describe("api", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("says how long the server asks to wait before another try", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("{}", { status: 429, headers: { "Retry-After": "12" } }),
+      ),
+    );
+    await expect(api("/projects")).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 12,
+    });
+
+    vi.stubGlobal("fetch", mockFetch(429, "{}"));
+    await expect(api("/projects")).rejects.toMatchObject({
+      retryAfterSeconds: null,
+    });
+  });
+
   it("raises the server's message so callers can show it verbatim", async () => {
     vi.stubGlobal(
       "fetch",

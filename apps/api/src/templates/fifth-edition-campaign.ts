@@ -776,6 +776,7 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
   customTypes: [
     {
       key: "spells",
+      readyMade: "spell",
       name: "Spells",
       description:
         'Spells, including homebrew ones. Link a character to a spell with a "Knows" relationship (read back as "Known by"), or "Has prepared" ("Prepared by") for prepared spells.',

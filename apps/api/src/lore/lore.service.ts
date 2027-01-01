@@ -24,6 +24,7 @@ import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
 import { infoboxOf } from "./infobox";
 import { createSections, saveSections } from "../sections/section-writes";
 import { withAuthorSections } from "../sections/section-reads";
+import { sameText } from "../common/utils/same-text";
 
 const articleInclude = {
   entities: {
@@ -208,9 +209,7 @@ export class LoreService {
     };
 
     if (filters?.category) {
-      where.category = {
-        name: { equals: filters.category.trim(), mode: "insensitive" },
-      };
+      where.category = { name: sameText(filters.category.trim()) };
     }
 
     if (filters?.q) {

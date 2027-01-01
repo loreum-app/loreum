@@ -5,6 +5,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { BuiltInEntityType } from "@loreum/types";
 import { AppConfig } from "../config/app.config";
+import { speciesFieldInUse } from "../entities/species-link";
 import { nameFields } from "../projects/export/field-export-names";
 import type { Visibility } from "../world-access/visibility";
 import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
@@ -198,6 +199,19 @@ export class EntityFieldSchemasService {
             },
             this.config.quests.enabled,
           );
+      if (entityType === "CHARACTER") {
+        const inUse = await speciesFieldInUse(
+          tx,
+          projectId,
+          storedFields,
+          prepared,
+        );
+        if (inUse) {
+          throw new BadRequestException(
+            `The "${inUse.label}" field can't be removed or changed to another type while ${inUse.characters} to a species with it. Clear their species first.`,
+          );
+        }
+      }
       const value = fieldSchemaJson(prepared);
       if (!switchOnly) await nameFields(tx, projectId, entityType);
       const saved = await tx.entityFieldSchema.upsert({

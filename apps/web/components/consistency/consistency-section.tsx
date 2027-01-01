@@ -93,7 +93,7 @@ function Report({ projectSlug }: { projectSlug: string }) {
   const openCount = problems.filter(({ dismissed }) => !dismissed).length;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
@@ -105,7 +105,7 @@ function Report({ projectSlug }: { projectSlug: string }) {
           </h1>
           <p className="mt-1.5 text-muted-foreground">
             Finds dates, names, relationships, and links that don&apos;t fit
-            together. It changes nothing.
+            together.
           </p>
         </div>
         <Button variant="outline" disabled={checking} onClick={checkAgain}>
@@ -125,8 +125,8 @@ function Report({ projectSlug }: { projectSlug: string }) {
                 role="note"
                 className="rounded-xl border bg-muted/50 px-4 py-3 text-sm"
               >
-                There are more problems than this list holds. Fix some of these
-                and check again.
+                There are more problems than fit here. Fix some of these and
+                check again.
               </p>
             )}
             <p role="status" className="flex items-center gap-2 text-sm">
@@ -136,8 +136,7 @@ function Report({ projectSlug }: { projectSlug: string }) {
                   className="size-4 text-muted-foreground"
                 />
               )}
-              {openCount === 0 ? "No problems found in" : "Checked"} the dates,
-              names, and links of{" "}
+              {openCount === 0 ? "No problems found in" : "Checked"}{" "}
               {counted(result.entityCount, "entity", "entities")} and{" "}
               {counted(result.eventCount, "event", "events")}.
             </p>
@@ -149,6 +148,6 @@ function Report({ projectSlug }: { projectSlug: string }) {
           onDismiss={readOnly ? null : dismiss}
         />
       </div>
-    </div>
+    </>
   );
 }

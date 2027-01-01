@@ -21,6 +21,7 @@ export const FANTASY_NOVEL: WorldTemplate = {
   customTypes: [
     {
       key: "magic-systems",
+      readyMade: "magic_system",
       name: "Magic systems",
       description:
         "How magic works in this world: where it comes from, what it costs, and what it can't do.",

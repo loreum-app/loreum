@@ -3,7 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { EntityNameBoundInput, Relationship } from "@loreum/types";
+import type {
+  EntityNameBoundInput,
+  Relationship,
+  RelationshipMeaning,
+} from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
@@ -18,7 +22,9 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
+import { TreeLayoutsService } from "./tree-layouts.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import { CreateLinkedEntityDto } from "./dto/create-linked-entity.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   loadRelationships,
@@ -28,6 +34,8 @@ import {
 } from "./relationship-view";
 import {
   assertKindFits,
+  assertMeaningFits,
+  assertMeaningIsNew,
   assertNoMembershipOverlap,
   MAX_LABEL_LENGTH,
   prepareBounds,
@@ -44,13 +52,15 @@ export class RelationshipsService {
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
     private entitiesService: EntitiesService,
+    private treeLayouts: TreeLayoutsService,
   ) {}
 
+  /** Also returns the history entry that undoes it. */
   async create(
     projectId: string,
     dto: CreateRelationshipDto,
     audit?: AuditContext,
-  ) {
+  ): Promise<{ relationship: Relationship; historyEntryId: string | null }> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const source = await this.entitiesService.findBySlug(
         projectId,
@@ -65,6 +75,7 @@ export class RelationshipsService {
 
       const kind = dto.kind ?? "general";
       assertKindFits(kind, source, target);
+      assertMeaningFits(dto.meaning, kind, source.id, target.id);
       const { label, targetLabel } = prepareLabels(dto);
       const bounds = await prepareBounds(tx, projectId, label, dto, null);
       if (kind === "membership") {
@@ -78,6 +89,16 @@ export class RelationshipsService {
           { character: source.name, organization: target.name },
         );
       }
+      if (dto.meaning) {
+        await assertMeaningIsNew(
+          tx,
+          projectId,
+          null,
+          dto.meaning,
+          source,
+          target,
+        );
+      }
 
       const created = await tx.relationship.create({
         data: {
@@ -85,6 +106,7 @@ export class RelationshipsService {
           sourceEntityId: source.id,
           targetEntityId: target.id,
           kind,
+          meaning: dto.meaning,
           label,
           targetLabel,
           description: dto.description,
@@ -112,8 +134,59 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return this.workspaceView(tx, projectId, created);
+      return {
+        relationship: await this.workspaceView(tx, projectId, created),
+        historyEntryId: ledger.entryIdFor("Relationship", created.id) ?? null,
+      };
     });
+  }
+
+  /**
+   * Creates an entity and its relationship to an existing one, both or
+   * neither. The history entry undoes both.
+   */
+  async createLinkedEntity(
+    projectId: string,
+    dto: CreateLinkedEntityDto,
+    audit: AuditContext,
+  ) {
+    const { result: entity, historyEntryId } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      async () => {
+        const created = await this.entitiesService.create(
+          projectId,
+          dto.entity,
+          audit,
+        );
+        const [source, target] =
+          dto.newEntityIs === "source"
+            ? [created.slug, dto.otherEntitySlug]
+            : [dto.otherEntitySlug, created.slug];
+        await this.create(
+          projectId,
+          {
+            sourceEntitySlug: source,
+            targetEntitySlug: target,
+            label: dto.label,
+            targetLabel: dto.targetLabel,
+            meaning: dto.meaning,
+          },
+          audit,
+        );
+        if (dto.place) {
+          const { forward, side, ...tree } = dto.place;
+          await this.treeLayouts.arrange(
+            projectId,
+            { ...tree, moved: [{ entityId: created.id, forward, side }] },
+            audit,
+          );
+        }
+        return created;
+      },
+      { lockRenames: false },
+    );
+    return { entity, historyEntryId };
   }
 
   /**
@@ -140,7 +213,7 @@ export class RelationshipsService {
    */
   async findAllByProject(
     projectId: string,
-    filters: { entity?: string },
+    filters: { entity?: string; meaning?: RelationshipMeaning | "any" },
     visibility: Visibility,
   ) {
     // The entity filter reaches an entity the way every other read does
@@ -156,6 +229,7 @@ export class RelationshipsService {
     }
     const rows = await loadRelationships(this.prisma, projectId, {
       entity,
+      meaning: filters.meaning,
       reader: visibility,
     });
     return rows.filter((row) => !visibility.hides(row.id));
@@ -219,34 +293,57 @@ export class RelationshipsService {
         relationship,
       );
       const kind = dto.kind ?? relationship.kind;
+      const { source, target } = dto.swapEnds
+        ? {
+            source: relationship.targetEntity,
+            target: relationship.sourceEntity,
+          }
+        : {
+            source: relationship.sourceEntity,
+            target: relationship.targetEntity,
+          };
       const membershipChanged =
+        dto.swapEnds === true ||
         dto.kind !== undefined ||
         dto.start !== undefined ||
         dto.end !== undefined;
       if (kind === "membership" && membershipChanged) {
-        assertKindFits(
-          kind,
-          relationship.sourceEntity,
-          relationship.targetEntity,
-        );
+        assertKindFits(kind, source, target);
         await assertNoMembershipOverlap(
           tx,
           projectId,
-          relationship.sourceEntityId,
-          relationship.targetEntityId,
+          source.id,
+          target.id,
           bounds.period,
           relationship.id,
-          {
-            character: relationship.sourceEntity.name,
-            organization: relationship.targetEntity.name,
-          },
+          { character: source.name, organization: target.name },
+        );
+      }
+      const meaning =
+        dto.meaning === undefined ? relationship.meaning : dto.meaning;
+      if (dto.meaning !== undefined || dto.kind !== undefined) {
+        assertMeaningFits(meaning, kind, source.id, target.id);
+      }
+      if (meaning && (dto.swapEnds || meaning !== relationship.meaning)) {
+        await assertMeaningIsNew(
+          tx,
+          projectId,
+          relationship.id,
+          meaning,
+          source,
+          target,
         );
       }
       const data: Prisma.RelationshipUncheckedUpdateInput = {
         ...labels,
         ...bounds.columns,
       };
+      if (dto.swapEnds) {
+        data.sourceEntityId = source.id;
+        data.targetEntityId = target.id;
+      }
       if (dto.kind !== undefined) data.kind = dto.kind;
+      if (dto.meaning !== undefined) data.meaning = dto.meaning;
       if (dto.description !== undefined) data.description = dto.description;
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
@@ -334,7 +431,7 @@ export class RelationshipsService {
         `The role is longer than ${MAX_LABEL_LENGTH} characters.`,
       );
     }
-    return this.create(
+    const { relationship } = await this.create(
       projectId,
       {
         sourceEntitySlug: input.characterSlug,
@@ -347,6 +444,7 @@ export class RelationshipsService {
       },
       audit,
     );
+    return relationship;
   }
 
   /**

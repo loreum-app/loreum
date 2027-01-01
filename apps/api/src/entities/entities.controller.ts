@@ -7,11 +7,13 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import type { Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
@@ -22,11 +24,13 @@ import {
   playerNameRefusal,
 } from "../world-access/player-edits";
 import { auditContextFromUser } from "../audit/audit.types";
+import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { PlayerRenames } from "../world-access/player-renames";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
+import { offsetOf } from "../common/utils/offset";
 import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Entities")
@@ -86,6 +90,22 @@ export class EntitiesController {
     );
   }
 
+  @WorldAccess("read")
+  @Get(":slug/species-characters")
+  @ApiOperation({ summary: "List the characters whose species is this entity" })
+  async speciesCharacters(
+    @Viewer() viewer: WorldViewer,
+    @Param("slug") slug: string,
+    @Query("offset") offset?: string,
+  ) {
+    return this.entitiesService.speciesCharacters(
+      viewer.project.id,
+      slug,
+      await viewer.visibility(),
+      offsetOf(offset),
+    );
+  }
+
   @WorldAccess("write")
   @Patch(":slug")
   @ApiOperation({ summary: "Update an entity" })
@@ -94,6 +114,7 @@ export class EntitiesController {
     @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Body() dto: UpdateEntityDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
     const audit = auditContextFromUser(user);
@@ -111,20 +132,24 @@ export class EntitiesController {
     }
     const { relabels, relabelsFromGender, ...changes } = dto;
     // Null, like an omitted list, means no relabels: a plain update.
-    return relabels == null
-      ? this.entitiesService.update(
-          project.id,
-          slug,
-          changes,
-          audit,
-          await viewer.visibility(),
-        )
-      : this.entitiesService.updateWithRelabels(
-          project.id,
-          slug,
-          { ...changes, relabels, relabelsFromGender },
-          audit,
-        );
+    if (relabels != null) {
+      return this.entitiesService.updateWithRelabels(
+        project.id,
+        slug,
+        { ...changes, relabels, relabelsFromGender },
+        audit,
+      );
+    }
+    const { entity, historyEntryId } =
+      await this.entitiesService.updateWithEntry(
+        project.id,
+        slug,
+        changes,
+        audit,
+        await viewer.visibility(),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return entity;
   }
 
   @WorldAccess("author")

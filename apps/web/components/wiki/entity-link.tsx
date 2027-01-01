@@ -90,7 +90,7 @@ export function EntityLink({
           <div className="min-w-0 select-text">
             <Link
               href={href}
-              className="block font-display text-sm font-semibold underline-offset-2 hover:underline"
+              className="block w-fit font-display text-sm font-semibold underline-offset-2 hover:underline"
             >
               {preview.title}
             </Link>

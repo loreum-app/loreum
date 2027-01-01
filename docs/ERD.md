@@ -12,14 +12,14 @@ Complete data model for the Loreum platform. Models are grouped into six domains
 
 Six model groups and their cross-group connections:
 
-| Group                | Models                                                                                                                                            | Purpose                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                      | Identity, authentication, billing                           |
-| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                              | The core world objects and how they connect                 |
-| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
-| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                             | Narrative planning and story structure                      |
-| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                     | Teams, history, review, audit                               |
-| **Platform**         | Notification                                                                                                                                      | System events and alerts                                    |
+| Group                | Models                                                                                                                                                                   | Purpose                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                                             | Identity, authentication, billing                           |
+| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                                                     | The core world objects and how they connect                 |
+| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, UnlinkedNameDismissal, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
+| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                                                    | Narrative planning and story structure                      |
+| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                                            | Teams, history, review, audit                               |
+| **Platform**         | Notification                                                                                                                                                             | System events and alerts                                    |
 
 _\* = Planned model (not yet in schema)_
 
@@ -302,6 +302,7 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 | `secrets`      | String? (Text)  | Never shown in public wiki                                                      |
 | `notes`        | String? (Text)  | Author's private notes                                                          |
 | `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
+| `icon`         | String?         | The record's own icon, shown when it has no image; null shows its type's        |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
 | `searchVector` | tsvector?       | Unused; see SearchEntry                                                         |
 | `createdAt`    | DateTime        |                                                                                 |
@@ -416,6 +417,8 @@ Defines the attribute schema, display icon, and color for an entity type within 
 ]
 ```
 
+`item_types.readyMade` names the ready-made type (such as `species` or `spell`) that a custom type was added as, and stays after a rename. A project has at most one of each.
+
 **Design rationale:** Generalizes the former `ItemType` to cover all entity types. For built-in types (CHARACTER, LOCATION, ORGANIZATION), it enables custom attributes and custom display colors per project. For ITEM, it continues to define subtypes as before. The schema is validated at the application level - `Entity.attributes` values must match the corresponding EntitySchema's `attributeSchema`.
 
 ---
@@ -433,6 +436,7 @@ A labeled, directed connection between two entities, with a label for each side 
 | `label`                | String                | Read from the source side, e.g. "Father of"                                         |
 | `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
 | `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
+| `meaning`              | RelationshipMeaning?  | `needs` or `strong_against`, source to target; null when only the labels say it     |
 | `description`          | String? (Text)        |                                                                                     |
 | `metadata`             | Json?                 | Arbitrary extra data                                                                |
 | `startEventId`         | String?               | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |
@@ -448,6 +452,54 @@ A labeled, directed connection between two entities, with a label for each side 
 **Indexes:** `[projectId, sourceEntityId]`, `[projectId, targetEntityId]`, `startEventId`, `endEventId`, `[projectId, kind, sourceEntityId, targetEntityId]`
 
 **Design rationale:** Relationships are their own model (not embedded in entities) so they can carry metadata and periods and be independently queried for graph rendering. Organization membership is a relationship of kind `membership` with the role as its label, which gives memberships periods, history, and undo; it replaced the `org_members` join table in 0.9.0. The period columns follow the same rules as an other name's period (`entity_names`). A relationship with neither end holds throughout the story.
+
+---
+
+### TreeLayout `tree_layouts` - Built
+
+How a skill tree or tech tree is laid out. There is one row for each tree that an author has changed; the web app arranges the others.
+
+| Field          | Type           | Notes                                                                       |
+| -------------- | -------------- | --------------------------------------------------------------------------- |
+| `id`           | String (cuid)  | PK                                                                          |
+| `projectId`    | String         | FK -> Project                                                               |
+| `itemTypeId`   | String?        | FK -> ItemType, deleted with it; null for the tree of everything            |
+| `linkField`    | String?        | The type's link field that the tree is narrowed by                          |
+| `linkEntityId` | String?        | FK -> Entity, deleted with it. The record in that field                     |
+| `direction`    | TreeDirection? | `down`, `up`, or `across`; null for the type's own choice, or the usual one |
+| `createdAt`    | DateTime       |                                                                             |
+| `updatedAt`    | DateTime       |                                                                             |
+
+**Constraints:** `[projectId, itemTypeId, linkField, linkEntityId]` is unique with nulls counted as equal, so each tree has one row. `linkField` and `linkEntityId` are both set or both null, and a link needs a type.
+
+### TreePlace `tree_places` - Built
+
+Where an author put a card, whichever way the tree reads.
+
+| Field       | Type   | Notes                                                    |
+| ----------- | ------ | -------------------------------------------------------- |
+| `layoutId`  | String | FK -> TreeLayout, deleted with it                        |
+| `entityId`  | String | FK -> Entity, deleted with it                            |
+| `projectId` | String | Part of both foreign keys                                |
+| `forward`   | Int    | Pixels from what is needed first to what comes later     |
+| `side`      | Int    | Pixels to the right, or down in a tree that reads across |
+
+**Primary key:** `[layoutId, entityId]`. Places are rows, so two authors who move different cards at once both keep their moves.
+
+### TreeLevel `tree_levels` - Built
+
+A line across a tree. Every card whose middle is past it needs its level or name.
+
+| Field       | Type          | Notes                                              |
+| ----------- | ------------- | -------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                 |
+| `layoutId`  | String        | FK -> TreeLayout, deleted with it                  |
+| `projectId` | String        | Part of the foreign key                            |
+| `forward`   | Int           | Where the line is, like a place's `forward`        |
+| `level`     | Int?          | The level that cards past the line need            |
+| `name`      | String?       | What they need in place of a level, such as an era |
+
+**Constraints:** exactly one of `level` and `name` is set. The API keeps the levels of a tree rising in the direction it reads.
 
 ---
 
@@ -948,6 +1000,46 @@ One condition or outcome of a quest card, a quest path, or a conversation line.
 
 ---
 
+### ScriptTrack `script_tracks` - Built
+
+What was last recorded, or sent to translators in one language, from one quest or conversation, and its translations. Authors only.
+
+| Field       | Type          | Notes                                                                         |
+| ----------- | ------------- | ----------------------------------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                                            |
+| `projectId` | String        | FK -> Project, deleted with it                                                |
+| `source`    | ScriptSource  | `QUEST` or `CONVERSATION`                                                     |
+| `sourceId`  | String        | The quest's or conversation's id. No FK, so an undone deletion connects again |
+| `name`      | String        | Its name when the track was last written                                      |
+| `language`  | String        | A code such as `pt-BR`, or empty for the voice recordings                     |
+| `createdAt` | DateTime      |                                                                               |
+| `updatedAt` | DateTime      |                                                                               |
+
+**Unique:** `[projectId, language, sourceId]`
+
+---
+
+### ScriptText `script_texts` - Built
+
+One text of a track. A row whose text is gone stays until the next mark that covers it.
+
+| Field            | Type      | Notes                                           |
+| ---------------- | --------- | ----------------------------------------------- |
+| `trackId`        | String    | FK -> ScriptTrack, deleted with it              |
+| `textId`         | String    | As the game data export names it                |
+| `speakerKey`     | String    | A record's id, `narrator`, `player`, or empty   |
+| `speaker`        | String    | The speaker's name when it was last sent        |
+| `direction`      | String    |                                                 |
+| `sentText`       | String    | The original as it was last recorded or sent    |
+| `sentAt`         | DateTime  |                                                 |
+| `translation`    | String?   |                                                 |
+| `translatedFrom` | String?   | The original that the translation was made from |
+| `translatedAt`   | DateTime? |                                                 |
+
+**Primary key:** `[trackId, textId]`
+
+---
+
 ### DismissedProblem `dismissed_problems` - Built
 
 A problem on the Consistency page that the authors chose to leave as it is. It is a preference, so it has no history entry and is not in a backup.
@@ -984,6 +1076,22 @@ A piece of searchable text. Database triggers write the rows.
 | `words`       | tsvector | Empty for a name                                  |
 
 **Primary key:** `[source, partId, field, chunk]`
+
+---
+
+### UnlinkedNameDismissal `unlinked_name_dismissals` - Built
+
+A place where a record's name is written and the authors want no link, or a name they never want offered for the record. It is in neither the history nor the project export.
+
+| Field         | Type     | Notes                                                                                             |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `projectId`   | String   | FK -> Project                                                                                     |
+| `targetModel` | String   | `Entity`, `LoreArticle`, `TimelineEvent`, or `Quest`                                              |
+| `targetId`    | String   | No foreign key, so the rows of a deleted record count again when an undo brings the record back   |
+| `hash`        | String   | Of the place (its text's address and the words around it) or of the name; the words aren't stored |
+| `createdAt`   | DateTime |                                                                                                   |
+
+**Primary key:** `[projectId, targetModel, targetId, hash]`
 
 ---
 
@@ -1228,6 +1336,32 @@ In-app notification for a user. Rows of type `record_revealed` hold the ids of r
 **Indexes:** `[userId, read]`, `[createdAt]`
 
 <!-- EXCALIDRAW: Collaboration & Platform detail diagram here -->
+
+### WorldImport `imports` - Built
+
+Files that a person brings into a world, from the upload to the saved records. The files, the pictures in them, and what Loreum read are in object storage until the import is saved, cancelled, or expired.
+
+| Column                          | Type           | Constraints                                                     |
+| ------------------------------- | -------------- | --------------------------------------------------------------- |
+| `id`                            | String         | PK, cuid                                                        |
+| `userId`                        | String?        | FK -> User (set null; an hourly job then deletes it)            |
+| `projectId`                     | String?        | FK -> Project (set null); null until a new world is made        |
+| `newWorldName`                  | String?        | Name of the world to make                                       |
+| `state`                         | ImportState    | `READING`, `READY`, `SAVING`, `DONE`, `UNDOING`, or `FAILED`    |
+| `source`                        | String?        | `SPREADSHEET`, `MARKDOWN`, or `WORLD_ANVIL`                     |
+| `files`, `tables`               | Json           | Uploaded files, and the sheets with their columns               |
+| `pictureCount`                  | Int            | The most pictures that can be in object storage                 |
+| `choices`, `confirmed`          | Json           | What the author changed, and every record as they confirmed it  |
+| `readyChoices`                  | Json?          | The choices to go back to when reading the files again fails    |
+| `saved`, `result`               | Json           | Records saved so far, and the counts with their history entries |
+| `progressDone`, `progressTotal` | Int            | Records saved, or parts undone, of how many                     |
+| `savingRun`                     | String?        | The run of the save or undo job that may write                  |
+| `savingSince`, `savingFrom`     | DateTime?, Int | When that run started, and how much was done then               |
+| `error`                         | String?        | Why the last read, save, or undo stopped                        |
+| `createdAt`, `updatedAt`        | DateTime       |                                                                 |
+| `expiresAt`                     | DateTime       | 7 days after the upload                                         |
+
+**Indexes:** `[userId, createdAt]`, `[projectId]`, `[expiresAt]`
 
 ---
 

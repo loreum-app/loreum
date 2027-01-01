@@ -1,0 +1,272 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouteParams } from "@/lib/use-route-params";
+import { ApiError } from "@/lib/api";
+import { fetchHistory, undoHistoryEntry } from "@/lib/history";
+import { Button } from "@loreum/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import { History, ChevronLeft, ChevronRight } from "lucide-react";
+import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import { undoFailureText } from "@/lib/undo-failure";
+import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
+import { EmptyList } from "@/components/empty-list";
+import { HistoryEntryItem } from "@/components/history/history-entry";
+import { ImportEntryItem } from "@/components/history/import-entry";
+import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
+import { UndoNotices } from "@/components/history/undo-notices";
+
+const PAGE_SIZE = 50;
+
+/** Record kinds the list can be filtered to, by ledger model. */
+const TARGET_MODELS = [
+  { value: "Entity", label: "Entities" },
+  { value: "Relationship", label: "Relationships" },
+  { value: "TreeLayout", label: "Skill and tech trees" },
+  { value: "LoreArticle", label: "Lore articles" },
+  { value: "LoreCategory", label: "Lore categories" },
+  { value: "LoreCategoryOrder", label: "Lore category order" },
+  { value: "TimelineEvent", label: "Timeline events" },
+  { value: "Era", label: "Eras" },
+  { value: "ItemType", label: "Entity types" },
+  { value: "EntityFieldSchema", label: "Custom fields" },
+  { value: "BuiltInTypeAppearance", label: "Entity type colors" },
+  { value: "Plotline", label: "Plotlines" },
+  { value: "PlotlineOutline", label: "Plot point order" },
+  { value: "PlotPoint", label: "Plot points" },
+  { value: "Work", label: "Works" },
+  { value: "WorkOutline", label: "Chapter and scene order" },
+  { value: "Chapter", label: "Chapters" },
+  { value: "Scene", label: "Scenes" },
+  { value: "Quest", label: "Quests" },
+  { value: "Conversation", label: "Conversations" },
+  { value: "Tag", label: "Tags" },
+  { value: "StyleGuide", label: "Style guide" },
+  { value: "Project", label: "World settings" },
+];
+
+const FILTER_ITEMS = [{ value: "all", label: "All types" }, ...TARGET_MODELS];
+
+export default function HistoryPage() {
+  const params = useRouteParams<{ slug: string }>();
+  const [data, setData] = useState<HistoryListResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
+  const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
+  const [filterModel, setFilterModel] = useState("all");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const targetModel = filterModel === "all" ? undefined : filterModel;
+
+  useEffect(() => {
+    let stale = false;
+    fetchHistory(params.slug, {
+      targetModel,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
+      .then((res) => {
+        if (stale) return;
+        setData(res);
+        setLoadError(null);
+      })
+      .catch((err) => {
+        if (stale) return;
+        setLoadError(
+          err instanceof ApiError ? err.message : "Couldn't load history",
+        );
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+
+    return () => {
+      stale = true;
+    };
+  }, [params.slug, page, targetModel, refreshKey]);
+
+  const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
+
+  const openPreview = (entry: HistoryEntry) => {
+    setUndoError(null);
+    setPreviewEntry(entry);
+  };
+
+  const handleUndo = async (entryId: string) => {
+    setUndoing(entryId);
+    setUndoError(null);
+    try {
+      setNotices(await undoHistoryEntry(params.slug, entryId));
+      setPreviewEntry(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setUndoError(undoFailureText(err));
+    } finally {
+      setUndoing(null);
+    }
+  };
+
+  const renderEntry = (entry: HistoryEntry) => (
+    <HistoryEntryItem
+      entry={entry}
+      showRecord
+      onUndo={() => openPreview(entry)}
+      onRestore={() => setRestoreEntry(entry)}
+      undoing={undoing === entry.id}
+    />
+  );
+
+  if (loading && !data) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <p className="text-muted-foreground">Loading...</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1>Change History</h1>
+        </div>
+      </div>
+
+      <div className="mb-6 flex items-center gap-3">
+        <Select
+          items={FILTER_ITEMS}
+          value={filterModel}
+          onValueChange={(v) => {
+            setFilterModel(v ?? "all");
+            setPage(0);
+          }}
+        >
+          <SelectTrigger className="w-48">
+            <SelectValue placeholder="All types" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All types</SelectItem>
+            {TARGET_MODELS.map((m) => (
+              <SelectItem key={m.value} value={m.value}>
+                {m.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {data && (
+          <span className="text-sm text-muted-foreground">
+            {data.total} {data.total === 1 ? "entry" : "entries"}
+          </span>
+        )}
+      </div>
+
+      <UndoNotices notices={notices} onDismiss={() => setNotices([])} />
+
+      {loadError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-16"
+        >
+          <p className="text-sm text-destructive">{loadError}</p>
+          <Button variant="outline" onClick={() => setRefreshKey((k) => k + 1)}>
+            Retry
+          </Button>
+        </div>
+      ) : data && data.entries.length === 0 ? (
+        <EmptyList icon={History} title="No history yet" />
+      ) : (
+        <>
+          <div className="space-y-3">
+            {data?.entries.map((entry) => (
+              <div
+                key={entry.id}
+                className="rounded-lg border bg-card px-4 py-3"
+              >
+                {entry.import ? (
+                  <ImportEntryItem
+                    projectSlug={params.slug}
+                    entry={entry}
+                    data={entry.import}
+                    targetModel={targetModel}
+                    refreshKey={refreshKey}
+                    renderEntry={renderEntry}
+                    onUndone={(unshared) => {
+                      setNotices(unshared);
+                      setRefreshKey((k) => k + 1);
+                    }}
+                  />
+                ) : (
+                  renderEntry(entry)
+                )}
+              </div>
+            ))}
+          </div>
+
+          {totalPages > 1 && (
+            <div className="mt-6 flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">
+                {data!.total} {data!.total === 1 ? "entry" : "entries"}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Previous page"
+                  onClick={() => setPage((p) => p - 1)}
+                  disabled={page === 0}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  {page + 1} / {totalPages}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Next page"
+                  onClick={() => setPage((p) => p + 1)}
+                  disabled={page + 1 >= totalPages}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <UndoPreviewDialog
+        projectSlug={params.slug}
+        entry={previewEntry}
+        open={!!previewEntry}
+        onOpenChange={(open) => {
+          if (!open) setPreviewEntry(null);
+        }}
+        onConfirm={() => {
+          if (previewEntry) handleUndo(previewEntry.id);
+        }}
+        confirming={!!undoing}
+        error={undoError}
+      />
+      <RestoreTextDialog
+        projectSlug={params.slug}
+        entry={restoreEntry}
+        onClose={() => setRestoreEntry(null)}
+        onRestored={(unshared) => {
+          setNotices(unshared);
+          setRefreshKey((k) => k + 1);
+        }}
+      />
+    </>
+  );
+}

@@ -24,8 +24,8 @@ export default function ApiKeysDocsPage() {
 
       <H2 id="create">Creating a key</H2>
       <P>
-        Generate a key under <Ui>Settings</Ui>, then <Ui>Connect AI</Ui>, in the
-        project. A key:
+        Generate a key under <Ui>Settings</Ui>, then{" "}
+        <Ui>Connect AI and API keys</Ui>, in the world. A key:
       </P>
       <List
         items={[

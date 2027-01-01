@@ -19,6 +19,7 @@ import {
   searchLabel,
   typeLabel,
 } from "@/components/relationships/label-field-actions";
+import { WorldProvider } from "@/components/quests/test-world";
 import { EditRelationshipDialog } from "./edit-relationship-dialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -33,6 +34,7 @@ const MENTOR: Relationship = {
   sourceEntityId: "e-1",
   targetEntityId: "e-2",
   kind: "general",
+  meaning: null,
   label: "Mentor",
   targetLabel: null,
   description: null,
@@ -110,11 +112,14 @@ function patchBodies(): unknown[] {
     .map(([, init]) => JSON.parse(String(init?.body)));
 }
 
-function renderDialog(relationship: Relationship = MENTOR) {
+function renderDialog(
+  relationship: Relationship = MENTOR,
+  { liveUpdates = false } = {},
+) {
   const onOpenChange = vi.fn();
   const onUpdated = vi.fn();
   const result = render(
-    <>
+    <WorldProvider liveUpdates={liveUpdates}>
       <EditRelationshipDialog
         open
         onOpenChange={onOpenChange}
@@ -124,7 +129,7 @@ function renderDialog(relationship: Relationship = MENTOR) {
         onDeleted={() => {}}
       />
       <UnsavedChangesDialog />
-    </>,
+    </WorldProvider>,
   );
   return { onOpenChange, onUpdated, unmount: result.unmount };
 }
@@ -168,6 +173,68 @@ describe("EditRelationshipDialog", () => {
     expect(
       screen.queryByRole("dialog", { name: "Discard changes?" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("swaps the direction of a line and saves only that", async () => {
+    mockApi(() => Promise.resolve(MENTOR));
+    renderDialog({
+      ...MENTOR,
+      meaning: "needs",
+      label: "Needs",
+      targetLabel: "Needed by",
+    });
+    const inTree = () =>
+      screen.getByRole("combobox", { name: "In a skill or tech tree" })
+        .textContent;
+    expect(inTree()).toContain("Mara needs Ilse");
+
+    fireEvent.click(screen.getByRole("button", { name: "Swap direction" }));
+    expect(inTree()).toContain("Ilse needs Mara");
+    await save();
+
+    expect(patchBodies()).toEqual([{ swapEnds: true }]);
+  });
+
+  it("keeps the direction that both authors chose when another one swaps it first", async () => {
+    const needs: Relationship = {
+      ...MENTOR,
+      meaning: "needs",
+      label: "Needs",
+      targetLabel: "Needed by",
+    };
+    const swapped: Relationship = {
+      ...needs,
+      sourceEntityId: needs.targetEntityId,
+      targetEntityId: needs.sourceEntityId,
+      sourceEntity: needs.targetEntity,
+      targetEntity: needs.sourceEntity,
+    };
+    mockApi(() =>
+      patchBodies().length === 1
+        ? Promise.reject(
+            new ApiError(409, { error: "changed_meanwhile" }, "Changed"),
+          )
+        : Promise.resolve(swapped),
+    );
+    const reads = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      !init?.method && url.endsWith("/relationships/rel-1")
+        ? Promise.resolve(swapped)
+        : reads(url, init)) as typeof api);
+    renderDialog(needs, { liveUpdates: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Swap direction" }));
+    typeLabel("Label", "Requires");
+    await save();
+
+    expect(patchBodies()).toEqual([
+      {
+        label: "Requires",
+        swapEnds: true,
+        expected: { label: "Needs", sourceEntityId: "e-1" },
+      },
+      { label: "Requires", expected: { label: "Needs" } },
+    ]);
   });
 
   it("asks before Escape closes it with an edited label, and closes only on Discard", async () => {
@@ -297,7 +364,7 @@ describe("EditRelationshipDialog", () => {
       screen.getByRole("checkbox", { name: "Same label both ways" }),
     ).toBeChecked();
     expect(
-      screen.queryByRole("button", { name: "Other side's label" }),
+      screen.queryByLabelText("Other side's label"),
     ).not.toBeInTheDocument();
 
     typeLabel("Label", "Sworn to");
@@ -393,7 +460,7 @@ describe("EditRelationshipDialog", () => {
 
     expect(membership).toHaveAttribute("aria-disabled", "true");
     expect(membership).toHaveAccessibleDescription(
-      "A membership runs from the character to the organization. Create it from Leia's side to make it a membership.",
+      "To make this a membership, create it with Leia as the source.",
     );
 
     fireEvent.click(membership);
@@ -437,7 +504,7 @@ describe("EditRelationshipDialog", () => {
       name: "Delete this relationship?",
     });
     expect(confirmation).toHaveTextContent(
-      "Both entities stay; only the connection between them is removed. You can undo the delete from History.",
+      "Both entities stay. You can undo this in History.",
     );
     expect(confirmation).not.toHaveTextContent("cannot be undone");
   });

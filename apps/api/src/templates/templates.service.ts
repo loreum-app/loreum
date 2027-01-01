@@ -117,6 +117,7 @@ export class TemplatesService {
               fieldSchema: resolveFields(type.fields, typeIds),
               showSheetOnWiki: type.showSheetOnWiki,
               actsAsCharacter: type.actsAsCharacter,
+              readyMade: type.readyMade,
             },
             audit,
           );

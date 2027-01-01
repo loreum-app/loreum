@@ -16,6 +16,7 @@ import {
   testDatabaseUrlFor,
   withDatabase,
 } from "./db-guard";
+import { addHistoryTriggers } from "./history-coverage-triggers";
 
 const apiRoot = path.resolve(__dirname, "../..");
 
@@ -95,6 +96,7 @@ export default async function globalSetup() {
   // can deadlock with cleanDatabase, which locks every table.
   await withAdminClient(testUrl, async (client) => {
     await client.query(`UPDATE "search_fills" SET "finishedAt" = now()`);
+    await addHistoryTriggers(client);
   });
 
   // Queues of their own: other Loreum processes on this machine (a dev or

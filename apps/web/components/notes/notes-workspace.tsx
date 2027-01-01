@@ -98,7 +98,7 @@ export function NotesWorkspace({
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto">Notes</h1>
         <Button variant="outline" onClick={() => void exportNotes()}>

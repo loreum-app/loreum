@@ -82,6 +82,12 @@ export interface HistoryEntry {
   operationId: string | null;
   /** True on the first entry of an MCP batch; undoing it undoes the batch. */
   batch: boolean;
+  /**
+   * How many records one undo of the entry takes back: several when it opens
+   * an operation that changed several. Null for a player, whom the number
+   * would tell of records that they can't see.
+   */
+  undoes: number | null;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
   /** False for entries recorded before undo existed, and for project creation. */
@@ -120,6 +126,33 @@ export interface HistoryEntry {
   summary: string;
   /** What an UPDATE or UNDO changed, in the order the record shows its fields. */
   changes: HistoryChange[];
+  /**
+   * Set when the entry stands in the list for a whole import, or for the undo
+   * of one. Null on every other entry, those of an import's own records too.
+   */
+  import: HistoryImport | null;
+}
+
+/** An import that the history shows as one entry. */
+export interface HistoryImport {
+  id: string;
+  /** The entry stands for the undo of the import. */
+  isUndo: boolean;
+  /** Entities and lore articles that it saved, or that the undo took back. */
+  records: number;
+  /** How much of what the import changed was undone since. */
+  undone: "none" | "partly" | "all";
+  /**
+   * The reader can undo what is left with POST /me/imports/:id/undo: they
+   * made the import, it is still kept, and no part of the work on it is
+   * running.
+   */
+  canUndo: boolean;
+  /**
+   * The entries whose undo, in this order, takes back what is left of a
+   * partly undone import that `canUndo` is false for. Empty on others.
+   */
+  left: string[];
 }
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */

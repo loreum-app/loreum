@@ -347,6 +347,51 @@ export const RECORDS: GameTable = {
   ],
 };
 
+export const RECORD_LINKS: GameTable = {
+  name: "RecordLinks",
+  description:
+    "One row per relationship that says what needs what, as in a skill tree, or what is strong against what. A relationship that only has labels is not here.",
+  columns: [
+    rowId("The relationship's id."),
+    id("FromId", "Records", "The record that needs, or is strong against."),
+    id("ToId", "Records", "The record that is needed, or is weak."),
+    choice(
+      "Kind",
+      ["Needs", "StrongAgainst"],
+      "Needs: a player has to have ToId before FromId. All of them, when there are several. Later exports may add kinds.",
+      true,
+    ),
+    textColumn("Label", "The writer's words for it, read from FromId."),
+    textColumn("Note", "The relationship's description. Markdown."),
+    boolean("Secret", "Whether the relationship is marked secret in Loreum."),
+  ],
+};
+
+export const RECORD_REQUIREMENTS: GameTable = {
+  name: "RecordRequirements",
+  description:
+    "One row per record that needs a level, because it is past a level line of a skill tree or tech tree, or needs a record that is.",
+  columns: [
+    rowId("The record's id."),
+    id("RecordId", "Records", "The same id."),
+    {
+      name: "Level",
+      type: "integer",
+      description: "The level a player needs. 0 for none.",
+    },
+    textColumn(
+      "LevelName",
+      "The name of the line, for a line without a level, such as Bronze Age.",
+    ),
+    {
+      name: "LevelNameOrder",
+      type: "integer",
+      description:
+        "The place of LevelName among the world's names, from 1. A higher one comes later. 0 for none.",
+    },
+  ],
+};
+
 export const FIELDS: GameTable = {
   name: "Fields",
   description: "What each column of the sheet tables is, for labels in a UI.",
@@ -367,6 +412,30 @@ export const FIELDS: GameTable = {
   ],
 };
 
+/** The table of one language's translations. */
+export const translationsTable = (language: string): GameTable => ({
+  name: `Translations_${language.replaceAll("-", "_")}`,
+  description:
+    "One row per translated text, for the language the manifest names.",
+  columns: [
+    rowId(
+      "The text's id in voice scripts and translation sheets: a line's id, or a row's id and its column joined with _.",
+    ),
+    choice(
+      "Table",
+      ["ConversationLines", "Quests", "QuestSteps", "QuestPaths"],
+      "The table that has the original.",
+    ),
+    { name: "RowId", type: "id", description: "The row it is in." },
+    textColumn("Column", "The column it is in."),
+    textColumn("Text", "The translation."),
+    boolean(
+      "UpToDate",
+      "Whether it was made from the original as it is now. When false, the original changed since.",
+    ),
+  ],
+});
+
 /** The tables every world has the same columns in. */
 export const FIXED_TABLES: readonly GameTable[] = [
   QUESTS,
@@ -378,6 +447,8 @@ export const FIXED_TABLES: readonly GameTable[] = [
   OUTCOMES,
   FACTS,
   RECORDS,
+  RECORD_LINKS,
+  RECORD_REQUIREMENTS,
   FIELDS,
 ];
 

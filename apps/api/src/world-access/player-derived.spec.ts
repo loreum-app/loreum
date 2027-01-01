@@ -30,6 +30,7 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { allowIncompleteEntries } from "../test/history-coverage";
 import { TestMcpClient } from "../test/mcp-client";
 
 /*
@@ -386,6 +387,10 @@ describe("What players can derive (integration)", () => {
       const res = await as(player, "get", world("/history")).expect(200);
 
       expect(JSON.stringify(res.body)).not.toContain("betray");
+      // Nor how many records the rename changed.
+      expect(
+        res.body.entries.map((entry: { undoes: unknown }) => entry.undoes),
+      ).toEqual([null]);
     });
 
     it("lets the player undo their own rename and the links it rewrote", async () => {
@@ -1386,6 +1391,7 @@ describe("What players can derive (integration)", () => {
     });
 
     it("are purged when a write changed rows before its first history call", async () => {
+      allowIncompleteEntries();
       const watch = await watchPurges();
       const vela = await as(owner, "post", world("/entities"))
         .send({ type: "CHARACTER", name: "Vela" })

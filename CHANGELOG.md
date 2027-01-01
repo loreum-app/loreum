@@ -2,6 +2,61 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-31
+
+Bring your notes into Loreum, link the names in them, and see how your story and your world's rules fit together.
+
+### Features
+
+- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
+- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
+- Find names in your texts that match a record but aren't linked to it yet, and link one, several, or all of them.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world, each with a stat sheet to fill in.
+- A character's species can link to a species record, and the species' page lists its characters.
+- Relationships can say that one record needs another or is strong against it, and you can draw them as a skill tree or tech tree that reads down, up, or from left to right.
+- Drag from a card in a skill tree or tech tree to an empty space to add what comes next.
+- Move the cards of a skill tree or tech tree, and tidy them up without losing the shape you gave it.
+- Draw a line across a skill tree or tech tree to give everything past it a level or an era.
+- Cards in a skill tree or tech tree show the record's profile image or icon.
+- Any record can have its own icon, for when it has no image.
+- The game data export includes what needs what and what is strong against what.
+- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+- Bring in notes in other formats with your own AI app or a blank spreadsheet that you can download.
+- The history shows an import as one entry, which you can open or undo.
+- Before an undo in the history, Loreum says how many records it takes back.
+- The world sidebar is shorter: Import files, World bible, Unlinked names, Consistency, Style Guide, and History are under Tools.
+- A world opens on a Dashboard with its counts, the progress of its scenes, the last changes, and what needs attention.
+- You can add outcomes to a conversation from its card in a quest.
+- Bend the lines in a quest flowchart.
+- A world's settings share one menu, with members, reader or game setup, custom fields, API keys, and export.
+- Adding a type opens one dialog, where you choose a ready-made type or make your own with its icon and color.
+- The Entities heading in the sidebar opens the Entities page.
+- Edit each part of a scene's outline by itself, right where it is shown.
+- Add a scene's characters first, then mark whose point of view it is told from, in novels only.
+
+### Fixes
+
+- Two names that differ only by an underscore or a percent sign no longer count as the same name.
+- Links that look like outlined buttons show their border in the light theme.
+- Opening a list to choose from no longer moves the page below it.
+- Checkboxes without a label are easier to press.
+- When something still in use stops an undo, Loreum says which record it is.
+- Links to an event open it on the timeline.
+- A line back to an earlier card in a quest goes around the cards.
+- Two people can check the same world's consistency at once.
+- The account page's link to a world's credit opens the credit.
+- Every page of a world is centered, with the same margins.
+- The button that chooses a file looks like a button.
+- Long type names show in full in the sidebar.
+- A character chosen both as the POV and as a character no longer seems to disappear from the scene.
+- Saving a scene keeps the roles of its characters.
+- Pressing Enter in a list that you can search chooses the first match.
+- Text links react only where their text is.
+- Screen readers say what is chosen in lists that you can search.
+- When you do something too quickly, Loreum says so in plain words.
+- Descriptions and messages in the app are shorter and easier to read.
+- Hints on empty pages no longer run to the edges of their box.
+
 ## [0.18.0] - 2026-12-28
 
 Search a whole world, check its story, and take it with you as documents or game data.

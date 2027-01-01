@@ -1,7 +1,19 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { draftKey, writeDraft } from "@/lib/drafts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MyWorldMembership, Project } from "@loreum/types";
+import type {
+  ItemTypeWithCount,
+  MyWorldMembership,
+  Project,
+} from "@loreum/types";
 import { MembershipProvider } from "@/lib/membership-context";
 
 const OWNER_MEMBERSHIP: MyWorldMembership = {
@@ -312,6 +324,56 @@ describe("creating from a dialog", () => {
     });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("creating a record of a type", () => {
+  it("starts with the field values it is given, saves them, and closes without asking", async () => {
+    const type = {
+      id: "t1",
+      name: "Spells",
+      slug: "spells",
+      fieldSchema: [{ key: "school", label: "School", type: "text" }],
+    } as unknown as ItemTypeWithCount;
+    vi.mocked(api).mockResolvedValue([]);
+    const create = vi.fn().mockResolvedValue({ id: "e1" });
+    const onOpenChange = vi.fn();
+    const nothing = () => undefined;
+    render(
+      <CustomTypesValueProvider
+        value={{
+          types: [type],
+          error: null,
+          reload: nothing,
+          upsert: nothing,
+          remove: nothing,
+        }}
+      >
+        <CreateEntityDialog
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          defaultType="ITEM"
+          itemTypeId="t1"
+          initialFields={{ school: "Fire" }}
+          create={create}
+          onCreated={nothing}
+        />
+      </CustomTypesValueProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Blaze" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    });
+    expect(create.mock.calls[0]![0]).toMatchObject({
+      name: "Blaze",
+      item: { itemTypeId: "t1", fields: { school: "Fire" } },
+    });
   });
 });
 
@@ -648,7 +710,9 @@ describe("creating a relationship", () => {
       .map(([, init]) => JSON.parse(String(init?.body)));
   }
 
-  function renderCreate(props: { initialKind?: "membership" } = {}) {
+  function renderCreate(
+    props: { initialKind?: "membership"; initialMeaning?: "needs" } = {},
+  ) {
     const onCreated = vi.fn();
     render(
       <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
@@ -690,6 +754,7 @@ describe("creating a relationship", () => {
         label: "Member of",
         targetLabel: "Has member",
         kind: "membership",
+        meaning: null,
         description: null,
         start: null,
         end: null,
@@ -712,6 +777,42 @@ describe("creating a relationship", () => {
     ).toBeInTheDocument();
     expect(labelValue("Label")).toBe("Member of");
     expect(labelValue("Other side's label")).toBe("Has member");
+  });
+
+  it("restores a draft only when it has the meaning the dialog opens with", async () => {
+    mockApi(() => Promise.resolve({ id: "rel-1" }));
+    const storedDraft = (meaning: "needs" | null, description: string) =>
+      writeDraft(draftKey(REACH.id, "new-relationship", "relationship"), {
+        sourceSlug: "rebel-alliance",
+        targetSlug: "leia",
+        draft: {
+          label: "Relies on",
+          targetLabel: "Backs",
+          kind: "general",
+          meaning,
+          description,
+          start: { kind: "open" },
+          end: { kind: "open" },
+          secret: false,
+          grants: null,
+        },
+      });
+    const description = () =>
+      (screen.getByLabelText("Description") as HTMLTextAreaElement).value;
+
+    storedDraft(null, "About something else");
+    renderCreate({ initialMeaning: "needs" });
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    expect([labelValue("Label"), description()]).toEqual(["Needs", ""]);
+    cleanup();
+
+    storedDraft("needs", "About this line");
+    renderCreate({ initialMeaning: "needs" });
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    expect([labelValue("Label"), description()]).toEqual([
+      "Relies on",
+      "About this line",
+    ]);
   });
 
   it("can't create until the other side has a label, and Same label both ways sends the label on both sides", async () => {
@@ -737,6 +838,7 @@ describe("creating a relationship", () => {
         label: "Ally of",
         targetLabel: "Ally of",
         kind: "general",
+        meaning: null,
         description: null,
         start: null,
         end: null,

@@ -2,14 +2,17 @@ import { createHash } from "crypto";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import {
   assertDistinct,
+  assertSetsOrChanges,
+  changedList,
   dropFromOthers,
+  onlyChangesEntries,
   promoteAfterDelete,
   promoteOtherMains,
   sceneListsInclude,
   withSceneLists,
   writeSceneLocations,
   writeScenePlotlines,
-  writeScenePovs,
+  writeSceneCast,
 } from "./scene-lists";
 import {
   BadRequestException,
@@ -18,6 +21,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { countWords } from "@loreum/references";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
@@ -46,6 +50,7 @@ import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
 import { SCENE_READING_ORDER, withScenePlaces } from "./scene-places";
+import { readStoryGrid } from "./story-grid";
 import { PlotStructuresService } from "./plot-structures.service";
 import { AppConfig } from "../config/app.config";
 import { resolveTargets } from "../references/reference-index";
@@ -53,6 +58,7 @@ import {
   partNouns,
   WORK_FORMAT_RULES,
   type SceneCastSuggestion,
+  type StoryGrid,
 } from "@loreum/types";
 
 /** Hex SHA-256 of a scene's content, as clients send it in baseContentHash. */
@@ -906,6 +912,17 @@ export class StoryboardService {
     return this.withWordCounts(db, work);
   }
 
+  /** A work's scenes against its characters, plotlines, and places. */
+  async getStoryGrid(projectId: string, workSlug: string): Promise<StoryGrid> {
+    return this.prisma.$transaction(
+      (tx) =>
+        readStoryGrid(tx, projectId, workSlug, {
+          questsEnabled: this.config.quests.enabled,
+        }),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
   /**
    * A work's manuscript in reading order: chapters with their scenes' prose
    * and word counts, optionally one chapter only.
@@ -1491,15 +1508,9 @@ export class StoryboardService {
     dto: UpdateSceneDto,
     audit?: AuditContext,
   ) {
-    if (
-      dto.characterSlugs !== undefined &&
-      dto.addCharacterSlugs !== undefined
-    ) {
-      throw new BadRequestException(
-        "Send either characterSlugs (replaces the cast) or addCharacterSlugs (adds to it), not both.",
-      );
-    }
-    const updated = await this.auditLedger.transact(
+    assertSetsOrChanges(dto);
+    const entriesOnly = onlyChangesEntries(dto);
+    const { updated, historyEntryId } = await this.auditLedger.transact(
       audit,
       async (tx, ledger) => {
         const { workId } = await this.findSceneParent(tx, projectId, id);
@@ -1565,7 +1576,9 @@ export class StoryboardService {
         }
 
         const lists = await this.sceneListIds(tx, projectId, dto);
-        await tx.scene.update({ where: { id }, data });
+        if (!entriesOnly) {
+          await tx.scene.update({ where: { id }, data });
+        }
         await dropFromOthers(tx, id, {
           locationId: data.locationId as string | null | undefined,
           plotlineId: data.plotlineId as string | null | undefined,
@@ -1576,52 +1589,40 @@ export class StoryboardService {
         if (lists.plotlineIds) {
           await writeScenePlotlines(tx, projectId, id, lists.plotlineIds);
         }
-        if (lists.povIds) await writeScenePovs(tx, projectId, id, lists.povIds);
+        let entriesChanged = await this.changeSceneLists(
+          tx,
+          projectId,
+          id,
+          dto,
+        );
         // Clearing the main location or plotline makes the next one the main.
         if (data.locationId === null || data.plotlineId === null) {
           await promoteOtherMains(tx, [id]);
         }
 
-        if (dto.povCharacterSlug !== undefined) {
-          await tx.sceneCharacter.deleteMany({
-            where: { sceneId: id, isPov: true },
-          });
-          if (dto.povCharacterSlug !== null) {
-            const povId = await resolveEntitySlug(
-              tx,
-              projectId,
-              dto.povCharacterSlug,
-              "povCharacterSlug",
-            );
-            await tx.sceneCharacter.upsert({
-              where: { sceneId_entityId: { sceneId: id, entityId: povId } },
-              create: { projectId, sceneId: id, entityId: povId, isPov: true },
-              update: { isPov: true },
-            });
-          }
-        }
-
-        if (dto.characterSlugs !== undefined) {
-          const characterIds = await resolveEntitySlugs(
+        const povIds =
+          dto.povCharacterSlug === undefined
+            ? lists.povIds
+            : dto.povCharacterSlug === null
+              ? []
+              : [
+                  await resolveEntitySlug(
+                    tx,
+                    projectId,
+                    dto.povCharacterSlug,
+                    "povCharacterSlug",
+                  ),
+                ];
+        const otherIds =
+          dto.characterSlugs &&
+          (await resolveEntitySlugs(
             tx,
             projectId,
             dto.characterSlugs,
             "characterSlugs",
-          );
-          await tx.sceneCharacter.deleteMany({
-            where: { sceneId: id, isPov: false },
-          });
-          if (characterIds.length) {
-            await tx.sceneCharacter.createMany({
-              data: characterIds.map((entityId) => ({
-                projectId,
-                sceneId: id,
-                entityId,
-                isPov: false,
-              })),
-              skipDuplicates: true,
-            });
-          }
+          ));
+        if (povIds || otherIds) {
+          await writeSceneCast(tx, projectId, id, { povIds, otherIds });
         }
 
         if (dto.addCharacterSlugs?.length) {
@@ -1634,7 +1635,7 @@ export class StoryboardService {
             dto.addCharacterSlugs,
             "addCharacterSlugs",
           );
-          await tx.sceneCharacter.createMany({
+          const added = await tx.sceneCharacter.createMany({
             data: addedIds.map((entityId) => ({
               projectId,
               sceneId: id,
@@ -1643,15 +1644,38 @@ export class StoryboardService {
             })),
             skipDuplicates: true,
           });
+          entriesChanged ||= added.count > 0;
+        }
+        if (dto.removeCharacterSlugs?.length) {
+          const removedIds = await resolveEntitySlugs(
+            tx,
+            projectId,
+            dto.removeCharacterSlugs,
+            "removeCharacterSlugs",
+          );
+          const removed = await tx.sceneCharacter.deleteMany({
+            where: { sceneId: id, entityId: { in: removedIds } },
+          });
+          entriesChanged ||= removed.count > 0;
         }
 
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "Scene",
-          targetId: id,
-          before,
-        });
+        // Adding what the scene has, or removing what it doesn't, is no
+        // change to undo.
+        if (!entriesOnly || entriesChanged) {
+          if (entriesOnly) {
+            await tx.scene.update({
+              where: { id },
+              data: { updatedAt: new Date() },
+            });
+          }
+          await ledger.record({
+            projectId,
+            operation: "UPDATE",
+            model: "Scene",
+            targetId: id,
+            before,
+          });
+        }
 
         // Read last, so the response reflects the character rows written above.
         const scene = await tx.scene.findUniqueOrThrow({
@@ -1659,8 +1683,11 @@ export class StoryboardService {
           include: sceneInclude,
         });
         return {
-          ...withCastRoutes(withSceneLists(scene)),
-          contentHash: contentHash(scene.content),
+          updated: {
+            ...withCastRoutes(withSceneLists(scene)),
+            contentHash: contentHash(scene.content),
+          },
+          historyEntryId: ledger.entryIdFor("Scene", id) ?? null,
         };
       },
     );
@@ -1670,15 +1697,86 @@ export class StoryboardService {
       [updated],
       { includeSecret: true },
     );
-    // After the commit, so they reflect the saved text and cast.
     return {
-      ...withCast!,
-      castSuggestions: await this.castSuggestions(
-        projectId,
-        id,
-        updated.characters,
-      ),
+      scene: {
+        ...withCast!,
+        // After the commit, so they reflect the saved text and cast.
+        castSuggestions: await this.castSuggestions(
+          projectId,
+          id,
+          updated.characters,
+        ),
+      },
+      historyEntryId,
     };
+  }
+
+  /**
+   * Adds and removes some of a scene's locations and plotlines, under the
+   * scene's lock, so two people changing one scene keep each other's changes.
+   */
+  private async changeSceneLists(
+    tx: Tx,
+    projectId: string,
+    id: string,
+    dto: UpdateSceneDto,
+  ): Promise<boolean> {
+    const locations = await this.sceneListChange(
+      dto,
+      ["addLocationSlugs", "removeLocationSlugs"],
+      (slug, field) =>
+        resolveEntitySlug(tx, projectId, slug, field, "LOCATION"),
+    );
+    const plotlines = await this.sceneListChange(
+      dto,
+      ["addPlotlineSlugs", "removePlotlineSlugs"],
+      (slug, field) => this.plotlineIdBySlug(tx, projectId, slug, field),
+    );
+    if (!locations && !plotlines) return false;
+    let changed = false;
+    const scene = await tx.scene.findUniqueOrThrow({
+      where: { id },
+      select: {
+        locationId: true,
+        plotlineId: true,
+        settings: { orderBy: { position: "asc" }, select: { entityId: true } },
+        arcs: { orderBy: { position: "asc" }, select: { plotlineId: true } },
+      },
+    });
+    if (locations) {
+      const current = [
+        ...(scene.locationId ? [scene.locationId] : []),
+        ...scene.settings.map(({ entityId }) => entityId),
+      ];
+      const next = changedList("addLocationSlugs", current, locations);
+      if (next) await writeSceneLocations(tx, projectId, id, next);
+      changed ||= next !== null;
+    }
+    if (plotlines) {
+      const current = [
+        ...(scene.plotlineId ? [scene.plotlineId] : []),
+        ...scene.arcs.map(({ plotlineId }) => plotlineId),
+      ];
+      const next = changedList("addPlotlineSlugs", current, plotlines);
+      if (next) await writeScenePlotlines(tx, projectId, id, next);
+      changed ||= next !== null;
+    }
+    return changed;
+  }
+
+  /** The ids a pair of add and remove fields names, or null without either. */
+  private async sceneListChange<Add extends string, Remove extends string>(
+    dto: { [Field in Add | Remove]?: string[] },
+    [add, remove]: [Add, Remove],
+    resolve: (slug: string, field: string) => Promise<string>,
+  ) {
+    const idsOf = async (field: Add | Remove) => {
+      const ids: string[] = [];
+      for (const slug of dto[field] ?? []) ids.push(await resolve(slug, field));
+      return ids;
+    };
+    const change = { added: await idsOf(add), removed: await idsOf(remove) };
+    return change.added.length + change.removed.length > 0 ? change : null;
   }
 
   /**

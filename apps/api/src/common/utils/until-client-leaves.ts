@@ -1,4 +1,9 @@
+import { HttpException } from "@nestjs/common";
 import type { Response } from "express";
+
+/** Thrown to end work nobody waits for; the answer reaches no one. */
+export const clientGone = () =>
+  new HttpException("The request was closed.", 499);
 
 /**
  * An AbortSignal that fires when the client goes away before the response

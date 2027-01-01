@@ -67,7 +67,7 @@ export function LiveRecordPage({
       {live.deleted && (
         <p
           role="alert"
-          className="mx-4 mt-4 rounded-lg border border-signal/60 bg-signal/10 p-3 text-sm sm:mx-6"
+          className="mb-6 rounded-lg border border-signal/60 bg-signal/10 p-3 text-sm"
         >
           Someone deleted this while you had it open. You see its last version,
           and it can&apos;t be saved any more. An author can restore it from the

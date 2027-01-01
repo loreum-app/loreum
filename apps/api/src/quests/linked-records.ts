@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { WORLD_KIND_RULES, type QuestEntityRef } from "@loreum/types";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { omit } from "../common/utils/omit";
 
 export const entityRefSelect = {
   id: true,
@@ -22,8 +23,7 @@ export function inWorld<T extends { projectId: string }>(
   row: T | null,
 ): Omit<T, "projectId"> | null {
   if (row?.projectId !== projectId) return null;
-  const { projectId: _, ...linked } = row;
-  return linked;
+  return omit(row, "projectId");
 }
 
 type EntityRefRow = Prisma.EntityGetPayload<{ select: typeof entityRefSelect }>;

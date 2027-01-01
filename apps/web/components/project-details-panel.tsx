@@ -162,8 +162,8 @@ export function ProjectDetailsPanel() {
       <div>
         <h2 className="text-lg font-semibold">World</h2>
         <p className="text-sm text-muted-foreground">
-          The name, description, and visibility of your world. Renaming changes
-          the world's URL.
+          Renaming your world changes its web address, so old links stop
+          working.
         </p>
       </div>
 
@@ -259,8 +259,7 @@ export function ProjectDetailsPanel() {
             id="project-use-pronouns-hint"
             className="text-xs text-muted-foreground"
           >
-            Show a pronouns field on characters, on the public wiki, and to AI
-            clients.
+            Give characters a pronouns field.
           </p>
           {pronouns.error && (
             <p role="alert" className="text-sm text-destructive">
@@ -275,8 +274,7 @@ export function ProjectDetailsPanel() {
         <div className="rounded-lg border border-destructive/40 p-4">
           <h3 className="font-medium">Delete world</h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            Permanently removes this world and everything in it: entities, lore,
-            timeline, storyboard, and API keys.
+            This permanently deletes the world and everything in it.
           </p>
           <Button
             type="button"

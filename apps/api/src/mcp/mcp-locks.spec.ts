@@ -644,7 +644,7 @@ describe("Concurrent writes and renames (integration)", () => {
 
       expect([res.status, res.body]).toEqual([
         409,
-        { statusCode: 409, message: BUSY },
+        { statusCode: 409, code: "WORLD_BUSY", message: BUSY },
       ]);
       expect(Date.now() - started).toBeLessThan(4_000);
       expect(attempts()).toEqual([]);
@@ -679,7 +679,7 @@ describe("Concurrent writes and renames (integration)", () => {
 
       expect([res.status, res.body]).toEqual([
         409,
-        { statusCode: 409, message: BUSY },
+        { statusCode: 409, code: "WORLD_BUSY", message: BUSY },
       ]);
       expect(append).toHaveBeenCalledTimes(3);
       expect(await prisma.tag.count({ where: { projectId } })).toBe(0);

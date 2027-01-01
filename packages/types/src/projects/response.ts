@@ -1,3 +1,4 @@
+import type { SceneDraftStatus } from "../storyboard/types";
 import { Project } from "./types";
 
 export interface ProjectResponse extends Project {}
@@ -6,9 +7,27 @@ export interface ProjectListResponse {
   projects: Project[];
 }
 
-/** Content counts for a project. `entities` is keyed by entity type (CHARACTER, LOCATION, ...). */
+/** A custom entity type, and how many of its records the caller may see. */
+export interface EntityTypeCount {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  count: number;
+}
+
+/**
+ * Content counts for a project, of what the caller may see. `entities` is
+ * keyed by built-in type (CHARACTER, LOCATION, ...); its ITEM count holds the
+ * records of every custom type, and the items without one.
+ */
 export interface ProjectSummaryCounts {
   entities: Partial<Record<string, number>>;
+  /** By name. Players and readers get only the types they may see. */
+  entityTypes: EntityTypeCount[];
+  /** Items that have no custom type. */
+  untypedItems: number;
   relationships: number;
   loreArticles: number;
   timelineEvents: number;
@@ -16,6 +35,23 @@ export interface ProjectSummaryCounts {
   plotlines: number;
   works: number;
   tags: number;
+  quests: number;
+  maps: number;
+}
+
+export interface ProjectSummaryWriting {
+  /** Words of the scenes' manuscripts; for a reader, of published works only. */
+  words: number;
+  scenes: number;
+  /** Only authors receive it. */
+  scenesByDraftStatus?: Record<SceneDraftStatus, number>;
+}
+
+/** Records that an author may want to finish. */
+export interface ProjectSummaryAttention {
+  charactersWithoutDescription: number;
+  /** 0 in a world without quests. */
+  questsWithoutGiver: number;
 }
 
 export interface ProjectSummaryResponse {
@@ -23,6 +59,10 @@ export interface ProjectSummaryResponse {
   slug: string;
   description: string | null;
   counts: ProjectSummaryCounts;
+  /** Absent when the caller can't open the storyboard. */
+  writing?: ProjectSummaryWriting;
+  /** Only authors receive it. */
+  attention?: ProjectSummaryAttention;
 }
 
 /** What a download of a work's text as a book file is asked for. */

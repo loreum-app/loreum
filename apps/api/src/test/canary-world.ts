@@ -410,6 +410,7 @@ export async function createCanaryWorld() {
     targetEntitySlug: vela.slug,
     label: "Bound to",
     targetLabel: "Bound to",
+    meaning: "needs",
     description: `${CANARY} obsidian secret bond`,
     secret: true,
   });
@@ -424,6 +425,7 @@ export async function createCanaryWorld() {
     targetEntitySlug: secretOne.slug,
     label: "Knows",
     targetLabel: "Known by",
+    meaning: "strong_against",
     description: `${CANARY} obsidian link to a secret entity`,
   });
 
@@ -690,7 +692,10 @@ export async function createCanaryWorld() {
   // A sheet whose formula reads a secret linked record.
   const weapons = await post("/entity-types", {
     name: "Weapons",
-    fieldSchema: [{ key: "damage", label: "Damage", type: "number" }],
+    fieldSchema: [
+      { key: "damage", label: "Damage", type: "number" },
+      { key: "kept_in", label: "Kept in", type: "entity_ref" },
+    ],
   });
   await as(owner, "put", `${world}/entity-schemas/CHARACTER`)
     .send({
@@ -727,6 +732,35 @@ export async function createCanaryWorld() {
   await as(owner, "patch", `${world}/entities/vela`)
     .send({ character: { customFields: { weapon: "zqxcanary-blade" } } })
     .expect(200);
+  // A visible character whose species is a secret record.
+  const readyMade = await post("/ready-made-types", { types: ["species"] });
+  await post("/entities", {
+    type: "ITEM",
+    name: "Zqxcanary Kin",
+    secret: true,
+    item: { itemTypeId: readyMade.body.types[0].id },
+  });
+  await as(owner, "patch", `${world}/entities/kael`)
+    .send({ character: { customFields: { species: "zqxcanary-kin" } } })
+    .expect(200);
+  // A character whose species everyone may see, until its field is hidden.
+  await post("/entities", {
+    type: "ITEM",
+    name: "Marshfolk",
+    item: { itemTypeId: readyMade.body.types[0].id },
+  });
+  await entity({ name: "Orlan", summary: "A ferry pilot." });
+  await as(owner, "patch", `${world}/entities/orlan`)
+    .send({ character: { customFields: { species: "marshfolk" } } })
+    .expect(200);
+  // The species' page lists its characters. This one is secret, and the
+  // other is shown under an earlier name.
+  await entity({ name: "Zqxcanary Marsh Spy", secret: true });
+  for (const name of ["zqxcanary-marsh-spy", later.slug]) {
+    await as(owner, "patch", `${world}/entities/${name}`)
+      .send({ character: { customFields: { species: "marshfolk" } } })
+      .expect(200);
+  }
   // A visible record whose type hides its sheet from the wiki: its sheet
   // value is the canary.
   const creatures = await post("/entity-types", {
@@ -858,6 +892,26 @@ export async function createCanaryWorld() {
       layerId: hideoutLayer.id,
       x: 1,
       y: 1,
+    },
+  });
+  // The hideout's card in the tree of everything.
+  await prisma.treeLayout.create({
+    data: {
+      projectId,
+      direction: "up",
+      places: {
+        create: { entityId: hideout.id, forward: 7, side: 7 },
+      },
+    },
+  });
+  // The tree of the weapons kept in the hideout, with a level line.
+  await prisma.treeLayout.create({
+    data: {
+      projectId,
+      itemTypeId: weapons.body.id,
+      linkField: "kept_in",
+      linkEntityId: hideout.id,
+      levels: { create: { forward: 0, name: "Zqxcanary Rank" } },
     },
   });
   // And a pin on a place everyone sees, so counts differ by reader.

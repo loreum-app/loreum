@@ -29,9 +29,9 @@ export default function ExportDocsPage() {
 
       <H2 id="download">Download an export</H2>
       <P>
-        Open <Ui>Settings</Ui> in the world sidebar and go to <Ui>Export</Ui>.
-        The world&apos;s owner and Authors/GMs with admin rights can export it.
-        To download a story&apos;s text as a Word document or an EPUB, see{" "}
+        Press <Ui>Export</Ui> at the top of the world&apos;s Dashboard. The
+        world&apos;s owner and Authors/GMs with admin rights can export it. To
+        download a story&apos;s text as a Word document or an EPUB, see{" "}
         <DocLink href="/docs/storyboard#download">
           Download as Word or EPUB
         </DocLink>
@@ -87,8 +87,25 @@ export default function ExportDocsPage() {
             "What the story remembers as a yes or no, a number, or a text, what each choice needs, and what it changes",
           ],
           [
+            "A Translations table for each language",
+            <>
+              What translators sent back in{" "}
+              <DocLink href="/docs/voice-and-translation">
+                translation sheets
+              </DocLink>
+            </>,
+          ],
+          [
             "Records, Fields, and a Sheet table for each type",
             "Characters, places, organizations, creatures, and items, with a column for each field you designed",
+          ],
+          [
+            "RecordLinks",
+            "What needs what, such as a skill tree, and what is strong against what",
+          ],
+          [
+            "RecordRequirements",
+            "The level or era that a record needs, from the level lines in your trees",
           ],
         ]}
       />

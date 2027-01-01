@@ -1,3 +1,4 @@
+import { readFile } from "fs/promises";
 import { Readable } from "stream";
 import { ImageStorage } from "../images/image-storage";
 
@@ -8,6 +9,10 @@ export class InMemoryImageStorage implements ImageStorage {
 
   async put(key: string, body: Buffer, contentType: string): Promise<void> {
     this.objects.set(key, { body: Buffer.from(body), contentType });
+  }
+
+  async putFile(key: string, path: string, contentType: string): Promise<void> {
+    await this.put(key, await readFile(path), contentType);
   }
 
   async get(key: string): Promise<Readable | null> {

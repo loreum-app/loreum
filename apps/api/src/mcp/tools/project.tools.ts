@@ -5,6 +5,8 @@ import { ProjectsService } from "../../projects/projects.service";
 import { searchKinds, SearchService } from "../../search/search.service";
 import type { McpSearchLimit } from "../mcp-search-limit";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
+import { READY_MADE_TYPES } from "@loreum/types";
+import { ReadyMadeService } from "../../templates/ready-made.service";
 import { BuiltInTypesService } from "../../built-in-types/built-in-types.service";
 import { BUILT_IN_ENTITY_TYPES } from "../../common/utils/built-in-entity-type";
 import {
@@ -221,10 +223,39 @@ export function registerProjectWriteTools(
     projects: ProjectsService;
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
+    readyMade: ReadyMadeService;
     tags: TagsService;
     worldAccess: WorldAccessService;
   },
 ) {
+  reg.tool(
+    "get_ready_made_types",
+    {
+      title: "List the ready-made types",
+      description:
+        "The types Loreum can add to this world with their fields already made: species, cultures, languages, magic systems, spells and abilities, and technologies. added is the world's type that is this one already, and uses is a type of the author's own that adding it would use. speciesAsText counts the characters whose species is only text, and skipped those whose text can't name a record. Add them with entity_types.",
+      access: "read",
+      // It reads the species of hidden characters.
+      roles: "authors",
+      input: z.object({}),
+    },
+    async () => deps.readyMade.list(ctx.projectId),
+  );
+
+  reg.operation(
+    "add_ready_made_types",
+    {
+      description:
+        "Add ready-made types (see get_ready_made_types) with their fields and the links between them. Species and cultures also give characters a link field. A type the world has already is left as it is. linkSpecies turns the species written as text on characters into species records and links them, up to 200 characters at a time; remainingCharacters says how many are left for another call, and skippedCharacters how many keep their text because it can't name a record. To say what needs what between their entities, such as a spell that needs another, use relationships with a meaning.",
+      input: z.object({
+        types: z.array(z.enum(READY_MADE_TYPES)).describe("The types to add"),
+        linkSpecies: z.boolean().optional(),
+      }),
+    },
+    async (input) =>
+      deps.readyMade.addInBatch(ctx.projectId, input, auditContextFromMcp(ctx)),
+  );
+
   reg.operation(
     "create_entity_type",
     {

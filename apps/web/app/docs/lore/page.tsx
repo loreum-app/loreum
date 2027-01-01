@@ -56,6 +56,37 @@ export default function LoreDocsPage() {
         that mention it.
       </P>
 
+      <H2 id="unlinked-names">Find names without a link</H2>
+      <P>
+        Choose <Ui>Tools</Ui>, then <Ui>Unlinked names</Ui> to see names in your
+        writing that match a record but don&apos;t link to it. To search for one
+        record, use <Ui>Names without a link</Ui> on its page.
+      </P>
+      <List
+        items={[
+          <>
+            <Ui>Link all</Ui> skips names that several records share, secret
+            names, places Loreum is less sure about, and places with a warning.
+            You can link those one by one.
+          </>,
+          <>
+            Loreum warns you when players or wiki readers can read the text but
+            not the record or the name, because a link could tell them who is
+            meant.
+          </>,
+          <>
+            <Ui>Not this one</Ui> stops suggesting that place, and{" "}
+            <Ui>Never</Ui> stops suggesting that name for the record, in any
+            text. This applies to every author. You can change it under{" "}
+            <Ui>Names left unlinked</Ui>.
+          </>,
+          <>
+            A name can&apos;t be linked if it has square brackets or another
+            record of the same type has it too.
+          </>,
+        ]}
+      />
+
       <H2 id="ai">From an AI client</H2>
       <List
         items={[

@@ -21,26 +21,29 @@ schemas/Sheet_Creatures.schema.json
 | `exportedAt`      | When the export was made                                                                                                                                                                  |
 | `world`           | The world's `id`, `name`, and `slug`                                                                                                                                                      |
 | `containsSecrets` | Whether the export has the world's secrets. See [Secrets](#secrets)                                                                                                                       |
-| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made                                                                          |
+| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made. A table of translations has its `language`                              |
 | `warnings`        | Values that could not be written, and names that have a code (see [Names](#names)), each with its `table`, `row`, `column`, and `message`. `row` is empty for a name. Lists 1,000 at most |
 | `warningCount`    | How many there are in all                                                                                                                                                                 |
 
 ## Tables
 
-| Table                  | One row per                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| `Quests`               | Quest, with its giver, place, and reward                                            |
-| `QuestSteps`           | Step, choice, conversation, or ending of a quest                                    |
-| `QuestPaths`           | Way from one step to the next                                                       |
-| `Conversations`        | Conversation                                                                        |
-| `ConversationLines`    | Line, reply, check, jump, section, or ending of a conversation                      |
-| `Conditions`           | Fact that a path or line needs                                                      |
-| `Outcomes`             | Fact that a step, path, or line changes                                             |
-| `Facts`                | Story fact, also one that nothing uses yet                                          |
-| `Records`              | Character, place, organization, or entry of your own types                          |
-| `Sheet_<Type>`         | Record of that type, with a column for each field                                   |
-| `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks             |
-| `Fields`               | Column of a sheet in this export that comes from one of your fields, with its label |
+| Table                     | One row per                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `Quests`                  | Quest, with its giver, place, and reward                                            |
+| `QuestSteps`              | Step, choice, conversation, or ending of a quest                                    |
+| `QuestPaths`              | Way from one step to the next                                                       |
+| `Conversations`           | Conversation                                                                        |
+| `ConversationLines`       | Line, reply, check, jump, section, or ending of a conversation                      |
+| `Conditions`              | Fact that a path or line needs                                                      |
+| `Outcomes`                | Fact that a step, path, or line changes                                             |
+| `Facts`                   | Story fact, also one that nothing uses yet                                          |
+| `Records`                 | Character, place, organization, or entry of your own types                          |
+| `RecordLinks`             | Record that needs another one, or is strong against it                              |
+| `RecordRequirements`      | Record that needs a level or era                                                    |
+| `Sheet_<Type>`            | Record of that type, with a column for each field                                   |
+| `Sheet_<Type>_<Field>`    | Row of a table field on that type's sheet, such as a creature's attacks             |
+| `Fields`                  | Column of a sheet in this export that comes from one of your fields, with its label |
+| `Translations_<Language>` | Text translated into that language, such as `Translations_pt_BR`                    |
 
 - **Rows.** `Name` is the row's id and is unique in its table, ignoring case. Every row has every column.
 - **Columns.** A column has one type in every row. No value is `null`: text and ids are `""`, numbers are `0`, and lists are `[]` when empty.
@@ -92,6 +95,29 @@ Later exports may add types and operators without a new `version`. When your gam
 
 Read `Type` and `Operator` as names and not as an enum, so an added value still imports.
 
+### Skill trees, tech trees, and strengths
+
+`RecordLinks` holds the relationships you put in a skill or tech tree.
+
+| `Kind`          | Meaning                                   | Example                              |
+| --------------- | ----------------------------------------- | ------------------------------------ |
+| `Needs`         | A player must have `ToId` to get `FromId` | The spell Blaze needs Ember          |
+| `StrongAgainst` | `FromId` beats `ToId`                     | The school Fire beats the school Ice |
+
+A record with several `Needs` rows needs all of them. Records can need each other in a circle, which nobody can meet. The chart in Loreum names such circles. Later exports may add kinds, so skip a row whose `Kind` your game doesn't know.
+
+`RecordRequirements` says what a player needs because of the level lines in your trees. A record without a row needs none.
+
+| Column           | Meaning                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `Level`          | The level a player needs, or 0                                                                            |
+| `LevelName`      | The name of a line without a level, such as `Bronze Age`                                                  |
+| `LevelNameOrder` | The place of that name among the world's names, from 1. A player in a later era also has the earlier ones |
+
+The rows already count the levels of everything a record needs, so your game has to check only the record's own row.
+
+The school of a spell, the culture of a character, and other link fields are columns of the sheet, such as `SchoolId`.
+
 ### Sheets
 
 The columns of a sheet come from the fields you designed for the type, named after each field's key: `hit_points` becomes `HitPoints`.
@@ -107,8 +133,24 @@ The columns of a sheet come from the fields you designed for the type, named aft
 | Link to a record or quest                 | `PatronId`                                                                               | Id           |
 | Table                                     | None. Its rows are in `Sheet_<Type>_<Field>`, which name the record in `RecordId`        |              |
 
+- `Species` on `Sheet_Characters` is the name of the character's species. When your characters link to species records, `SpeciesId` holds the record's id.
 - Percentages are fractions: 25% is `0.25`.
 - `Unset` lists the columns a record has no value for, so an empty number can be told from `0`. A calculated value or pool maximum whose formula fails is listed there and in the manifest's `warnings`.
+
+### Translations
+
+A language gets a table once a filled translation sheet is saved for it. `Name` is the text's id in voice scripts and translation sheets:
+
+| Text                  | `Name`                                                       |
+| --------------------- | ------------------------------------------------------------ |
+| A line or reply       | The line's id, as in `ConversationLines`                     |
+| A text of a quest     | The quest's id with `_DisplayName`, `_Summary`, or `_Reward` |
+| A text of a step      | The step's id with `_DisplayName` or `_Description`          |
+| An option of a choice | The path's id with `_Label`                                  |
+
+`Table`, `RowId`, and `Column` name the original. A text without a row isn't translated yet, so show the original. `UpToDate` is false when the original changed after it was translated.
+
+The audio file names that voice scripts suggest end with the line's id, after the speaker's name and `_`. Match recordings by that id, since the name in front changes when a speaker is renamed.
 
 ### Names
 
@@ -135,6 +177,8 @@ A sheet's name, and with it the start of the names of its table fields' tables, 
 An export with secrets has everything the world's owner can read. Without them, it leaves out:
 
 - records marked secret, with their sheets
+- `RecordLinks` rows of secret records, and those marked secret
+- `RecordRequirements` rows of secret records, and level lines in the tree of a secret link. A level that a record needs because of a secret one stays
 - secret sections of text
 - the descriptions of story facts
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
@@ -369,6 +413,40 @@ struct FLoreumRecordsRow : public FTableRowBase
 };
 
 USTRUCT(BlueprintType)
+struct FLoreumRecordLinksRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName FromId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName ToId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Kind;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Label;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Note;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool Secret = false;
+};
+
+USTRUCT(BlueprintType)
+struct FLoreumRecordRequirementsRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName RecordId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	int32 Level = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText LevelName;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	int32 LevelNameOrder = 0;
+};
+
+USTRUCT(BlueprintType)
 struct FLoreumFieldsRow : public FTableRowBase
 {
 	GENERATED_BODY()
@@ -391,6 +469,24 @@ struct FLoreumFieldsRow : public FTableRowBase
 	FString Kind;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FString> Options;
+};
+
+// For every Translations_<Language> table.
+USTRUCT(BlueprintType)
+struct FLoreumTranslationsRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Table;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName RowId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Column;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FString Text;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool UpToDate = false;
 };
 ```
 

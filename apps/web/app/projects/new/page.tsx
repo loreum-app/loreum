@@ -19,6 +19,7 @@ import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 import {
   clearDraft,
@@ -28,6 +29,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { newWorldPath, signUpPath } from "@/lib/return-to";
+import { useImportsAvailable } from "@/lib/use-imports-available";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import {
   VISIBILITY_OPTIONS,
@@ -291,12 +293,13 @@ function NewWorldForm({
     open(project);
   };
 
+  const canImport = useImportsAvailable();
   const locked = submitting || createdWithProblems !== null;
   let section = 0;
   const nextSection = () => String(++section).padStart(2, "0");
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <PageContainer>
       <Link
         href="/projects"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -307,6 +310,20 @@ function NewWorldForm({
       <h1 className="mt-4">New world</h1>
       <p className="text-sm text-muted-foreground">
         Start from a template or a blank world, then give it a name.
+        {canImport && (
+          <>
+            {" "}
+            To start from a spreadsheet, Markdown notes, or a World Anvil
+            export,{" "}
+            <Link
+              href="/import"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              import your files
+            </Link>
+            .
+          </>
+        )}
       </p>
       {showRestored && <RestoredDraftNote className="mt-2" />}
 
@@ -478,7 +495,7 @@ function NewWorldForm({
           )}
         </div>
       </form>
-    </div>
+    </PageContainer>
   );
 }
 

@@ -635,25 +635,25 @@ const phases: RoadmapPhase[] = [
         title: "Voice scripts and translation sheets",
         description:
           "One spreadsheet row for each line of dialogue, with lines that changed since the last recording or translation marked",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Import from other tools",
         description:
-          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil",
-        status: "planned",
+          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil, or use your own AI app for notes in other formats",
+        status: "done",
       },
       {
         title: "Unlinked names",
         description:
           "Find names in your text that match an entry but aren't linked to it yet",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Story grid",
         description:
           "See scenes against characters, plotlines, or places in one grid",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Quick play controls",
@@ -662,16 +662,22 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Cultures and species modules",
+        title: "Cultures and species",
         description:
-          "Dedicated modules for languages, rituals, value systems, and biological traits",
-        status: "planned",
+          "Ready-made types for species, cultures, and languages, with traits, rituals, and values, that characters link to",
+        status: "done",
       },
       {
-        title: "Discovery and magic systems",
+        title: "Magic systems and tech trees",
         description:
-          "Track technologies, magic schools, spells, and their interactions",
-        status: "planned",
+          "Ready-made types for magic, spells, and technologies, and skill trees and tech trees that show what needs what and what is strong against what",
+        status: "done",
+      },
+      {
+        title: "World dashboard",
+        description:
+          "Counts, writing progress, the last changes, and what needs attention, on the first page of a world",
+        status: "done",
       },
     ],
   },
@@ -699,6 +705,12 @@ const phases: RoadmapPhase[] = [
     name: "No release chosen yet",
     description: "Planned, without a place in the order above.",
     items: [
+      {
+        title: "Scripts for voice actors",
+        description:
+          "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
+        status: "planned",
+      },
       {
         title: "Point-in-time restore",
         description:

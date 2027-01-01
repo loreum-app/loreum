@@ -161,6 +161,16 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   imageUrl?: string;
 
   @ApiPropertyOptional({
+    example: "flame",
+    description:
+      "Icon name from the web app's icon picker (lucide), shown when the record has no image. Null shows the type's icon.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  icon?: string | null;
+
+  @ApiPropertyOptional({
     description:
       "One of the kinds the world defines for the type (characters, locations, organizations), or null to clear. Fields of that kind apply to the entity.",
     example: "Droid",

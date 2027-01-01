@@ -1,10 +1,11 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import {
   QUEST_LIMITS,
   type CheckOutcome,
   type ConversationLineChange,
   type ConversationLineInput,
   type ConversationLineKind,
+  type QuestOutcomeInput,
 } from "@loreum/types";
 import type { StoredUse, WithStoredUses } from "../story-facts/fact-uses";
 import { assertClientId, assertDistinctIds } from "./row-changes";
@@ -68,6 +69,71 @@ export function inReadingOrder<T extends TreePosition>(
     next.push(...[...(children.get(line.id) ?? [])].reverse());
   }
   return ordered;
+}
+
+type OutlineLine = TreePosition & Pick<TreeLine, "kind">;
+
+/**
+ * Whether an outcome can be added without asking where: the conversation is
+ * empty, or is one line whose replies each lead straight to an ending.
+ */
+export function takesOutcomes(lines: readonly OutlineLine[]): boolean {
+  if (lines.length === 0) return true;
+  const children = childrenByParent(lines);
+  const [first, ...others] = children.get(null) ?? [];
+  if (first?.kind !== "LINE" || others.length > 0) return false;
+  const replies = children.get(first.id) ?? [];
+  return (
+    replies.length > 0 &&
+    replies.every((reply) => {
+      const [next] = children.get(reply.id) ?? [];
+      return reply.kind === "REPLY" && next?.kind === "ENDING";
+    })
+  );
+}
+
+/**
+ * The first line that nothing follows yet, where an ending can go. A reply
+ * comes before a line, after which play can go back to the replies.
+ */
+export function openLineIn(lines: readonly OutlineLine[]): string | null {
+  const followed = new Set(lines.map((line) => line.parentId));
+  const open = inReadingOrder(lines).filter((line) => !followed.has(line.id));
+  const line =
+    open.find(({ kind }) => kind === "REPLY") ??
+    open.find(({ kind }) => kind === "LINE");
+  return line?.id ?? null;
+}
+
+/** The change that adds outcomes to a conversation that takes them. */
+export function outcomeLines(
+  lines: readonly OutlineLine[],
+  outcomes: readonly QuestOutcomeInput[],
+): LineChange {
+  if (!takesOutcomes(lines)) {
+    throw new ConflictException(
+      "This conversation has other lines now. Open it to choose where the outcome goes.",
+    );
+  }
+  const taken = lines.find((line) =>
+    outcomes.some(({ id, replyId }) => line.id === id || line.id === replyId),
+  );
+  if (taken) {
+    throw new BadRequestException(
+      `The id "${taken.id}" is already used by a line in this conversation. A new outcome needs new ids.`,
+    );
+  }
+  const first = lines.find((line) => line.parentId === null);
+  const parentId = first?.id ?? outcomes[0]!.firstLineId;
+  return {
+    lines: [
+      ...(first ? [] : [{ id: parentId, kind: "LINE" as const }]),
+      ...outcomes.flatMap(({ id, replyId, name }) => [
+        { id: replyId, kind: "REPLY" as const, parentId, text: name },
+        { id, kind: "ENDING" as const, parentId: replyId, text: name },
+      ]),
+    ],
+  };
 }
 
 /**
