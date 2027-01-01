@@ -531,7 +531,8 @@ export class ToolRegistrar {
         const started = Date.now();
         const who = `${this.ctx.kind}:${this.ctx.credentialId}`;
         try {
-          if (!opts.takesFiles) assertTextLengths(args);
+          // A tool that checks its own input runs operations, which check theirs.
+          if (!opts.takesFiles && !opts.checksInput) assertTextLengths(args);
           const data = await this.visible(
             await this.reportOrNote(opts, await run(args), name),
           );
@@ -574,7 +575,10 @@ export class ToolRegistrar {
       references: opts.references,
       setsCalendar: opts.setsCalendar as Operation["setsCalendar"],
       beforeCall: opts.beforeCall as Operation["beforeCall"],
-      run: run as Operation["run"],
+      run: (async (args: z.infer<S>) => {
+        assertTextLengths(args);
+        return run(args);
+      }) as Operation["run"],
       afterRefusal: opts.afterRefusal as Operation["afterRefusal"],
       finish: (data) =>
         this.reportOrNote({ references: opts.references }, data, name),
