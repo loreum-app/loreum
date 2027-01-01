@@ -940,6 +940,26 @@ describe("Words that were moved into a secret since the moment (integration)", (
       ]);
     });
 
+    it("asks about the name of a region on a secret layer of a map that was made and deleted since", async () => {
+      await create("/tags", { name: WORDS });
+      const from = await save("patch", `/tags/${encodeURIComponent(WORDS)}`, {
+        name: "Mira",
+      });
+      await region(WORDS);
+      await save("post", "/maps/coast/layers", { name: "Plans" });
+      const plans = await layerId("Plans");
+      await save("patch", `/maps/coast/layers/${plans}`, { secret: true });
+      const { id: regionId } = await prisma.mapRegion.findFirstOrThrow();
+      await save("patch", "/maps/coast/regions", {
+        regions: [{ id: regionId, layerId: plans }],
+      });
+      await save("delete", "/maps/coast");
+
+      expect(asked(await previewBefore(from))).toEqual([
+        { name: WORDS, passages: [WORDS], comesBack: false },
+      ]);
+    });
+
     it("restores a status with the changes of status when the author keeps other words from readers", async () => {
       const at = async (name: string, date: string) =>
         (await create("/timeline", { name, date })).id;

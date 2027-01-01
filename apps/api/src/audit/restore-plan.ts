@@ -737,9 +737,13 @@ class Planner {
     return { exposures, unshared: await unsharing.result(this.tx) };
   }
 
-  /** What is secret after the restore, when maps change: see GATES. */
+  /**
+   * What is secret after the restore, when maps changed since the moment: see
+   * GATES. A map that was made and deleted since is only among the earlier rows.
+   */
   private async findSecretIds(): Promise<void> {
-    if (!Object.keys(GATES).some((table) => this.changes.has(table as Table))) {
+    const changed = new Set([...this.changes.keys(), ...this.earlier.keys()]);
+    if (!Object.keys(GATES).some((table) => changed.has(table as Table))) {
       return;
     }
     const where = { projectId: this.projectId, secret: true };
