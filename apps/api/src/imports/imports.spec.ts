@@ -584,6 +584,74 @@ describe("Imports (integration)", () => {
     expect((await entity("tam")).summary).toBe("After.");
   }, 90_000);
 
+  describe("whose world is restored between two of its parts", () => {
+    const STOPPED = {
+      state: "READY",
+      error: "This import stopped because the world was restored.",
+      result: { created: 0, updated: 0, parts: [{ undo: "done" }] },
+    };
+    let restore: () => Promise<unknown>;
+    let read: WorldImport;
+
+    beforeEach(async () => {
+      vi.stubEnv("WORLD_RESTORE_ENABLED", "true");
+      const { restoreBefore } = restoresOf((method, path, body) => {
+        const call = people.as(owner, method, `/v1/projects/saltmere${path}`);
+        return body ? call.send(body) : call;
+      });
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/entities")
+        .send({ type: "CHARACTER", name: "Mara", summary: "Before." })
+        .expect(201);
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/lore")
+        .send({ title: "Tides", content: "Text." })
+        .expect(201);
+      const change = await latestChange(prisma, projectId);
+      restore = () => restoreBefore(change);
+      // The first part updates Mara.
+      read = await start({
+        "people.csv": `Name,Summary\nMara,After.\n${Array.from({ length: PART_SIZE }, (_, n) => `P${n},x`).join("\n")}`,
+      });
+    });
+
+    it("stops, and saves all of it when its author starts it again", async () => {
+      beforeBatch(2, restore);
+
+      expect(await save(read.id)).toMatchObject(STOPPED);
+      expect(await countPeople()).toBe(1);
+      const done = await save(read.id);
+
+      expect(done).toMatchObject({
+        state: "DONE",
+        error: null,
+        result: {
+          created: PART_SIZE,
+          updated: 1,
+          parts: [{ undo: "done" }, { undo: "possible" }, { undo: "possible" }],
+        },
+      });
+      expect(await countPeople()).toBe(1 + PART_SIZE);
+      expect((await entity("mara")).summary).toBe("After.");
+      await people
+        .as(owner, "post", `/v1/me/imports/${read.id}/undo`)
+        .expect(202);
+      expect((await settled(read.id)).error).toBeNull();
+      expect(await countPeople()).toBe(1);
+      expect((await entity("mara")).summary).toBe("Before.");
+    }, 120_000);
+
+    it("stops also when its job had failed just then and runs again", async () => {
+      beforeBatch(2, async () => {
+        await restore();
+        throw new Error("The server stopped");
+      });
+
+      expect(await save(read.id)).toMatchObject(STOPPED);
+      expect(await countPeople()).toBe(1);
+    }, 120_000);
+  });
+
   describe("undoing an import", () => {
     const undoImport = (id: string, by = owner) =>
       people.as(by, "post", `/v1/me/imports/${id}/undo`);

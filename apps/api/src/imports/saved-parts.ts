@@ -43,8 +43,9 @@ export class SavedParts {
   ) {}
 
   /**
-   * The records that are saved and still there. One that was undone, or
-   * deleted since, is saved again like any other.
+   * The records that are saved and still there. One that was undone, deleted
+   * since, or taken back by a restore of the world is saved again like any
+   * other.
    */
   async records(
     row: Pick<WorldImport, "projectId" | "saved" | "result">,
@@ -57,7 +58,7 @@ export class SavedParts {
     const result = row.result as StoredResult | null;
     const undone = new Set(
       (await this.entriesOf(row.projectId, result))
-        .filter(({ undoneByEntryId }) => undoneByEntryId !== null)
+        .filter(({ isUndone }) => isUndone)
         .map(({ id }) => id),
     );
     const undoneAlone = await this.undoneAlone(row.projectId, result);
@@ -93,7 +94,7 @@ export class SavedParts {
       const entry = entries.get(part.historyEntryId);
       const undo: ImportPart["undo"] = !entry
         ? "expired"
-        : entry.undoneByEntryId
+        : entry.isUndone
           ? "done"
           : "possible";
       const alone = undoneAlone.get(part.historyEntryId);
@@ -224,17 +225,50 @@ export class SavedParts {
     return parts;
   }
 
+  /** The entries of the parts, and whether an undo or a restore took them back. */
   private async entriesOf(
     projectId: string | null,
     result: StoredResult | null,
-  ) {
+  ): Promise<{ id: string; isUndone: boolean }[]> {
     if (projectId === null || !result?.parts.length) return [];
-    return this.prisma.ledgerEntry.findMany({
+    const entries = await this.prisma.ledgerEntry.findMany({
       where: {
         projectId,
         id: { in: result.parts.map((part) => part.historyEntryId) },
       },
-      select: { id: true, undoneByEntryId: true },
+      select: { id: true, sequence: true, undoneByEntryId: true },
     });
+    const isInWorld = await this.changesInWorld(projectId);
+    return entries.map(({ id, sequence, undoneByEntryId }) => ({
+      id,
+      isUndone: undoneByEntryId !== null || !isInWorld(sequence),
+    }));
+  }
+
+  /**
+   * Says of a history entry, by its sequence, whether the world is one in which
+   * it happened. A restore goes back to a moment, and with it to the restores
+   * before that moment, so a later one can take an earlier one back.
+   */
+  private async changesInWorld(
+    projectId: string,
+  ): Promise<(sequence: bigint) => boolean> {
+    const restores = await this.prisma.$queryRaw<
+      { from: bigint; to: bigint }[]
+    >`
+      SELECT r."afterSequence" AS "from", max(e."sequence") AS "to"
+      FROM "world_restores" r
+      JOIN "ledger_entries" e
+        ON e."projectId" = r."projectId" AND e."restoreId" = r."id"
+      WHERE r."projectId" = ${projectId} AND r."status" = 'DONE'
+      GROUP BY r."id"
+      ORDER BY "to" DESC`;
+    const skipped: { from: bigint; to: bigint }[] = [];
+    for (const restore of restores) {
+      const last = skipped.at(-1);
+      if (!last || restore.to <= last.from) skipped.push(restore);
+    }
+    return (sequence) =>
+      !skipped.some(({ from, to }) => sequence > from && sequence <= to);
   }
 }
