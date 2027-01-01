@@ -17,26 +17,48 @@ import type { Row } from "./world-rows";
  * has all its words in a row, or for a long one six of them. A shorter one
  * is too common for that: it counts when a secret text of the same record has
  * it as a whole sentence. A name counts when it is the name of a secret.
+ *
+ * A text belongs in one of these lists by what the reading routes answer to
+ * players and to readers of the public wiki, whatever the page shows.
  */
 
 /** The texts that readers can open, by table, unless the record is secret. */
 export const OPEN_TEXTS: Partial<Record<Table, readonly string[]>> = {
-  project: ["description"],
-  entity: ["summary", "description", "backstory"],
+  project: ["name", "description"],
+  entity: ["kind", "summary", "description", "backstory"],
   entityStatus: ["status"],
   entityImage: ["label", "caption"],
-  character: ["species", "role", "customFields"],
+  character: [
+    "species",
+    "role",
+    "status",
+    "age",
+    "gender",
+    "pronouns",
+    "customFields",
+  ],
   location: ["region", "condition", "customFields"],
-  organization: ["ideology", "territory", "customFields"],
+  organization: ["ideology", "territory", "status", "customFields"],
   item: ["fields"],
+  itemType: ["name", "description", "fieldSchema"],
+  entityFieldSchema: ["fieldSchema", "kinds"],
+  tag: ["name"],
+  loreCategory: ["name"],
   loreArticle: ["content", "infobox"],
   timelineEvent: ["description"],
+  timelineEventEntity: ["role"],
   era: ["description"],
-  relationship: ["label", "targetLabel", "description"],
-  work: ["synopsis"],
-  scene: ["description", "content"],
-  plotline: ["description", "thematicStatement"],
-  plotPoint: ["label", "description"],
+  relationship: ["label", "targetLabel", "description", "metadata"],
+  work: ["title", "synopsis"],
+  chapter: ["title"],
+  scene: ["title", "description", "content"],
+  sceneCharacter: ["role"],
+  plotline: ["name", "description", "thematicStatement"],
+  plotPoint: ["title", "label", "description"],
+  map: ["name"],
+  mapLayer: ["name"],
+  mapRegion: ["name"],
+  mapRoute: ["name"],
   quest: ["summary", "reward"],
   treeLevel: ["name"],
 };
@@ -59,6 +81,26 @@ export const OPEN_NAMES: Partial<Record<Table, string>> = {
   era: "name",
   quest: "name",
   treeLevel: "name",
+  project: "name",
+  itemType: "name",
+  tag: "name",
+  loreCategory: "name",
+  work: "title",
+  chapter: "title",
+  scene: "title",
+  plotline: "name",
+  plotPoint: "title",
+  map: "name",
+  mapLayer: "name",
+  mapRegion: "name",
+  mapRoute: "name",
+};
+
+/** Texts with words as short as names, which count like names as well. */
+export const OPEN_LABELS: Partial<Record<Table, readonly string[]>> = {
+  entity: ["kind"],
+  itemType: ["fieldSchema"],
+  entityFieldSchema: ["fieldSchema", "kinds"],
 };
 
 /** The texts that only authors read. */

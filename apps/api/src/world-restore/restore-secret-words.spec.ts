@@ -18,17 +18,42 @@ import {
 } from "../audit/words-now-secret";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import { latestChange, restoresOf } from "../test/restores";
+import { worldMembersFixture } from "../test/world-members";
 
 const WORDS = "The king murdered his brother.";
 const FLAGS = [
+  "MAP_LAYERS_ENABLED",
   "QUESTS_ENABLED",
   "COLLABORATION_ENABLED",
   "SECRET_SECTIONS_ENABLED",
   "WORLD_RESTORE_ENABLED",
 ];
 const section = "king".padEnd(24, "0");
+/** What readers can open and search doesn't find. */
+const NOT_INDEXED = {
+  tables: [
+    "project",
+    "entityImage",
+    "treeLevel",
+    "itemType",
+    "entityFieldSchema",
+    "loreCategory",
+    "sceneCharacter",
+    "timelineEventEntity",
+  ],
+  columns: [
+    "entity.kind",
+    "character.status",
+    "character.age",
+    "character.gender",
+    "character.pronouns",
+    "organization.status",
+    "relationship.metadata",
+  ],
+};
 
 describe("Words that were moved into a secret since the moment (integration)", () => {
   let app: INestApplication;
@@ -41,7 +66,9 @@ describe("Words that were moved into a secret since the moment (integration)", (
 
   beforeAll(async () => {
     for (const flag of FLAGS) vi.stubEnv(flag, "true");
-    ({ app, prisma, module } = await createTestApp());
+    ({ app, prisma, module } = await createTestApp({
+      imageStorage: new InMemoryImageStorage(),
+    }));
   });
 
   afterAll(async () => {
@@ -351,6 +378,492 @@ describe("Words that were moved into a secret since the moment (integration)", (
     });
   });
 
+  describe("that name or label something else readers see", () => {
+    const create = async (path: string, body: object) =>
+      (await world.call("post", path, body).expect(201)).body as {
+        id: string;
+        slug: string;
+      };
+    const work = (title: string) =>
+      create("/storyboard/works", {
+        title,
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      });
+    const chapter = async (title: string) => {
+      const { slug } = await work("Season One");
+      return create(`/storyboard/works/${slug}/chapters`, {
+        title,
+        sequenceNumber: 1,
+      });
+    };
+    const scene = async (title: string) =>
+      create("/storyboard/scenes", {
+        chapterId: (await chapter("Landfall")).id,
+        sequenceNumber: 1,
+        title,
+      });
+    const point = async (title: string) => {
+      const { slug } = await create("/storyboard/plotlines", { name: "Vote" });
+      return create(`/storyboard/plotlines/${slug}/points`, { title });
+    };
+    const map = async (name: string) =>
+      create("/maps", { name, imageId: await world.picture() });
+    const layer = async (name: string) => {
+      await map("Coast");
+      await save("post", "/maps/coast/layers", { name });
+    };
+    const region = async (name: string) => {
+      await map("Coast");
+      const points = [
+        { x: 0.1, y: 0.1 },
+        { x: 0.4, y: 0.1 },
+        { x: 0.4, y: 0.4 },
+      ];
+      await save("patch", "/maps/coast/regions", {
+        regions: [{ name, color: "red", shapes: [{ points }] }],
+      });
+    };
+    const route = async (name: string) => {
+      await map("Coast");
+      for (const [at, place] of ["Harbor", "Reef"].entries()) {
+        const { slug } = await world.entity("LOCATION", place);
+        await save("put", `/maps/coast/pins/${slug}`, {
+          x: 0.2 + at / 2,
+          y: 0.5,
+        });
+      }
+      await save("post", "/maps/coast/routes", {
+        fromSlug: "harbor",
+        toSlug: "reef",
+        waypoints: [],
+        name,
+      });
+    };
+    const layerId = async (name: string) =>
+      (await prisma.mapLayer.findFirstOrThrow({ where: { name } })).id;
+    const theRoute = async () =>
+      `/maps/coast/routes/${(await prisma.mapRoute.findFirstOrThrow()).id}`;
+    const type = (more: object) =>
+      create("/entity-types", { name: "Skill", ...more });
+    const field = (label: string) => ({
+      fieldSchema: [{ key: "origin", label, type: "text" }],
+    });
+    const id = async (rows: Promise<{ id: string }>) => (await rows).id;
+
+    interface Case {
+      what: string;
+      /** The record that the author is asked about. */
+      record: string | null;
+      make: (name: string) => Promise<unknown>;
+      rename: (name: string) => Promise<string>;
+      remove?: () => Promise<string>;
+      /** What it is called, and its address when it has one. */
+      stored: () => Promise<unknown>;
+      kept: unknown;
+      /** What it is when it comes back without the words. */
+      back?: unknown;
+    }
+    const CASES: Case[] = [
+      {
+        what: "a work",
+        record: "The Gull",
+        make: work,
+        rename: (title) =>
+          save("patch", "/storyboard/works/the-gull", { title }),
+        remove: () => save("delete", "/storyboard/works/the-gull"),
+        stored: () =>
+          prisma.work.findFirst({ select: { title: true, slug: true } }),
+        kept: { title: "Mira", slug: "mira" },
+        back: { title: "Work", slug: "work" },
+      },
+      {
+        what: "a chapter",
+        record: "The Gull",
+        make: chapter,
+        rename: async (title) =>
+          save(
+            "patch",
+            `/storyboard/chapters/${await id(prisma.chapter.findFirstOrThrow())}`,
+            { title },
+          ),
+        remove: async () =>
+          save(
+            "delete",
+            `/storyboard/chapters/${await id(prisma.chapter.findFirstOrThrow())}`,
+          ),
+        stored: () => prisma.chapter.findFirst({ select: { title: true } }),
+        kept: { title: "Mira" },
+        back: { title: "Chapter" },
+      },
+      {
+        what: "a scene",
+        record: "The Gull",
+        make: scene,
+        rename: async (title) =>
+          save(
+            "patch",
+            `/storyboard/scenes/${await id(prisma.scene.findFirstOrThrow())}`,
+            { title },
+          ),
+        remove: async () =>
+          save(
+            "delete",
+            `/storyboard/scenes/${await id(prisma.scene.findFirstOrThrow())}`,
+          ),
+        stored: () => prisma.scene.findFirst({ select: { title: true } }),
+        kept: { title: "Mira" },
+        back: { title: null },
+      },
+      {
+        what: "a plotline",
+        record: "The Gull",
+        make: (name) => create("/storyboard/plotlines", { name }),
+        rename: (name) =>
+          save("patch", "/storyboard/plotlines/the-gull", { name }),
+        remove: () => save("delete", "/storyboard/plotlines/the-gull"),
+        stored: () =>
+          prisma.plotline.findFirst({ select: { name: true, slug: true } }),
+        kept: { name: "Mira", slug: "mira" },
+        back: { name: "Plotline", slug: "plotline" },
+      },
+      {
+        what: "a plot point",
+        record: "The Gull",
+        make: point,
+        rename: async (title) =>
+          save(
+            "patch",
+            `/storyboard/points/${await id(prisma.plotPoint.findFirstOrThrow())}`,
+            { title },
+          ),
+        remove: async () =>
+          save(
+            "delete",
+            `/storyboard/points/${await id(prisma.plotPoint.findFirstOrThrow())}`,
+          ),
+        stored: () => prisma.plotPoint.findFirst({ select: { title: true } }),
+        kept: { title: "Mira" },
+        back: { title: "Plot point" },
+      },
+      {
+        what: "a map",
+        record: "The Gull",
+        make: map,
+        rename: (name) => save("patch", "/maps/the-gull", { name }),
+        remove: () => save("delete", "/maps/the-gull"),
+        stored: () =>
+          prisma.map.findFirst({ select: { name: true, slug: true } }),
+        kept: { name: "Mira", slug: "mira" },
+        back: { name: "Map", slug: "map" },
+      },
+      {
+        what: "a layer of a map",
+        record: "Coast",
+        make: layer,
+        rename: async (name) =>
+          save("patch", `/maps/coast/layers/${await layerId("The Gull")}`, {
+            name,
+          }),
+        remove: async () =>
+          save("delete", `/maps/coast/layers/${await layerId("The Gull")}`),
+        stored: () =>
+          prisma.mapLayer.findFirst({
+            where: { name: { in: ["The Gull", "Mira"] } },
+            select: { name: true, secret: true },
+          }),
+        kept: { name: "Mira", secret: false },
+        back: { name: "The Gull", secret: true },
+      },
+      {
+        what: "a region of a map",
+        record: "Coast",
+        make: region,
+        rename: async (name) =>
+          save("patch", "/maps/coast/regions", {
+            regions: [
+              { id: await id(prisma.mapRegion.findFirstOrThrow()), name },
+            ],
+          }),
+        remove: async () =>
+          save(
+            "delete",
+            `/maps/coast/regions/${await id(prisma.mapRegion.findFirstOrThrow())}`,
+          ),
+        stored: () => prisma.mapRegion.findFirst({ select: { name: true } }),
+        kept: { name: "Mira" },
+        back: { name: "Map region" },
+      },
+      {
+        what: "a route of a map",
+        record: "Coast",
+        make: route,
+        rename: async (name) => save("patch", await theRoute(), { name }),
+        remove: async () => save("delete", await theRoute()),
+        stored: () => prisma.mapRoute.findFirst({ select: { name: true } }),
+        kept: { name: "Mira" },
+        back: { name: null },
+      },
+      {
+        what: "a tag",
+        record: "The Gull",
+        make: (name) => create("/tags", { name }),
+        rename: (name) => save("patch", "/tags/The%20Gull", { name }),
+        remove: () => save("delete", "/tags/The%20Gull"),
+        stored: () => prisma.tag.findFirst({ select: { name: true } }),
+        kept: { name: "Mira" },
+        back: { name: "Tag" },
+      },
+      {
+        what: "a lore category",
+        record: "The Gull",
+        make: (name) => create("/lore-categories", { name }),
+        rename: async (name) =>
+          save(
+            "patch",
+            `/lore-categories/${await id(prisma.loreCategory.findFirstOrThrow({ where: { name: "The Gull" } }))}`,
+            { name },
+          ),
+        remove: async () =>
+          save(
+            "delete",
+            `/lore-categories/${await id(prisma.loreCategory.findFirstOrThrow({ where: { name: "The Gull" } }))}`,
+          ),
+        stored: () =>
+          prisma.loreCategory.findFirst({
+            where: { name: { in: ["The Gull", "Mira", "Lore category"] } },
+            select: { name: true },
+          }),
+        kept: { name: "Mira" },
+        back: { name: "Lore category" },
+      },
+      {
+        what: "a type of item",
+        record: "The Gull",
+        make: (name) => type({ name }),
+        rename: (name) => save("patch", "/entity-types/the-gull", { name }),
+        remove: () => save("delete", "/entity-types/the-gull"),
+        stored: () =>
+          prisma.itemType.findFirst({ select: { name: true, slug: true } }),
+        kept: { name: "Mira", slug: "mira" },
+        back: { name: "Entity type", slug: "entity-type" },
+      },
+      {
+        what: "the description of a type",
+        record: "Skill",
+        make: () => type({ description: WORDS }),
+        rename: (description) =>
+          save("patch", "/entity-types/skill", { description }),
+        remove: () => save("delete", "/entity-types/skill"),
+        stored: () =>
+          prisma.itemType.findFirst({
+            select: { name: true, description: true },
+          }),
+        kept: { name: "Skill", description: "Mira" },
+        back: { name: "Skill", description: null },
+      },
+      {
+        what: "a field of a type",
+        record: "Skill",
+        make: (label) => type(field(label)),
+        rename: (label) => save("patch", "/entity-types/skill", field(label)),
+        remove: () => save("delete", "/entity-types/skill"),
+        stored: async () =>
+          (
+            (await prisma.itemType.findFirstOrThrow()).fieldSchema as {
+              label: string;
+            }[]
+          ).map(({ label }) => label),
+        kept: ["Mira"],
+        back: [],
+      },
+      {
+        what: "a field of characters",
+        record: null,
+        make: (label) => save("put", "/entity-schemas/character", field(label)),
+        rename: (label) =>
+          save("put", "/entity-schemas/character", field(label)),
+        stored: async () =>
+          (
+            (await prisma.entityFieldSchema.findFirstOrThrow()).fieldSchema as {
+              label: string;
+            }[]
+          ).map(({ label }) => label),
+        kept: ["Mira"],
+      },
+      {
+        what: "the age of a character",
+        record: "Kael",
+        make: () =>
+          world.entity("CHARACTER", "Kael", { character: { age: WORDS } }),
+        rename: (age) =>
+          save("patch", "/entities/kael", { character: { age } }),
+        stored: () => prisma.character.findFirst({ select: { age: true } }),
+        kept: { age: "Mira" },
+      },
+    ];
+    /** Puts the words, and the name, where only authors read them. */
+    const hide = async () => {
+      await world.entity("CHARACTER", "The Gull", {
+        secret: true,
+        summary: WORDS,
+      });
+    };
+
+    it.each(CASES)(
+      "asks about $what and leaves it as it is now when the author keeps the words from readers",
+      async ({ record, make, rename, stored, kept }) => {
+        await make("The Gull");
+        const from = await rename("Mira");
+        await hide();
+
+        const preview = await previewBefore(from);
+        expect(asked(preview)).toEqual([
+          {
+            name: record,
+            passages: [expect.stringMatching(/^(The Gull|The king .*)$/)],
+            comesBack: false,
+          },
+        ]);
+        await choose(preview, "keep");
+
+        expect(await stored()).toEqual(kept);
+      },
+    );
+
+    it.each(CASES.filter(({ remove }) => remove))(
+      "brings $what back without the words when the author keeps them from readers",
+      async ({ make, remove, stored, back }) => {
+        await make("The Gull");
+        const from = await remove!();
+        await hide();
+
+        const preview = await previewBefore(from);
+        expect(asked(preview)).toHaveLength(1);
+        await choose(preview, "keep");
+
+        expect(await stored()).toEqual(back);
+      },
+    );
+
+    it("asks about the world and leaves its name as it is now when the author keeps the words from readers", async () => {
+      // A new name gives the world a new address.
+      let address = world.slug;
+      const members = worldMembersFixture(app, prisma, module);
+      const call = (method: "get" | "post" | "patch", path: string) =>
+        members.as(world.owner, method, `/v1/projects/${address}${path}`);
+      const rename = async (name: string) => {
+        const { body } = await call("patch", "").send({ name }).expect(200);
+        address = body.slug as string;
+        return latestChange(prisma, world.projectId);
+      };
+      await rename("The Gull");
+      const from = await rename("Mira");
+      await call("post", "/entities")
+        .send({ type: "CHARACTER", name: "The Gull", secret: true })
+        .expect(201);
+      const restores = restoresOf((method, path, body) =>
+        body ? call(method, path).send(body) : call(method, path),
+      );
+
+      const preview = await restores.previewBefore(from);
+      expect(asked(preview)).toMatchObject([
+        { name: "The Gull", passages: ["The Gull"] },
+      ]);
+      const { body } = await call("patch", `/restores/${preview.id}`)
+        .send({ texts: { [preview.preview!.exposures[0]!.key]: "keep" } })
+        .expect(200);
+      await restores.confirm(await restores.settled(body.id as string));
+
+      expect(
+        await prisma.project.findFirst({ select: { name: true, slug: true } }),
+      ).toEqual({ name: "Mira", slug: "mira" });
+    });
+
+    it("gives a tag that stays another name when its own goes back to a tag that had it", async () => {
+      await create("/tags", { name: "The Gull" });
+      await create("/tags", { name: "Mira" });
+      const from = await save("patch", "/tags/Mira", { name: "Harbor" });
+      await save("patch", "/tags/The%20Gull", { name: "Mira" });
+      await hide();
+
+      await choose(await previewBefore(from), "keep");
+
+      expect(
+        (await prisma.tag.findMany({ orderBy: { name: "asc" } })).map(
+          ({ name }) => name,
+        ),
+      ).toEqual(["Mira", "Mira 2"]);
+    });
+
+    it("leaves a character without a kind that the restored world doesn't have", async () => {
+      const kinds = (names: string[]) =>
+        save("put", "/entity-schemas/character/kinds", { kinds: names });
+      await kinds(["Gull folk", "Sailor"]);
+      await world.entity("CHARACTER", "Kael", {
+        kind: "Gull folk",
+        summary: WORDS,
+      });
+      const from = await save("patch", "/entities/kael", {
+        kind: "Sailor",
+        summary: "Dives.",
+      });
+      await kinds(["Gull folk", "Sailor", "Diver"]);
+      await save("patch", "/entities/kael", { kind: "Diver" });
+      await hide();
+
+      await choose(await previewBefore(from), "keep");
+
+      expect(
+        await prisma.entity.findFirst({
+          where: { name: "Kael" },
+          select: { kind: true, summary: true },
+        }),
+      ).toEqual({ kind: null, summary: "Dives." });
+    });
+
+    it("doesn't ask about what readers can't see because a place or a layer is secret", async () => {
+      await map("Coast");
+      const vault = await world.entity("LOCATION", "The Vault", {
+        secret: true,
+      });
+      await save("post", "/maps/coast/layers", { name: "Plans" });
+      const plans = await layerId("Plans");
+      await save("patch", `/maps/coast/layers/${plans}`, { secret: true });
+      const border = (x: number) => [
+        {
+          points: [
+            { x, y: 0.1 },
+            { x: x + 0.1, y: 0.1 },
+            { x: x + 0.1, y: 0.4 },
+          ],
+        },
+      ];
+      await save("patch", "/maps/coast/regions", {
+        regions: [
+          {
+            name: "The Vault",
+            color: "red",
+            entitySlug: vault.slug,
+            shapes: border(0.1),
+          },
+          {
+            name: "The Vault",
+            color: "red",
+            layerId: plans,
+            shapes: border(0.5),
+          },
+        ],
+      });
+      const regions = await prisma.mapRegion.findMany();
+      const from = await save("patch", "/maps/coast/regions", {
+        regions: regions.map((one) => ({ id: one.id, name: "Hall" })),
+      });
+
+      expect(asked(await previewBefore(from))).toEqual([]);
+    });
+  });
+
   it("leaves the texts as they are now when the author says so", async () => {
     await world.entity("CHARACTER", "Mira", {
       summary: WORDS,
@@ -467,10 +980,12 @@ describe("Words that were moved into a secret since the moment (integration)", (
       ...Object.entries(AUTHORS_TEXTS),
       ...Object.entries(OPEN_NAMES).map(([each, name]) => [each, [name]]),
     ] as [keyof typeof OPEN_TEXTS, string[]][]) {
-      // The index leaves these out.
-      if (["project", "entityImage", "treeLevel"].includes(table)) continue;
+      if (NOT_INDEXED.tables.includes(table)) continue;
+      const indexed = columns.filter(
+        (column) => !NOT_INDEXED.columns.includes(`${table}.${column}`),
+      );
       const row = Object.fromEntries(
-        columns.map((column) => [
+        indexed.map((column) => [
           column,
           ["customFields", "fields", "infobox", "beats"].includes(column)
             ? { some: `${column} words` }
@@ -483,7 +998,7 @@ describe("Words that were moved into a secret since the moment (integration)", (
           ${databaseName.get(table)}, ${JSON.stringify({ id: "a", ...row })}::jsonb)
         WHERE "txt" IS NOT NULL`;
       const isAuthors = columns === AUTHORS_TEXTS[table];
-      for (const column of columns) {
+      for (const column of indexed) {
         expect(
           parts.filter(({ txt }) => txt === `${column} words`),
           `${table}.${column}`,

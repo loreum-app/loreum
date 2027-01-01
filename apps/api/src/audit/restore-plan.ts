@@ -7,6 +7,7 @@ import {
 } from "@loreum/references";
 import type { RestoreHeading } from "@loreum/types";
 import { loadStatusCalendar } from "../entities/entity-statuses";
+import { slugify } from "../common/utils/slug";
 import { inBatches, inRewriteBatches } from "../prisma/batches";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import {
@@ -41,6 +42,7 @@ import {
   MAIN_TABLE,
   NAME_SOURCE,
   ofWorld,
+  plainName,
   readWrittenDates,
   type RecordSnapshot,
   rowsWhere,
@@ -69,6 +71,7 @@ import {
 import {
   AUTHORS_TEXTS,
   CALENDAR_WORDS,
+  OPEN_LABELS,
   OPEN_NAMES,
   OPEN_TEXTS,
   type OpenWords,
@@ -187,20 +190,53 @@ const SECRET_TABLES: ReadonlySet<Table> = new Set<Table>([
   "era",
   "timelineEvent",
   "loreArticle",
+  "mapLayer",
   "quest",
 ]);
 
-function isHidden(table: Table, row: Row): boolean {
+/** The places and layers of which each must be open for readers to see a row. */
+const GATES: Partial<Record<Table, readonly string[]>> = {
+  map: ["locationId"],
+  mapRegion: ["layerId", "entityId"],
+  mapRoute: ["layerId", "fromEntityId", "toEntityId"],
+};
+
+/** `secretIds` holds the secret entities and layers, for the GATES. */
+function isHidden(
+  table: Table,
+  row: Row,
+  secretIds: ReadonlySet<unknown> = new Set(),
+): boolean {
+  if (GATES[table]?.some((column) => secretIds.has(row[column]))) return true;
   if (!SECRET_TABLES.has(table)) return false;
   const [column, value] = HIDES[table]!;
   return row[column] === value;
 }
 
+/** Names that can be left out. The others get a plain name in their place. */
+const OPTIONAL_NAMES: ReadonlySet<Table> = new Set<Table>([
+  "scene",
+  "mapRoute",
+]);
+/** Names that no two records, or layers of a map, can have at once. */
+const UNIQUE_NAMES: ReadonlySet<Table> = new Set<Table>([
+  "tag",
+  "loreCategory",
+  "mapLayer",
+]);
+/** Lists of fields and of kinds, from which single ones can be left out. */
+const LISTS: ReadonlySet<string> = new Set(["fieldSchema", "kinds"]);
+
 /** What readers see of a world's dates: names of months, and labels of years. */
 const calendarWords = (project: Row) => stringsOf(project, CALENDAR_WORDS);
 
-function openWords(rows: readonly { table: Table; row: Row }[]): OpenWords {
-  const open = rows.filter(({ table, row }) => !isHidden(table, row));
+function openWords(
+  rows: readonly { table: Table; row: Row }[],
+  secretIds: ReadonlySet<unknown>,
+): OpenWords {
+  const open = rows.filter(
+    ({ table, row }) => !isHidden(table, row, secretIds),
+  );
   const ofCalendar = open.flatMap(({ table, row }) =>
     table === "project" ? calendarWords(row) : [],
   );
@@ -214,23 +250,20 @@ function openWords(rows: readonly { table: Table; row: Row }[]): OpenWords {
     names: [
       ...ofCalendar,
       ...open.flatMap(({ table, row }) =>
-        stringsOf(row, OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
+        stringsOf(row, [
+          ...(OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
+          ...(OPEN_LABELS[table] ?? []),
+        ]),
       ),
     ],
   };
 }
 
-/** Whether readers would find one of these passages in a row. */
-function showsAny(
-  table: Table,
-  row: Row | null,
-  passages: readonly string[],
-): boolean {
-  if (!row) return false;
-  const { names, texts } = openWords([{ table, row }]);
-  return [...names, ...texts.flatMap((text) => sentencesOf(text))].some(
-    (each) => passages.includes(each),
-  );
+/** Whether a value has one of these passages in it. */
+function hasAny(value: unknown, passages: readonly string[]): boolean {
+  return stringsOf({ value }, ["value"])
+    .flatMap((text) => [text, ...sentencesOf(text)])
+    .some((each) => passages.includes(each));
 }
 
 /** Changes every string in a value, those inside stored JSON included. */
@@ -670,6 +703,7 @@ class Planner {
       ? await this.linksTo(renames)
       : (text: string) => text;
     const owned = await RecordRows.of(this.tx, this.projectId, this.changes);
+    await this.findSecretIds();
     const shown = await this.wordsShown(owned);
     if (kept.length) this.relinkRestored(await this.linksTo(kept));
     let historyBytes = 0;
@@ -685,8 +719,8 @@ class Planner {
           const comesBack = owned.headingOf(ref) === "back";
           exposures.push({ record: ref, passages, comesBack });
           if (keepTexts.has(ownerKey(ref))) {
-            if (comesBack) this.bringBackHidden(ref, owned, passages);
-            else this.keepTexts(ref, owned, now, passages, relink);
+            if (comesBack) await this.bringBackHidden(ref, owned, passages);
+            else await this.keepTexts(ref, owned, now, passages, relink);
           }
         }
         const then = owned.overlay(ref, now, "after");
@@ -694,7 +728,56 @@ class Planner {
         unsharing.add({ ...ref, now, then } satisfies ChangedRecord);
       }
     }
+    if (keepTexts.size) this.fitKinds();
     return { exposures, unshared: await unsharing.result(this.tx) };
+  }
+
+  /** What is secret after the restore, when maps change: see GATES. */
+  private async findSecretIds(): Promise<void> {
+    if (!Object.keys(GATES).some((table) => this.changes.has(table as Table))) {
+      return;
+    }
+    const where = { projectId: this.projectId, secret: true };
+    const select = { id: true };
+    const stored = [
+      ...(await this.tx.entity.findMany({ where, select })),
+      ...(await this.tx.mapLayer.findMany({ where, select })),
+    ];
+    const planned = (["entity", "mapLayer"] as const).flatMap((table) =>
+      this.rowsOf(table).flatMap(({ after }) =>
+        after && isHidden(table, after) ? [after] : [],
+      ),
+    );
+    this.secretIds = new Set([...stored, ...planned].map(({ id }) => id));
+  }
+  private secretIds: ReadonlySet<unknown> = new Set();
+
+  /** Whether readers would find one of these passages in a row. */
+  private showsAny(
+    table: Table,
+    row: Row | null,
+    passages: readonly string[],
+  ): boolean {
+    if (!row) return false;
+    const { names, texts } = openWords([{ table, row }], this.secretIds);
+    return hasAny([...names, ...texts], passages);
+  }
+
+  /**
+   * Takes a kind that its type doesn't have afterwards off an entity: the
+   * author can choose today's kinds for one of them and the earlier for another.
+   */
+  private fitKinds(): void {
+    for (const { after: schema } of this.rowsOf("entityFieldSchema")) {
+      const kinds = (schema?.kinds ?? []) as unknown[];
+      for (const change of schema ? this.rowsOf("entity") : []) {
+        const { after } = change;
+        if (after?.type !== schema!.entityType || after?.kind == null) continue;
+        if (!kinds.includes(after.kind)) {
+          change.after = { ...after, kind: null };
+        }
+      }
+    }
   }
 
   /**
@@ -796,12 +879,17 @@ class Planner {
 
   /** The words, by ownerKey, that a record would show and that are secret now. */
   private async wordsShown(owned: RecordRows): Promise<Map<string, string[]>> {
-    const words = function* (): Generator<RecordWords> {
+    const words = function* (this: Planner): Generator<RecordWords> {
       for (const ref of owned.refs) {
         const table = MAIN_TABLE[ref.model];
         const changes = owned.changesOf(ref);
         const main = changes.find((each) => each.table === table)?.change;
-        if (main && (!main.after || isHidden(table, main.after))) continue;
+        if (
+          main &&
+          (!main.after || isHidden(table, main.after, this.secretIds))
+        ) {
+          continue;
+        }
         const rowsOf = (side: "before" | "after") =>
           changes.flatMap(({ table: of, change }) =>
             change[side] ? [{ table: of, row: change[side] }] : [],
@@ -809,11 +897,11 @@ class Planner {
         yield {
           key: ownerKey(ref),
           recordId: ref.targetId,
-          now: openWords(rowsOf("before")),
-          then: openWords(rowsOf("after")),
+          now: openWords(rowsOf("before"), this.secretIds),
+          then: openWords(rowsOf("after"), this.secretIds),
         };
       }
-    };
+    }.bind(this);
     const found = await wordsNowSecret(this.tx, this.projectId, words, () =>
       this.removedSecrets(),
     );
@@ -822,7 +910,8 @@ class Planner {
       owned.refs.filter(
         (ref) =>
           found.has(ownerKey(ref)) &&
-          SECRET_TABLES.has(MAIN_TABLE[ref.model]) &&
+          (SECRET_TABLES.has(MAIN_TABLE[ref.model]) ||
+            GATES[MAIN_TABLE[ref.model]]) &&
           !owned
             .changesOf(ref)
             .some(({ table }) => table === MAIN_TABLE[ref.model]),
@@ -838,7 +927,7 @@ class Planner {
         refs.map(({ targetId }) => ({ id: targetId })),
       );
       for (const row of stored.values()) {
-        if (!isHidden(table, row)) continue;
+        if (!isHidden(table, row, this.secretIds)) continue;
         found.delete(ownerKey({ model, targetId: String(row.id) }));
       }
     }
@@ -857,7 +946,7 @@ class Planner {
         const recordId = String(
           isSection
             ? (last.entityId ?? last.loreArticleId ?? last.timelineEventId)
-            : (last.entityId ?? last.id),
+            : (last.entityId ?? last.mapId ?? last.id),
         );
         const texts = [
           ...inOwn,
@@ -890,62 +979,94 @@ class Planner {
   private sectionsGone: Map<string, Row[]> | undefined;
 
   /**
-   * Leaves a record that returns secret, or without its open texts, or a tree
-   * without the level lines that have these words.
+   * Leaves a record that returns secret, or without its open texts and the
+   * parts that have these words, or a tree without the level lines that do.
    */
-  private bringBackHidden(
+  private async bringBackHidden(
     ref: OwnerRef,
     owned: RecordRows,
     passages: readonly string[],
-  ): void {
+  ): Promise<void> {
     if (ref.model === "TreeLayout") {
       for (const { table, change } of owned.changesOf(ref)) {
-        if (table === "treeLevel" && showsAny(table, change.after, passages)) {
+        if (
+          table === "treeLevel" &&
+          this.showsAny(table, change.after, passages)
+        ) {
           // dropUnchanged takes it out of the plan.
           change.after = null;
         }
       }
       return;
     }
-    const table = MAIN_TABLE[ref.model];
-    const { change } = owned
-      .changesOf(ref)
-      .find((each) => each.table === table)!;
+    const main = MAIN_TABLE[ref.model];
+    for (const { table, change } of owned.changesOf(ref)) {
+      if (table === main) {
+        change.after = await this.withoutWords(table, change.after!, passages);
+      } else if (
+        // All of a secret record is hidden with it.
+        !SECRET_TABLES.has(main) &&
+        this.showsAny(table, change.after, passages)
+      ) {
+        change.after = await this.withoutWords(table, change.after!, passages);
+      }
+    }
+  }
+
+  /**
+   * A row that returns so that readers don't find these passages in it: secret
+   * where it can be, and otherwise without its open texts. A name that has to
+   * be there becomes a plain one, such as "Chapter", with an address to match.
+   */
+  private async withoutWords(
+    table: Table,
+    after: Row,
+    passages: readonly string[],
+  ): Promise<Row> {
     if (SECRET_TABLES.has(table)) {
       const [column, value] = HIDES[table]!;
-      change.after = { ...change.after, [column]: value };
-      return;
+      return { ...after, [column]: value };
     }
-    change.after = {
-      ...change.after,
-      ...Object.fromEntries(
-        (OPEN_TEXTS[table] ?? []).map((column) => [column, null]),
-      ),
-    };
+    const name = OPEN_NAMES[table];
+    const out = { ...after };
+    for (const column of OPEN_TEXTS[table] ?? []) {
+      if (column === name) continue;
+      out[column] = LISTS.has(column)
+        ? (after[column] as unknown[]).filter((each) => !hasAny(each, passages))
+        : null;
+    }
+    if (!name || !hasAny(after[name], passages)) return out;
+    if (OPTIONAL_NAMES.has(table)) return { ...out, [name]: null };
+    const plain = plainName(table);
+    out[name] = UNIQUE_NAMES.has(table)
+      ? await this.freeValue(table, name, plain, after)
+      : plain;
+    if ("slug" in after) {
+      out.slug = await this.freeValue(table, "slug", slugify(plain), after);
+    }
+    return out;
   }
 
   /**
    * Leaves the name and the texts of a record, with their sections, as they
-   * are now. Another name or status change that returns with secret words is
-   * secret, and a picture's caption with them is left out. A tree stays as it
-   * is, because its level lines have to rise together.
+   * are now. A part that returns with secret words returns without them (see
+   * withoutWords). A tree stays as it is, because its level lines have to rise
+   * together.
    */
-  private keepTexts(
+  private async keepTexts(
     { model, targetId }: OwnerRef,
     owned: RecordRows,
     now: TableRows,
     passages: readonly string[],
     relink: (text: string) => string,
-  ): void {
+  ): Promise<void> {
     if (model === "TreeLayout") {
       this.keepTree(targetId, owned);
       return;
     }
     for (const { table, change } of owned.changesOf({ model, targetId })) {
-      const columns = [
-        ...(OPEN_TEXTS[table] ?? []),
-        ...(OPEN_NAMES[table] ? [OPEN_NAMES[table]] : []),
-      ];
+      const name = OPEN_NAMES[table];
+      const columns = [...(OPEN_TEXTS[table] ?? []), ...(name ? [name] : [])];
       const { before, after } = change;
       if (!after || !columns.length) continue;
       if (before) {
@@ -961,26 +1082,24 @@ class Planner {
         const keeps = Object.fromEntries(
           columns.map((column) => [
             column,
-            column === OPEN_NAMES[table] || CALENDAR_COLUMNS.includes(column)
+            column === name || CALENDAR_COLUMNS.includes(column)
               ? before[column]
               : mapStrings(before[column], relink),
           ]),
         );
-        change.after = {
-          ...after,
-          ...keeps,
-          ...(OPEN_NAMES[table] &&
-            "slug" in before && { slug: this.freeSlug(table, before, after) }),
-        };
+        if (name && UNIQUE_NAMES.has(table)) {
+          const kept = String(before[name]);
+          keeps[name] = await this.freeValue(table, name, kept, before);
+        }
+        if (name && "slug" in before) {
+          const kept = String(before.slug);
+          keeps.slug = await this.freeValue(table, "slug", kept, before);
+        }
+        change.after = { ...after, ...keeps };
         continue;
       }
-      if (!showsAny(table, after, passages)) continue;
-      change.after = SECRET_TABLES.has(table)
-        ? { ...after, secret: true }
-        : {
-            ...after,
-            ...Object.fromEntries(columns.map((column) => [column, null])),
-          };
+      if (!this.showsAny(table, after, passages)) continue;
+      change.after = await this.withoutWords(table, after, passages);
     }
     if (isSectionModel(model)) {
       this.keepSections({ model, targetId }, owned, now, relink);
@@ -1001,13 +1120,43 @@ class Planner {
     }
   }
 
-  /** The slug that a record keeps, unless another one gets it back. */
-  private freeSlug(table: Table, before: Row, after: Row): unknown {
-    const isTaken = this.rowsOf(table).some(
-      (change) =>
-        change.after?.slug === before.slug && change.after?.id !== before.id,
+  /**
+   * The name or slug for a row, with a number behind it when another row has
+   * the same one after the restore.
+   */
+  private async freeValue(
+    table: Table,
+    column: string,
+    wanted: string,
+    row: Row,
+  ): Promise<string> {
+    // Two tags can differ in their capitals alone.
+    const fold = (value: unknown) =>
+      table === "tag" ? String(value) : String(value).toLowerCase();
+    const others = this.rowsOf(table).flatMap(({ after }) =>
+      after && after.id !== row.id && after.mapId === row.mapId
+        ? [after[column]]
+        : [],
     );
-    return isTaken ? after.slug : before.slug;
+    const isPlanned = (value: string) =>
+      others.some((other) => fold(other) === fold(value));
+    // It is the row's own now, so no row that stays as it is has it.
+    if (row[column] === wanted && !isPlanned(wanted)) return wanted;
+    const stored = await rowsWhere(
+      this.tx,
+      table,
+      row.mapId ? { mapId: row.mapId } : { projectId: this.projectId },
+    );
+    others.push(
+      ...stored
+        .filter((each) => !this.changes.get(table)?.has(rowKey(table, each)))
+        .map((each) => each[column]),
+    );
+    const separator = column === "slug" ? "-" : " ";
+    for (let number = 1; ; number += 1) {
+      const value = number === 1 ? wanted : `${wanted}${separator}${number}`;
+      if (!isPlanned(value)) return value;
+    }
   }
 
   /** Leaves the texts that can hold sections, and the sections, as they are. */

@@ -939,6 +939,12 @@ export function recordNoun(model: LedgerModel): string {
   return NOUN[MAIN_TABLE[model]][0];
 }
 
+/** "Map region": a name for a row of this table that says nothing of it. */
+export function plainName(table: Table): string {
+  const [noun] = NOUN[table];
+  return noun[0]!.toUpperCase() + noun.slice(1);
+}
+
 /** Writes fields of the record's own row. The caller holds its lock. */
 export async function updateRecordRow(
   tx: Tx,
