@@ -170,7 +170,7 @@ export class WorldRestoreService {
 
   async reach(projectId: string): Promise<RestoreReach> {
     await this.closeStale(projectId);
-    const [{ since, limitedBy }, open] = await Promise.all([
+    const [{ since }, open] = await Promise.all([
       this.auditLedger.restoreReach(projectId),
       this.prisma.worldRestore.findFirst({
         where: { projectId, status: { in: OPEN } },
@@ -179,7 +179,6 @@ export class WorldRestoreService {
     ]);
     return {
       since: since?.toISOString() ?? null,
-      limitedBy,
       openRestoreId: open?.id ?? null,
     };
   }

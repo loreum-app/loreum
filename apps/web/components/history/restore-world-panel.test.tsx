@@ -13,7 +13,6 @@ vi.mock("@/lib/api", async (original) => ({
 
 const reach: RestoreReach = {
   since: "2026-12-01T15:04:30.000Z",
-  limitedBy: "history",
   openRestoreId: null,
 };
 const project = { slug: "saltmere", readOnlySince: null } as Project;

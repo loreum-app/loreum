@@ -20,8 +20,8 @@ export interface HistoryQuery {
 
 /**
  * What an API from before 0.17.0 doesn't send, or for `undoes` and `import`
- * before 0.19.0, for `restore` and `canRestoreBefore` before 0.21.0, and for
- * `undoing` and an import's `hasProgress` before 0.22.0.
+ * before 0.19.0, and for `restore`, `canRestoreBefore`, `undoing` and an
+ * import's `hasProgress` before 0.21.0.
  */
 type AddedFields =
   | "contributors"

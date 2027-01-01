@@ -2082,7 +2082,7 @@ A background job works out a preview, and another one restores the world after a
 
 #### `GET /projects/:projectSlug/restore/reach` - Built
 
-`{ since, limitedBy, openRestoreId }`. `since` is the earliest time the world can be restored to, or null while there is none. `limitedBy` is `history`, or `incomplete` when changes before that were recorded without everything a restore needs.
+`{ since, openRestoreId }`. `since` is the earliest time the world can be restored to, or null while there is none.
 
 #### `POST /projects/:projectSlug/restores` - Built
 

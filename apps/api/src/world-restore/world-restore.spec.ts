@@ -246,7 +246,6 @@ describe("Restoring a world (integration)", () => {
       const { body } = await world.call("get", "/restore/reach").expect(200);
       expect(body).toEqual({
         since: expect.any(String),
-        limitedBy: "history",
         openRestoreId: null,
       });
 
@@ -512,8 +511,6 @@ describe("Restoring a world (integration)", () => {
       await world.entity("CHARACTER", "Kael");
       const made = await latest();
 
-      const { body } = await world.call("get", "/restore/reach").expect(200);
-      expect(body.limitedBy).toBe("incomplete");
       expect((await history()).map((entry) => entry.canRestoreBefore)).toEqual([
         true,
         false,

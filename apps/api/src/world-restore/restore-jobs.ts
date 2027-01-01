@@ -11,7 +11,10 @@ export class RestoreJobs {
     private readonly queue: Queue<WorldRestoreJob>,
   ) {}
 
-  /** The restores that a job works on, or will. */
+  /**
+   * The restores that a job works on, or will. BullMQ reads all four lists in
+   * one script, so a job that starts meanwhile is always in one of them.
+   */
   async underWay(): Promise<ReadonlySet<string>> {
     const jobs = await this.queue.getJobs([
       "active",

@@ -4,11 +4,6 @@ import type { HistoryChange, HistoryPerson, HistoryRecord } from "../history";
 export interface RestoreReach {
   /** Null while nothing can be restored yet. */
   since: string | null;
-  /**
-   * Why not further back: the world's history starts there, or earlier changes
-   * were recorded without everything that a restore needs.
-   */
-  limitedBy: "history" | "incomplete";
   /** A preview that is open, or a restore that is being made. */
   openRestoreId: string | null;
 }

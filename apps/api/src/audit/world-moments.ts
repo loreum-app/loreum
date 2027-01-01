@@ -72,11 +72,6 @@ export interface Reach {
   /** When the earliest moment is; null while there is no earlier moment. */
   since: Date | null;
   /**
-   * What sets the limit: how much history the world keeps, or changes that
-   * were recorded without all that a restore needs.
-   */
-  limitedBy: "history" | "incomplete";
-  /**
    * The import, or the undo of one, that was going on at the earliest moment as
    * far as the history can tell. Its beginning may be gone, so the world can't
    * be restored to before it.
@@ -110,28 +105,26 @@ export async function reachOf(
         _max: { sequence: true },
       })
     : null;
-  const byHistory = [made?.ends ?? 0n, dropped?._max.sequence ?? 0n];
-  const byGap = [incomplete?.ends ?? 0n, historyCompleteFrom ?? 0n];
-  const after = [...byHistory, ...byGap].reduce((a, b) => (a > b ? a : b), 0n);
+  const after = [
+    made?.ends ?? 0n,
+    dropped?._max.sequence ?? 0n,
+    incomplete?.ends ?? 0n,
+    historyCompleteFrom ?? 0n,
+  ].reduce((a, b) => (a > b ? a : b));
   const [first] = await tx.$queryRaw<
-    { since: Date | null; older: boolean; opensWith: bigint }[]
+    { since: Date | null; opensWith: bigint }[]
   >`
     SELECT
       min("sequence") FILTER (WHERE "ends" > ${after}) AS "opensWith",
       coalesce(
         max("finishedAt") FILTER (WHERE "ends" <= ${after}),
         min("createdAt") FILTER (WHERE "ends" > ${after})
-      ) AS "since",
-      bool_or("ends" <= ${after}) AS "older"
+      ) AS "since"
     FROM (${placedEntries(projectId)}) e
     HAVING bool_or("ends" > ${after})`;
   return {
     after,
     since: first?.since ?? null,
-    limitedBy:
-      first?.older && byGap.includes(after) && !byHistory.includes(after)
-        ? "incomplete"
-        : "history",
     cutImport:
       first && made?.ends !== after
         ? await importOf(tx, { projectId, sequence: first.opensWith })

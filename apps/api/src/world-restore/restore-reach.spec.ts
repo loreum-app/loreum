@@ -78,7 +78,6 @@ describe("How far back a world can be restored (integration)", () => {
     expect(await offered()).toEqual([orrin, ilse]);
     expect(await reach()).toMatchObject({
       since: (await createdAt(old)).toISOString(),
-      limitedBy: "incomplete",
     });
   });
 
@@ -120,13 +119,12 @@ describe("How far back a world can be restored (integration)", () => {
       expect(await offered()).toEqual([ilse]);
       expect(await reach()).toMatchObject({
         since: (await createdAt(kael)).toISOString(),
-        limitedBy: "incomplete",
       });
     });
   });
 
   it("starts after a script's writes that have no entry", async () => {
-    await character("Mira");
+    const mira = await character("Mira");
     const { sequence } = await prisma.ledgerEntry.findFirstOrThrow({
       orderBy: { sequence: "desc" },
       omit: { sequence: false },
@@ -138,7 +136,9 @@ describe("How far back a world can be restored (integration)", () => {
     const kael = await character("Kael");
 
     expect(await offered()).toEqual([kael]);
-    expect(await reach()).toMatchObject({ limitedBy: "incomplete" });
+    expect(await reach()).toMatchObject({
+      since: (await createdAt(mira)).toISOString(),
+    });
   });
 
   describe("on the Free plan", () => {
@@ -175,7 +175,6 @@ describe("How far back a world can be restored (integration)", () => {
       expect(unpruned.at(-1)).toBe(oldest.id);
       expect(await reach()).toMatchObject({
         since,
-        limitedBy: "history",
       });
 
       prune.mockRestore();
@@ -184,7 +183,6 @@ describe("How far back a world can be restored (integration)", () => {
       expect(await offered()).toEqual(unpruned);
       expect(await reach()).toMatchObject({
         since: oldest.createdAt.toISOString(),
-        limitedBy: "history",
       });
       await world
         .call("post", "/restores", {
