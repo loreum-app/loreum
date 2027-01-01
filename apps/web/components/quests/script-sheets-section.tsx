@@ -66,7 +66,7 @@ function useMayDownload(): boolean {
   );
 }
 
-/** Spreadsheets for voice actors and translators, and translations back in. */
+/** Spreadsheets for recording voices and for translation, and translations back in. */
 export function ScriptSheetsSection() {
   const { project } = useProject();
   const mayRead = useReadsStories();
@@ -80,7 +80,7 @@ export function ScriptSheetsSection() {
     );
   }
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <header>
         <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
           <SignalDot />
@@ -90,8 +90,8 @@ export function ScriptSheetsSection() {
           Voice and translation
         </h1>
         <p className="mt-1.5 max-w-prose text-muted-foreground">
-          Spreadsheets of your quests and conversations for voice actors and
-          translators.{" "}
+          Spreadsheets of your quests and conversations, for recording voices
+          and for translation.{" "}
           <Link
             href="/docs/voice-and-translation"
             className="font-medium whitespace-nowrap text-foreground underline decoration-signal decoration-2 underline-offset-4"
@@ -110,7 +110,7 @@ export function ScriptSheetsSection() {
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -209,14 +209,14 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
       throw failure;
     });
     say(
-      `Marked ${counted(saved, "change")} as ${translating ? "sent" : "recorded"}. You can undo this from the world's history.`,
+      `Marked ${counted(saved, "change")} as ${translating ? "sent" : "recorded"}. You can undo this in History.`,
     );
     reload();
   };
   const forget = async () => {
     await forgetScriptSheets(projectSlug, options.language);
     say(
-      `${translating ? `Deleted ${languageName(language)}` : "Forgot what was recorded"}. You can undo this from the world's history.`,
+      `${translating ? `Deleted ${languageName(language)}` : "Forgot what was recorded"}. You can undo this in History.`,
     );
     reload();
   };
@@ -269,8 +269,7 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
           <p className="min-w-0 flex-1 basis-64">
             <span className="font-medium">Got a filled sheet back?</span>{" "}
             <span className="text-muted-foreground">
-              Upload it to check the translations before you save them. Loreum
-              reads the language from the sheet.
+              You can check the translations before you save them.
             </span>
           </p>
           <input
@@ -361,10 +360,9 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
                   className="mt-1 pl-6 text-[13px] text-muted-foreground"
                 >
                   {translating
-                    ? "Who secret speakers are."
-                    : "Who secret speakers are, and your notes on how characters speak."}{" "}
-                  The lines themselves are always in the sheet, so check who you
-                  share it with.
+                    ? "This adds who secret speakers are."
+                    : "This adds who secret speakers are and your notes on how characters speak."}{" "}
+                  Their lines are in the sheet either way.
                 </p>
               </div>
             </div>
@@ -442,8 +440,8 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
         }
         description={
           translating
-            ? `Loreum deletes every ${languageName(language)} translation of this world and forgets what was sent. You can undo this from the world's history.`
-            : "Every line counts as new again in the next script. You can undo this from the world's history."
+            ? `This deletes every ${languageName(language)} translation in this world. You can undo this in History.`
+            : "Every line will show as new in the next script. You can undo this in History."
         }
         confirmLabel={translating ? "Delete" : "Forget"}
         onConfirm={forget}
@@ -457,7 +455,7 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
             setUpload(null);
             setLanguage(code);
             say(
-              `Saved ${counted(saved, "translation")} in ${languageName(code)}. You can undo this from the world's history.`,
+              `Saved ${counted(saved, "translation")} in ${languageName(code)}. You can undo this in History.`,
             );
             reload();
           }}
@@ -508,12 +506,12 @@ function MarkDialog({
           <DialogTitle>{label}</DialogTitle>
           <DialogDescription>
             {translating
-              ? "Later sheets show what you add, change, or remove after this. Mark a sheet when you send it to the translator."
-              : "Later scripts show what you add, change, or remove after this. Mark a script when you send it to the actors."}
+              ? "Do this when you send the sheet to your translator. The next one will show what changed since."
+              : "Do this when the lines are recorded. The next one will show what changed since."}
           </DialogDescription>
         </DialogHeader>
         <p>
-          With the filters you chose, this covers{" "}
+          With your filters, this covers{" "}
           {counted(
             counts.added + counts.changed + counts.removed,
             translating ? "text" : "line",
@@ -521,7 +519,7 @@ function MarkDialog({
           : {countsPhrase(counts)}.
           {translating &&
             counts.removed > 0 &&
-            " Translations of removed texts are deleted."}
+            " Translations of removed texts will be deleted."}
         </p>
         {download === "none" && (
           <p className="text-muted-foreground">
@@ -531,9 +529,8 @@ function MarkDialog({
         )}
         {download === "older" && (
           <p className="rounded-lg border border-signal/60 p-3">
-            Something changed after you downloaded this {sheet}. If you mark the{" "}
-            {texts} as they are now, later {sheet}s won&apos;t show that change.
-            Download the {sheet} again to send the newest {texts}.
+            Something changed after you downloaded this {sheet}. Download it
+            again, or the next {sheet} won&apos;t show that change.
           </p>
         )}
         {error && (

@@ -112,11 +112,11 @@ export default function TimelineDocsPage() {
       </P>
       <H3 id="months">Months, weeks, and moons</H3>
       <P>
-        A world can have a calendar of its own. In the timeline&apos;s settings,
-        choose <Ui>Make a calendar</Ui> and answer three questions: how many
-        months a year has, how many days a month has, and how many days a week
-        has. The calendar works right away. You can also start from January to
-        December and change that.
+        A world can have a calendar of its own. Choose <Ui>Calendar</Ui> on the
+        timeline page and answer three questions: how many months a year has,
+        how many days a month has, and how many days a week has. The calendar
+        works right away. You can also start from January to December and change
+        that.
       </P>
       <List
         items={[

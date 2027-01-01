@@ -1,10 +1,17 @@
 import type { ExpectsValues } from "../api/types";
-import type { EntityNameBoundInput } from "../entities/request";
+import type {
+  CreateEntityRequest,
+  EntityNameBoundInput,
+} from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
 import type {
   RelationshipFamily,
   RelationshipKind,
   RelationshipMeaning,
+  TreeDirection,
+  TreeLevelPlace,
+  TreePlace,
+  TreeView,
 } from "./types";
 
 export interface CreateRelationshipRequest {
@@ -31,6 +38,70 @@ export interface CreateRelationshipRequest {
   end?: EntityNameBoundInput | null;
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
+}
+
+/** A new entity and its first relationship, saved together. */
+export interface CreateLinkedEntityRequest {
+  entity: CreateEntityRequest;
+  /** The entity that the new one is related to. */
+  otherEntitySlug: string;
+  /** Which end of the relationship the new entity is. */
+  newEntityIs: "source" | "target";
+  label: string;
+  /** The label read from the target side. */
+  targetLabel: string;
+  meaning?: RelationshipMeaning;
+  /** Where its card goes in the tree it was added to. */
+  place?: NewCardPlace;
+}
+
+/** The place of a new card, and where the tree's other cards are shown. */
+export interface NewCardPlace extends TreeView {
+  forward: number;
+  side: number;
+  others: TreePlace[];
+}
+
+/** Puts cards of a tree somewhere else. */
+export interface ArrangeTreeRequest extends TreeView {
+  moved: TreePlace[];
+  /**
+   * Where the other cards are shown. Those without a stored place keep this
+   * one, so that a move never makes them shift.
+   */
+  others: TreePlace[];
+  /**
+   * Every stored place that the change was worked out from. The change is
+   * refused when the stored places are no longer these.
+   */
+  seen?: TreePlace[];
+  /** Level lines that move along with the cards. */
+  levels?: TreeLevelPlace[];
+  /** Every level line the change was worked out from, like `seen`. */
+  seenLevels?: TreeLevelPlace[];
+}
+
+/** Draws a line across a tree, with either a level or a name. */
+export interface AddTreeLevelRequest extends TreeView {
+  level?: number | null;
+  name?: string | null;
+  forward: number;
+  /** Where the tree's cards are shown; see ArrangeTreeRequest. */
+  others: TreePlace[];
+}
+
+/** Moves a level line, or gives it another level or name. */
+export interface UpdateTreeLevelRequest extends TreeView {
+  level?: number | null;
+  name?: string | null;
+  forward?: number;
+  /** Where the tree's cards are shown; see ArrangeTreeRequest. */
+  others?: TreePlace[];
+}
+
+/** Chooses which way a tree reads, for everyone. */
+export interface TreeDirectionRequest extends TreeView {
+  direction: TreeDirection;
 }
 
 export interface UpdateRelationshipRequest extends ExpectsValues {

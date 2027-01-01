@@ -159,7 +159,7 @@ describe("the voice and translation page", () => {
     const dialog = within(await screen.findByRole("dialog"));
     expect(
       dialog.getByText(
-        "With the filters you chose, this covers 4 lines: 2 new, 1 changed, and 1 removed.",
+        "With your filters, this covers 4 lines: 2 new, 1 changed, and 1 removed.",
       ),
     ).toBeVisible();
 
@@ -168,7 +168,7 @@ describe("the voice and translation page", () => {
 
     expect(
       await screen.findByText(
-        "Marked 4 changes as recorded. You can undo this from the world's history.",
+        "Marked 4 changes as recorded. You can undo this in History.",
       ),
     ).toBeVisible();
     expect(api).toHaveBeenCalledWith(`${SHEETS}/marks`, {

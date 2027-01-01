@@ -17,7 +17,7 @@ const MAX_THREADS = 1;
 const IDLE_MS = 60_000;
 
 const TOO_LARGE =
-  "This import is too large to work with. Import the files in parts.";
+  "This import is too large. Split the files into smaller imports.";
 
 /** An ImportPlan in a thread of its own. It answers one question at a time. */
 export class PlanThread {

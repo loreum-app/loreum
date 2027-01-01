@@ -378,7 +378,9 @@ export function JourneyForm({
             />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">Who travels</Label>
+            <Label htmlFor="journey-travelers" className="text-xs">
+              Who travels
+            </Label>
             {travelers.length > 0 && (
               <ul aria-label="Travelers" className="flex flex-wrap gap-1">
                 {travelers.map((id) => (
@@ -404,6 +406,7 @@ export function JourneyForm({
             )}
             {available ? (
               <Combobox
+                id="journey-travelers"
                 options={[
                   ...available.here.map((id) => ({
                     value: id,

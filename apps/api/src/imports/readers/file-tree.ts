@@ -41,11 +41,11 @@ export async function openTree(
   }
   const own = files.filter(({ path }) => !OWN.test(path));
   if (!own.length) {
-    throw new FileRefusal("These files hold nothing that Loreum can read.");
+    throw new FileRefusal("Loreum can't read any of these files.");
   }
   if (own.some(({ path }) => path.length > PATH_MAX)) {
     throw new FileRefusal(
-      `A file is in folders whose names together are longer than ${PATH_MAX} characters. Give the folders shorter names.`,
+      `A file's folder names and file name are longer than ${PATH_MAX} characters together. Give them shorter names.`,
     );
   }
   const root = sharedRoot(own);

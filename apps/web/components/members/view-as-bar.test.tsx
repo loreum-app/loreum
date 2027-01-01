@@ -158,7 +158,7 @@ describe("ViewAsBar", () => {
     sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
     render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
 
-    fireEvent.click(await point("View the world at"));
+    fireEvent.click(await point(/^View the world at/));
     fireEvent.click(await point(/^The Feast/));
 
     await waitFor(() =>
@@ -178,7 +178,7 @@ describe("ViewAsBar", () => {
     sessionStorage.setItem("loreum:view-as-at:saltmere", "feast");
     render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
 
-    fireEvent.click(await point("View the world at"));
+    fireEvent.click(await point(/^View the world at/));
     fireEvent.click(await point("The players' present"));
 
     await waitFor(() => expect(assign).toHaveBeenCalled());

@@ -32,11 +32,22 @@ beforeEach(() => {
   answers = {
     "/me/imports": [],
     "/projects": [
-      { slug: "saltmere", name: "Saltmere", readOnlySince: null },
+      {
+        slug: "saltmere",
+        name: "Saltmere",
+        kind: "STORY",
+        readOnlySince: null,
+      },
       { slug: "full", name: "Read only", readOnlySince: "2026-12-01" },
     ],
     "/memberships": [
-      { slug: "ember", name: "Ember", role: "AUTHOR", status: "ACTIVE" },
+      {
+        slug: "ember",
+        name: "Ember",
+        kind: "STORY",
+        role: "AUTHOR",
+        status: "ACTIVE",
+      },
       { slug: "played", name: "Played", role: "PLAYER", status: "ACTIVE" },
     ],
   };
@@ -93,7 +104,9 @@ it("says that files are too large before they are sent", async () => {
   const big = new File(["x"], "vault.zip");
   Object.defineProperty(big, "size", { value: IMPORT_LIMITS.bytes + 1 });
   choose(big);
-  expect(screen.getByRole("alert")).toHaveTextContent("Import them in parts");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "split them into smaller imports",
+  );
   expect(
     screen.getByRole("button", { name: "Upload and check" }),
   ).toBeDisabled();
@@ -128,7 +141,7 @@ it("lists an import whose parts were all undone as undone", async () => {
   answers["/me/imports"] = [one("kept", "possible"), one("gone", "done")];
   render(<ImportPage />);
   await screen.findByText("Your imports");
-  expect(screen.getByText(/^Saved · Saltmere/)).toBeInTheDocument();
+  expect(screen.getByText(/^Imported · Saltmere/)).toBeInTheDocument();
   expect(screen.getByText(/^Undone · Saltmere/)).toBeInTheDocument();
 });
 

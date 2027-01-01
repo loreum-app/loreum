@@ -1,22 +1,26 @@
 "use client";
 
 import { useId, useState } from "react";
-import {
-  IMPORT_COLUMN_USES,
-  type ImportChoices,
-  type ImportTable,
-  type ImportTableChoice,
+import type {
+  ImportChoices,
+  ImportColumn,
+  ImportColumnUse,
+  ImportKind,
+  ImportTable,
+  ImportTableChoice,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { COLUMN_USE_LABELS } from "@/lib/imports";
+import { columnRowsNote, columnUseGroups } from "@/lib/imports";
 import { KindPicker } from "./kind-picker";
 
 type Tables = NonNullable<ImportChoices["tables"]>;
@@ -54,9 +58,8 @@ export function ColumnMatching({
         Columns
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Loreum matched the columns by their headings. Change what isn&apos;t
-        right. Two columns that go into Name, such as a first and a last name,
-        make one name. Only you and your co-authors see Notes and Secrets.
+        Loreum guessed where each column goes, and you can change it here. If
+        first and last names are in separate columns, set both to Name.
       </p>
       {tables.map((table, index) => {
         const kind = changed[table.id]?.kind ?? table.kind;
@@ -89,70 +92,38 @@ export function ColumnMatching({
                 className="w-48"
               />
             </div>
-            <table className="w-full text-left text-sm">
+            <table className="w-full table-fixed text-left text-sm">
               <caption className="sr-only">Columns of {label}</caption>
               <thead className="text-xs text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2 font-medium">Heading</th>
+                  <th className="px-4 py-2 font-medium">Your column</th>
                   <th className="hidden px-4 py-2 font-medium sm:table-cell">
                     First values
                   </th>
-                  <th className="px-4 py-2 font-medium">Goes into</th>
+                  <th className="w-52 px-4 py-2 font-medium sm:w-72">
+                    Where it goes in Loreum
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y border-t">
                 {table.columns.map((column) => (
-                  <tr key={column.index}>
-                    <th className="px-4 py-2 font-normal break-words">
-                      {column.heading || `Column ${column.index + 1}`}
-                    </th>
-                    <td className="hidden max-w-64 truncate px-4 py-2 text-muted-foreground sm:table-cell">
-                      {column.samples.join(", ")}
-                    </td>
-                    <td className="px-4 py-2">
-                      <Select
-                        value={chosenUse(column.index)}
-                        disabled={disabled}
-                        onValueChange={(next) => {
-                          const use = IMPORT_COLUMN_USES.find(
-                            (one) => one === next,
-                          );
-                          if (!use) return;
-                          change(table.id, {
-                            columns: { [column.index]: use },
-                          });
-                        }}
-                      >
-                        <SelectTrigger
-                          aria-label={`${column.heading || `Column ${column.index + 1}`} goes into`}
-                          className="w-48"
-                        >
-                          <SelectValue>
-                            {COLUMN_USE_LABELS[chosenUse(column.index)]}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {IMPORT_COLUMN_USES.map((use) => (
-                            <SelectItem key={use} value={use}>
-                              {COLUMN_USE_LABELS[use]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {chosenUse(column.index) === "secret" && (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          Words other than yes or no also go into Secrets.
-                        </p>
-                      )}
-                    </td>
-                  </tr>
+                  <ColumnRow
+                    key={column.index}
+                    column={column}
+                    kind={kind}
+                    use={chosenUse(column.index)}
+                    disabled={disabled}
+                    onChange={(use) =>
+                      change(table.id, { columns: { [column.index]: use } })
+                    }
+                  />
                 ))}
               </tbody>
             </table>
             {names.length === 0 && (
               <p role="alert" className="border-t p-4 text-sm text-destructive">
-                No column holds the names, so no row of this sheet can be
-                imported.
+                Choose the column with the names. Rows without a name can&apos;t
+                be imported.
               </p>
             )}
           </div>
@@ -165,7 +136,7 @@ export function ColumnMatching({
             disabled={disabled}
             onClick={() => onApply(changed)}
           >
-            Read again with these columns
+            Apply changes
           </Button>
           <Button
             type="button"
@@ -173,10 +144,111 @@ export function ColumnMatching({
             disabled={disabled}
             onClick={() => setChanged({})}
           >
-            Put them back
+            Discard changes
           </Button>
         </div>
       )}
     </section>
+  );
+}
+
+/** One column of the spreadsheet, with a menu of the places its values can go. */
+function ColumnRow({
+  column: { heading, samples },
+  kind,
+  use,
+  disabled,
+  onChange,
+}: {
+  column: ImportColumn;
+  kind: ImportKind;
+  use: ImportColumnUse;
+  disabled: boolean;
+  onChange: (use: ImportColumnUse) => void;
+}) {
+  const id = useId();
+  const groups = columnUseGroups(heading);
+  const options = groups.flatMap((group) => group.options);
+  const firstValues = samples.join(", ");
+  const note =
+    use === "secret"
+      ? "If a value isn't clear, the record is hidden."
+      : columnRowsNote(kind, use);
+
+  return (
+    <tr>
+      <th className="px-4 py-2 font-normal">
+        <span className="block truncate" title={heading}>
+          {heading}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground sm:hidden">
+          {firstValues}
+        </span>
+      </th>
+      <td className="hidden truncate px-4 py-2 text-muted-foreground sm:table-cell">
+        {firstValues}
+      </td>
+      <td className="px-4 py-2">
+        <Select
+          value={use}
+          disabled={disabled}
+          onValueChange={(next) => {
+            const option = options.find((one) => one.use === next);
+            if (option) onChange(option.use);
+          }}
+        >
+          <SelectTrigger
+            aria-label={`Where ${heading} goes`}
+            aria-describedby={note ? `${id}-note` : undefined}
+            className="w-full"
+          >
+            <SelectValue className="min-w-0">
+              <span className="truncate">
+                {options.find((one) => one.use === use)?.label}
+              </span>
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent
+            align="end"
+            alignItemWithTrigger={false}
+            className="w-72 max-w-(--available-width)"
+          >
+            {groups.map((group) => (
+              <SelectGroup key={group.label}>
+                <SelectLabel>{group.label}</SelectLabel>
+                {group.options.map((option) => (
+                  <SelectItem
+                    key={option.use}
+                    value={option.use}
+                    label={option.label}
+                    aria-label={option.label}
+                    aria-describedby={
+                      option.hint ? `${id}-${option.use}` : undefined
+                    }
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{option.label}</span>
+                      {option.hint && (
+                        <span
+                          id={`${id}-${option.use}`}
+                          className="block text-xs whitespace-normal text-muted-foreground"
+                        >
+                          {option.hint}
+                        </span>
+                      )}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            ))}
+          </SelectContent>
+        </Select>
+        {note && (
+          <p id={`${id}-note`} className="mt-1 text-xs text-muted-foreground">
+            {note}
+          </p>
+        )}
+      </td>
+    </tr>
   );
 }

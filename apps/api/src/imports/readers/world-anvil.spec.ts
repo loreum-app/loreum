@@ -184,7 +184,7 @@ describe("readWorldAnvil", () => {
       {
         place: { file: "Lost" },
         message:
-          "This secret belongs to no article in the files, so it was left out.",
+          "This secret isn't part of any article in the files, so it was left out.",
       },
     ]);
   });
@@ -219,7 +219,7 @@ describe("readWorldAnvil", () => {
       {
         place: { file: "Pictures" },
         message:
-          "1 picture is named in the files, and World Anvil's export doesn't hold it. Download them from World Anvil and add them to the galleries.",
+          "1 picture from your articles isn't in the export. You can add it to the galleries yourself.",
       },
     ]);
   });
@@ -262,19 +262,18 @@ describe("readWorldAnvil", () => {
       },
       {
         place: { file: "Map" },
-        message:
-          "1 file of this kind was left out. Loreum reads articles, secrets, and pictures from World Anvil.",
+        message: "1 file of this kind was left out.",
       },
     ]);
   });
 
   it("refuses an export without articles, and one with too many", async () => {
     await expect(read({ "a.json": { some: "thing" } })).rejects.toThrow(
-      "no articles that Loreum knows",
+      "found no articles that it can read",
     );
     await expect(
       read({ "a.json": [person(), person()] }, { maxRecords: 1 }),
-    ).rejects.toThrow("One import can hold 1 records");
+    ).rejects.toThrow("One import can have up to 1 records");
   });
 
   it("reads a history with a long run of empty lines in little time", async () => {

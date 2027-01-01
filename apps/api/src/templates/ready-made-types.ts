@@ -6,6 +6,13 @@ import {
   type ReadyMadeType,
 } from "@loreum/types";
 
+/** Fields that a section of the record's sheet shows. */
+const onSheet = (
+  section: string,
+  fields: readonly ReadyMadeField[],
+): ReadyMadeField[] =>
+  fields.map((field) => ({ ...field, placement: "sheet", section }));
+
 /**
  * The types an author can add to any world. Everything about them can be
  * changed after they are added, so a change here reaches only types added
@@ -136,7 +143,7 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
     key: "magic_system",
     name: "Magic systems",
     description:
-      "How magic works: where it comes from, what it costs, and what it can't do. A school of magic can be part of a larger system.",
+      "How magic works: where it comes from, what it costs, and what it can't do.",
     icon: "wand-sparkles",
     color: "#8b5cf6",
     sameAs: [
@@ -152,9 +159,11 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
         type: "entity_ref",
         refersTo: { readyMade: "magic_system" },
       },
-      { key: "source", label: "Source", type: "text" },
-      { key: "cost", label: "Cost", type: "textarea" },
-      { key: "limits", label: "Limits", type: "textarea" },
+      ...onSheet("How it works", [
+        { key: "source", label: "Source", type: "text" },
+        { key: "cost", label: "Cost", type: "textarea" },
+        { key: "limits", label: "Limits", type: "textarea" },
+      ]),
     ],
   },
   {
@@ -172,16 +181,56 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
         refersTo: { readyMade: "magic_system" },
         description: "The system or school it belongs to.",
       },
-      { key: "level", label: "Level", type: "number", min: 0, step: 1 },
-      {
-        key: "cost",
-        label: "Cost",
-        type: "text",
-        description: 'e.g. "20 mana" or "one use a day".',
-      },
-      { key: "cooldown", label: "Cooldown", type: "number", min: 0, unit: "s" },
-      { key: "range", label: "Range", type: "text" },
-      { key: "effect", label: "Effect", type: "textarea" },
+      ...onSheet("Basics", [
+        {
+          key: "type",
+          label: "Type",
+          type: "select",
+          options: ["Attack", "Defense", "Healing", "Support", "Passive"],
+        },
+        { key: "level", label: "Level", type: "number", min: 0, step: 1 },
+        {
+          key: "target",
+          label: "Target",
+          type: "text",
+          description: 'e.g. "One enemy" or "Self".',
+        },
+      ]),
+      ...onSheet("Use", [
+        {
+          key: "cost",
+          label: "Cost",
+          type: "text",
+          description: 'e.g. "20 mana" or "one use a day".',
+        },
+        {
+          key: "cooldown",
+          label: "Cooldown",
+          type: "number",
+          min: 0,
+          unit: "s",
+        },
+        { key: "range", label: "Range", type: "text" },
+        { key: "duration", label: "Duration", type: "text" },
+      ]),
+      ...onSheet("Effect", [
+        { key: "power", label: "Damage or healing", type: "text" },
+        { key: "effect", label: "Effect", type: "textarea" },
+      ]),
+      ...onSheet("Ranks", [
+        {
+          key: "ranks",
+          label: "Ranks",
+          type: "table",
+          description: "What each rank changes.",
+          columns: [
+            { key: "rank", label: "Rank", type: "text" },
+            // A column can't have the key of a field on the same sheet.
+            { key: "rank_effect", label: "Effect", type: "text" },
+            { key: "rank_cost", label: "Cost", type: "text" },
+          ],
+        },
+      ]),
     ],
   },
   {
@@ -193,20 +242,37 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
     sameAs: ["technologies", "technology", "inventions", "discoveries"],
     fields: [
       {
-        key: "area",
-        label: "Area",
-        type: "text",
-        description: 'e.g. "Metalwork" or "Medicine".',
-      },
-      { key: "level", label: "Level", type: "number", min: 0, step: 1 },
-      { key: "cost", label: "Cost", type: "text" },
-      {
         key: "discovered_at",
         label: "Discovered at",
         type: "entity_ref",
         refersTo: "LOCATION",
       },
-      { key: "effect", label: "Effect", type: "textarea" },
+      ...onSheet("Basics", [
+        {
+          key: "area",
+          label: "Area",
+          type: "text",
+          description: 'e.g. "Metalwork" or "Medicine".',
+        },
+        { key: "level", label: "Level", type: "number", min: 0, step: 1 },
+      ]),
+      ...onSheet("Research", [
+        { key: "cost", label: "Cost", type: "text" },
+        { key: "time", label: "Time", type: "text" },
+      ]),
+      ...onSheet("Effect", [
+        { key: "effect", label: "Effect", type: "textarea" },
+        {
+          key: "unlocks",
+          label: "Unlocks",
+          type: "table",
+          description: "The units, buildings, or items it makes possible.",
+          columns: [
+            { key: "name", label: "Name", type: "text" },
+            { key: "what_it_does", label: "What it does", type: "text" },
+          ],
+        },
+      ]),
     ],
   },
 ];

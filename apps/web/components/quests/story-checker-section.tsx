@@ -10,7 +10,7 @@ import type {
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
-import { EmptyList } from "@/components/storyboard/rows";
+import { EmptyList } from "@/components/empty-list";
 import { SignalDot } from "@/components/signal-panel";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -214,7 +214,7 @@ export function StoryCheckerSection() {
   );
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <>
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
@@ -247,11 +247,11 @@ export function StoryCheckerSection() {
           <EmptyList
             icon={Route}
             title="Check your quests and conversations"
-            hint="The checker looks for steps and lines nobody can reach, dead ends, conditions that can never be met, loops with no way out, and story facts that are never checked or never changed."
+            hint="Finds dead ends, steps nobody can reach, and conditions that can never be met."
             action={button}
           />
         )}
       </div>
-    </div>
+    </>
   );
 }

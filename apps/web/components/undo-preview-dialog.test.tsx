@@ -59,7 +59,7 @@ it("says how many records one undo of an action takes back", async () => {
     screen.getByText("Undoing this deletes character Ana Holt."),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/One undo takes back all 1,100 of them\./),
+    screen.getByText(/These 1,100 records were changed together/),
   ).toBeInTheDocument();
 });
 

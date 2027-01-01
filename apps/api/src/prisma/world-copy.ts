@@ -22,4 +22,6 @@ export const WORLD_COPY_MODELS = [
   "plotPointEntity",
   "entityImage",
   "mapPlacement",
+  "treePlace",
+  "treeLevel",
 ] as const;

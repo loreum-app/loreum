@@ -123,7 +123,7 @@ async function readNotes(
   if (templates) {
     warnings.add(
       "Templates",
-      `${templates} ${templates === 1 ? "note" : "notes"} in a folder of note templates ${templates === 1 ? "was" : "were"} left out.`,
+      `${templates} ${templates === 1 ? "note" : "notes"} in a templates folder ${templates === 1 ? "was" : "were"} left out.`,
     );
   }
   for (const [extension, count] of others) {
@@ -211,7 +211,7 @@ function recordOf(
   let hidden = false;
   /** Whether a mark hides something. One that isn't clear is listed. */
   const hides = (what: string, mark: "hidden" | "unclear" | null): boolean => {
-    if (mark === "unclear") warnings.hidUnclear(what, file.path, key);
+    if (mark === "unclear") warnings.hidRecord(what, file.path, key);
     return mark !== null;
   };
   const labelled = (property: string, words: string) =>
@@ -286,7 +286,7 @@ function recordOf(
   if (note.unread !== null) {
     warnings.add(
       file.path,
-      "The properties at the top of this note can't be read. They were kept in its text, and the record is secret until you open it.",
+      "Loreum couldn't read the properties at the top of this note, so they stay in the text and the record is hidden.",
     );
     hidden = true;
   }
@@ -295,7 +295,7 @@ function recordOf(
   if (safe !== name.trim()) {
     warnings.add(
       file.path,
-      `Its name was changed to "${safe}", because names can't be that long or hold those characters.`,
+      `The name was too long or had characters that names can't have, so it's now "${safe}".`,
     );
   }
   // Links in the vault use the file's name, so it stays findable.
@@ -312,10 +312,11 @@ function recordOf(
   if (read.leftOut.length) {
     warnings.add(
       file.path,
-      `Its ${read.leftOut.join(", ")} parts were left out, because Loreum doesn't keep scripts or embedded pages.`,
+      `These parts of the text were left out: ${read.leftOut.join(", ")}.`,
     );
   }
-  for (const mark of read.unclear) warnings.hidUnclear(mark, file.path, key);
+  for (const mark of read.unclear) warnings.hidText(mark, file.path, key);
+  if (read.isTooDeep) warnings.hidUnreadable(file.path, key);
   const cleanTags = [
     ...new Map(
       tags
@@ -387,7 +388,7 @@ function linksOf(
       if (!/^https?:/i.test(source)) return words;
       warnings.add(
         note.file.path,
-        "A picture on another website became a link. Loreum doesn't fetch pictures from addresses in a file.",
+        "A picture from another website was imported as a link.",
       );
       return `[${words || "Picture"}](${source})`;
     }

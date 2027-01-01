@@ -2,12 +2,17 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
+import { MAX_NAME_CANDIDATES } from "@loreum/types";
 import type {
+  DismissUnlinkedNameResult,
   LinkUnlinkedNamesResult,
   ReferenceTarget,
+  RefusedName,
+  ShownUnlinkedPlaces,
   UnlinkedNamePlace,
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
@@ -61,8 +66,6 @@ const PAGE = 100;
 /** Places in one response, and records with places. */
 const MAX_PLACES = 100;
 const MAX_GROUPS = 500;
-/** Records for one name that a place offers, besides the one asked about. */
-export const MAX_CANDIDATES = 50;
 /** Records that an answer names for the next requests to link in. */
 const MAX_LEFT = 1_000;
 
@@ -78,6 +81,8 @@ export interface PlacesOf {
   sources?: Source[];
   /** Only places that several records may be meant by, with this name. */
   sharedName?: string;
+  /** Only this one of the records' names. */
+  name?: string;
 }
 
 /** A record that readers can't see, and an event they see that names it. */
@@ -158,6 +163,7 @@ function sureLinks(
  */
 @Injectable()
 export class UnlinkedNamesService {
+  private readonly logger = new Logger(UnlinkedNamesService.name);
   private readonly turns = new ScanTurns();
 
   constructor(
@@ -203,8 +209,23 @@ export class UnlinkedNamesService {
       }
       groups.set(key, group);
     };
-    await this.scan(projectId, {}, asker, (places) => {
+    const refused = new Map<string, RefusedName>();
+    const refusedAs = ({ target, name }: Candidate["found"]) => {
+      const key = `${recordKey(target)}\n${referenceKey(name)}`;
+      const listed = refused.get(key) ?? {
+        target,
+        name,
+        never: false,
+        places: 0,
+      };
+      refused.set(key, listed);
+      return listed;
+    };
+    const world = await this.scan(projectId, {}, asker, (places) => {
       for (const place of places) {
+        for (const { found, dismissed } of place.candidates) {
+          if (dismissed) refusedAs(found).places++;
+        }
         const open = openCandidates(place);
         if (isShared(place)) {
           count(shared, referenceKey(open[0]!.found.name), place, open);
@@ -213,6 +234,10 @@ export class UnlinkedNamesService {
         }
       }
     });
+    // These are listed even when no text has them at present.
+    for (const name of await world.slices.run(world.neverSuggested())) {
+      refusedAs(name).never = true;
+    }
     const mostFirst = (groups: Map<string, Group>) =>
       [...groups.values()]
         .sort((a, b) => b.places - a.places || a.name.localeCompare(b.name))
@@ -233,6 +258,11 @@ export class UnlinkedNamesService {
       ),
       shared: mostFirst(shared),
       total: named.size + shared.size,
+      refused: [...refused.values()].sort(
+        (a, b) =>
+          a.name.localeCompare(b.name) ||
+          a.target.name.localeCompare(b.target.name),
+      ),
     });
   }
 
@@ -417,6 +447,7 @@ export class UnlinkedNamesService {
         left: [],
         changed: [],
         historyEntryId: null,
+        places: null,
       };
     }
     const readers = await this.loadReaders(projectId);
@@ -453,19 +484,59 @@ export class UnlinkedNamesService {
       left: plan.left,
       changed: result.changed,
       historyEntryId,
+      places: await this.shownIn(
+        projectId,
+        result.changed,
+        request.shown,
+        asker,
+      ),
     };
+  }
+
+  /**
+   * What some records have of the list an author has open, after a change that
+   * is already saved. So a failure to read it must not fail the request.
+   */
+  private async shownIn(
+    projectId: string,
+    sources: Source[],
+    shown: ShownUnlinkedPlaces | undefined,
+    asker: Asker,
+  ): Promise<UnlinkedNamePlaces | null> {
+    if (!shown || !sources.length) return null;
+    const { target, sharedName, name, dismissed = false } = shown;
+    try {
+      return await this.places(
+        projectId,
+        { target, sharedName, name, sources },
+        { dismissed },
+        asker,
+      );
+    } catch (error) {
+      if (!asker.signal?.aborted) {
+        this.logger.warn(
+          `The places after a saved change couldn't be read: ${String(error)}`,
+        );
+      }
+      return null;
+    }
   }
 
   async dismiss(
     projectId: string,
-    { targets, place, name, dismissed }: DismissUnlinkedNameDto,
-  ): Promise<void> {
+    { targets, place, name, dismissed, shown }: DismissUnlinkedNameDto,
+    asker: Asker,
+  ): Promise<DismissUnlinkedNameResult> {
     if (!place === !name) {
       throw new BadRequestException("Send either a place or a name.");
     }
     await this.entitlements.assertProjectWritable(this.prisma, projectId);
     const address = place ? placeAddress(place) : null;
     if (place && !address) throw new BadRequestException("Unknown place.");
+    const sources = shown?.sources ?? [];
+    if (!sources.every(isSource)) {
+      throw new BadRequestException("Unknown kind of record.");
+    }
     const hash = address?.hash ?? nameHash(name!);
     const rows = targets.map(({ model, id }) => ({
       projectId,
@@ -477,13 +548,16 @@ export class UnlinkedNamesService {
       await this.prisma.unlinkedNameDismissal.deleteMany({
         where: { projectId, OR: rows },
       });
-      return;
+    } else {
+      await this.assertInWorld(projectId, targets);
+      await this.prisma.unlinkedNameDismissal.createMany({
+        data: rows,
+        skipDuplicates: true,
+      });
     }
-    await this.assertInWorld(projectId, targets);
-    await this.prisma.unlinkedNameDismissal.createMany({
-      data: rows,
-      skipDuplicates: true,
-    });
+    return {
+      places: await this.shownIn(projectId, sources, shown, asker),
+    };
   }
 
   private async assertInWorld(
@@ -597,7 +671,7 @@ export class UnlinkedNamesService {
     of: PlacesOf,
     { userId, signal }: Asker,
     visit: (places: JudgedPlace[], names: WorldNames) => void,
-  ): Promise<void> {
+  ): Promise<World> {
     const turn = {
       person: userId,
       world: projectId,
@@ -606,12 +680,13 @@ export class UnlinkedNamesService {
     };
     return this.turns.run(turn, async () => {
       const slices = new Slices(signal);
-      const { names, judge } = await this.loadWorld(
+      const world = await this.loadWorld(
         this.prisma,
         projectId,
         await this.loadReaders(projectId),
         slices,
       );
+      const { names, judge } = world;
       if (of.target && !names.target(of.target)) {
         throw new NotFoundException("Record not found");
       }
@@ -635,6 +710,7 @@ export class UnlinkedNamesService {
           visit(await slices.run(judged), names);
         }
       }
+      return world;
     });
   }
 
@@ -710,13 +786,22 @@ export class UnlinkedNamesService {
       wanted: string | null,
     ): JudgedPlace => {
       const candidates: JudgedCandidate[] = [];
-      const listed = { open: 0, dismissed: 0 };
+      const room = {
+        open: MAX_NAME_CANDIDATES,
+        dismissed: MAX_NAME_CANDIDATES,
+      };
+      const kindOf = (candidate: Candidate) =>
+        refusal(place, candidate) ? "dismissed" : "open";
+      // The record asked about has one of the seats, wherever it comes.
+      const asked =
+        wanted && place.candidates.find(({ found }) => found.id === wanted);
+      if (asked) room[kindOf(asked)]--;
       let moreCandidates = 0;
       for (const candidate of place.candidates) {
         const dismissed = refusal(place, candidate);
         const kind = dismissed ? "dismissed" : "open";
-        if (candidate.found.id === wanted || listed[kind] < MAX_CANDIDATES) {
-          listed[kind]++;
+        if (candidate === asked || room[kind] > 0) {
+          if (candidate !== asked) room[kind]--;
           candidates.push({
             ...candidate,
             ...readers.judge(source, place.text, candidate),
@@ -737,7 +822,19 @@ export class UnlinkedNamesService {
       }
       return judged;
     };
-    return { names, slices, judge };
+    const neverSuggested: World["neverSuggested"] = function* () {
+      const never: Candidate["found"][] = [];
+      const records = new Set([...refused.values()].flatMap((ids) => [...ids]));
+      let hashed = 0;
+      for (const record of records) {
+        for (const name of names.namesOf(record)) {
+          if (refused.get(nameHash(name.name))?.has(record)) never.push(name);
+          if (++hashed % 500 === 0) yield;
+        }
+      }
+      return never;
+    };
+    return { names, slices, judge, neverSuggested };
   }
 
   /** Whether anyone besides its authors reads the world. */
@@ -811,6 +908,11 @@ interface World {
     places: Place[],
     wanted: (place: Place) => UnlinkedRecordRef | undefined,
   ) => Generator<void, JudgedPlace[]>;
+  /**
+   * The names that authors refused everywhere. Only hashes are stored, so the
+   * names of the records that have a refusal are hashed and compared.
+   */
+  neverSuggested: () => Generator<void, Candidate["found"][]>;
 }
 
 interface PickedLink {
@@ -835,13 +937,14 @@ const isSource = (source: { model: string; id: string }): source is Source =>
 /** The candidates of a place that a question is about. */
 function asked(
   place: JudgedPlace,
-  { target, sharedName }: PlacesOf,
+  { target, sharedName, name }: PlacesOf,
   dismissed: boolean,
 ): JudgedCandidate[] {
   if (sharedName && !hasSharedName(place, sharedName)) return [];
   return place.candidates.filter(
     (candidate) =>
       !!candidate.dismissed === dismissed &&
+      (!name || referenceKey(candidate.found.name) === referenceKey(name)) &&
       (!target || recordKey(candidate.target) === recordKey(target)),
   );
 }
@@ -880,7 +983,7 @@ function planChosen(
         if (!candidate?.link) return [];
         if (candidate.warning && !warningsSeen) {
           throw new ConflictException(
-            "Some of these links would tell readers something that is hidden from them. Look at the warnings, then link them one by one.",
+            "Some of these links could give away a secret. Read the warnings, then link them one by one.",
           );
         }
         return [{ place, candidate }];

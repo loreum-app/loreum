@@ -39,7 +39,7 @@ const ADDITIONS: Record<
   REPLY: { label: "Add a reply", icon: Reply },
   LINE: { label: "Add a line after it", icon: MessageSquarePlus },
   CHECK: { label: "Roll a check after it", icon: Dices },
-  ENDING: { label: "End here", icon: Flag },
+  ENDING: { label: "End with an outcome", icon: Flag },
   JUMP: { label: "Go to another line", icon: CornerDownRight },
 };
 

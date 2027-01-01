@@ -134,6 +134,18 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PATCH projects/:projectSlug/story-facts/:factId": "story_facts.update",
   "POST projects/:projectSlug/story-facts/:factId/merge": "story_facts.merge",
   "DELETE projects/:projectSlug/story-facts/:factId": "delete.story_fact",
+  "PUT projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/places":
+    "relationships.arrange_tree",
+  "POST projects/:projectSlug/relationships/tree/levels":
+    "relationships.arrange_tree",
+  "PATCH projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
+  "DELETE projects/:projectSlug/relationships/tree/levels/:id":
+    "relationships.arrange_tree",
+  "PUT projects/:projectSlug/relationships/tree/direction":
+    "relationships.arrange_tree",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",
@@ -156,6 +168,8 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 
 /** Write routes with no MCP tool, and why. */
 const EXCLUDED_ROUTES: Record<string, string> = {
+  "POST projects/:projectSlug/relationships/new-entity":
+    "Saves a record dragged from a card, with its line; an AI app calls entities and then relationships.",
   "POST projects/:slug/references/unlinked/link":
     "Links names an author picked from a list in the web app; an AI app writes [[links]] with the text it edits.",
   "PUT projects/:slug/references/unlinked/dismissals":

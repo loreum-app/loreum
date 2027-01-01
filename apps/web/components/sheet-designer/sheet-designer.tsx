@@ -1076,13 +1076,22 @@ export function SheetDesigner({
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
       <div className="min-w-0">
-        <Link
-          href={backHref}
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ChevronLeft aria-hidden className="size-3" />
-          {typeName}
-        </Link>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <Link
+            href={`/projects/${encodeURIComponent(projectSlug)}/fields`}
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            <ChevronLeft aria-hidden className="size-3" />
+            Settings: Custom fields
+          </Link>
+          <Link
+            href={backHref}
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            <ChevronLeft aria-hidden className="size-3" />
+            {typeName}
+          </Link>
+        </div>
         <h1 className="truncate text-xl font-semibold tracking-[-0.01em]">
           {typeName} › Fields and sheet
         </h1>

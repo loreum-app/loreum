@@ -1,5 +1,13 @@
+import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
-import { RELATIONSHIP_FAMILIES, RELATIONSHIP_MEANINGS } from "@loreum/types";
+import {
+  RELATIONSHIP_FAMILIES,
+  RELATIONSHIP_MEANINGS,
+  TREE_DIRECTIONS,
+  TREE_LIMITS,
+  type TreeView,
+} from "@loreum/types";
+import { TreeLayoutsService } from "../../relationships/tree-layouts.service";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -27,7 +35,7 @@ const meaningArg = z
   .nullable()
   .optional()
   .describe(
-    "Puts the relationship in the chart of what needs what, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
+    "Puts the relationship in the skill or tech tree, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
   );
 
 const familyArg = z
@@ -46,11 +54,143 @@ const TARGET_LABEL_TEXT =
 const MEMBERSHIP_OVERLAP_RULE =
   "Two memberships of the same character and organization can't overlap in time; touching ends are allowed, so a character can leave and rejoin at the same event.";
 
+const treeArgs = {
+  typeSlug: slugArg("entity type")
+    .optional()
+    .describe(
+      "The tree of one custom type, from get_entity_types; leave out for the tree of everything that needs something or is strong against something",
+    ),
+  link: z
+    .object({
+      field: z
+        .string()
+        .max(200)
+        .describe("Key of a link field of the type, such as school"),
+      entityId: idArg("entity that the field holds"),
+    })
+    .optional()
+    .describe("Only the type's entries with this link"),
+};
+
+const treeOf = ({
+  typeSlug,
+  link,
+}: {
+  typeSlug?: string;
+  link?: { field: string; entityId: string };
+}): TreeView => ({ type: typeSlug ?? null, link: link ?? null });
+
+const treePosition = (axis: string) =>
+  z
+    .number()
+    .int()
+    .min(-TREE_LIMITS.position)
+    .max(TREE_LIMITS.position)
+    .describe(axis);
+
+const TREE_AXES =
+  "A place is the same whichever way the tree reads: forward counts pixels from what is needed first towards what comes later, and side counts pixels to the right, or downwards in a tree that reads across. A card is 144 by 144";
+
 export function registerRelationshipTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   relationships: RelationshipsService,
+  treeLayouts: TreeLayoutsService,
 ) {
+  reg.tool(
+    "get_tree",
+    {
+      title: "Get a tree's layout",
+      description: `Which way a skill tree or tech tree reads (down, up, or across; null for the usual one) where authors put its cards, and its level lines (levels: a card whose middle, forward plus 72, is at or past a line needs its level or name). requirements lists what records need because of the lines of all trees; a record needs at least what the records it needs do. The app arranges a tree without places. ${TREE_AXES}. list_relationships with a meaning gives what needs what.`,
+      access: "read",
+      input: z.object(treeArgs),
+    },
+    async (input) =>
+      treeLayouts.find(ctx.projectId, treeOf(input), await reg.visibility()),
+  );
+
+  reg.operation(
+    "arrange_tree",
+    {
+      description: `Lay out one skill tree or tech tree: choose its direction, place cards, draw level lines, or let the app arrange the cards from the start (startOver). Leave it out unless the user asks for a layout; the app arranges new cards by itself. ${TREE_AXES}. Cards that follow each other are 228 apart in forward, and cards beside each other 184 or more apart in side.`,
+      input: z.object({
+        ...treeArgs,
+        direction: z
+          .enum(TREE_DIRECTIONS)
+          .optional()
+          .describe(
+            "Turns the tree for everyone: what is needed first is at the top (down), at the bottom (up), or on the left (across). The cards keep their places to each other. Leave it out to keep the direction",
+          ),
+        startOver: z
+          .boolean()
+          .optional()
+          .describe(
+            "Removes every card's place first, and with it the shape that authors gave the tree. In a tree that keeps level lines, place its cards again in the same call",
+          ),
+        cards: z
+          .array(
+            z.object({
+              entityId: idArg("entity"),
+              forward: treePosition("Pixels in the direction the tree reads"),
+              side: treePosition(
+                "Pixels to the right, or downwards in a tree that reads across",
+              ),
+            }),
+          )
+          .max(TREE_LIMITS.cards)
+          .optional()
+          .describe(
+            "Cards to place. The others keep the places authors gave them, and the app puts those without one around them. In a tree without places, place every card that has to stay where it is",
+          ),
+        levels: z
+          .array(
+            z.object({
+              id: idArg("level line")
+                .optional()
+                .describe("A line from get_tree to change; leave out to add"),
+              level: z
+                .number()
+                .int()
+                .min(1)
+                .max(TREE_LIMITS.level)
+                .optional()
+                .describe("The level that every card past the line needs"),
+              name: z
+                .string()
+                .min(1)
+                .max(TREE_LIMITS.levelName)
+                .optional()
+                .describe(
+                  "What every card past the line needs, such as Bronze Age, in place of a level",
+                ),
+              forward: treePosition(
+                "Where the line is; between two rows of cards, 42 before the next one",
+              ).optional(),
+              remove: z.boolean().optional().describe("Removes the line"),
+            }),
+          )
+          .max(TREE_LIMITS.levels)
+          .optional()
+          .describe(
+            "Level lines to add, change, or remove. In the end, levels rise in the direction the tree reads. In a tree without places, place all its cards too",
+          ),
+      }),
+    },
+    async ({ direction, startOver, cards = [], levels = [], ...tree }) => {
+      if (!direction && !startOver && !cards.length && !levels.length) {
+        throw new BadRequestException(
+          "Send direction, cards, levels, or startOver: true.",
+        );
+      }
+      const saved = await treeLayouts.layOut(
+        ctx.projectId,
+        { ...treeOf(tree), direction, startOver, cards, levels },
+        auditContextFromMcp(ctx),
+      );
+      return saved.layout;
+    },
+  );
+
   reg.tool(
     "list_relationships",
     {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { IMPORT_LIMITS, type WorldImport } from "@loreum/types";
+import { IMPORT_LIMITS, type WorldImport, type WorldKind } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import { Input } from "@loreum/ui/input";
@@ -13,44 +13,44 @@ import { IMPORT_FILE_TYPES } from "@/lib/imports";
 export interface ImportWorld {
   slug: string;
   name: string;
+  kind: WorldKind;
 }
 
-const NEW_WORLD = "";
+/** The choice of a world that doesn't exist yet. */
+export const NEW_WORLD = "";
 
 const KINDS_OF_FILES = [
   {
     title: "Spreadsheets",
     files: ".csv or .xlsx",
-    text: "Each row becomes a record. The first row holds the headings.",
+    text: "Put headings in the first row. Every other row becomes a record.",
   },
   {
     title: "Markdown notes",
     files: ".zip of the folder, or .md files",
-    text: "Folders, properties, tags, links, and pictures come along. An Obsidian vault works.",
+    text: "An Obsidian vault works too, with its links, tags, and pictures.",
   },
   {
     title: "World Anvil",
-    files: ".zip or .json from its export",
-    text: "World Anvil doesn't publish a description of its export, so check the result with care.",
+    files: ".zip or .json from World Anvil",
+    text: "Check the result carefully. Some things may be missing.",
   },
 ];
 
 export function UploadForm({
   worlds,
-  requestedWorld,
+  world,
+  onWorldChange,
   onUploaded,
 }: {
   worlds: readonly ImportWorld[];
-  requestedWorld: string | null;
+  /** The slug of the chosen world, or NEW_WORLD. */
+  world: string;
+  onWorldChange: (world: string) => void;
   onUploaded: (made: WorldImport) => void;
 }) {
   const id = useId();
   const [files, setFiles] = useState<File[]>([]);
-  const [world, setWorld] = useState(
-    worlds.some(({ slug }) => slug === requestedWorld)
-      ? requestedWorld!
-      : NEW_WORLD,
-  );
   const [name, setName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,9 +58,9 @@ export function UploadForm({
   const bytes = files.reduce((total, { size }) => total + size, 0);
   const tooMuch =
     bytes > IMPORT_LIMITS.bytes
-      ? `These files have ${formatBytes(bytes)} together, and one import can have ${formatBytes(IMPORT_LIMITS.bytes)}. Import them in parts.`
+      ? `These files add up to ${formatBytes(bytes)}. The limit is ${formatBytes(IMPORT_LIMITS.bytes)}, so split them into smaller imports.`
       : files.length > IMPORT_LIMITS.files
-        ? `One import can have ${IMPORT_LIMITS.files} files. Put the folder in a .zip file.`
+        ? `That's more than ${IMPORT_LIMITS.files} files. Put them in a .zip file and upload that.`
         : null;
   const ready =
     files.length > 0 && !tooMuch && (world !== NEW_WORLD || name.trim() !== "");
@@ -121,7 +121,7 @@ export function UploadForm({
             ...worlds.map(({ slug, name }) => ({ value: slug, label: name })),
           ]}
           value={world}
-          onValueChange={setWorld}
+          onValueChange={onWorldChange}
           clearable={false}
           searchPlaceholder="Search your worlds..."
           disabled={uploading}
@@ -139,7 +139,8 @@ export function UploadForm({
             disabled={uploading}
           />
           <p className="text-xs text-muted-foreground">
-            The world is made when you save the import, and it starts private.
+            It&apos;s created when you press Import on the next page, and starts
+            out private.
           </p>
         </div>
       )}

@@ -86,11 +86,13 @@ function renderSheet(
     onSave = async () => {},
     calculated,
     fields = schema,
+    showBlank,
   }: {
     readOnly?: boolean;
     onSave?: (changes: FieldValues) => Promise<void>;
     calculated?: CalculatedValues;
     fields?: FieldDefinition[];
+    showBlank?: boolean;
   } = {},
 ) {
   return render(
@@ -119,6 +121,7 @@ function renderSheet(
             draftKey="project-1/entity-1/custom-fields/sheet"
             onSave={onSave}
             idPrefix="custom-field"
+            showBlank={showBlank}
           />
         </main>
       </CustomTypesValueProvider>
@@ -167,11 +170,24 @@ describe("SheetSection", () => {
     ).toEqual(["Edit ability scores", "Edit combat"]);
   });
 
-  it("shows nothing for a blank sheet in a read-only world", () => {
-    renderSheet({}, { readOnly: true });
+  it("shows a blank sheet's fields with Edit buttons where the record is mostly its sheet", () => {
+    renderSheet({}, { showBlank: true });
 
-    expect(main()).toBeEmptyDOMElement();
+    expect(main()).toHaveTextContent("Strength—Not filled in");
+    expect(
+      screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Edit ability scores", "Edit combat"]);
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   });
+
+  it.each([false, true])(
+    "shows nothing for a blank sheet in a read-only world (showBlank %s)",
+    (showBlank) => {
+      renderSheet({}, { readOnly: true, showBlank });
+
+      expect(main()).toBeEmptyDOMElement();
+    },
+  );
 
   it("offers no Edit buttons on a filled sheet in a read-only world", () => {
     renderSheet({ strength: 16 }, { readOnly: true });

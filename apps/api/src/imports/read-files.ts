@@ -13,6 +13,8 @@ export interface ReadJob {
   /** What the author chose for the sheets, by table id. */
   tables: Record<string, ImportTableChoice>;
   maxRecords: number;
+  /** The custom types of the world that the records go to. */
+  typeNames: string[];
 }
 
 export interface ReadResult {
@@ -33,7 +35,8 @@ const WORK_MS = 60_000;
 /** How long a read may take in all. */
 const TOTAL_MS = 10 * 60_000;
 
-const TOO_LARGE = "These files are too large to read. Import them in parts.";
+const TOO_LARGE =
+  "These files are too large to read. Split them into smaller imports.";
 
 /**
  * Reads an author's files in a thread of its own. The queue's jobs run in the

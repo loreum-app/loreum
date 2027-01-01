@@ -159,7 +159,7 @@ export function LinePanel({
           id={`${id}-text`}
           label={
             line.kind === "ENDING"
-              ? "Name of the ending"
+              ? "Name of the outcome"
               : line.kind === "CHECK"
                 ? "What they roll"
                 : name

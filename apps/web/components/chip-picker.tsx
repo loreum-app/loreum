@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { X } from "lucide-react";
@@ -15,13 +16,14 @@ export function ChipPicker({
   selected,
   options,
   exclude = [],
+  chipAction,
   onChange,
   addLabel,
   searchLabel,
   createLabel,
   onCreate,
 }: {
-  /** The picker's id, so the label names it. */
+  /** The picker's id, for a caller that refers to it. */
   id?: string;
   label: React.ReactNode;
   hint?: string;
@@ -31,8 +33,10 @@ export function ChipPicker({
    * with no option shows as the slug.
    */
   options: { slug: string; name: string; sublabel?: string }[];
-  /** Slugs the picker doesn't offer, such as the POV in the cast. */
+  /** Slugs the picker doesn't offer. */
   exclude?: string[];
+  /** A control shown on a chosen record's chip. */
+  chipAction?: (chosen: { slug: string; name: string }) => React.ReactNode;
   onChange: (slugs: string[]) => void;
   addLabel: string;
   searchLabel: string;
@@ -40,11 +44,13 @@ export function ChipPicker({
   /** Adds a create row that makes a record named by the search text. */
   onCreate?: (name: string, add: (slug: string) => void) => void;
 }) {
+  const ownId = useId();
+  const pickerId = id ?? ownId;
   const add = (slug: string) =>
     slug && !selected.includes(slug) && onChange([...selected, slug]);
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={pickerId}>{label}</Label>
       <div className="flex flex-wrap items-center gap-1.5">
         {selected.map((slug) => {
           const name = options.find((o) => o.slug === slug)?.name ?? slug;
@@ -54,6 +60,7 @@ export function ChipPicker({
               className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
             >
               {name}
+              {chipAction?.({ slug, name })}
               <button
                 type="button"
                 aria-label={`Remove ${name}`}
@@ -66,7 +73,7 @@ export function ChipPicker({
           );
         })}
         <Combobox
-          id={id}
+          id={pickerId}
           options={options
             .filter(
               (o) => !selected.includes(o.slug) && !exclude.includes(o.slug),

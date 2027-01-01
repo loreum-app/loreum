@@ -20,6 +20,7 @@ import { tileGridClass } from "@/lib/tile-grid";
 import { markdownPlainText } from "@/lib/article-outline";
 import { timeAgo } from "@/lib/relative-time";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
+import { EmptyList } from "@/components/empty-list";
 import { WorldByline } from "@/components/world-byline";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
 
@@ -222,17 +223,17 @@ export function WorldDirectory() {
           </p>
         </div>
       ) : worlds.length === 0 ? (
-        <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-          <Globe aria-hidden className="mb-4 size-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">
-            {query ? "No worlds found" : "No public worlds yet"}
-          </p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            {query
-              ? "Try a different search term."
-              : "Be the first to share your world with the community."}
-          </p>
-          {!query && <CreateWorldLink>Create a world</CreateWorldLink>}
+        <div className="mt-6">
+          <EmptyList
+            icon={Globe}
+            title={query ? "No worlds found" : "No public worlds yet"}
+            hint={
+              query
+                ? "Try a different search term."
+                : "Be the first to share your world with the community."
+            }
+            action={!query && <CreateWorldLink>Create a world</CreateWorldLink>}
+          />
         </div>
       ) : (
         <>

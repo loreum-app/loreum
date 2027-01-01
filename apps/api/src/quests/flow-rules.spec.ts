@@ -37,6 +37,7 @@ const path = {
   outcomes: [],
   sortOrder: 0,
   endingLineId: null,
+  points: null,
 };
 
 /** Arrive leads to Decide, whose one option leads to Peace; Talk is apart. */

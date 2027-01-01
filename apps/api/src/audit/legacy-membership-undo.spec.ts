@@ -287,7 +287,7 @@ describe("Undoing organization member changes recorded before memberships were r
 
     expect(await prisma.knowledgeGrant.count()).toBe(0);
     expect(undone.body.notices).toEqual([
-      'The entity "Rebel Alliance" got its earlier words back and is shared with nobody until you share it again.',
+      'The entity "Rebel Alliance" got its earlier words back and is hidden until you share it again.',
     ]);
   });
 

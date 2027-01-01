@@ -165,7 +165,7 @@ export const organizationGenerator: Generator = {
     SETTING_OPTION,
     {
       key: "kind",
-      label: "Kind",
+      label: "Type",
       choices: [
         { value: "any", label: "Any" },
         { value: "trade", label: "Guild or company" },

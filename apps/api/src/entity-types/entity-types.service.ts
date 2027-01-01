@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { batchSizes, inBatches } from "../prisma/batches";
-import type { ReadyMadeType } from "@loreum/types";
+import type { EntityTypeCount, ReadyMadeType } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -436,6 +436,69 @@ function linkedTypeIds(schema: unknown): string[] {
     ...(typeof entityTypeId === "string" ? [entityTypeId] : []),
     ...linkedTypeIds(columns),
   ];
+}
+
+/**
+ * How many items of each custom type, and of none, the reader may see. They
+ * get the same types as from findAllByProject. Counts the world's items in
+ * one query, where a count per type would read the items of every world.
+ */
+export async function countItemsByType(
+  db: Tx,
+  projectId: string,
+  reader: Visibility,
+): Promise<{ entityTypes: EntityTypeCount[]; untypedItems: number }> {
+  const [items, types, sheets] = await Promise.all([
+    db.item.groupBy({
+      by: ["itemTypeId"],
+      where: { entity: { projectId, ...reader.where.entity() } },
+      _count: { _all: true },
+    }),
+    db.itemType.findMany({
+      where: { projectId },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        icon: true,
+        color: true,
+        // Only a restricted reader's types depend on the sheets.
+        fieldSchema: reader.restricted,
+      },
+    }),
+    reader.restricted
+      ? db.entityFieldSchema.findMany({
+          where: { projectId },
+          select: { fieldSchema: true },
+        })
+      : [],
+  ]);
+  const counts = new Map(items.map((row) => [row.itemTypeId, row._count._all]));
+  const countOf = (typeId: string | null) => counts.get(typeId) ?? 0;
+  const shown = reader.restricted
+    ? typesShownTo(
+        types.map(({ id, fieldSchema }) => ({
+          id,
+          fieldSchema,
+          _count: { items: countOf(id) },
+        })),
+        sheets.map((sheet) => sheet.fieldSchema),
+      )
+    : null;
+  return {
+    entityTypes: types
+      .filter(({ id }) => !shown || shown.has(id))
+      .map(({ id, slug, name, icon, color }) => ({
+        id,
+        slug,
+        name,
+        icon,
+        color,
+        count: countOf(id),
+      })),
+    untypedItems: countOf(null),
+  };
 }
 
 /** A type's item count, of the items the reader may see. */

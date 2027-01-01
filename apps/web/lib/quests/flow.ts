@@ -5,8 +5,10 @@ import type {
   QuestNode,
   QuestNodeInput,
   QuestNodeKind,
+  QuestOutcomeInput,
   QuestPath,
   QuestPathInput,
+  QuestPoint,
   StoryCondition,
   StoryOutcome,
 } from "@loreum/types";
@@ -57,6 +59,8 @@ export interface PathRow extends PathKey {
   conditions: StoryCondition[];
   outcomes: StoryOutcome[];
   toNodeId: string | null;
+  /** What its line passes through; empty for one drawn by itself. */
+  points: QuestPoint[];
 }
 
 /** Records by id, to show their names before the API answers. */
@@ -101,6 +105,7 @@ function rowFrom(nodeId: string, key: string, path: QuestPath): PathRow {
     conditions: path.conditions,
     outcomes: path.outcomes,
     toNodeId: path.toNodeId,
+    points: path.points,
   };
 }
 
@@ -113,6 +118,7 @@ const unsavedNext = (nodeId: string): PathRow => ({
   conditions: [],
   outcomes: [],
   toNodeId: null,
+  points: [],
 });
 
 /**
@@ -202,10 +208,25 @@ export function connect(
         fromNodeId: row.nodeId,
         toNodeId,
         ...(row.endingLineId !== null && { endingLineId: row.endingLineId }),
+        ...(row.points.length > 0 && { points: row.points }),
       },
     ],
   };
 }
+
+/** Leads a path's line through points, or by itself when there are none. */
+export function bend(
+  row: PathRow,
+  points: readonly QuestPoint[],
+): QuestFlowChange | null {
+  if (row.pathId === null) return null;
+  return { paths: [{ id: row.pathId, points: points.map(wholePixels) }] };
+}
+
+const wholePixels = ({ x, y }: QuestPoint): QuestPoint => ({
+  x: Math.round(x),
+  y: Math.round(y),
+});
 
 const NEW_TITLES: Record<QuestNodeKind, string> = {
   STEP: "New step",
@@ -285,6 +306,53 @@ export function addOption(
   };
 }
 
+/**
+ * A new outcome of a card's conversation, for a conversation that takes one
+ * from the card. The first outcome takes over the path the card had, so what
+ * was connected stays connected. Other cards of the quest show the same
+ * conversation, so theirs change alike.
+ */
+export function addOutcome(
+  quest: Quest,
+  nodeId: string,
+  name: string,
+): { change: QuestFlowChange; endingLineId: string } {
+  const endingLineId = newClientId();
+  const card = quest.nodes.find((node) => node.id === nodeId);
+  const taken = quest.nodes
+    .filter((node) => sameConversation(node, card))
+    .flatMap((node) => {
+      const path = onlyPath(pathRows(quest, node.id));
+      return path && path.pathId !== null ? [path] : [];
+    });
+  const paths = taken.flatMap(
+    (path) =>
+      connect({ ...path, pathId: null, endingLineId }, path.toNodeId).paths,
+  );
+  return {
+    endingLineId,
+    change: {
+      newOutcomes: [
+        {
+          id: endingLineId,
+          nodeId,
+          name,
+          replyId: newClientId(),
+          firstLineId: newClientId(),
+        },
+      ],
+      ...(paths.length > 0 && {
+        paths,
+        deletePathIds: taken.flatMap((path) => path.pathId ?? []),
+      }),
+    },
+  };
+}
+
+const sameConversation = (node: QuestNode, other: QuestNode | undefined) =>
+  node.conversation !== null &&
+  node.conversation.id === other?.conversation?.id;
+
 /** Moves an option to another option's place, or null when nothing moves. */
 export function reorderOptions(
   quest: Quest,
@@ -305,18 +373,81 @@ export function reorderOptions(
   };
 }
 
-/** Saves where cards now are, or null when none of them moved. */
-export function moveCards(
+/** The cards whose place changes, in whole pixels. */
+function movedCards(
   quest: Quest,
   positions: { id: string; x: number; y: number }[],
-): QuestFlowChange | null {
-  const moved = positions
-    .map(({ id, x, y }) => ({ id, x: Math.round(x), y: Math.round(y) }))
+) {
+  return positions
+    .map(({ id, x, y }) => ({ id, ...wholePixels({ x, y }) }))
     .filter(({ id, x, y }) => {
       const node = quest.nodes.find((n) => n.id === id);
       return node !== undefined && (node.x !== x || node.y !== y);
     });
-  return moved.length > 0 ? { nodes: moved } : null;
+}
+
+/**
+ * The points of a line while its cards move. They go along when both cards
+ * move the same way, and stay in place otherwise.
+ */
+export function movedPoints(
+  points: QuestPoint[],
+  from: QuestPoint | undefined,
+  to: QuestPoint | undefined,
+): QuestPoint[] {
+  if (!from || !to || from.x !== to.x || from.y !== to.y) return points;
+  return points.map(({ x, y }) => ({ x: x + from.x, y: y + from.y }));
+}
+
+/**
+ * Saves where cards now are, with the points of the lines between them, or
+ * null when no card moved.
+ */
+export function moveCards(
+  quest: Quest,
+  positions: { id: string; x: number; y: number }[],
+): QuestFlowChange | null {
+  const nodes = movedCards(quest, positions);
+  if (nodes.length === 0) return null;
+  const steps = new Map(
+    nodes.map(({ id, x, y }) => {
+      const before = quest.nodes.find((node) => node.id === id)!;
+      return [id, { x: x - before.x, y: y - before.y }];
+    }),
+  );
+  const paths = quest.paths.flatMap(({ id, fromNodeId, toNodeId, points }) => {
+    const moved = movedPoints(
+      points,
+      steps.get(fromNodeId),
+      steps.get(toNodeId ?? ""),
+    );
+    return id === null || moved === points || points.length === 0
+      ? []
+      : [{ id, points: moved }];
+  });
+  return { nodes, ...(paths.length > 0 && { paths }) };
+}
+
+/**
+ * Puts cards in the places Tidy up found. Its lines need no points, and old
+ * ones would lead them past where the cards were.
+ */
+export function tidyCards(
+  quest: Quest,
+  places: ReadonlyMap<string, { x: number; y: number }>,
+): QuestFlowChange | null {
+  const nodes = movedCards(
+    quest,
+    Array.from(places, ([id, place]) => ({ id, ...place })),
+  );
+  const paths = quest.paths.flatMap(({ id, points }) =>
+    id !== null && points.length > 0 ? [{ id, points: [] }] : [],
+  );
+  if (nodes.length === 0 && paths.length === 0) return null;
+  return {
+    ...(nodes.length > 0 && { nodes }),
+    ...(paths.length > 0 && { paths }),
+  };
 }
 
 /**
@@ -340,7 +471,8 @@ export function cardHeight(quest: Quest, node: QuestNode): number {
           0,
         )
       : 0;
-  return 68 + text + links + speakers + rows;
+  const addOutcomeRow = node.kind === "CONVERSATION" ? 37 : 0;
+  return 68 + text + links + speakers + rows + addOutcomeRow;
 }
 
 /** The first place at or below a point where a new card covers no other. */
@@ -453,13 +585,12 @@ function applyPath(
 ): QuestPath | null {
   const fromNodeId = current?.fromNodeId ?? input.fromNodeId;
   if (!fromNodeId) return null;
+  const toNodeId =
+    input.toNodeId === undefined ? (current?.toNodeId ?? null) : input.toNodeId;
   return {
     id: input.id,
     fromNodeId,
-    toNodeId:
-      input.toNodeId === undefined
-        ? (current?.toNodeId ?? null)
-        : input.toNodeId,
+    toNodeId,
     label: input.label ?? current?.label ?? "",
     conditions: input.conditions
       ? factUses(input.conditions, factOf)
@@ -469,7 +600,42 @@ function applyPath(
       : (current?.outcomes ?? []),
     sortOrder: input.sortOrder ?? current?.sortOrder ?? 0,
     endingLineId: current?.endingLineId ?? input.endingLineId ?? null,
+    points: toNodeId === null ? [] : (input.points ?? current?.points ?? []),
   };
+}
+
+/** Lists a new outcome on every card of its conversation, not connected yet. */
+function applyOutcome(
+  nodes: readonly QuestNode[],
+  paths: QuestPath[],
+  { id, nodeId, name }: QuestOutcomeInput,
+): QuestPath[] {
+  const card = nodes.find((node) => node.id === nodeId);
+  const cardIds = new Set(
+    nodes.filter((node) => sameConversation(node, card)).map((node) => node.id),
+  );
+  return [
+    // The path of a card without outcomes, listed before it is first saved.
+    ...paths.filter(
+      (path) =>
+        !cardIds.has(path.fromNodeId) ||
+        path.id !== null ||
+        path.endingLineId !== null,
+    ),
+    ...[...cardIds].map((fromNodeId): QuestPath => ({
+      id: null,
+      fromNodeId,
+      toNodeId: null,
+      label: name,
+      conditions: [],
+      outcomes: [],
+      sortOrder: paths.filter(
+        (path) => path.fromNodeId === fromNodeId && path.endingLineId !== null,
+      ).length,
+      endingLineId: id,
+      points: [],
+    })),
+  ];
 }
 
 /** Replaces the item at an index, or adds the item when there is none. */
@@ -489,6 +655,9 @@ export function applyFlowChange(
   for (const input of change.nodes ?? []) {
     const at = nodes.findIndex((node) => node.id === input.id);
     nodes = put(nodes, at, applyNode(nodes[at], input, lookups));
+  }
+  for (const input of change.newOutcomes ?? []) {
+    paths = applyOutcome(nodes, paths, input);
   }
   for (const input of change.paths ?? []) {
     // A conversation's ending is listed before its path is first saved.
@@ -513,7 +682,7 @@ export function applyFlowChange(
       )
       .map((path) =>
         path.toNodeId !== null && goneNodes.has(path.toNodeId)
-          ? { ...path, toNodeId: null }
+          ? { ...path, toNodeId: null, points: [] }
           : path,
       );
   }

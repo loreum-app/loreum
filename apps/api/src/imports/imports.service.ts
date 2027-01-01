@@ -39,8 +39,10 @@ import { filesOf, ImportFiles } from "./import-files";
 import { ImportPlanner, type PlanThread } from "./import-planner";
 import { ImportStopped, RunTakenOver, type ImportRun } from "./import-run";
 import { ImportSaver } from "./import-saver";
+import { importTemplate } from "./import-template";
 import { ImportUndoer } from "./import-undoer";
 import { readFiles } from "./read-files";
+import { EMPTY_WORLD } from "./plan/world-snapshot";
 import { SavedParts } from "./saved-parts";
 import { deleteOldUploads } from "./upload-folder";
 import { WorldSnapshots } from "./world-snapshots";
@@ -61,13 +63,11 @@ const CANCELLED_CHECK_MS = 2_000;
 const PICTURE_BLOCK = 100;
 
 const UNEXPECTED =
-  "Something went wrong at Loreum, and it was reported to us. Try again in a moment.";
+  "Something went wrong, and the error was reported to us. Try again in a moment.";
 
 const STALLED = {
-  SAVING:
-    "Saving stopped before it was done. What is saved stays saved; save again to go on.",
-  UNDOING:
-    "Undoing stopped before it was done. What is undone stays undone; undo the import again to go on.",
+  SAVING: "The import stopped partway. Press Import again to add the rest.",
+  UNDOING: "The undo stopped partway. Undo the import again to finish.",
 };
 
 /** What a save or an undo that ends early goes back to. */
@@ -182,7 +182,7 @@ export class ImportsService {
     const total = uploads.reduce((sum, { size }) => sum + size, 0);
     if (total > IMPORT_LIMITS.bytes) {
       throw new BadRequestException(
-        "The files can have 50 MB together. Import them in parts.",
+        "One import can be up to 50 MB. Split the files into smaller imports.",
       );
     }
     const project =
@@ -223,6 +223,18 @@ export class ImportsService {
       throw error;
     }
     return this.view(await this.rowOf(userId, id));
+  }
+
+  /** A blank spreadsheet for this world's types, or for the built-in ones. */
+  async template(userId: string, projectSlug?: string): Promise<Buffer> {
+    if (projectSlug === undefined) return importTemplate(EMPTY_WORLD);
+    const { project } = await this.worldAccess.resolve(
+      projectSlug,
+      { userId },
+      "author",
+    );
+    await this.assertWorldTakes(project.id, userId, this.prisma);
+    return importTemplate(await this.snapshots.typesOf(project.id));
   }
 
   /** The author's imports, newest first, without their reviews. */
@@ -272,7 +284,7 @@ export class ImportsService {
     );
     if (readAgain && (await this.hasSaved(row))) {
       throw new ConflictException(
-        "Part of this spreadsheet is saved already, so its columns can't be matched in another way. Start a new import for the rest.",
+        "Part of this spreadsheet is already imported, so you can't change its columns. Start a new import for the rest.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -314,12 +326,12 @@ export class ImportsService {
     }));
     if (!review.counts.length) {
       throw new BadRequestException(
-        "Every record is left out, so there is nothing to save.",
+        "Every record is set to Don't import. Choose at least one record to import.",
       );
     }
     if (!review.pictures.fit) {
       throw new BadRequestException(
-        "The pictures don't fit in the world owner's image storage. Import without pictures, or make room first.",
+        "These pictures don't fit in the world owner's image storage. Import without them, or free up space first.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -353,7 +365,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state !== "DONE") {
       throw new ConflictException(
-        "Only an import that is saved can be undone. Load the page again.",
+        "This import isn't done, so it can't be undone. Reload the page.",
       );
     }
     if (!row.project) {
@@ -363,7 +375,7 @@ export class ImportsService {
     const parts = await this.savedParts.toUndo(row);
     if (!parts.length) {
       throw new ConflictException(
-        "The world's history holds nothing of this import that can be undone.",
+        "Nothing from this import can be undone any more.",
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -394,7 +406,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state === "SAVING") {
       throw new ConflictException(
-        "This import is being saved. Wait until it is done; you can undo it in the world's history.",
+        "This import is still running. You can remove it when it's done.",
       );
     }
     if (row.state === "UNDOING") {
@@ -435,11 +447,13 @@ export class ImportsService {
           bytes: new Uint8Array(await this.files.file(id, index)),
         })),
       );
+      const { types } = await this.snapshots.typesOf(row.projectId);
       const { source, tables, proposal } = await readFiles(
         {
           files,
           tables: (row.choices as ImportChoices).tables ?? {},
           maxRecords: IMPORT_LIMITS.records,
+          typeNames: types.map(({ name }) => name),
         },
         async (picture, contents) => {
           // Counted first, so that whatever is stored is deleted later.
@@ -590,7 +604,7 @@ export class ImportsService {
         state: "READY",
         choices: row.readyChoices,
         readyChoices: Prisma.DbNull,
-        error: `The files couldn't be read with your last choices, so the earlier ones are back. ${error}`,
+        error: `Your last changes didn't work with these files, so your earlier choices are back. ${error}`,
       });
       return;
     }
@@ -651,7 +665,7 @@ export class ImportsService {
     });
     if (running) {
       throw new ConflictException(
-        `Another import of yours is being ${running.state === "SAVING" ? "saved" : "undone"}. Wait until it is done.`,
+        `Another import of yours is being ${running.state === "SAVING" ? "added to a world" : "undone"}. Wait until it is done.`,
       );
     }
   }
@@ -719,7 +733,7 @@ export class ImportsService {
     });
     if (!count) {
       throw new ConflictException(
-        "This import changed in the meantime. Load the page again.",
+        "This import changed while you were working on it. Reload the page.",
       );
     }
   }
@@ -759,7 +773,7 @@ export class ImportsService {
     const row = await this.rowOf(userId, id);
     if (row.state !== "READY") {
       throw new ConflictException(
-        "This import isn't waiting for your review. Load the page again.",
+        "This import can't be changed now. Reload the page.",
       );
     }
     if (row.project) {

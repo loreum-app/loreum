@@ -15,6 +15,7 @@ import { Laptop, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { SessionLoading } from "@/components/session-loading";
 import { api, ApiError } from "@/lib/api";
+import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { PublicProfilePanel } from "@/components/public-profile-panel";
@@ -120,9 +121,9 @@ export default function AccountPage() {
   if (authLoading || !user) {
     return (
       <SessionLoading>
-        <p className="mx-auto max-w-7xl px-4 py-24 text-sm text-muted-foreground sm:px-6">
-          Loading...
-        </p>
+        <PageContainer>
+          <p className="text-sm text-muted-foreground">Loading...</p>
+        </PageContainer>
       </SessionLoading>
     );
   }
@@ -143,7 +144,7 @@ export default function AccountPage() {
   );
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20">
+    <PageContainer>
       <PageHeader eyebrow="Account" title="Your account" />
 
       {error && (
@@ -296,6 +297,6 @@ export default function AccountPage() {
           </SignalPanel>
         </div>
       </div>
-    </div>
+    </PageContainer>
   );
 }

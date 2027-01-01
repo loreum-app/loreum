@@ -8,6 +8,7 @@ it.each([
   ["Witches", "witch"],
   ["Magic systems", "magic system"],
   ["Spells and abilities", "spell or ability"],
+  ["Vehicles & Ships", "vehicle or ship"],
   ["Glass", "glass"],
 ])("names one of %s as %s", (name, singular) => {
   expect(singularTypeName(name)).toBe(singular);

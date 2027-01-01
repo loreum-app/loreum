@@ -289,6 +289,17 @@ const SECTIONS: Section[] = [
         take: ROW_BATCH,
       }),
   },
+  {
+    key: "treeLayouts",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.treeLayout.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { places: AS_STORED, levels: AS_STORED },
+      }),
+  },
   // Not in the world's history, so every export sends them whole.
   {
     key: "fieldExportNames",
@@ -591,6 +602,7 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   StoryFact: null,
   ScriptTrack: "scriptTracks",
   ItemType: null,
+  TreeLayout: null,
   StyleGuide: null,
   EntityFieldSchema: null,
   BuiltInTypeAppearance: null,
@@ -645,6 +657,9 @@ const ROW_HOLDER: Record<
   entityFieldSchema: null,
   builtInTypeAppearance: null,
   itemType: null,
+  treeLayout: null,
+  treePlace: null,
+  treeLevel: null,
   map: { section: "maps", column: "id" },
   mapLayer: { section: "maps", column: "mapId" },
   mapRegion: { section: "maps", column: "mapId" },
@@ -1929,6 +1944,12 @@ export class ProjectExportService {
         _max: { updatedAt: true },
       }),
       itemTypes: await tx.itemType.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      // A change to a tree's places writes its layout's updatedAt.
+      treeLayouts: await tx.treeLayout.aggregate({
         where: inProject,
         _count: true,
         _max: { updatedAt: true },

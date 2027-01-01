@@ -36,9 +36,9 @@ export function UndoImportDialog({
       onOpenChange={onOpenChange}
       title="Undo this import?"
       description={[
-        "What it created is deleted, and what it updated goes back to how it was. The world itself stays. This can't be taken back.",
+        "This deletes the records it created and puts the ones it updated back to how they were. You can't reverse this.",
         outOfReach > 0 &&
-          `The world's history doesn't hold all of this import, so ${counted(outOfReach, "record")} ${outOfReach === 1 ? "stays" : "stay"} as ${outOfReach === 1 ? "it is" : "they are"}.`,
+          `${counted(outOfReach, "record")} will stay as they are, because the history doesn't go back far enough.`,
       ]
         .filter(Boolean)
         .join(" ")}

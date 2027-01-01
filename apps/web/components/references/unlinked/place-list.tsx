@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type {
+  DismissUnlinkedNameResult,
   LinkUnlinkedNamesRequest,
   LinkUnlinkedNamesResult,
   ReferenceTargetModel,
+  ShownUnlinkedPlaces,
   TextRecordRef,
   UnlinkedNameCandidate,
   UnlinkedNamePlace,
@@ -25,10 +27,12 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import { appHrefForSource } from "@/lib/references";
 import { fieldLabel, sourceLabel } from "@/components/references/source-labels";
 import { counted } from "./counted";
+import { atOnce, inTurn, patiently } from "./in-turn";
 import {
   inGroups,
   MOST_LEFT,
   RECORDS_AT_ONCE,
+  type RefusalChange,
   withRecordsReadAgain,
 } from "./places";
 
@@ -38,6 +42,8 @@ export type PlacesQuery =
       target: { model: ReferenceTargetModel; id: string; name: string };
       /** A name several records have, taken to mean the target. */
       sharedName?: string;
+      /** Only the places of this name of the target that authors refused. */
+      refusedName?: string;
     }
   | { source: TextRecordRef };
 
@@ -49,7 +55,12 @@ const refOf = ({ target: { model, id } }: UnlinkedNameCandidate) => ({
   id,
 });
 
-const message = (error: unknown, fallback: string) =>
+const SEARCHING = "Searching the texts...";
+
+/** Where the Unlinked names page lists what authors said no to. */
+export const LEFT_UNLINKED_ID = "left-unlinked";
+
+export const errorMessage = (error: unknown, fallback: string) =>
   error instanceof ApiError ? error.message : fallback;
 
 function searchOf(
@@ -68,6 +79,9 @@ function searchOf(
   if ("target" in query && query.sharedName) {
     search.set("sharedName", query.sharedName);
   }
+  if ("target" in query && query.refusedName) {
+    search.set("name", query.refusedName);
+  }
   if (dismissed) search.set("dismissed", "true");
   return search.toString();
 }
@@ -82,22 +96,29 @@ interface Linked {
 
 /**
  * Places where a name is written without a link, to link or to say no to.
- * `onChanged` runs after texts changed, so a page can read its record again.
+ * `onChanged` runs after texts changed, so a page can read its record again,
+ * and `onRefusal` after an author said no or took that back. Another
+ * `revision` searches anew.
  */
 export function UnlinkedPlaceList({
   projectSlug,
   query,
+  revision = 0,
   onLoaded,
   onChanged,
+  onRefusal,
 }: {
   projectSlug: string;
   query: PlacesQuery;
+  revision?: number;
   onLoaded?: (found: UnlinkedNamePlaces) => void;
   onChanged?: () => void;
+  onRefusal?: (change: RefusalChange) => void;
 }) {
+  const refusedName = "target" in query ? query.refusedName : undefined;
   const readOnly = useWorldReadOnly();
   const base = `/projects/${projectSlug}/references/unlinked`;
-  const [wantsDismissed, setWantsDismissed] = useState(false);
+  const [wantsDismissed, setWantsDismissed] = useState(!!refusedName);
   const [reload, setReload] = useState(0);
   const search = searchOf(query, wantsDismissed);
   const [found, setFound] = useState<{
@@ -115,58 +136,85 @@ export function UnlinkedPlaceList({
   /** What was linked here, the last first. */
   const [linked, setLinked] = useState<Linked[]>([]);
   const nextKey = useRef(0);
+  /** What an author just said no to, until something else is done. */
+  const [saidNo, setSaidNo] = useState<string | null>(null);
   // The list stays in view while a new one is on its way, but can't be used.
-  const searchKey = `${reload} ${base} ${search}`;
+  const searchKey = `${reload} ${revision} ${base} ${search}`;
   const busy = answered !== searchKey || working !== null;
+  const isWholeWorld = !("source" in query);
+  /** The search that the list shows, or that is on its way. */
+  const currentSearch = useRef(searchKey);
 
   const show = (data: UnlinkedNamePlaces, dismissed: boolean) => {
     setFound({ data, dismissed });
     setSelected(new Set());
-    if (!dismissed) onLoaded?.(data);
+    if (!dismissed || refusedName) onLoaded?.(data);
   };
 
   useEffect(() => {
-    let stale = false;
-    api<UnlinkedNamePlaces>(`${base}/places?${search}`)
+    const request = new AbortController();
+    const { signal } = request;
+    currentSearch.current = searchKey;
+    const load = () =>
+      api<UnlinkedNamePlaces>(`${base}/places?${search}`, { signal });
+    (isWholeWorld ? inTurn(signal, load) : atOnce(load, signal))
       .then((data) => {
-        if (stale) return;
+        if (signal.aborted) return;
         show(data, wantsDismissed);
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!stale) setError(message(err, "Couldn't search the texts."));
+        if (signal.aborted) return;
+        setError(errorMessage(err, "Couldn't search the texts."));
       })
       .finally(() => {
-        if (!stale) setAnswered(searchKey);
+        if (!signal.aborted) setAnswered(searchKey);
       });
-    return () => {
-      stale = true;
-    };
+    return () => request.abort();
     // onLoaded is told of each answer once, whichever function it is by then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, search, reload]);
+  }, [base, search, reload, revision]);
+
+  /** The list as it is shown, for the API to answer a change with its share. */
+  const shownList = (): ShownUnlinkedPlaces => ({
+    ...("target" in query && {
+      target: { model: query.target.model, id: query.target.id },
+      sharedName: query.sharedName,
+      name: query.refusedName,
+    }),
+    dismissed: found?.dismissed ?? false,
+  });
 
   /**
-   * Brings the list up to date after these records changed. It reads only
-   * them again when it can, and otherwise searches everything anew.
+   * Brings the list up to date after these records changed, with what the
+   * answer to the change says they have now. Without that it reads only them
+   * again when it can. It searches everything anew when other places have to
+   * come up, or when the list was replaced meanwhile.
    */
-  const update = async (records: TextRecordRef[]) => {
+  const update = async (
+    records: TextRecordRef[],
+    answer: UnlinkedNamePlaces | null = null,
+  ) => {
     if (!found || !records.length) return;
+    // Another search began since, and may have missed this change.
+    const isReplaced = () => currentSearch.current !== searchKey;
     const { data, dismissed } = found;
-    const readAgain = async () =>
-      withRecordsReadAgain(
-        data,
-        records,
-        await api<UnlinkedNamePlaces>(
+    const readAgain = () => {
+      setWorking(SEARCHING);
+      return atOnce(() =>
+        api<UnlinkedNamePlaces>(
           `${base}/places?${searchOf(query, dismissed, records)}`,
         ),
       );
+    };
     // A whole search that fails says so itself.
-    const updated =
-      records.length <= RECORDS_AT_ONCE
+    const read =
+      answer ??
+      (records.length <= RECORDS_AT_ONCE && !isReplaced()
         ? await readAgain().catch(() => null)
-        : null;
-    if (updated) show(updated, dismissed);
+        : null);
+    const updated = read && withRecordsReadAgain(data, records, read);
+    if (updated && !isReplaced()) show(updated, dismissed);
     else setReload((n) => n + 1);
   };
 
@@ -177,10 +225,11 @@ export function UnlinkedPlaceList({
   ) => {
     setWorking(what);
     setError(null);
+    setSaidNo(null);
     try {
       await work();
     } catch (err) {
-      setError(message(err, fallback));
+      setError(errorMessage(err, fallback));
     } finally {
       setWorking(null);
     }
@@ -200,6 +249,7 @@ export function UnlinkedPlaceList({
         const entryIds: string[] = [];
         const records: TextRecordRef[] = [];
         let last: LinkUnlinkedNamesResult | null = null;
+        let steps = 0;
         try {
           for (let step = next(null); step; step = next(last)) {
             if (last) {
@@ -207,10 +257,14 @@ export function UnlinkedPlaceList({
                 `Linked ${sum.linked} of ${counted(step.of, "place")}...`,
               );
             }
-            last = await api<LinkUnlinkedNamesResult>(`${base}/link`, {
-              method: "POST",
-              body: JSON.stringify(step.request),
-            });
+            const body = JSON.stringify(step.request);
+            last = await patiently(() =>
+              api<LinkUnlinkedNamesResult>(`${base}/link`, {
+                method: "POST",
+                body,
+              }),
+            );
+            steps++;
             sum.linked += last.linked;
             sum.gone += last.gone;
             records.push(...last.changed);
@@ -227,7 +281,7 @@ export function UnlinkedPlaceList({
           }
           if (sum.linked) onChanged?.();
           if (sum.gone) setReload((n) => n + 1);
-          else await update(records);
+          else await update(records, steps === 1 ? last?.places : null);
         }
       },
       "Couldn't add the links.",
@@ -238,6 +292,7 @@ export function UnlinkedPlaceList({
     warningsSeen: boolean,
   ) => {
     const groups = inGroups(places, ({ place }) => place.source);
+    const shown = groups.length === 1 ? shownList() : undefined;
     return link(() => {
       const group = groups.shift();
       return group
@@ -249,6 +304,7 @@ export function UnlinkedPlaceList({
                 target: refOf(candidate),
               })),
               warningsSeen,
+              shown,
             },
           }
         : null;
@@ -261,6 +317,11 @@ export function UnlinkedPlaceList({
     let left: TextRecordRef[] = [];
     let leftAreAll = false;
     let isWhole = true;
+    // More records take several steps, and a search at the end.
+    const shown =
+      found && found.data.byRecord.length <= RECORDS_AT_ONCE
+        ? shownList()
+        : undefined;
     return link((last) => {
       if (last) {
         done += last.linked;
@@ -273,7 +334,10 @@ export function UnlinkedPlaceList({
       }
       isWhole = !left.length;
       const sources = left.splice(0, RECORDS_AT_ONCE);
-      return { of, request: { all: isWhole ? all : { ...all, sources } } };
+      return {
+        of,
+        request: { all: isWhole ? all : { ...all, sources }, shown },
+      };
     });
   };
 
@@ -320,25 +384,54 @@ export function UnlinkedPlaceList({
     act(
       "Saving your answer...",
       async () => {
-        const candidates = name
-          ? place.candidates.filter((candidate) => candidate.name === name)
-          : place.candidates;
-        // A name that was refused everywhere is offered again everywhere.
-        const byName = dismissed
-          ? name
-          : candidates.find((c) => c.dismissed === "name")?.name;
-        await api(`${base}/dismissals`, {
-          method: "PUT",
-          body: JSON.stringify({
-            targets: candidates.map(refOf),
-            ...(byName ? { name: byName } : { place: place.id }),
-            dismissed,
-          }),
-        });
+        const { candidates, byName } = dismissed
+          ? {
+              candidates: name
+                ? place.candidates.filter((c) => c.name === name)
+                : place.candidates,
+              byName: name,
+            }
+          : refusalOf(place);
         const { data } = found!;
-        if (!byName) await update([place.source]);
-        else if (data.total > data.places.length) setReload((n) => n + 1);
-        else await update(data.byRecord);
+        const isWhole = data.total <= data.places.length;
+        /** The records whose places change; null when others must come up. */
+        const changed = !byName
+          ? [place.source]
+          : isWhole
+            ? data.byRecord
+            : null;
+        const sources =
+          changed && changed.length <= RECORDS_AT_ONCE
+            ? changed.map(({ model, id }) => ({ model, id }))
+            : null;
+        const answer = await patiently(() =>
+          api<DismissUnlinkedNameResult>(`${base}/dismissals`, {
+            method: "PUT",
+            body: JSON.stringify({
+              targets: candidates.map(refOf),
+              ...(byName ? { name: byName } : { place: place.id }),
+              dismissed,
+              ...(sources && { shown: { ...shownList(), sources } }),
+            }),
+          }),
+        );
+        if (dismissed) {
+          setSaidNo(saidNoText(place, candidates.length, byName));
+        }
+        onRefusal?.({
+          dismissed,
+          by: byName ? "name" : "place",
+          names: candidates.map(({ target, name }) => ({ target, name })),
+          places: byName
+            ? data.places.filter((other) =>
+                other.candidates.some((c) => c.name === byName),
+              ).length
+            : place.alike,
+        });
+        // Nothing is left of a refused name that was taken back.
+        if (refusedName && byName) return;
+        if (changed) await update(changed, answer.places);
+        else setReload((n) => n + 1);
       },
       "Couldn't save your answer.",
     );
@@ -348,6 +441,25 @@ export function UnlinkedPlaceList({
   const data = found?.data ?? null;
   const showDismissed = found?.dismissed ?? false;
 
+  /** The refusal that hides a place, which "Offer again" takes back. */
+  const refusalOf = (place: UnlinkedNamePlace) => {
+    const asked = target && `${target.model}:${target.id}`;
+    const first =
+      place.candidates.find((candidate) => targetKey(candidate) === asked) ??
+      place.candidates.find(({ dismissed }) => dismissed === "name") ??
+      place.candidates[0]!;
+    const byName = first.dismissed === "name" ? first.name : undefined;
+    return {
+      byName,
+      // A list of one record's refusals takes back that record's alone.
+      candidates: refusedName
+        ? [first]
+        : place.candidates.filter(
+            ({ dismissed, name }) =>
+              dismissed === first.dismissed && (!byName || name === byName),
+          ),
+    };
+  };
   /** The candidate a place would be linked to, once that is clear. */
   const meantBy = (place: UnlinkedNamePlace) => {
     const asked = target && `${target.model}:${target.id}`;
@@ -388,10 +500,20 @@ export function UnlinkedPlaceList({
             )}
           </p>
         ))}
-        {busy && !error && (
+        {saidNo && (
           <p className="text-muted-foreground">
-            {working ?? "Searching the texts..."}
+            {saidNo} You can change this under{" "}
+            <Link
+              href={`/projects/${projectSlug}/unlinked#${LEFT_UNLINKED_ID}`}
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Names left unlinked
+            </Link>
+            .
           </p>
+        )}
+        {busy && !error && (
+          <p className="text-muted-foreground">{working ?? SEARCHING}</p>
         )}
       </div>
       {error && (
@@ -450,8 +572,7 @@ export function UnlinkedPlaceList({
               )}
               {data.linkable > 0 && data.linkable < data.total && (
                 <span className="text-xs text-muted-foreground">
-                  Link all leaves out shared and secret names, less sure places,
-                  and those with a warning.
+                  Link all skips names that need a closer look.
                 </span>
               )}
             </div>
@@ -459,8 +580,8 @@ export function UnlinkedPlaceList({
           {data.total === 0 && (
             <p className="text-sm text-muted-foreground">
               {showDismissed
-                ? "You haven't said no to any place here."
-                : "No names without a link here."}
+                ? "No refused places here."
+                : "Nothing to link here."}
             </p>
           )}
           <PlaceGroup
@@ -474,11 +595,11 @@ export function UnlinkedPlaceList({
           />
           {data.total > data.places.length && (
             <p className="text-sm text-muted-foreground">
-              These are the first {data.places.length} of {data.total}. The
-              others follow once these are linked or dismissed.
+              Showing {data.places.length} of {data.total}. More will show as
+              you go through these.
             </p>
           )}
-          {(showDismissed || data.dismissed > 0) && (
+          {!refusedName && (showDismissed || data.dismissed > 0) && (
             <Button
               size="sm"
               variant="ghost"
@@ -486,8 +607,8 @@ export function UnlinkedPlaceList({
               onClick={() => setWantsDismissed(!showDismissed)}
             >
               {showDismissed
-                ? "Back to the places on offer"
-                : `Show ${counted(data.dismissed, "place")} you said no to`}
+                ? "Back to suggestions"
+                : `Show ${counted(data.dismissed, "refused place")}`}
             </Button>
           )}
         </>
@@ -547,7 +668,7 @@ export function UnlinkedPlaceList({
             </mark>
             {place.after}
           </p>
-          {place.candidates.length > 1 ? (
+          {place.candidates.length > 1 && !refusedName ? (
             <CandidateChoice
               place={place}
               value={candidate ? targetKey(candidate) : null}
@@ -566,9 +687,9 @@ export function UnlinkedPlaceList({
           )}
           {place.moreCandidates > 0 && (
             <p className="text-xs text-muted-foreground">
-              {counted(place.moreCandidates, "more record")} with this name{" "}
-              {place.moreCandidates === 1 ? "isn't" : "aren't"} listed. To link
-              one of them, search from its own page.
+              {counted(place.moreCandidates, "more record")}{" "}
+              {place.moreCandidates === 1 ? "has" : "have"} this name. To link
+              one, search from its page.
             </p>
           )}
           {candidate?.link && !showDismissed && (
@@ -596,8 +717,8 @@ export function UnlinkedPlaceList({
                   disabled={busy}
                   onClick={() => void dismiss(place, false)}
                 >
-                  {place.candidates.some((c) => c.dismissed === "name")
-                    ? `Offer "${place.candidates[0]!.name}" again everywhere`
+                  {refusalOf(place).byName
+                    ? `Offer "${refusalOf(place).byName}" again everywhere`
                     : place.alike > 1
                       ? `Offer these ${place.alike} again`
                       : "Offer again"}
@@ -723,35 +844,46 @@ function linkedText({ linked, gone }: { linked: number; gone: number }) {
   return [
     linked ? `Linked ${counted(linked, "place")}.` : "Nothing was linked.",
     gone
-      ? `${counted(gone, "place")} had changed since, so ${gone === 1 ? "it was" : "they were"} left alone.`
+      ? `${counted(gone, "place")} had changed and ${gone === 1 ? "was" : "were"} skipped.`
       : "",
   ]
     .filter(Boolean)
     .join(" ");
 }
 
+/** What a no covers: a place, or a name, of the records that were listed. */
+function saidNoText(
+  { alike, moreCandidates }: UnlinkedNamePlace,
+  listed: number,
+  name?: string,
+) {
+  if (moreCandidates) {
+    const records = `${counted(listed, "record")} listed`;
+    return name
+      ? `"${name}" won't be suggested for the ${records}.`
+      : `The ${records} won't be suggested here.`;
+  }
+  if (name) return `"${name}" won't be suggested anywhere.`;
+  return alike > 1
+    ? `These ${alike} places won't be suggested.`
+    : "This place won't be suggested.";
+}
+
 function noLinkText({ noLink, target }: UnlinkedNameCandidate) {
   switch (noLink) {
     case "shared":
-      return `Another record of the same type has this name. Give ${target.name} another name to link it.`;
+      return `Another record of this type has the same name. Give ${target.name} another name to link it.`;
     case "brackets":
       return "This name has brackets that would break a link. Give the record another name to link it.";
     case "hidden":
-      return `People who can read this text can't see every name of ${target.name}, and a link would tell them who is meant.`;
+      return `A link here would give away a secret name of ${target.name}.`;
   }
 }
 
 function warningText({ warning, target, name }: UnlinkedNameCandidate) {
-  const who = {
-    public: "Readers of the public wiki",
-    players: "Players",
-  };
-  const readers = warning!.readers.map((reader, i) =>
-    i ? who[reader].toLowerCase() : who[reader],
-  );
+  const who = { public: "wiki readers", players: "players" };
+  const readers = warning!.readers.map((reader) => who[reader]);
   const hidden =
-    warning!.hidden === "record"
-      ? `${target.name} is hidden from them`
-      : `the name "${name}" is hidden from them`;
-  return `${readers.join(" and ")} may be able to read this text, and ${hidden}. A link could give that away.`;
+    warning!.hidden === "record" ? target.name : `The name "${name}"`;
+  return `${hidden} is hidden from ${readers.join(" and ")}. A link here could give that away.`;
 }

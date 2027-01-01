@@ -56,7 +56,7 @@ const MAX_SHEET_CHARACTERS = 30_000_000;
 const MAX_NOTES_LENGTH = 4_000;
 
 const CHANGED_SINCE =
-  "The story changed since this page showed it. Look at it again, then repeat this.";
+  "The story has changed since you opened this. Check it, then try again.";
 
 /** A text's row as it is to be. */
 type TextRow = Omit<Prisma.ScriptTextCreateManyInput, "trackId">;
@@ -186,7 +186,7 @@ export class ScriptSheetsService {
               characters > MAX_SHEET_CHARACTERS
             ) {
               throw new BadRequestException(
-                `That is more than one sheet holds (${SCRIPT_SHEET_LIMITS.rows.toLocaleString("en-US")} rows). Choose a quest, a conversation, or a speaker.`,
+                `That's more than ${SCRIPT_SHEET_LIMITS.rows.toLocaleString("en-US")} rows, the most one sheet can have. Choose a quest, a conversation, or a speaker.`,
               );
             }
             if (cells.some((cell) => cell.length > MAX_CELL_LENGTH)) {
@@ -860,7 +860,7 @@ function translationColumns(options: {
     shared.quest,
     shared.conversation,
     shared.speaker,
-    { title: "Kind", width: 14, value: (line) => line.current?.kind ?? "" },
+    { title: "Type", width: 14, value: (line) => line.current?.kind ?? "" },
     { title: "Original", width: 60, value: (line) => line.text ?? "" },
     {
       title: `Translation (${language})`,

@@ -27,6 +27,10 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search),
 }));
 
+vi.mock("@/lib/use-imports-available", () => ({
+  useImportsAvailable: () => true,
+}));
+
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user, loading: false }),
 }));

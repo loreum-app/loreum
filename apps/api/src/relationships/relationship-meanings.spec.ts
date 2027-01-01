@@ -83,6 +83,60 @@ describe("What a relationship means (integration)", () => {
     expect(await list()).toEqual(["Ember needs Spark"]);
   });
 
+  describe("creating an entity with its first line", () => {
+    const add = (name: string, extra: object = {}) =>
+      world.call("post", "/relationships/new-entity", {
+        entity: { type: "ITEM", name },
+        otherEntitySlug: "ember",
+        newEntityIs: "source",
+        label: "Needs",
+        targetLabel: "Needed by",
+        meaning: "needs",
+        ...extra,
+      });
+    const names = async () =>
+      (
+        (await world.call("get", "/entities?type=ITEM").expect(200)).body as {
+          name: string;
+        }[]
+      ).map(({ name }) => name);
+
+    it("saves both at either end, and one undo takes both back", async () => {
+      const above = await add("Blaze").expect(201);
+      const below = await add("Tinder", { newEntityIs: "target" }).expect(201);
+      expect([above.body.slug, await list()]).toEqual([
+        "blaze",
+        ["Blaze needs Ember", "Ember needs Tinder"],
+      ]);
+
+      await world.undo(below).expect(200);
+      expect([await names(), await list()]).toEqual([
+        ["Blaze", "Ember", "Frost", "Spark"],
+        ["Blaze needs Ember"],
+      ]);
+    });
+
+    it("saves no entity when the line can't be saved", async () => {
+      await add("Blaze", { otherEntitySlug: "nothing" }).expect(404);
+      await add("Blaze", { label: "" }).expect(400);
+      await add("Blaze", { entity: { type: "ITEM", name: "" } }).expect(400);
+      expect(await names()).toEqual(["Ember", "Frost", "Spark"]);
+    });
+
+    it("is for authors only", async () => {
+      const player = await world.join("PLAYER", "Pat");
+      await world
+        .as(player, "post", "/relationships/new-entity", {
+          entity: { type: "ITEM", name: "Blaze" },
+          otherEntitySlug: "ember",
+          newEntityIs: "source",
+          label: "Needs",
+          targetLabel: "Needed by",
+        })
+        .expect(403);
+    });
+  });
+
   it("refuses a meaning on a membership and on an entity with itself", async () => {
     await world.entity("CHARACTER", "Mira");
     await world.entity("ORGANIZATION", "Tidewardens");

@@ -15,7 +15,18 @@ type Labels = Record<string, string>;
 const BreadcrumbLabelsContext = createContext<{
   labels: Labels;
   setLabel: (href: string, label: string | null) => void;
+  parents: Labels;
+  setParent: (href: string, parent: string | null) => void;
 } | null>(null);
+
+/** `current` with the value of one key changed, or the key left out. */
+function withEntry(current: Labels, key: string, value: string | null) {
+  if ((current[key] ?? null) === value) return current;
+  const next = { ...current };
+  if (value === null) delete next[key];
+  else next[key] = value;
+  return next;
+}
 
 /**
  * Names for breadcrumb segments, keyed by the segment's full path. A page
@@ -30,15 +41,16 @@ export function BreadcrumbLabelsProvider({
 }) {
   const [labels, setLabels] = useState<Labels>({});
   const setLabel = useCallback((href: string, label: string | null) => {
-    setLabels((current) => {
-      if ((current[href] ?? null) === label) return current;
-      const next = { ...current };
-      if (label === null) delete next[href];
-      else next[href] = label;
-      return next;
-    });
+    setLabels((current) => withEntry(current, href, label));
   }, []);
-  const value = useMemo(() => ({ labels, setLabel }), [labels, setLabel]);
+  const [parents, setParents] = useState<Labels>({});
+  const setParent = useCallback((href: string, parent: string | null) => {
+    setParents((current) => withEntry(current, href, parent));
+  }, []);
+  const value = useMemo(
+    () => ({ labels, setLabel, parents, setParent }),
+    [labels, setLabel, parents, setParent],
+  );
   return (
     <BreadcrumbLabelsContext.Provider value={value}>
       {children}
@@ -63,4 +75,25 @@ export function useBreadcrumbLabel(label: string | undefined, path?: string) {
     setLabel(href, label);
     return () => setLabel(href, null);
   }, [setLabel, href, label]);
+}
+
+/**
+ * Puts the current page under the page at `parent` while mounted, for a page
+ * whose address doesn't say where it belongs. The tree of a type is under
+ * /relationships, and belongs to the type's own page.
+ */
+export function useBreadcrumbParent(parent: string | null) {
+  const pathname = useDecodedPathname();
+  const setParent = useContext(BreadcrumbLabelsContext)?.setParent;
+  useEffect(() => {
+    if (!setParent || !parent) return;
+    setParent(pathname, parent);
+    return () => setParent(pathname, null);
+  }, [setParent, pathname, parent]);
+}
+
+/** The path of the page that the current one belongs to, if it named one. */
+export function usePageParent(): string | null {
+  const pathname = useDecodedPathname();
+  return useContext(BreadcrumbLabelsContext)?.parents[pathname] ?? null;
 }

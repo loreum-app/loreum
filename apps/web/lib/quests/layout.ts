@@ -40,8 +40,14 @@ function linksOf(quest: Quest): Link[] {
   });
 }
 
-function groupBy(links: Link[], key: "from" | "to"): Map<string, Link[]> {
-  const groups = new Map<string, Link[]>();
+/** The two cards that a line of any kind joins. */
+type Ends = Pick<Link, "from" | "to">;
+
+function groupBy<T extends Ends>(
+  links: readonly T[],
+  key: "from" | "to",
+): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
   for (const link of links) {
     const group = groups.get(link[key]);
     if (group) group.push(link);
@@ -56,7 +62,10 @@ function byPlace(a: QuestNode, b: QuestNode): number {
 }
 
 /** The links without those that lead back to a card already on the way. */
-function withoutLoops(ids: readonly string[], links: Link[]): Link[] {
+export function withoutLoops<T extends Ends>(
+  ids: readonly string[],
+  links: readonly T[],
+): T[] {
   const leaving = groupBy(links, "from");
   const entered = new Set(links.map((link) => link.to));
   const starts = [
@@ -65,7 +74,7 @@ function withoutLoops(ids: readonly string[], links: Link[]): Link[] {
     ...ids,
   ];
   const state = new Map<string, "open" | "done">();
-  const forward: Link[] = [];
+  const forward: T[] = [];
   for (const start of starts) {
     if (state.has(start)) continue;
     state.set(start, "open");
@@ -111,12 +120,17 @@ function columnsOf(
 }
 
 /** Groups of cards that lines connect, each group in the given order. */
-function connectedParts(ids: readonly string[], links: Link[]): string[][] {
+export function connectedParts(
+  ids: readonly string[],
+  links: readonly Ends[],
+): string[][] {
   const neighbors = new Map<string, string[]>();
+  for (const id of ids) neighbors.set(id, []);
   for (const { from, to } of links) {
-    neighbors.set(from, [...(neighbors.get(from) ?? []), to]);
-    neighbors.set(to, [...(neighbors.get(to) ?? []), from]);
+    neighbors.get(from)?.push(to);
+    neighbors.get(to)?.push(from);
   }
+  const position = new Map(ids.map((id, i) => [id, i]));
   const seen = new Set<string>();
   return ids.flatMap((start) => {
     if (seen.has(start)) return [];
@@ -126,7 +140,7 @@ function connectedParts(ids: readonly string[], links: Link[]): string[][] {
       for (const other of neighbors.get(id) ?? []) part.add(other);
     }
     part.forEach((id) => seen.add(id));
-    return [ids.filter((id) => part.has(id))];
+    return [[...part].sort((a, b) => position.get(a)! - position.get(b)!)];
   });
 }
 

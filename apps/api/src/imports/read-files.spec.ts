@@ -37,6 +37,7 @@ async function reading(
         })),
         tables: {},
         maxRecords: 5_000,
+        typeNames: [],
       },
       (number, contents) => {
         pictures[number] = contents.byteLength;
@@ -105,12 +106,12 @@ describe("readFiles", () => {
     [
       "a spreadsheet together with notes",
       { "a.csv": "Name\nMara", "b.md": "x" },
-      "Import spreadsheets on their own",
+      "You can't import spreadsheets together with other files",
     ],
     [
       "an archive of spreadsheets",
       { "a.zip": zip({ "a.csv": "Name\nMara" }) },
-      "Unpack it and choose the spreadsheets themselves",
+      "Unzip it and upload the spreadsheets themselves",
     ],
     [
       "an archive of something else",
@@ -219,7 +220,7 @@ describe("readFiles", () => {
     const tooLate = reading({ "Mara.md": "A pilot." });
     vi.advanceTimersByTime(MINUTE);
     expect((await tooLate).refused).toBe(
-      "These files are too large to read. Import them in parts.",
+      "These files are too large to read. Split them into smaller imports.",
     );
   });
 
@@ -245,7 +246,7 @@ describe("readFiles", () => {
       },
     );
     expect(refused).toBe(
-      "These files are too large to read. Import them in parts.",
+      "These files are too large to read. Split them into smaller imports.",
     );
     // The seventh would be done after ten and a half minutes.
     expect(pictures).toHaveLength(7);

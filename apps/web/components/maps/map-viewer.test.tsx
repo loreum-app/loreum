@@ -28,9 +28,14 @@ function renderViewer(
   );
 }
 
-/** Opens a picker by its trigger's name and chooses an option. */
+/**
+ * Opens a picker by its label, or by its placeholder when it has no label,
+ * and chooses an option.
+ */
 function choose(trigger: string, option: string) {
-  fireEvent.click(screen.getByRole("button", { name: trigger }));
+  fireEvent.click(
+    screen.getByRole("button", { name: (name) => name.startsWith(trigger) }),
+  );
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: option }),
   );
@@ -298,7 +303,7 @@ describe("MapViewer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      choose("Add someone at Tatooine...", "Luke");
+      choose("Who travels", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       clickMap(600, 200);
@@ -331,7 +336,7 @@ describe("MapViewer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      choose("Add someone at Tatooine...", "Luke");
+      choose("Who travels", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
@@ -359,7 +364,7 @@ describe("MapViewer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      choose("Add someone at Tatooine...", "Luke");
+      choose("Who travels", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
         button: 0,
@@ -393,9 +398,7 @@ describe("MapViewer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      fireEvent.click(
-        screen.getByRole("button", { name: "Add someone at Tatooine..." }),
-      );
+      fireEvent.click(screen.getByLabelText("Who travels"));
 
       // At 19 BBY Luke and Obi-Wan are on Tatooine; Han first appears at 0 ABY.
       expect(
@@ -435,7 +438,7 @@ describe("MapViewer", () => {
           screen.getByRole("button", { name: "Record a journey" }),
         );
         choose("From", "Tatooine");
-        choose("Add someone at Tatooine...", "Luke");
+        choose("Who travels", "Luke");
         fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
         fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
           button: 0,
@@ -449,7 +452,7 @@ describe("MapViewer", () => {
           screen.getByRole("button", { name: "Record a journey" }),
         );
         choose("From", "Tatooine");
-        choose("Add someone at Tatooine...", "Luke");
+        choose("Who travels", "Luke");
 
         fireEvent.change(screen.getByLabelText("Leaves"), {
           target: { value: "31 June -19" },
@@ -505,8 +508,8 @@ describe("MapViewer", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      choose("Add someone at Tatooine...", "Luke");
-      choose("Add someone at Tatooine...", "Obi-Wan");
+      choose("Who travels", "Luke");
+      choose("Who travels", "Obi-Wan");
       // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY, after Obi-Wan's death.
       stepForward(38);
 
@@ -523,7 +526,7 @@ describe("MapViewer", () => {
     function startLukesJourney() {
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
       choose("From", "Tatooine");
-      choose("Add someone at Tatooine...", "Luke");
+      choose("Who travels", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
     }
 

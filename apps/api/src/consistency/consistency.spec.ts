@@ -1,9 +1,19 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { WorldCheckResult } from "@loreum/types";
 import { reindexSource } from "../references/reference-index";
+import { ReferencesService } from "../references/references.service";
 import { UnlinkedNamesService } from "../references/unlinked-names.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -11,6 +21,8 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { DismissalsService } from "./dismissals.service";
+import { WorldCheckService } from "./world-check.service";
 
 /** The rules are tested in world-rules.spec.ts. */
 describe("Checking a world for mistakes (integration)", () => {
@@ -122,6 +134,10 @@ describe("Checking a world for mistakes (integration)", () => {
       },
     });
     await reindexSource(prisma, projectId, "LoreArticle", articleId);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -361,7 +377,7 @@ describe("Checking a world for mistakes (integration)", () => {
           name: "Grey Wolf",
           dismissed: true,
         })
-        .expect(204);
+        .expect(200);
 
       expect(await messages()).toEqual([]);
     });
@@ -434,6 +450,106 @@ describe("Checking a world for mistakes (integration)", () => {
     );
     await call(player, "delete", `/dismissals/${"a".repeat(40)}`).expect(403);
     await call(author, "get").expect(200);
+  });
+
+  describe("while the world is being checked", () => {
+    /** Holds the next check once it has read the world, until `release`. */
+    function holdNextCheck() {
+      let release = () => {};
+      let reached = () => {};
+      const held = new Promise<void>((resolve) => (reached = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const references = module.get(ReferencesService);
+      const unresolved = references.unresolved.bind(references);
+      vi.spyOn(references, "unresolved").mockImplementationOnce(async (id) => {
+        const found = await unresolved(id);
+        reached();
+        await released;
+        return found;
+      });
+      return { held, release };
+    }
+
+    it("answers another author with what they saved just before", async () => {
+      const { held, release } = holdNextCheck();
+      const first = call(owner, "get").then(({ body }) => body);
+      await held;
+      await prisma.contentReference.deleteMany({ where: { projectId } });
+      const second = call(author, "get").then(
+        ({ status, body }: { status: number; body: WorldCheckResult }) => ({
+          status,
+          kinds: body.problems.map(({ kind }) => kind),
+        }),
+      );
+      release();
+
+      expect(
+        ((await first) as WorldCheckResult).problems.map(({ kind }) => kind),
+      ).toEqual(["after-death", "dead-link"]);
+      expect(await second).toEqual({ status: 200, kinds: ["after-death"] });
+    });
+
+    it("still searches for hidden names after a check that failed during its own search", async () => {
+      const names = module.get(UnlinkedNamesService);
+      const loadReaders = names["loadReaders"].bind(names);
+      let searching = () => {};
+      let endSearch = () => {};
+      const started = new Promise<void>((resolve) => (searching = resolve));
+      const ended = new Promise<void>((resolve) => (endSearch = resolve));
+      vi.spyOn(
+        names as unknown as { loadReaders: typeof loadReaders },
+        "loadReaders",
+      ).mockImplementationOnce(async (id) => {
+        searching();
+        await ended;
+        return loadReaders(id);
+      });
+      let fail = () => {};
+      vi.spyOn(
+        module.get(ReferencesService),
+        "unresolved",
+      ).mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = () => reject(new Error("database unavailable"));
+          }),
+      );
+      const check = vi.spyOn(module.get(WorldCheckService), "check");
+
+      const first = call(owner, "get").then(({ status }) => status);
+      await started;
+      const second = call(author, "get").then(
+        ({ body }: { body: WorldCheckResult }) => body.unchecked,
+      );
+      await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+      fail();
+      // Long enough for a check that doesn't wait for the search to answer.
+      await Promise.race([
+        second,
+        new Promise((resolve) => setTimeout(resolve, 500)),
+      ]);
+      endSearch();
+
+      expect(await first).toBe(500);
+      expect(await second).toEqual([]);
+    });
+
+    it("ends the check of someone who has left", async () => {
+      const { held, release } = holdNextCheck();
+      const dismissals = vi.spyOn(module.get(DismissalsService), "among");
+      const check = vi.spyOn(module.get(WorldCheckService), "check");
+      const leaving = call(owner, "get");
+      leaving.end(() => {});
+      await held;
+      leaving.abort();
+      await vi.waitFor(() =>
+        expect(check.mock.calls[0]![1].signal!.aborted).toBe(true),
+      );
+      release();
+      await call(author, "get").expect(200);
+
+      expect(dismissals).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("refuses a key that no problem has", async () => {

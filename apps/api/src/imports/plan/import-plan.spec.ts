@@ -231,6 +231,18 @@ describe("kinds", () => {
     expect(review(made).newTypes).toEqual([]);
   });
 
+  it("keep a record's own choice when its folder is changed afterwards", () => {
+    const people = [{ name: "Mara" }, { name: "The Tide Guild" }];
+    const kindsWith = (choices: ImportChoices) =>
+      plan(people, { choices }).records.map(({ kind }) => kind);
+    const records = { r2: { kind: "ORGANIZATION" as const } };
+
+    expect(kindsWith({ records })).toEqual(["CHARACTER", "ORGANIZATION"]);
+    expect(
+      kindsWith({ records, groups: { People: { kind: "LOCATION" } } }),
+    ).toEqual(["LOCATION", "ORGANIZATION"]);
+  });
+
   it("name the types that saving makes, spelled one way", () => {
     const made = plan([
       { name: "Oar", kind: "TYPE:Weapon" },
@@ -339,9 +351,43 @@ describe("fields", () => {
       {
         place: { file: "Mara.md" },
         message:
-          '"Rank" doesn\'t fit a field of Mara, so it is added to the text.',
+          '"Rank" won\'t fit in a field of Mara, so it goes in the text.',
       },
     ]);
+  });
+
+  it.each([
+    ["Fire, Ash", ["Fire", "Ash"]],
+    ["ash; Salt, sea, and sky", ["Ash", "Salt, sea, and sky"]],
+    ["Salt, sea, and sky, Fire, Fire", ["Salt, sea, and sky", "Fire"]],
+    // The longest option at the start would leave a word over.
+    ["Salt, sea, foam", ["Salt", "sea, foam"]],
+    ["Salt, sky", undefined],
+    ["Fire, ", undefined],
+  ])("choose from options that can hold commas: %s", (text, chosen) => {
+    const made = plan([{ name: "Mara", fields: [field("Magic", text)] }], {
+      into: world({
+        fields: {
+          ...EMPTY_WORLD.fields,
+          CHARACTER: [
+            {
+              key: "magic",
+              label: "Magic",
+              type: "multi_select",
+              options: [
+                "Fire",
+                "Ash",
+                "Salt",
+                "Salt, sea",
+                "sea, foam",
+                "Salt, sea, and sky",
+              ],
+            },
+          ],
+        },
+      }),
+    });
+    expect(entity(made).custom).toEqual(chosen ? { magic: chosen } : {});
   });
 
   it("don't read a number out of text that isn't one", () => {

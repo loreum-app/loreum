@@ -353,6 +353,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       summary: "Changed the profile image",
       hiddenWith: ["images"],
     },
+    icon: short("Icon"),
     customFields: { type: "customFields" },
     fields: { type: "customFields" },
   },
@@ -363,7 +364,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     secret,
     knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
-    meaning: short("In the chart", RELATIONSHIP_MEANING),
+    meaning: short("In a skill or tech tree", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
     family: short("Family tree", RELATIONSHIP_FAMILY),
     period: short("Period"),
@@ -562,6 +563,8 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     cardLinks: other("Card links", "Changed what a card links to", ["cards"]),
     cardLayout: other("Layout", "Moved cards", ["cards"]),
     pathOrder: other("Option order", "Reordered options", ["cards", "paths"]),
+    // Moving two cards also moves the points between them.
+    pathLines: other("Lines", "Bent a line", ["cards", "paths", "cardLayout"]),
     conditions: other("Conditions", "Changed conditions", ["cards", "paths"]),
   },
   Conversation: {
@@ -578,7 +581,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   StoryFact: {
     name: short("Name"),
     type: short("Type", FACT_TYPE),
-    startValue: short("Starting value"),
+    startValue: short("Starts as"),
     description: long("Description"),
     mergedExportKeys: other("Merged facts", "Merged another fact into it"),
     nameKey: hidden,
@@ -689,6 +692,7 @@ const MODEL_NOUN: Record<string, string> = {
   Quest: "quest",
   Conversation: "conversation",
   StoryFact: "story fact",
+  TreeLayout: "tree",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",
@@ -845,6 +849,9 @@ export function describeEntry(
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }
+  if (entry.targetModel === "TreeLayout") {
+    return describeTree(entry.operation, before, after);
+  }
   const format = formatOf(entry, context);
   const record = recordOf(entry.targetModel, after ?? before ?? {}, format);
   const subject = subjectOf(record);
@@ -915,6 +922,142 @@ function summarize(found: Found[]): string | null {
     return `Changed ${labels.slice(0, 3).map(inSentence).join(", ")}, and ${labels.length - 3} other fields`;
   }
   return `Changed ${joinNames(labels.map(inSentence))}`;
+}
+
+// ── Trees ─────────────────────────────────────────────────────────────────
+
+const TREE_DIRECTION: Record<string, string> = {
+  down: "Top to bottom",
+  up: "Bottom to top",
+  across: "Left to right",
+};
+
+/**
+ * A tree's layout. Its record is created with the first change to it, so its
+ * creation reads as that change.
+ */
+function describeTree(
+  operation: HistoryOperation,
+  before: View | null,
+  after: View | null,
+): EntryDescription {
+  const view = after ?? before ?? {};
+  const type = nameIn(view.itemType);
+  const link = nameIn(view.linkEntity);
+  const record: HistoryRecord = {
+    kind: "tree",
+    name: type && link ? `${type}: ${link}` : type,
+  };
+  const subject = record.name ? `the ${record.name} tree` : "the tree";
+  const undone = operation === "UNDO";
+  const directionOf = (of: View | null) =>
+    TREE_DIRECTION[String(of?.direction)] ?? null;
+  const arranged = (of: View | null) => of?.arranged === true;
+
+  const changes: HistoryChange[] = [];
+  const [from, to] = [directionOf(before), directionOf(after)];
+  if (from !== to) {
+    changes.push({
+      kind: "value",
+      field: "direction",
+      label: "Direction",
+      summary: `Changed the direction of ${subject}`,
+      before: from,
+      after: to,
+    });
+  }
+  changes.push(...levelChanges(before, after, subject));
+  // The first level line keeps the cards where the app had put them.
+  const placedForLine = !arranged(before) && changes.length > 0;
+  if (
+    !placedForLine &&
+    (before?.cardLayout ?? null) !== (after?.cardLayout ?? null)
+  ) {
+    if (arranged(before) || arranged(after)) {
+      changes.push({
+        kind: "other",
+        field: "cardLayout",
+        label: "Layout",
+        summary: arranged(after)
+          ? `Moved cards in ${subject}`
+          : `Cleared the places of the cards in ${subject}`,
+      });
+    }
+  }
+  return {
+    record,
+    summary: undone
+      ? `Undid a change to ${subject}`
+      : (changes[0]?.summary ?? `Updated ${subject}`),
+    changes,
+  };
+}
+
+interface LevelLineView {
+  text: string;
+  forward: number;
+}
+
+/** What happened to a tree's level lines. */
+function levelChanges(
+  before: View | null,
+  after: View | null,
+  subject: string,
+): HistoryChange[] {
+  const linesOf = (view: View | null) =>
+    new Map(
+      Object.entries((view?.levels ?? {}) as Record<string, LevelLineView>),
+    );
+  const [then, now] = [linesOf(before), linesOf(after)];
+  const inText = (text: string) => text.replace(/^Level /, "level ");
+  const change = (
+    id: string,
+    summary: string,
+    from: string | null,
+    to: string | null,
+  ): HistoryChange => ({
+    kind: "value",
+    field: `levels.${id}`,
+    label: "Level line",
+    summary: `${summary} ${subject}`,
+    before: from,
+    after: to,
+  });
+  const changes: HistoryChange[] = [];
+  let moved = 0;
+  for (const [id, line] of now) {
+    const old = then.get(id);
+    const text = inText(line.text);
+    if (!old) {
+      changes.push(change(id, `Added ${text} to`, null, line.text));
+    } else if (old.text !== line.text) {
+      changes.push(
+        change(
+          id,
+          `Changed ${inText(old.text)} to ${text} in`,
+          old.text,
+          line.text,
+        ),
+      );
+    } else if (old.forward !== line.forward) {
+      moved++;
+    }
+  }
+  for (const [id, line] of then) {
+    if (now.has(id)) continue;
+    changes.push(
+      change(id, `Removed ${inText(line.text)} from`, line.text, null),
+    );
+  }
+  if (moved > 0) {
+    changes.push({
+      kind: "other",
+      field: "levels",
+      label: "Level lines",
+      summary: `Moved ${moved === 1 ? "a level line" : "level lines"} in ${subject}`,
+    });
+  }
+  return changes;
 }
 
 // ── Built-in type colors ──────────────────────────────────────────────────

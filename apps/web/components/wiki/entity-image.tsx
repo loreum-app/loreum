@@ -21,19 +21,30 @@ export interface CustomTypeLook {
 
 /**
  * The built-in type's icon in its chosen color, or for a typed item its
- * custom type's icon.
+ * custom type's icon. A record's own icon replaces either, in the same color.
  */
 function TypeIcon({
   type,
   itemType,
   builtInColor,
+  ownIcon,
   className,
 }: {
+  ownIcon?: string | null;
   type: EntityType;
   itemType?: CustomTypeLook | null;
   builtInColor?: string | null;
   className: string;
 }) {
+  if (ownIcon) {
+    return (
+      <EntityTypeIcon
+        icon={ownIcon}
+        color={type === "ITEM" ? itemType?.color : builtInColor}
+        className={className}
+      />
+    );
+  }
   if (type === "ITEM" && itemType) {
     return (
       <EntityTypeIcon
@@ -54,12 +65,13 @@ const SIZES = {
   xs: { box: "size-7 rounded-md", icon: "size-3.5", px: 28 },
   sm: { box: "size-10 rounded-lg", icon: "size-4", px: 40 },
   md: { box: "size-14 rounded-lg", icon: "size-5", px: 56 },
+  lg: { box: "size-16 rounded-lg", icon: "size-8", px: 64 },
 } as const;
 
 /**
  * An entity's picture (its profile image) in a fixed-size slot, so nothing
- * shifts when it loads. Without an image the slot shows the entity type's
- * icon. Uploaded images load the API's 160-pixel copy; an external URL set
+ * shifts when it loads. Without an image the slot shows the record's own
+ * icon, or its type's. Uploaded images load the API's 160-pixel copy; an external URL set
  * directly is shown as is.
  */
 export function EntityThumb({
@@ -68,6 +80,7 @@ export function EntityThumb({
   type,
   itemType,
   builtInColor,
+  ownIcon,
   size = "sm",
   className,
 }: {
@@ -79,6 +92,8 @@ export function EntityThumb({
   itemType?: CustomTypeLook | null;
   /** The color chosen for a built-in type (CHARACTER, LOCATION, ORGANIZATION). */
   builtInColor?: string | null;
+  /** The icon chosen for the record itself. */
+  ownIcon?: string | null;
   size?: keyof typeof SIZES;
   className?: string;
 }) {
@@ -108,6 +123,7 @@ export function EntityThumb({
           type={type}
           itemType={itemType}
           builtInColor={builtInColor}
+          ownIcon={ownIcon}
           className={icon}
         />
       )}

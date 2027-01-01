@@ -57,9 +57,7 @@ export function CalendarStart({
         }}
       >
         <p className="text-sm text-muted-foreground">
-          Answer these to get a calendar you can use right away. You can name
-          its months and weekdays, and make each month as long as you like, on
-          the next screen.
+          You can name and change everything on the next screen.
         </p>
         {QUESTIONS.map(({ key, label, min, max }) => (
           <div key={key} className="space-y-1.5">

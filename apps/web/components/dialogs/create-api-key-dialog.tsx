@@ -106,7 +106,7 @@ export function CreateApiKeyDialog({
           <DialogHeader>
             <DialogTitle>Create API key</DialogTitle>
             <DialogDescription>
-              Generate a key for MCP or programmatic access to this project.
+              For scripts and apps that can&apos;t sign in.
             </DialogDescription>
           </DialogHeader>
 

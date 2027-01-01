@@ -467,7 +467,7 @@ describe("Restoring an older version of a text (integration)", () => {
           { removed: 1 },
           {
             notices: [
-              "This section gets its earlier words back and will be shared with nobody until you share it again.",
+              "This section gets its earlier words back and will be hidden until you share it again.",
             ],
           },
         ),
@@ -485,7 +485,7 @@ describe("Restoring an older version of a text (integration)", () => {
           {},
           {
             notices: [
-              "This section comes back and will be shared with nobody until you share it again.",
+              "This section comes back and will be hidden until you share it again.",
             ],
           },
         ),
@@ -585,10 +585,10 @@ describe("Restoring an older version of a text (integration)", () => {
           const restored = await restore(version).expect(200);
 
           expect(before.notices).toEqual([
-            `This section ${what[0]} and will be shared with nobody until you share it again.`,
+            `This section ${what[0]} and will be hidden until you share it again.`,
           ]);
           expect(restored.body.notices).toEqual([
-            `A secret section of the entity "Kael" ${what[1]} and is shared with nobody until you share it again.`,
+            `A secret section of the entity "Kael" ${what[1]} and is hidden until you share it again.`,
           ]);
           expect(await storedSections()).toEqual([
             heir("Kael is the heir."),
@@ -815,7 +815,7 @@ describe("Restoring an older version of a text (integration)", () => {
         const restored = await restore(version.id).expect(200);
 
         expect(restored.body.notices).toEqual([
-          'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.',
+          'A secret section of the lore article "Tides" got its earlier words back and is hidden until you share it again.',
         ]);
         expect(await read()).not.toContain("heir");
         expect(await prisma.knowledgeGrant.count()).toBe(0);

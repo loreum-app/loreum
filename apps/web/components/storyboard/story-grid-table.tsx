@@ -12,6 +12,7 @@ import {
   type GridRow,
 } from "@/lib/story-grid";
 import { cn } from "@/lib/utils";
+import { PovMark } from "./pov-mark";
 
 /** The selected cell. A null row is the headings, a null column the scenes. */
 export interface GridPlace {
@@ -403,11 +404,7 @@ function CellMark({ row, column }: { row: GridRow; column: GridColumn }) {
 export function MarkSign({ mark }: { mark: Pick<GridMark, "kind" | "notes"> }) {
   const { kind, notes } = mark;
   if (kind === "pov") {
-    return (
-      <span className="rounded-md bg-primary px-1 py-0.5 text-[10px] font-semibold text-primary-foreground">
-        POV
-      </span>
-    );
+    return <PovMark />;
   }
   return (
     <span

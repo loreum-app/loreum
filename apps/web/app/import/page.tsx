@@ -8,8 +8,14 @@ import { useAuth } from "@/lib/auth-context";
 import { signUpPath } from "@/lib/return-to";
 import { DocLink } from "@/components/docs/prose";
 import { ImportList } from "@/components/imports/import-list";
-import { UploadForm, type ImportWorld } from "@/components/imports/upload-form";
+import { OtherFormats } from "@/components/imports/other-formats";
+import {
+  NEW_WORLD,
+  UploadForm,
+  type ImportWorld,
+} from "@/components/imports/upload-form";
 import { LoadFailure } from "@/components/load-failure";
+import { PageContainer } from "@/components/page-container";
 import { SessionLoading } from "@/components/session-loading";
 
 /**
@@ -44,6 +50,8 @@ function ImportStart() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failure, setFailure] = useState<"off" | "failed" | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** The slug of the world that the person chose, or NEW_WORLD. */
+  const [chosenWorld, setChosenWorld] = useState<string | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -67,7 +75,7 @@ function ImportStart() {
             ...shared.filter(
               ({ role, status }) => role === "AUTHOR" && status === "ACTIVE",
             ),
-          ].map(({ slug, name }) => ({ slug, name })),
+          ].map(({ slug, name, kind }) => ({ slug, name, kind })),
         });
         setFailure(null);
       })
@@ -102,13 +110,17 @@ function ImportStart() {
     );
   }
 
+  const world =
+    loaded.worlds.find(
+      ({ slug }) => slug === (chosenWorld ?? requestedWorld),
+    ) ?? null;
+
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10">
+    <PageContainer width="narrow">
       <h1>Import</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Bring in a spreadsheet, Markdown notes, or a World Anvil export. You see
-        what Loreum made of the files, and can change it, before anything is
-        saved. <DocLink href="/docs/import">How importing works</DocLink>
+        You can check everything before it&apos;s added to your world.{" "}
+        <DocLink href="/docs/import">How importing works</DocLink>
       </p>
       <ImportList
         imports={loaded.imports}
@@ -121,9 +133,11 @@ function ImportStart() {
       />
       <UploadForm
         worlds={loaded.worlds}
-        requestedWorld={requestedWorld}
+        world={world?.slug ?? NEW_WORLD}
+        onWorldChange={setChosenWorld}
         onUploaded={({ id }) => router.push(`/import/${id}`)}
       />
-    </div>
+      <OtherFormats world={world} />
+    </PageContainer>
   );
 }

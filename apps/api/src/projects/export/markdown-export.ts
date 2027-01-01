@@ -437,7 +437,7 @@ export async function writeMarkdown(
               from && `from ${from}`,
               to && `until ${to}`,
               row.meaning &&
-                `in the chart: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
+                `in a skill or tech tree: ${oneLine(meaningText(row.meaning, row.sourceEntity.name, row.targetEntity.name))}`,
               row.family &&
                 `in the family tree: ${RELATIONSHIP_FAMILY[row.family].toLowerCase()}`,
               row.secret && "secret",
@@ -687,7 +687,7 @@ export async function writeMarkdown(
         batch.flatMap((quest) =>
           quest.nodes.flatMap((node) => node.conversation?.id ?? []),
         ),
-        { endings: true },
+        { paths: true },
       );
       for (const quest of batch.map(withinWorld)) {
         const titleOf = new Map(

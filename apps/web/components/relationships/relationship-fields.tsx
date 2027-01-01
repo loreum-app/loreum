@@ -51,7 +51,7 @@ export interface RelationshipDraft extends KnowledgeDraft {
   label: string;
   targetLabel: string;
   kind: RelationshipKind;
-  /** What the chart shows the relationship as; null when it isn't in it. */
+  /** What a skill or tech tree shows the relationship as; null when it isn't in one. */
   meaning: RelationshipMeaning | null;
   /** Null leaves what it means for the family tree to the labels. */
   family: RelationshipFamily | null;
@@ -212,7 +212,7 @@ export function relationshipBody(
  * to both sides. It starts checked when the two labels match, and the fields
  * check it when a pre-fill gives both sides the same word ("Married to").
  *
- * "Needs" and "Strong against" also set what the chart shows.
+ * "Needs" and "Strong against" also set what a tree shows.
  */
 export function RelationshipFields({
   projectSlug,
@@ -345,7 +345,7 @@ export function RelationshipFields({
   };
 
   /**
-   * Sets what the chart shows. The labels follow while they are empty or
+   * Sets what a tree shows. The labels follow while they are empty or
    * still the words another choice wrote.
    */
   const setMeaning = (meaning: RelationshipMeaning | null) => {
@@ -417,7 +417,7 @@ export function RelationshipFields({
       source?.type === "ITEM" ||
       target?.type === "ITEM");
   const meaningItems = {
-    [NO_MEANING]: "Not in the chart",
+    [NO_MEANING]: "Not in one",
     ...Object.fromEntries(
       RELATIONSHIP_MEANINGS.map((meaning) => [
         meaning,
@@ -560,14 +560,14 @@ export function RelationshipFields({
               className="text-xs text-muted-foreground"
             >
               {membershipUnavailable ??
-                "The character belongs to the organization. Memberships of the same pair can't overlap."}
+                "The character belongs to the organization."}
             </p>
           </div>
         </div>
       )}
       {showMeaning && (
         <div className="space-y-2">
-          <Label htmlFor={`${id}-meaning`}>In the chart</Label>
+          <Label htmlFor={`${id}-meaning`}>In a skill or tech tree</Label>
           <Select
             items={meaningItems}
             value={draft.meaning ?? NO_MEANING}
@@ -597,7 +597,7 @@ export function RelationshipFields({
             id={`${id}-meaning-hint`}
             className="text-xs text-muted-foreground"
           >
-            The chart and the game data use this, and not the labels.
+            This decides which line the tree draws.
           </p>
           {onSwapEnds && draft.meaning !== null && (
             <Button

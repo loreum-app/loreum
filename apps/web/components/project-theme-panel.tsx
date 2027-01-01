@@ -30,8 +30,7 @@ export function ProjectThemePanel() {
           Theme
         </h2>
         <p className="text-sm text-muted-foreground">
-          How this world looks in the workspace and on its public wiki. Changing
-          it is not recorded in history.
+          How this world looks in the app and on its public wiki.
         </p>
       </div>
       <ThemePicker

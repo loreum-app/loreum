@@ -9,6 +9,8 @@ export interface InputFile {
 
 export interface ReadOptions {
   maxRecords: number;
+  /** The custom types of the world that the records go to. */
+  typeNames?: readonly string[];
   /** Keeps the contents of the proposal's picture with this number. */
   keepPicture: (picture: number, contents: Uint8Array) => Promise<void>;
 }
@@ -32,7 +34,12 @@ export class Warnings {
   /** Marks that may hide something, with where each was found. */
   private readonly unclear = new Map<
     string,
-    { mark: string; file: string; keys: string[]; rows: number[] }
+    {
+      message: (records: HiddenRecords) => string;
+      file: string;
+      keys: string[];
+      rows: number[];
+    }
   >();
 
   add(file: string, message: string, row?: number): void {
@@ -46,13 +53,46 @@ export class Warnings {
   }
 
   /**
-   * Something was hidden in the record with this key because of a mark, such
-   * as `The tag "secret-society"`, that may not mean it. A mark is listed
-   * once, or once for each sheet when the record is a row of one.
+   * The record with this key was hidden because of a mark, such as `The tag
+   * "secret-society"`, that may not mean it. A mark is listed once, or once
+   * for each sheet when the record is a row of one.
    */
-  hidUnclear(mark: string, file: string, key: string, row?: number): void {
-    const id = row === undefined ? mark : `${mark}\n${file}`;
-    const known = this.unclear.get(id) ?? { mark, file, keys: [], rows: [] };
+  hidRecord(mark: string, file: string, key: string, row?: number): void {
+    this.hid(
+      `${mark} may mean a secret`,
+      ({ isOne, these }) =>
+        `${mark} may mean a secret, so ${these} ${isOne ? "is" : "are"} hidden. You can untick Hidden under Records.`,
+      { file, key, row },
+    );
+  }
+
+  /** The same for a part of the record's text, such as what a heading holds. */
+  hidText(mark: string, file: string, key: string): void {
+    this.hid(
+      `${mark} may mean a secret text`,
+      ({ these }) =>
+        `${mark} may mean a secret, so its text is hidden in ${these}. You can share it after the import.`,
+      { file, key },
+    );
+  }
+
+  /** The record's text was hidden because its HTML can't be read. */
+  hidUnreadable(file: string, key: string, row?: number): void {
+    this.hid(
+      "HTML",
+      ({ these }) =>
+        `Loreum couldn't read the HTML in ${these}, so the text is hidden to be safe.`,
+      { file, key, row },
+    );
+  }
+
+  private hid(
+    reason: string,
+    message: (records: HiddenRecords) => string,
+    { file, key, row }: { file: string; key: string; row?: number },
+  ): void {
+    const id = row === undefined ? reason : `${reason}\n${file}`;
+    const known = this.unclear.get(id) ?? { message, file, keys: [], rows: [] };
     this.unclear.set(id, known);
     if (known.keys.at(-1) === key) return;
     known.keys.push(key);
@@ -62,19 +102,21 @@ export class Warnings {
   /** The unclear marks first: they need the author's decision. */
   all(): ImportWarning[] {
     const hidden = new Warnings();
-    for (const { mark, file, keys, rows } of this.unclear.values()) {
+    for (const { message, file, keys, rows } of this.unclear.values()) {
       const isOne = keys.length === 1;
-      const records = isOne
+      const these = isOne
         ? "this record"
         : `${keys.length.toLocaleString("en-US")} records${rowsLabel(rows)}`;
-      hidden.add(
-        file,
-        `${mark} may mean that readers mustn't see something, so it is hidden in ${records}. Open what they may see.`,
-        isOne ? rows[0] : undefined,
-      );
+      hidden.add(file, message({ isOne, these }), isOne ? rows[0] : undefined);
     }
     return [...hidden.list, ...this.list];
   }
+}
+
+/** The records that a mark hid, as a sentence names them. */
+interface HiddenRecords {
+  isOne: boolean;
+  these: string;
 }
 
 /** The most rows that a warning about several of them names. */
@@ -93,5 +135,5 @@ export function extensionOf(path: string): string {
 
 export const tooManyRecords = (maxRecords: number) =>
   new FileRefusal(
-    `One import can hold ${maxRecords.toLocaleString("en-US")} records. Import the files in parts.`,
+    `One import can have up to ${maxRecords.toLocaleString("en-US")} records. Split the files into smaller imports.`,
   );

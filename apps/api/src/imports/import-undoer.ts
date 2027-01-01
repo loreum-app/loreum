@@ -72,8 +72,8 @@ function stopped(error: unknown, done: number, total: number): unknown {
   return new ImportStopped(
     `${error.message} ${
       done
-        ? `Loreum undid ${done} of ${total} parts of this import, the newest first. The others are as they were.`
-        : "Nothing of this import was undone."
+        ? `Only ${done} of ${total} parts of this import were undone.`
+        : "Nothing from this import was undone."
     }`,
   );
 }

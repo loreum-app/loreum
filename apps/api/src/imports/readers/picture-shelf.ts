@@ -101,7 +101,7 @@ export class PictureShelf {
       if (kept > PICTURES_MAX || total > PICTURES_MAX_BYTES) {
         this.warnings.add(
           file.path,
-          "This picture and the ones after it were left out, because one import can hold 2,000 pictures of 150 MB together.",
+          "This picture and the ones after it were left out. One import can have up to 2,000 pictures, or 150 MB.",
         );
         break;
       }

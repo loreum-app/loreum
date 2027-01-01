@@ -11,16 +11,16 @@ import {
   BreadcrumbSeparator,
 } from "@loreum/ui/breadcrumb";
 import { cn } from "@/lib/utils";
-import { useBreadcrumbLabels } from "@/lib/breadcrumb-labels";
+import { useBreadcrumbLabels, usePageParent } from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { setupLabel } from "@/lib/members";
+import { setupLabel, useMembership } from "@/lib/members";
 import { useProject } from "@/lib/project-context";
 import { useDocumentTitle } from "@/lib/use-document-title";
 
 const labelMap: Record<string, string> = {
   "entity-types": "Entity Types",
   entities: "Entities",
-  fields: "Fields and sheets",
+  fields: "Custom fields",
   relationships: "Relationships",
   family: "Family tree",
   timeline: "Timeline",
@@ -35,12 +35,16 @@ const labelMap: Record<string, string> = {
   "story-facts": "Story facts",
   "story-checker": "Story checker",
   "script-sheets": "Voice and translation",
-  chart: "Chart",
+  chart: "Skill and tech trees",
   tags: "Tags",
   "world-bible": "World bible",
   consistency: "Consistency",
   unlinked: "Unlinked names",
+  connect: "Connect AI and API keys",
 };
+
+/** Pages of the settings menu whose addresses aren't under /settings. */
+const SETTINGS_PAGES = new Set(["members", "setup", "fields"]);
 
 /** A readable label from a URL segment, for pages that register no name. */
 function fromSlug(segment: string) {
@@ -86,12 +90,15 @@ export function ProjectBreadcrumbs({
 }: ProjectBreadcrumbsProps) {
   const pathname = useDecodedPathname();
   const labels = useBreadcrumbLabels();
+  const parent = usePageParent();
   const { types } = useCustomTypes();
   const { project } = useProject();
+  // Players open Members by itself, without the settings around it.
+  const hasSettings = useMembership()?.role !== "PLAYER";
   const basePath = `/projects/${projectSlug}`;
 
   // Get path segments after /projects/[slug]/
-  const rest = pathname.slice(basePath.length).replace(/^\//, "");
+  const rest = (parent ?? pathname).slice(basePath.length).replace(/^\//, "");
   const segments = rest ? rest.split("/") : [];
 
   const labelFor = (segment: string, index: number, href: string) => {
@@ -127,6 +134,22 @@ export function ProjectBreadcrumbs({
     )
     // Restores of the world are started from the history page.
     .filter((_, i) => !(segments[0] === "history" && i === 1 && segments[2]));
+  if (hasSettings && segments[0] && SETTINGS_PAGES.has(segments[0])) {
+    crumbs.unshift({
+      segment: "settings",
+      href: `${basePath}/settings`,
+      label: "Settings",
+    });
+  }
+
+  if (parent) {
+    const segment = pathname.split("/").at(-1)!;
+    crumbs.push({
+      segment,
+      href: pathname,
+      label: labelFor(segment, crumbs.length, pathname),
+    });
+  }
 
   useDocumentTitle(pageTitle(crumbs, projectName));
 

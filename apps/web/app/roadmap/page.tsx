@@ -640,7 +640,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Import from other tools",
         description:
-          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil",
+          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil, or use your own AI app for notes in other formats",
         status: "done",
       },
       {
@@ -670,7 +670,13 @@ const phases: RoadmapPhase[] = [
       {
         title: "Magic systems and tech trees",
         description:
-          "Ready-made types for magic, spells, and technologies, and a chart of what needs what and what is strong against what",
+          "Ready-made types for magic, spells, and technologies, and skill trees and tech trees that show what needs what and what is strong against what",
+        status: "done",
+      },
+      {
+        title: "World dashboard",
+        description:
+          "Counts, writing progress, the last changes, and what needs attention, on the first page of a world",
         status: "done",
       },
     ],
@@ -705,6 +711,12 @@ const phases: RoadmapPhase[] = [
     name: "No release chosen yet",
     description: "Planned, without a place in the order above.",
     items: [
+      {
+        title: "Scripts for voice actors",
+        description:
+          "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
+        status: "planned",
+      },
       {
         title: "Point-in-time restore",
         description:

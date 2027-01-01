@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { HistoryEntry, HistoryImport } from "@loreum/types";
-import HistoryPage from "@/app/projects/[slug]/history/page";
+import HistoryPage from "@/app/projects/[slug]/(standard)/history/page";
 import { api, ApiError } from "@/lib/api";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
@@ -154,7 +154,7 @@ it("undoes the whole import after saying what stays, and shows the progress on i
     await screen.findByRole("button", { name: "Undo this import" }),
   );
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("so 3 records stay as they are.");
+  expect(dialog).toHaveTextContent("3 records will stay as they are");
 
   refuseUndo = new ApiError(409, null, "Another import of yours is running.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));

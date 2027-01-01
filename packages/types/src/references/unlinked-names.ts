@@ -4,6 +4,12 @@ import type {
   ReferenceTargetModel,
 } from "./types";
 
+/**
+ * The most records that a place offers for its name, and that one answer says
+ * no to, so an author can refuse all that a place offers.
+ */
+export const MAX_NAME_CANDIDATES = 50;
+
 /** A record whose name is written somewhere without a link. */
 export interface UnlinkedRecordRef {
   model: ReferenceTargetModel;
@@ -62,7 +68,10 @@ export interface UnlinkedNamePlace {
    * to one says no to all of them.
    */
   alike: number;
-  /** More than one when records share the name; the first 50. */
+  /**
+   * More than one when records share the name; the first MAX_NAME_CANDIDATES,
+   * the record that was asked about always among them.
+   */
   candidates: UnlinkedNameCandidate[];
   /** Records with the name that `candidates` leaves out. */
   moreCandidates: number;
@@ -97,6 +106,19 @@ export interface UnlinkedNameCounts {
   linkable: number;
 }
 
+/** A record's name that authors said no to. */
+export interface RefusedName {
+  target: ReferenceTarget;
+  name: string;
+  /** No place of the name is suggested; otherwise only some were refused. */
+  never: boolean;
+  /**
+   * The places left out because of it at present. It can be 0 only for a name
+   * that is never suggested.
+   */
+  places: number;
+}
+
 /** Response of GET .../references/unlinked: the whole world, most places first. */
 export interface UnlinkedNamesSummary {
   named: (UnlinkedNameCounts & { target: ReferenceTarget })[];
@@ -105,8 +127,26 @@ export interface UnlinkedNamesSummary {
     name: string;
     candidates: ReferenceTarget[];
   })[];
-  /** Records and shared names in all; the lists may hold fewer. */
+  /** Records and shared names in all; the two lists may hold fewer. */
   total: number;
+  /**
+   * Every name with a refusal that still applies, by name. A refusal of a
+   * name that its record no longer has, or of a sentence that has changed,
+   * applies to nothing and isn't listed.
+   */
+  refused: RefusedName[];
+}
+
+/**
+ * The list of places that an author has open, as GET .../places was asked for
+ * it. The answer to a change then brings the list up to date, so no other
+ * search is needed.
+ */
+export interface ShownUnlinkedPlaces {
+  target?: UnlinkedRecordRef;
+  sharedName?: string;
+  name?: string;
+  dismissed?: boolean;
 }
 
 /** Body of POST .../references/unlinked/link: chosen places, or all of a kind. */
@@ -125,6 +165,7 @@ export interface LinkUnlinkedNamesRequest {
     /** One place in each text that has no link to the record yet. */
     firstInEachText?: boolean;
   };
+  shown?: ShownUnlinkedPlaces;
 }
 
 export interface LinkUnlinkedNamesResult {
@@ -139,14 +180,27 @@ export interface LinkUnlinkedNamesResult {
   changed: TextRecordRef[];
   /** The history entry whose undo takes everything back; null for no change. */
   historyEntryId: string | null;
+  /**
+   * What the texts of the `changed` records have of the `shown` list now. Null
+   * without `shown`, or when the links were saved but this couldn't be read.
+   */
+  places: UnlinkedNamePlaces | null;
 }
 
 /** Body of PUT .../references/unlinked/dismissals. Send `place` or `name`. */
 export interface DismissUnlinkedNameRequest {
+  /** At most MAX_NAME_CANDIDATES. */
   targets: UnlinkedRecordRef[];
   /** A place's id. */
   place?: string;
   /** A candidate's name, to say no to it wherever it is written. */
   name?: string;
   dismissed: boolean;
+  /** With the records, at most 20, whose share of the list is wanted. */
+  shown?: ShownUnlinkedPlaces & { sources: TextRecordRef[] };
+}
+
+export interface DismissUnlinkedNameResult {
+  /** See LinkUnlinkedNamesResult.places; of the `shown.sources`. */
+  places: UnlinkedNamePlaces | null;
 }

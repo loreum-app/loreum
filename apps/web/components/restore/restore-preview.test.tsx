@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import type { RestorePreviewSummary, WorldRestore } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
-import RestorePage from "@/app/projects/[slug]/history/restore/[id]/page";
+import RestorePage from "@/app/projects/[slug]/(narrow)/history/restore/[id]/page";
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),

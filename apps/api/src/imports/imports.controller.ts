@@ -9,6 +9,8 @@ import {
   Param,
   Post,
   Put,
+  Query,
+  Res,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
@@ -22,12 +24,15 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
+import type { Response } from "express";
 import { IMPORT_LIMITS } from "@loreum/types";
 import { User } from "../auth/decorators/user.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
-import { CreateImportDto } from "./dto";
+import { attachment } from "../projects/export/file-names";
+import { XLSX } from "../script-sheets/xlsx";
+import { CreateImportDto, ImportTemplateQueryDto } from "./dto";
 import { ImportsEnabledGuard, ImportUploadGuard } from "./imports.guard";
 import { ImportsService, type Upload } from "./imports.service";
 import { parseChoices } from "./parse-choices";
@@ -99,6 +104,28 @@ export class ImportsController {
   @ApiOperation({ summary: "Your imports, newest first" })
   list(@User() user: AuthUser) {
     return this.imports.list(user.id);
+  }
+
+  @Get("template")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary: "Download a blank spreadsheet to fill in and import, as .xlsx",
+  })
+  async template(
+    @User() user: AuthUser,
+    @Query() { projectSlug }: ImportTemplateQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const file = await this.imports.template(user.id, projectSlug);
+    res.setHeader("Content-Type", XLSX);
+    // Without the world's name: one with a word such as "secret" in it would
+    // hide every record once the file is imported.
+    res.setHeader(
+      "Content-Disposition",
+      attachment("loreum-import", null, "xlsx"),
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.end(file);
   }
 
   @Get(":importId")
