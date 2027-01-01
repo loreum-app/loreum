@@ -117,7 +117,7 @@ export function CalendarEditor({
     return restoreDraft<CalendarDraft>(
       storageKey,
       saved ? unchanged : realCalendar(),
-      sameValues,
+      (stored) => sameValues(stored, unchanged),
     );
   });
   const [draft, setDraft] = useState(restored ?? unchanged);

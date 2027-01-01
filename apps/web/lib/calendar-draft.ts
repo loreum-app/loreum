@@ -136,6 +136,7 @@ export function withAnswer(
     );
     return { ...draft, calendar: { ...calendar, parts } };
   }
+  const currentParts = current?.parts ?? [];
   let next = draft;
   for (let count = before.months; count > answer; count -= 1) {
     const last = next.calendar.parts
@@ -149,11 +150,16 @@ export function withAnswer(
     const parts = added.parts.map((part) =>
       part.id === id ? { ...part, days: before.daysInMonth } : part,
     );
-    const from = current?.parts[count]?.id;
+    // The first of the world's months after all those that have a place in the
+    // draft. One that the author took out of the middle stays out.
+    const kept = new Set(next.calendar.parts.map((part) => part.id));
+    const placed = currentParts.map(
+      (part) => kept.has(part.id) || Boolean(next.moves[part.id]),
+    );
+    const from = currentParts[placed.lastIndexOf(true) + 1]?.id;
     next = {
       calendar: { ...added, parts },
-      moves:
-        from && !next.moves[from] ? { ...next.moves, [from]: id } : next.moves,
+      moves: from ? { ...next.moves, [from]: id } : next.moves,
     };
   }
   return next;

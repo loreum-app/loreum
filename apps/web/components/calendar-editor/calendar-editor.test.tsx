@@ -95,8 +95,8 @@ function renderEditor(config: TimelineConfig, kind: WorldKind = "TABLETOP") {
       />
     );
   }
-  render(<Page />, { wrapper: inWorld(kind) });
-  return { onSaved };
+  const { unmount } = render(<Page />, { wrapper: inWorld(kind) });
+  return { onSaved, unmount };
 }
 
 const click = (name: string | RegExp) =>
@@ -132,6 +132,17 @@ describe("making a first calendar", () => {
       ["m13", "Thaw", 40],
       ["m14", "Month 2", 40],
     ]);
+  });
+
+  it("keeps the real months as a first calendar when the page is opened again", () => {
+    serve(standardWorld, []);
+    const page = renderEditor(standardWorld);
+    click("Use January to December");
+    expect(screen.getByLabelText("Name of month 1")).toHaveValue("January");
+    page.unmount();
+
+    renderEditor(standardWorld);
+    expect(screen.getByLabelText("Name of month 1")).toHaveValue("January");
   });
 
   it("keeps the months' names and own lengths while the number of months is typed", () => {

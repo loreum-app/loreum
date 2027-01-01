@@ -209,7 +209,7 @@ export function PersonPanel({
                             size="icon"
                             className="size-7 shrink-0 pointer-coarse:size-11"
                             title="Remove"
-                            aria-label={`Remove ${relative.name} from the family of ${person.name}`}
+                            aria-label={`Remove the relationship with ${relative.name}`}
                             onClick={() =>
                               editing.onRemove(tieId, relative, person)
                             }

@@ -67,6 +67,18 @@ describe("a calendar from the three questions", () => {
     expect(checkCalendar(longer.calendar).problems).toBeNull();
   });
 
+  it("moves the dates of the last month to the month added again after another month was removed", () => {
+    const first = calendarFromAnswers(
+      { ...answers, months: 12 },
+      STANDARD_CALENDAR,
+    );
+    const withoutThird = removePart(first, "m15");
+    const shorter = withAnswer(withoutThird, "months", 10, STANDARD_CALENDAR);
+    expect(shorter.moves).toMatchObject({ m3: "", m11: "m23", m12: "" });
+    const longer = withAnswer(shorter, "months", 11, STANDARD_CALENDAR);
+    expect(longer.moves).toMatchObject({ m3: "", m11: "m23", m12: "m25" });
+  });
+
   it("keeps the names of weekdays when the week gets longer, and can lose the week", () => {
     const first = calendarFromAnswers(answers, null);
     const named = {

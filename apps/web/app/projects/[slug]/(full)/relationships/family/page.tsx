@@ -127,7 +127,7 @@ export default function FamilyTreePage() {
         }).then(
           ({ historyEntryId }) => {
             setChange({
-              text: `Removed ${relative.name} from the family of ${person.name}.`,
+              text: `Removed the relationship between ${person.name} and ${relative.name}.`,
               entryIds: historyEntryId === null ? [] : [historyEntryId],
             });
             void reload();
