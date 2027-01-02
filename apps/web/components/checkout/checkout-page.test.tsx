@@ -304,6 +304,8 @@ describe("the checkout page", () => {
       const { unmount } = render(<CheckoutPage />);
       await settle();
       await act(async () => complete());
+      // Nor do the pages that ask people to go on with their checkout.
+      expect(unfinishedCheckout()).toBeNull();
       await act(() => vi.advanceTimersByTimeAsync(120_000));
       expect(screen.getByRole("status")).toHaveTextContent(
         /You don't need to pay again/,

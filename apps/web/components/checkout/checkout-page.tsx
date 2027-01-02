@@ -13,6 +13,7 @@ import {
   type CheckoutChoice,
   checkoutPath,
   choiceFrom,
+  forgetCheckout,
   paidPath,
   rememberCheckout,
   startCheckout,
@@ -90,6 +91,7 @@ export function CheckoutPage() {
         key={checkoutPath(choice)}
         choice={choice}
         onPaid={(id) => {
+          forgetCheckout();
           // So that a reload shows the plan and doesn't start another checkout.
           window.history.replaceState(null, "", paidPath(id, returnTo));
           setPaid(id);
