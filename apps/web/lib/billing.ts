@@ -1,5 +1,12 @@
-import type { BillingSummary } from "@loreum/types";
+import type {
+  BillingSummary,
+  ChangeQuote,
+  PaidPlan,
+  PaidSubscription,
+  PlanChange,
+} from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { MAX_TEAM_SEATS } from "@/lib/plans";
 
 export type BillingInterval = "month" | "year";
 
@@ -25,16 +32,29 @@ export async function startCheckout(
   window.location.assign(url);
 }
 
-/** The plan and billing period a page shows. */
-export interface ShownPlan {
-  currentPlan: "PRO" | "TEAM";
-  currentInterval: BillingInterval;
+/** The plan a page shows, which every change to it names; null without one. */
+export function paidPlanOf(
+  subscription: PaidSubscription | null,
+): PaidPlan | null {
+  if (
+    !subscription ||
+    subscription.plan === "FREE" ||
+    !subscription.billingInterval
+  ) {
+    return null;
+  }
+  return {
+    plan: subscription.plan,
+    interval: subscription.billingInterval,
+    seats: subscription.seats,
+    blocks: subscription.addonBlocks,
+  };
 }
 
 /**
  * Shows the account's current billing, and may load the rest of the page
  * again. `refusal` is set when a change was refused because the page was
- * outdated. The control that asked shows it too, unless the plan the
+ * outdated, or waits for the owner to pay. The control that asked shows it too, unless the plan the
  * account has now doesn't offer that control.
  */
 export type ShowBilling = (
@@ -42,60 +62,93 @@ export type ShowBilling = (
   refusal?: string,
 ) => void | Promise<void>;
 
-/** Sets the number of Team seats (see changeFromShown). */
-export function changeSeats(
-  change: ShownPlan & { seats: number; currentSeats: number },
-  onChange: ShowBilling,
-): Promise<void> {
-  return changeFromShown("/billing/seats", change, onChange);
-}
-
-/** Sets the number of storage blocks (see changeFromShown). */
-export function changeStorage(
-  change: ShownPlan & { blocks: number; currentBlocks: number },
-  onChange: ShowBilling,
-): Promise<void> {
-  return changeFromShown("/billing/storage-addon", change, onChange);
-}
-
-/** Moves a paid Pro plan to Team (see changeFromShown). */
-export function moveToTeam(
-  change: ShownPlan & { seats: number },
-  onChange: ShowBilling,
-): Promise<void> {
-  return changeFromShown("/billing/team", change, onChange);
+/**
+ * The Team seats to suggest to an account without them: one for the owner and
+ * one for each co-author it has, read-only ones included, or for a first one.
+ */
+export function suggestedTeamSeats(
+  billing: Pick<BillingSummary, "membersOverLimit">,
+): number {
+  const coAuthors = billing.membersOverLimit?.authors?.count ?? 1;
+  return Math.min(MAX_TEAM_SEATS, 1 + coAuthors);
 }
 
 /**
- * Sends a change along with the plan the page shows. The API refuses it when
- * the account's plan, billing period, or numbers are others by now. The page
- * then gets the current ones through `onChange` before this throws the
- * refusal, so the owner decides again from them.
+ * What a change to the plan costs now. When the API answers that the plan is
+ * another by now, the page gets the current one before this throws.
  */
-async function changeFromShown(
-  path: string,
-  change: ShownPlan,
+export async function previewChange(
+  change: PlanChange,
+  shown: PaidPlan,
   onChange: ShowBilling,
-): Promise<void> {
+): Promise<ChangeQuote> {
   try {
-    await onChange(
-      await api<BillingSummary>(path, {
-        method: "PUT",
-        body: JSON.stringify(change),
-      }),
-    );
+    return await api<ChangeQuote>("/billing/change/preview", {
+      method: "POST",
+      body: JSON.stringify(requestOf(change, shown)),
+    });
   } catch (error) {
-    if (isPlanChanged(error)) await reload(onChange, error.message);
+    if (showsOldPlan(error)) await reload(onChange, error.message);
     throw error;
   }
 }
 
-function isPlanChanged(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    error.status === 409 &&
-    (error.body as { error?: unknown } | null)?.error === "plan_changed"
-  );
+/**
+ * Makes a change to the plan at the price the owner saw in `quote`. When the
+ * API answers that the plan is another
+ * by now, or that the change waits for a payment, the page gets the current
+ * plan through `onChange` before this throws the answer: the owner decides
+ * again from it, or finds the button that opens the payment.
+ */
+export async function changePlan(
+  change: PlanChange,
+  shown: PaidPlan,
+  quote: ChangeQuote,
+  onChange: ShowBilling,
+): Promise<void> {
+  try {
+    await onChange(
+      await api<BillingSummary>("/billing/change", {
+        method: "PUT",
+        body: JSON.stringify({
+          ...requestOf(change, shown),
+          prorationDate: quote.prorationDate,
+          dueNow: quote.dueNow,
+          credit: quote.credit,
+        }),
+      }),
+    );
+  } catch (error) {
+    if (showsOldPlan(error)) await reload(onChange, error.message);
+    throw error;
+  }
+}
+
+function requestOf(change: PlanChange, shown: PaidPlan) {
+  return {
+    ...change,
+    currentPlan: shown.plan,
+    currentInterval: shown.interval,
+    currentSeats: shown.seats,
+    currentBlocks: shown.blocks,
+  };
+}
+
+/** Whether the API refused a change because its price is another by now. */
+export function isQuoteOutdated(error: unknown): boolean {
+  return errorCode(error) === "quote_outdated";
+}
+
+function errorCode(error: unknown): unknown {
+  return error instanceof ApiError
+    ? (error.body as { error?: unknown } | null)?.error
+    : undefined;
+}
+
+/** Whether the API's answer means the plan on the page is no longer current. */
+function showsOldPlan(error: unknown): error is ApiError {
+  const code = errorCode(error);
+  return code === "plan_changed" || code === "payment_unfinished";
 }
 
 /**
@@ -108,6 +161,22 @@ async function reload(onChange: ShowBilling, refusal: string): Promise<void> {
     await onChange(await api<BillingSummary>("/billing/me"), refusal);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
+  }
+}
+
+/**
+ * Opens Stripe's page for a payment the account still owes. When nothing is
+ * left to pay, the page gets the current plan before this throws.
+ */
+export async function openPayment(onChange: ShowBilling): Promise<void> {
+  try {
+    const { url } = await api<{ url: string }>("/billing/payment", {
+      method: "POST",
+    });
+    window.location.assign(url);
+  } catch (error) {
+    if (showsOldPlan(error)) await reload(onChange, error.message);
+    throw error;
   }
 }
 
@@ -137,6 +206,14 @@ export function formatBillingDate(iso: string): string {
 }
 
 const PLAN_NAMES = { FREE: "Free", PRO: "Pro", TEAM: "Team" } as const;
+
+/** An amount in cents as "$12.60". */
+export function formatCents(cents: number): string {
+  return (cents / 100).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+  });
+}
 
 /** A plan's name as the app shows it. */
 export function planName(plan: keyof typeof PLAN_NAMES): string {

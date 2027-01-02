@@ -38,9 +38,14 @@ export interface MemberNoteView {
   canAddToWorld: boolean;
 }
 
-/** GET /projects/:slug/notes */
+/** A note in a list; GET /projects/:slug/notes/:id has its text. */
+export type MemberNoteSummary = Omit<MemberNoteView, "body">;
+
+/** GET /projects/:slug/notes, one page */
 export interface MemberNotesResponse {
-  notes: MemberNoteView[];
+  notes: MemberNoteSummary[];
+  /** How many notes there are on all pages. */
+  total: number;
   /** Whether the viewer may write notes at all (not while read-only). */
   canWrite: boolean;
   /** Whether the viewer may write party and session notes. */

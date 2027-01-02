@@ -48,6 +48,47 @@ beforeEach(() => {
 });
 
 describe("ProjectDetailsPanel", () => {
+  it("lets the owner of a read-only world show it to fewer people, and change nothing else", async () => {
+    const readOnly: Project = {
+      ...REACH,
+      visibility: "UNLISTED",
+      readOnlySince: "2027-02-01T00:00:00.000Z",
+    };
+    vi.mocked(api).mockResolvedValue({ ...readOnly, visibility: "PRIVATE" });
+    render(
+      <ProjectProvider value={{ project: readOnly, setProject: vi.fn() }}>
+        <ProjectDetailsPanel />
+      </ProjectProvider>,
+    );
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Visibility"));
+    });
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Private", "Unlisted"]);
+    const option = screen.getByRole("option", { name: "Private" });
+    // The list takes a mouse click only when it began on the option.
+    await act(async () => {
+      fireEvent.pointerDown(option);
+      fireEvent.click(option);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      [
+        "/projects/reach",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ visibility: "PRIVATE" }),
+        },
+      ],
+    ]);
+  });
+
   it("turning on Use pronouns sends usePronouns and updates the project", async () => {
     const updated: Project = { ...REACH, usePronouns: true };
     vi.mocked(api).mockResolvedValue(updated);

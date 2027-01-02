@@ -1,5 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { INestApplication } from "@nestjs/common";
+import {
+  ExecutionContext,
+  INestApplication,
+  Type,
+  UseGuards,
+} from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import type { Request } from "express";
 import {
@@ -13,6 +18,9 @@ import {
   vi,
 } from "vitest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
+import { McpAuthGuard } from "../mcp/mcp-auth.guard";
 import { ConnectionsService } from "../oauth/connections.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
@@ -28,10 +36,26 @@ import { WorldAccessService } from "../world-access/world-access.service";
 const sha256 = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 
-const bucketOf = (token: string) => `bearer:${sha256(token).slice(0, 32)}`;
+const requestFrom = (ip: string, authorization?: string, session?: string) =>
+  ({
+    ip,
+    headers: { authorization },
+    cookies: session ? { auth_token: session } : {},
+  }) as unknown as Request;
 
-const requestFrom = (ip: string, authorization?: string) =>
-  ({ ip, headers: { authorization } }) as unknown as Request;
+/** A route behind the given guard, as the rate limiter sees it. */
+function routeBehind(guard?: Type): ExecutionContext {
+  class Routes {
+    handler() {}
+  }
+  if (guard) UseGuards(guard)(Routes);
+  return {
+    getClass: () => Routes,
+    getHandler: () => Routes.prototype.handler,
+  } as unknown as ExecutionContext;
+}
+const WORLD_ROUTE = routeBehind(ApiKeyAuthGuard);
+const MCP_ROUTE = routeBehind(McpAuthGuard);
 
 describe("ClientIdentity (integration)", () => {
   let app: INestApplication;
@@ -42,6 +66,7 @@ describe("ClientIdentity (integration)", () => {
   let connections: ConnectionsService;
   let userId: string;
   let projectId: string;
+  let person: string;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -59,6 +84,7 @@ describe("ClientIdentity (integration)", () => {
     await cleanDatabase(prisma);
     const auth = await createAuthenticatedUser(prisma, module);
     userId = auth.user.id;
+    person = `user:${userId}`;
     const project = await prisma.project.create({
       data: { name: "Identity World", slug: "identity-world", ownerId: userId },
     });
@@ -92,29 +118,69 @@ describe("ClientIdentity (integration)", () => {
     return { connectionId: connection.id, accessToken };
   }
 
-  const trackerFor = (ip: string, token?: string) =>
-    identity.trackerOf(requestFrom(ip, token && `Bearer ${token}`));
+  const trackerFor = (ip: string, token?: string, route = MCP_ROUTE) =>
+    identity.trackerOf(requestFrom(ip, token && `Bearer ${token}`), route);
 
-  it("gives a valid API key its own bucket, whatever IP it comes from", async () => {
+  it("counts a valid API key against the person who made it, whatever IP it comes from", async () => {
     const { key } = await apiKey();
 
-    expect(await trackerFor("203.0.113.1", key)).toBe(bucketOf(key));
-    expect(await trackerFor("198.51.100.9", key)).toBe(bucketOf(key));
+    expect(await trackerFor("203.0.113.1", key)).toBe(person);
+    expect(await trackerFor("198.51.100.9", key)).toBe(person);
   });
 
-  it("gives a valid OAuth access token its own bucket", async () => {
+  it("counts all of a person's keys and connections together", async () => {
+    const [a, b] = [await apiKey(), await apiKey()];
     const { accessToken } = await oauthConnection();
 
-    expect(await trackerFor("203.0.113.1", accessToken)).toBe(
-      bucketOf(accessToken),
+    expect([
+      await trackerFor("203.0.113.1", a.key),
+      await trackerFor("203.0.113.1", b.key),
+      await trackerFor("203.0.113.1", accessToken),
+    ]).toEqual([person, person, person]);
+  });
+
+  it("counts two people's keys apart", async () => {
+    const { key } = await apiKey();
+    const other = await createAuthenticatedUser(prisma, module, {
+      email: "other@example.com",
+    });
+    const theirs = await apiKeys.create(projectId, other.user.id, {
+      name: "Key",
+    });
+
+    expect(await trackerFor("203.0.113.1", key)).toBe(person);
+    expect(await trackerFor("203.0.113.1", theirs.key)).toBe(
+      `user:${other.user.id}`,
     );
   });
 
-  it("keeps two valid credentials in separate buckets", async () => {
-    const [a, b] = [await apiKey(), await apiKey()];
+  it("counts a valid API key against the client's IP on a route that takes no keys", async () => {
+    const { key } = await apiKey();
 
-    expect(await trackerFor("203.0.113.1", a.key)).not.toBe(
-      await trackerFor("203.0.113.1", b.key),
+    expect(await trackerFor("203.0.113.1", key, routeBehind())).toBe(
+      "203.0.113.1",
+    );
+    expect(
+      await trackerFor("203.0.113.1", key, routeBehind(JwtAuthGuard)),
+    ).toBe("203.0.113.1");
+  });
+
+  it("counts a request that its session signs in against the client's IP, except on the MCP endpoint, which takes no session", async () => {
+    const { key } = await apiKey();
+    const withSession = () =>
+      requestFrom("203.0.113.1", `Bearer ${key}`, "session-token");
+
+    expect(await identity.trackerOf(withSession(), WORLD_ROUTE)).toBe(
+      "203.0.113.1",
+    );
+    expect(await identity.trackerOf(withSession(), MCP_ROUTE)).toBe(person);
+  });
+
+  it("counts an OAuth token against the client's IP on a route that takes API keys only", async () => {
+    const { accessToken } = await oauthConnection();
+
+    expect(await trackerFor("203.0.113.1", accessToken, WORLD_ROUTE)).toBe(
+      "203.0.113.1",
     );
   });
 
@@ -132,7 +198,7 @@ describe("ClientIdentity (integration)", () => {
 
   it("moves an API key to the IP's bucket when it is revoked", async () => {
     const { id, key } = await apiKey();
-    expect(await trackerFor("203.0.113.1", key)).toBe(bucketOf(key));
+    expect(await trackerFor("203.0.113.1", key)).toBe(person);
 
     await apiKeys.revoke(id, projectId);
 
@@ -141,9 +207,7 @@ describe("ClientIdentity (integration)", () => {
 
   it("moves an OAuth token to the IP's bucket when its connection is revoked", async () => {
     const { connectionId, accessToken } = await oauthConnection();
-    expect(await trackerFor("203.0.113.1", accessToken)).toBe(
-      bucketOf(accessToken),
-    );
+    expect(await trackerFor("203.0.113.1", accessToken)).toBe(person);
 
     await connections.revoke(connectionId);
 
@@ -192,15 +256,15 @@ describe("ClientIdentity (integration)", () => {
       expect(tokenLookup).not.toHaveBeenCalled();
     });
 
-    it("gives a key issued in the middle of the flood its own bucket at once", async () => {
+    it("counts a key issued in the middle of the flood against its person at once", async () => {
       await flood(50);
       const { key } = await apiKey();
 
       const tracker = await trackerFor(ip, key);
       await flood(50);
 
-      expect(tracker).toBe(bucketOf(key));
-      expect(await trackerFor(ip, key)).toBe(bucketOf(key));
+      expect(tracker).toBe(person);
+      expect(await trackerFor(ip, key)).toBe(person);
     });
   });
 
@@ -222,15 +286,11 @@ describe("ClientIdentity (integration)", () => {
         data: { revokedAt: new Date(Date.now() - 5 * 60_000) },
       });
       expect(await trackerFor("203.0.113.1", unrecorded)).toBe("203.0.113.1");
-      expect(await trackerFor("203.0.113.1", revokedElsewhere)).toBe(
-        bucketOf(revokedElsewhere),
-      );
+      expect(await trackerFor("203.0.113.1", revokedElsewhere)).toBe(person);
 
       await app.get(LiveCredentials).rebuild();
 
-      expect(await trackerFor("203.0.113.1", unrecorded)).toBe(
-        bucketOf(unrecorded),
-      );
+      expect(await trackerFor("203.0.113.1", unrecorded)).toBe(person);
       expect(await trackerFor("203.0.113.1", revokedElsewhere)).toBe(
         "203.0.113.1",
       );

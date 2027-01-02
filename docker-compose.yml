@@ -27,6 +27,9 @@ services:
   loreum-redis:
     image: redis:7-alpine
     container_name: loreum-redis${CONTAINER_SUFFIX:-}
+    environment:
+      # redis-cli signs in with it, in the health check and by hand.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     ports:
       - "127.0.0.1:${REDIS_PORT}:6379"
     volumes:
@@ -34,11 +37,19 @@ services:
     networks:
       - loreum-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
-    command: redis-server --appendonly yes
+    # An empty password asks for none.
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:-}",
+      ]
     restart: unless-stopped
 
   loreum-opensearch:

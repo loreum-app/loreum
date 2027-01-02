@@ -17,6 +17,8 @@ import type {
 } from "../world-access/world-viewer";
 import {
   isRetryableConflict,
+  isUnstorableText,
+  UNSTORABLE_TEXT_MESSAGE,
   WORLD_BUSY_MESSAGE,
 } from "../common/database-conflicts";
 import type { ReferencesService } from "../references/references.service";
@@ -229,6 +231,8 @@ export function toolErrorMessage(err: unknown, logger: Logger): string {
   } else if (isRetryableConflict(err)) {
     logger.warn("MCP tool rolled back by a concurrent change");
     message = WORLD_BUSY_MESSAGE;
+  } else if (isUnstorableText(err)) {
+    message = UNSTORABLE_TEXT_MESSAGE;
   } else {
     logger.error(
       "Unhandled MCP tool error",

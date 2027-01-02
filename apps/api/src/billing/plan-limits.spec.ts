@@ -21,6 +21,7 @@ import {
   cleanDatabase,
   createAuthenticatedUser,
   createTestApp,
+  withoutStripePrices,
 } from "../test/helpers";
 import { TestMcpClient } from "../test/mcp-client";
 import { WORLD_READ_ONLY_MESSAGE } from "./entitlements.service";
@@ -61,7 +62,9 @@ describe("Plan world limits (integration)", () => {
 
   beforeAll(async () => {
     Object.assign(process.env, STRIPE_ENV);
-    ({ app, prisma, module } = await createTestApp());
+    ({ app, prisma, module } = await createTestApp({
+      override: withoutStripePrices,
+    }));
     stripe = module.get(STRIPE_CLIENT);
     planLimits = module.get(PlanLimitsService);
     module.get(EventEmitter2).on("email.send", (message: OutgoingMessage) => {
@@ -169,6 +172,21 @@ describe("Plan world limits (integration)", () => {
     });
   }
 
+  function keep(world: { id: string }) {
+    return api("put", "/billing/kept-world").send({ projectId: world.id });
+  }
+
+  function deleteWorld(world: { slug: string }) {
+    return request(app.getHttpServer())
+      .delete(`/v1/projects/${world.slug}`)
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrfToken);
+  }
+
+  function daysAfterLaunch(days: number) {
+    return new Date(LAUNCH.getTime() + days * DAY_MS);
+  }
+
   async function readOnlyWorlds() {
     const worlds = await prisma.project.findMany({
       where: { readOnlySince: { not: null } },
@@ -206,6 +224,7 @@ describe("Plan world limits (integration)", () => {
       readOnlyAfter: "2027-01-31T12:00:00.000Z",
       maxProjects: 1,
       keptProjectId: null,
+      nextChoiceAt: null,
       worlds: expect.arrayContaining([
         { id: a.id, name: "A", slug: a.slug, readOnly: false },
         { id: b.id, name: "B", slug: b.slug, readOnly: false },
@@ -216,12 +235,13 @@ describe("Plan world limits (integration)", () => {
       {
         kind: "PLAN_LIMIT_NOTICE",
         periodKey: `${userId}:2027-01-01T12:00:00.000Z`,
+        idempotencyKey: `${userId}:2027-01-01T12:00:00.000Z`,
         to: ["owner@example.test"],
         subject: "Choose the Loreum world you keep editing",
         text:
           "Your Loreum plan now includes 1 world, and you have 3 worlds created since billing started. Worlds you made before then are not affected.\n\n" +
           "Choose the world you want to keep editing by January 31, 2027: http://localhost:3020/account#plan\n\n" +
-          "After that date your other worlds become read-only. Nothing is deleted: you can still open and export every world, and upgrading to Pro makes them all editable again.",
+          "After that date your other worlds become read-only. None of your worlds is deleted: you can still open and export every one, and upgrading to Pro makes them all editable again.",
       },
     ]);
 
@@ -241,6 +261,51 @@ describe("Plan world limits (integration)", () => {
     await addCharacter(b.slug, "Kept").expect(201);
     await addCharacter(old.slug, "Grandfathered").expect(201);
     expect(emails).toHaveLength(1);
+  });
+
+  describe("a notice whose email was never tried", () => {
+    beforeEach(async () => {
+      await proOwnerWithFourWorlds();
+      await stripeSays("canceled");
+      emails = [];
+    });
+
+    it("is emailed by the hourly check", async () => {
+      now = new Date(LAUNCH.getTime() + 60 * 60_000);
+
+      await planLimits.reconcileAll();
+
+      expect(emails).toEqual([
+        expect.objectContaining({
+          kind: "PLAN_LIMIT_NOTICE",
+          periodKey: `${userId}:2027-01-01T12:00:00.000Z`,
+          text: expect.stringContaining(
+            "you have 3 worlds created since billing started",
+          ),
+        }),
+      ]);
+    });
+
+    it("is left alone while the email may still be on its way", async () => {
+      now = new Date(LAUNCH.getTime() + 5 * 60_000);
+      await planLimits.reconcileAll();
+      expect(emails).toEqual([]);
+    });
+
+    it("is not emailed again once a try is recorded", async () => {
+      await prisma.outboundEmail.create({
+        data: {
+          kind: "PLAN_LIMIT_NOTICE",
+          periodKey: `${userId}:2027-01-01T12:00:00.000Z`,
+          recipientCount: 1,
+          subject: "Choose the Loreum world you keep editing",
+          status: "SENT",
+        },
+      });
+      now = new Date(LAUNCH.getTime() + 60 * 60_000);
+      await planLimits.reconcileAll();
+      expect(emails).toEqual([]);
+    });
   });
 
   it("keeps the most recently changed world editable when the owner never chooses", async () => {
@@ -270,6 +335,118 @@ describe("Plan world limits (integration)", () => {
       .expect(200);
 
     expect(await readOnlyWorlds()).toEqual(["A", "C"]);
+  });
+
+  it("lets the owner move their one editable world again only after 30 days", async () => {
+    const { a, b } = await proOwnerWithFourWorlds();
+    await stripeSays("canceled");
+    await keep(a).expect(200);
+    now = daysAfterLaunch(31);
+    await planLimits.reconcileAll();
+    expect((await overLimit()).nextChoiceAt).toBeNull();
+    await keep(b).expect(200);
+
+    const refused = await keep(a).expect(409);
+
+    expect(refused.body.message).toBe(
+      "You can choose another world on March 3, 2027.",
+    );
+    expect(await readOnlyWorlds()).toEqual(["A", "C"]);
+    expect((await overLimit()).nextChoiceAt).toBe("2027-03-03T12:00:00.000Z");
+    // Keeping the same world is no move.
+    await keep(b).expect(200);
+
+    now = daysAfterLaunch(61);
+    expect((await overLimit()).nextChoiceAt).toBeNull();
+    await keep(a).expect(200);
+    expect(await readOnlyWorlds()).toEqual(["B", "C"]);
+  });
+
+  it("lets the owner choose again at once when they deleted the world they moved to", async () => {
+    const { a, b } = await proOwnerWithFourWorlds();
+    await createWorld("D");
+    await stripeSays("canceled");
+    await keep(a).expect(200);
+    now = daysAfterLaunch(31);
+    await planLimits.reconcileAll();
+    await keep(b).expect(200);
+
+    await deleteWorld(b).expect(204);
+
+    await keep(a).expect(200);
+    expect(await readOnlyWorlds()).toEqual(["C", "D"]);
+  });
+
+  describe("a plan that ends again soon after it came back", () => {
+    it("makes the worlds read-only at once when the 30 days are used up", async () => {
+      const { b } = await proOwnerWithFourWorlds();
+      await stripeSays("canceled");
+      await keep(b).expect(200);
+      now = daysAfterLaunch(31);
+      await planLimits.reconcileAll();
+      await stripeSays("active");
+      expect(await readOnlyWorlds()).toEqual([]);
+      emails = [];
+
+      now = daysAfterLaunch(61);
+      await stripeSays("canceled");
+
+      expect(await readOnlyWorlds()).toEqual(["A", "C"]);
+      expect(emails.map((email) => email.text)).toEqual([
+        "Your Loreum plan now includes 1 world, and you have 3 worlds created since billing started. Worlds you made before then are not affected.\n\n" +
+          "Your other worlds are read-only now. Your account page shows which one you keep editing: http://localhost:3020/account#plan\n\n" +
+          "None of your worlds is deleted: you can still open and export every one, and upgrading to Pro makes them all editable again.",
+      ]);
+    });
+
+    it("gives the days that were left", async () => {
+      await proOwnerWithFourWorlds();
+      await stripeSays("canceled");
+      now = daysAfterLaunch(10);
+      await stripeSays("active");
+
+      now = daysAfterLaunch(40);
+      await stripeSays("canceled");
+
+      expect((await overLimit()).readOnlyAfter).toBe(
+        daysAfterLaunch(60).toISOString(),
+      );
+      expect(await readOnlyWorlds()).toEqual([]);
+    });
+
+    it("keeps the 30 days between moves of the editable world", async () => {
+      const { a, b } = await proOwnerWithFourWorlds();
+      await stripeSays("canceled");
+      await keep(a).expect(200);
+      now = daysAfterLaunch(31);
+      await planLimits.reconcileAll();
+      await keep(b).expect(200);
+      await stripeSays("active");
+      now = daysAfterLaunch(33);
+      await stripeSays("canceled");
+
+      await keep(a).expect(409);
+
+      expect(await readOnlyWorlds()).toEqual(["A", "C"]);
+    });
+
+    it("gives 30 days again once a plan covered the worlds for 90 days", async () => {
+      const { b } = await proOwnerWithFourWorlds();
+      await stripeSays("canceled");
+      await keep(b).expect(200);
+      now = daysAfterLaunch(31);
+      await planLimits.reconcileAll();
+      await stripeSays("active");
+
+      now = daysAfterLaunch(121);
+      await stripeSays("canceled");
+
+      expect(await overLimit()).toMatchObject({
+        readOnlyAfter: daysAfterLaunch(151).toISOString(),
+        keptProjectId: null,
+      });
+      expect(await readOnlyWorlds()).toEqual([]);
+    });
   });
 
   it("makes every world editable again and ends the notice when the owner upgrades", async () => {
@@ -396,6 +573,7 @@ describe("Plan world limits (integration)", () => {
       readOnlyAfter: "2027-01-31T12:00:00.000Z",
       maxProjects: 1,
       keptProjectId: null,
+      nextChoiceAt: null,
       worlds: expect.arrayContaining([
         { id: a.id, name: "A", slug: "a", readOnly: false },
         { id: b.id, name: "B", slug: "b", readOnly: false },
@@ -417,6 +595,63 @@ describe("Plan world limits (integration)", () => {
   });
 
   describe("when billing first starts", () => {
+    /** Another account on a plan nobody pays Stripe for. */
+    async function unpaidPlan() {
+      const { user } = await createAuthenticatedUser(prisma, module, {
+        email: "ravi@example.test",
+      });
+      await prisma.subscription.create({
+        data: { userId: user.id, plan: "PRO", status: "ACTIVE" },
+      });
+      return user.id;
+    }
+
+    it("refuses to start while an account has a paid plan without a Stripe subscription", async () => {
+      const id = await unpaidPlan();
+
+      await expect(planLimits.onApplicationBootstrap()).rejects.toThrow(
+        `1 account has a paid plan without a Stripe subscription: ${id}.`,
+      );
+
+      expect(await prisma.billingStart.count()).toBe(0);
+    });
+
+    it("refuses when the account's complimentary plan is a lower one", async () => {
+      const id = await unpaidPlan();
+      await prisma.subscription.update({
+        where: { userId: id },
+        data: { plan: "TEAM" },
+      });
+      await prisma.complimentaryPlan.create({
+        data: { userId: id, plan: "PRO" },
+      });
+
+      await expect(planLimits.onApplicationBootstrap()).rejects.toThrow(id);
+    });
+
+    it("starts when a complimentary plan covers the account, or its plan ended", async () => {
+      const id = await unpaidPlan();
+      await prisma.complimentaryPlan.create({
+        data: { userId: id, plan: "PRO" },
+      });
+      await prisma.subscription.create({
+        data: { userId, plan: "PRO", status: "CANCELED" },
+      });
+
+      await planLimits.onApplicationBootstrap();
+
+      expect(await prisma.billingStart.count()).toBe(1);
+    });
+
+    it("starts again without the check, which only the first start makes", async () => {
+      await planLimits.recordBillingStart();
+      await unpaidPlan();
+
+      await expect(
+        planLimits.onApplicationBootstrap(),
+      ).resolves.toBeUndefined();
+    });
+
     it("grandfathers every world that exists, including ones the previous release made with the column's default", async () => {
       // Inserted the way a release that predates the grandfathered column
       // inserts a world during the deploy: without setting it.
@@ -550,6 +785,32 @@ describe("Plan world limits (integration)", () => {
       await api("patch", `/projects/${world.slug}`)
         .send({ theme: "fantasy" })
         .expect(403);
+    });
+
+    it("can be made private, and not opened up again", async () => {
+      const change = (body: object) =>
+        api("patch", `/projects/${world.slug}`).send(body);
+      await prisma.project.update({
+        where: { id: world.id },
+        data: { visibility: "PUBLIC" },
+      });
+
+      const mixed = await change({
+        visibility: "PRIVATE",
+        name: "Renamed",
+      }).expect(403);
+      expect(mixed.body.message).toBe(WORLD_READ_ONLY_MESSAGE);
+      await change({ visibility: "UNLISTED" }).expect(200);
+      await change({ visibility: "PUBLIC" }).expect(403);
+      await change({ visibility: "PRIVATE" }).expect(200);
+      await change({ visibility: "UNLISTED" }).expect(403);
+
+      expect(
+        await prisma.project.findUniqueOrThrow({
+          where: { id: world.id },
+          select: { visibility: true, name: true },
+        }),
+      ).toEqual({ visibility: "PRIVATE", name: "A" });
     });
 
     it("refuses image uploads", async () => {

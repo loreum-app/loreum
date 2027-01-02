@@ -147,8 +147,9 @@ export function socketUrl(app: INestApplication): string {
 export function openSocket(
   app: INestApplication,
   origin: string | undefined = WEB_ORIGIN,
+  headers: Record<string, string> = {},
 ): WebSocket {
-  return new WebSocket(socketUrl(app), { origin });
+  return new WebSocket(socketUrl(app), { origin, headers });
 }
 
 /** The status an upgrade request got: 101 when the socket opened. */

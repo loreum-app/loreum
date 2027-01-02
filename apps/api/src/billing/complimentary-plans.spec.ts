@@ -271,17 +271,17 @@ describe("Complimentary plans (integration)", () => {
     });
   });
 
-  it("keeps an admin's storage override over a complimentary plan", async () => {
+  it("keeps an admin's larger storage limit over a complimentary plan", async () => {
     await prisma.user.update({
       where: { id: owner.id },
-      data: { imageStorageOverrideBytes: BigInt(2 * GB) },
+      data: { imageStorageOverrideBytes: BigInt(20 * GB) },
     });
 
     await grant({ plan: "PRO" }).expect(200);
 
     expect((await ownerBilling()).imageStorage).toEqual({
       usedBytes: 0,
-      limitBytes: 2 * GB,
+      limitBytes: 20 * GB,
       source: "override",
     });
   });

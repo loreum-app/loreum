@@ -10,7 +10,7 @@ import {
 } from "vitest";
 import request from "supertest";
 import nock from "nock";
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { PrismaService } from "../prisma/prisma.service";
@@ -141,6 +141,7 @@ describe("Sign-in providers (integration)", () => {
     provider: "google" | "discord" | "linkedin",
     userAgent = "test-browser",
     returnTo?: string,
+    signedInCookie?: string,
   ): Promise<request.Response> {
     const start = await request(app.getHttpServer())
       .get(`/v1/auth/${provider}`)
@@ -159,9 +160,11 @@ describe("Sign-in providers (integration)", () => {
       .query({ code: "provider-code", state: state! })
       .set(
         "Cookie",
-        returnToCookie
-          ? `${stateCookieName}=${stateCookie}; return_to=${returnToCookie}`
-          : `${stateCookieName}=${stateCookie}`,
+        [
+          `${stateCookieName}=${stateCookie}`,
+          ...(returnToCookie ? [`return_to=${returnToCookie}`] : []),
+          ...(signedInCookie ? [signedInCookie] : []),
+        ].join("; "),
       )
       .set("User-Agent", userAgent)
       .expect(302);
@@ -379,6 +382,75 @@ describe("Sign-in providers (integration)", () => {
         .get("/v1/auth/me")
         .set("Cookie", `auth_token=${cookiesFrom(normalWindow)["auth_token"]}`)
         .expect(200);
+    });
+
+    it("ends the session that signing in again replaces in the same browser, and no other", async () => {
+      const claims = {
+        sub: "google-11",
+        email: "merry@shire.example",
+        email_verified: true,
+      };
+      mockGoogle(claims);
+      const laptop = cookiesFrom(await runFlow("google"))["auth_token"];
+      mockGoogle(claims);
+      const first = cookiesFrom(await runFlow("google"))["auth_token"];
+      mockGoogle(claims);
+      const second = cookiesFrom(
+        await runFlow("google", undefined, undefined, `auth_token=${first}`),
+      )["auth_token"];
+
+      const statuses = [];
+      for (const token of [laptop, first, second]) {
+        const res = await request(app.getHttpServer())
+          .get("/v1/auth/me")
+          .set("Cookie", `auth_token=${token}`);
+        statuses.push(res.status);
+      }
+      expect(statuses).toEqual([200, 401, 200]);
+    });
+
+    it("logs sign-ins, refusals, and sign-outs without an address, name, or token", async () => {
+      const lines: string[] = [];
+      for (const level of ["log", "warn"] as const) {
+        vi.spyOn(Logger.prototype, level).mockImplementation((message) => {
+          lines.push(String(message));
+        });
+      }
+      mockGoogle({
+        sub: "google-12",
+        name: "Peregrin Took",
+        email: "peregrin@shire.example",
+        email_verified: true,
+      });
+      const cookies = cookiesFrom(await runFlow("google"));
+      mockLinkedIn({ sub: "linkedin-12", email: "peregrin@shire.example" });
+      await runFlow("linkedin");
+      await request(app.getHttpServer())
+        .post("/v1/auth/logout")
+        .set(
+          "Cookie",
+          `auth_token=${cookies["auth_token"]}; csrf_token=${cookies["csrf_token"]}`,
+        )
+        .set("x-csrf-token", decodeURIComponent(cookies["csrf_token"]!))
+        .expect(204);
+
+      const user = await prisma.user.findFirstOrThrow({
+        select: { id: true, sessions: { select: { id: true } } },
+      });
+      const session = user.sessions[0]!.id;
+      expect(lines.filter((line) => line.startsWith("sign-"))).toEqual([
+        expect.stringMatching(
+          new RegExp(
+            `^sign-in provider=google user=${user.id} session=${session} ip=\\S+$`,
+          ),
+        ),
+        expect.stringMatching(
+          /^sign-in refused provider=linkedin reason=account_exists ip=\S+$/,
+        ),
+        `sign-out user=${user.id} session=${session}`,
+      ]);
+      expect(lines.join("\n")).not.toMatch(/peregrin|took|shire\.example/i);
+      expect(lines.join("\n")).not.toContain(cookies["auth_token"]);
     });
 
     it("refuses a callback whose state cookie was issued more than 10 minutes ago, before contacting Discord", async () => {

@@ -189,6 +189,27 @@ describe("Edge cache purges (integration)", () => {
     ]);
   });
 
+  it("refuses an image at any other spelling of its address, and keeps the refusal out of caches", async () => {
+    const slug = await world("PUBLIC");
+    const imageId = await inGallery(slug);
+    const encoded = `%${imageId.charCodeAt(0).toString(16)}${imageId.slice(1)}`;
+    const spellings = [
+      `/v1/images/${imageId}/`,
+      `/v1/images/${imageId}/?w=160`,
+      `/v1/Images/${imageId}`,
+      `/V1/images/${imageId}`,
+      `/v1/images/${encoded}`,
+    ];
+
+    const answers = [];
+    for (const path of spellings) {
+      const res = await request(app.getHttpServer()).get(path);
+      answers.push([path, res.status, res.headers["cache-control"]]);
+    }
+
+    expect(answers).toEqual(spellings.map((path) => [path, 400, "no-store"]));
+  });
+
   it("purges a world's images when it goes from public to private", async () => {
     const slug = await world("PUBLIC");
     const imageId = await imageIn(slug);

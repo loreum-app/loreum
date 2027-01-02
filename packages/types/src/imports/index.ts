@@ -206,6 +206,7 @@ export interface WorldImport {
   };
   /** Why the last read, save, or undo stopped. */
   error: string | null;
+  /** Empty in the list of imports, as is `tables`. */
   choices: ImportChoices;
   tables: ImportTable[];
   /** Only while READY. */

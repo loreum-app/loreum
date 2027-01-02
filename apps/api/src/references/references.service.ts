@@ -3,7 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { StoryCutoff } from "../projects/story-cutoff";
+import {
+  showAsOf,
+  shownNumber,
+  type StoryCutoff,
+} from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
 import {
   parseReferences,
@@ -247,13 +251,14 @@ export class ReferencesService {
     });
     // Mentions in records the reader may not see are left out.
     const shown = pointing.filter((r) => !reader.hides(r.sourceId));
-    if (!reader.restricted) return this.groupWithSnippets(shown);
+    if (!reader.restricted) return this.groupWithSnippets(shown, null);
     const sections = await reader.sectionsNow(
       shown.flatMap((r) => r.sectionId ?? []),
     );
     return this.groupWithSnippets(
       shown,
       new Map(sections.map(({ id, body }) => [id, body])),
+      reader.hidden,
     );
   }
 
@@ -475,9 +480,11 @@ export class ReferencesService {
      * The words of the sections a restricted reader may see, by id. A
      * reference in any other section is left out. Null for authors.
      */
-    sections: ReadonlyMap<string, string> | null = null,
+    sections: ReadonlyMap<string, string> | null,
+    /** Names each record as the reader knows it. */
+    hidden: StoryCutoff | null = null,
   ): Promise<Backlink[]> {
-    const sources = await this.loadSources(refs);
+    const sources = await this.loadSources(refs, hidden);
     const out = new Map<string, Backlink>();
     const texts = new Map<string, Map<string, string>>();
 
@@ -529,10 +536,12 @@ export class ReferencesService {
   /**
    * Display and link data for the records the references were written in.
    * While quests are off, theirs are left out, and so are quests and
-   * conversations from every list built from it.
+   * conversations from every list built from it. With `hidden`, each record
+   * has the name, address, and number that the reader sees.
    */
   async loadSources(
     refs: readonly { sourceModel: string; sourceId: string }[],
+    hidden: StoryCutoff | null = null,
   ): Promise<Map<string, SourceInfo>> {
     const shown = (model: SourceModel) =>
       this.config.quests.enabled ||
@@ -545,7 +554,8 @@ export class ReferencesService {
       ),
     ];
     const out = new Map<string, SourceInfo>();
-    const put = (info: SourceInfo) => out.set(`${info.model}:${info.id}`, info);
+    const put = (info: SourceInfo) =>
+      out.set(`${info.model}:${info.id}`, showAsOf(hidden, info));
     const base = {
       slug: null,
       entityType: null,
@@ -698,7 +708,7 @@ export class ReferencesService {
         ...base,
         model: "Scene",
         id: s.id,
-        title: s.title ?? `Scene ${s.sequenceNumber}`,
+        title: s.title ?? `Scene ${shownNumber(hidden, s)}`,
         parent: {
           model: "Work",
           id: work.id,

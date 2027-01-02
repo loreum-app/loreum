@@ -37,6 +37,8 @@ import {
 import { AccessChanges } from "../collab/access-changes";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import { ConnectionsService } from "../oauth/connections.service";
 import { hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
@@ -54,7 +56,8 @@ import {
   enabledOAuthProviders,
   OAUTH_PROVIDER_NAMES,
 } from "../auth/oauth/providers";
-import { addressLimitKey, InviteCodes } from "./invite-codes";
+import { addressLimitKey } from "../auth/services/email-code-limits";
+import { InviteCodes } from "./invite-codes";
 import {
   inviteCodeEmail,
   inviteEmail,
@@ -67,6 +70,13 @@ import { roleLabel, withArticle } from "./member-labels";
 import { sameText } from "../common/utils/same-text";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The switches of a player who joins, the columns' own defaults. */
+const DEFAULT_ABILITIES = {
+  canComment: true,
+  canPartyNotes: true,
+  canConnectAi: false,
+};
 
 /**
  * Invite emails one account may have Loreum send in a day, counting
@@ -130,6 +140,8 @@ export class MembersService {
     private codes: InviteCodes,
     private visibilityVersions: VisibilityVersions,
     private accessChanges: AccessChanges,
+    private apiKeys: ApiKeysService,
+    private connections: ConnectionsService,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -146,7 +158,7 @@ export class MembersService {
         orderBy: { createdAt: "asc" },
       }),
       viewer.isAdmin ? this.liveInvites(project.id) : Promise.resolve([]),
-      // The owner's plan and its counts are for the people who manage members.
+      // Counted for everyone who manages members; only the owner gets the plan.
       viewer.isAdmin
         ? this.entitlements.memberAllowance(
             this.prisma,
@@ -161,6 +173,7 @@ export class MembersService {
         : Promise.resolve(null),
     ]);
     const showEmail = viewer.isAdmin;
+    const isOwner = viewer.role === "OWNER";
     const billingEnabled = this.config.billing.enabled;
     const ownerView: WorldMemberView = {
       id: null,
@@ -171,7 +184,7 @@ export class MembersService {
       avatarUrl: owner.avatarUrl,
       role: "OWNER",
       isAdmin: true,
-      usesSeat: viewer.isAdmin ? true : null,
+      usesSeat: isOwner ? true : null,
       status: "ACTIVE",
       characters: [],
       abilities: { comment: true, partyNotes: true, connectAi: true },
@@ -181,7 +194,7 @@ export class MembersService {
     const members = [
       ownerView,
       ...rows.map((row) => ({
-        ...memberView(row, showEmail, billingEnabled),
+        ...memberView(row, { email: showEmail, seat: isOwner }, billingEnabled),
         overLimit: limits?.members.get(row.id) ?? null,
       })),
     ].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
@@ -195,7 +208,8 @@ export class MembersService {
       },
       members,
       invites: await this.inviteViews(viewer, invites),
-      allowance,
+      allowance: isOwner ? allowance : null,
+      playerPlaces: allowance?.players ?? null,
       limitNotice: limits && {
         readOnlyAfter: limits.readOnlyAfter.toISOString(),
         passed: this.clock.now() >= limits.readOnlyAfter,
@@ -298,6 +312,8 @@ export class MembersService {
             kind: true,
             theme: true,
             updatedAt: true,
+            readOnlySince: true,
+            owner: { select: PERSON_SELECT },
           },
         },
       },
@@ -321,9 +337,11 @@ export class MembersService {
           description: project.description,
           kind: project.kind,
           theme: project.theme,
+          ownerName: displayName(project.owner),
           role,
           isAdmin: role === "AUTHOR" && isAdmin && inEffect === "ACTIVE",
           status: inEffect,
+          worldReadOnly: this.entitlements.isReadOnly(project),
         };
       });
   }
@@ -492,7 +510,8 @@ export class MembersService {
   /**
    * What the invite page shows before someone accepts. `viewer` is the
    * signed-in, verified account, if any. Anyone holding the link can read
-   * this, so it shows the invited address only masked.
+   * this, so it shows the invited address only masked, and once the invite no
+   * longer works it says only why, except to someone who belongs to the world.
    */
   async preview(
     token: string,
@@ -519,13 +538,15 @@ export class MembersService {
             status: { not: "REMOVED" },
           },
         })) > 0);
+    const state = this.inviteState(invite);
+    if (state !== "open" && !belongs) return { state };
     return {
       world: { name, kind },
       role: invite.role,
       isAdmin: invite.isAdmin,
       invitedBy: displayName(invite.createdBy),
       character: invite.character ? { name: invite.character.name } : null,
-      state: this.inviteState(invite),
+      state,
       emailLock: invite.email
         ? {
             hint: maskEmail(invite.email),
@@ -648,12 +669,19 @@ export class MembersService {
         // A returning member starts without an earlier notice's choice.
         keptOverLimit: false,
       };
+      // Ended again for a member whose membership ended in a release that
+      // kept their keys and AI apps, or who was making one as it ended.
+      if (existing) await this.endCredentials(tx, project.id, userId);
       const member = existing
         ? await tx.worldMember.update({
             where: { id: existing.id },
-            // Undoing a change from before this doesn't bring back what
-            // they knew then; see restorableGrants.
-            data: { ...joined, rejoinedAt: this.clock.now() },
+            data: {
+              ...joined,
+              ...DEFAULT_ABILITIES,
+              // Undoing a change from before this doesn't bring back what
+              // they knew then; see restorableGrants.
+              rejoinedAt: this.clock.now(),
+            },
           })
         : await tx.worldMember.create({
             data: { projectId: project.id, userId, ...joined },
@@ -840,7 +868,11 @@ export class MembersService {
         include: MEMBER_INCLUDE,
       });
       return {
-        view: memberView(updated, true, this.config.billing.enabled),
+        view: memberView(
+          updated,
+          { email: true, seat: true },
+          this.config.billing.enabled,
+        ),
         opened,
       };
     });
@@ -882,31 +914,71 @@ export class MembersService {
         },
         include: MEMBER_INCLUDE,
       });
-      return memberView(updated, true, this.config.billing.enabled);
+      return memberView(
+        updated,
+        { email: true, seat: viewer.role === "OWNER" },
+        this.config.billing.enabled,
+      );
     });
   }
 
   /**
    * Removes a member. Admins remove players; only the owner removes an
-   * Author/GM, including one with admin rights. Their characters stay in
-   * the world with no player, and their history stays theirs. The row is
-   * kept as REMOVED so an invite can bring them back; what they knew
-   * themselves, rather than through a character, is forgotten.
+   * Author/GM, including one with admin rights.
    */
   async remove(viewer: WorldViewer, memberId: string): Promise<void> {
-    const { project } = viewer;
-    const opened = await this.prisma.$transaction(async (tx) => {
-      await lockAccount(tx, project.ownerId);
-      const member = await this.findMember(tx, project.id, memberId);
+    await this.endMembership(viewer.project, async (tx) => {
+      const member = await this.findMember(tx, viewer.project.id, memberId);
       if (member.role === "AUTHOR" && viewer.role !== "OWNER") {
         throw new ForbiddenException(
-          `Only the world's owner can remove ${withArticle(roleLabel(project.kind, "AUTHOR"))}.`,
+          `Only the world's owner can remove ${withArticle(roleLabel(viewer.project.kind, "AUTHOR"))}.`,
         );
       }
+      return member;
+    });
+  }
+
+  /** Ends the caller's own membership. The owner can only delete the world. */
+  async leave(viewer: WorldViewer): Promise<void> {
+    const { project, principal } = viewer;
+    if (viewer.role === "OWNER") {
+      throw new ForbiddenException(
+        `You own ${project.name}, so you can't leave it.`,
+      );
+    }
+    await this.endMembership(project, async (tx) => {
+      const member = await this.lockMembership(
+        tx,
+        project.id,
+        principal.userId,
+      );
+      if (!member || member.status === "REMOVED") {
+        throw new NotFoundException("Member not found");
+      }
+      return member;
+    });
+  }
+
+  /**
+   * Ends the membership that `find` returns, locked. Their characters stay
+   * in the world with no player, and their history stays theirs. The row is
+   * kept as REMOVED so an invite can bring them back; what they knew
+   * themselves, rather than through a character, is forgotten. Their API
+   * keys and AI apps for the world end for good: whoever comes back makes
+   * new ones, once an admin lets them.
+   */
+  private async endMembership(
+    project: { id: string; ownerId: string },
+    find: (tx: Tx) => Promise<{ id: string; userId: string }>,
+  ): Promise<void> {
+    const opened = await this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, project.ownerId);
+      const member = await find(tx);
       await tx.characterAssignment.deleteMany({
         where: { memberId: member.id },
       });
       await tx.knowledgeGrant.deleteMany({ where: { memberId: member.id } });
+      await this.endCredentials(tx, project.id, member.userId);
       await tx.worldMember.update({
         where: { id: member.id },
         data: {
@@ -922,6 +994,16 @@ export class MembersService {
     await this.visibilityVersions.changed(project.id);
     await this.accessChanges.publish({ ownerId: project.ownerId });
     await this.notifyIfOpened(project.ownerId, opened);
+  }
+
+  /** Ends the API keys and AI apps a person has for a world. */
+  private async endCredentials(
+    tx: Tx,
+    projectId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.apiKeys.revokeAllOf({ projectId, userId }, tx);
+    await this.connections.revokeAllOf({ projectId, userId }, tx);
   }
 
   /**
@@ -969,7 +1051,11 @@ export class MembersService {
         where: { id: member.id },
         include: MEMBER_INCLUDE,
       });
-      return memberView(updated, viewer.isAdmin, this.config.billing.enabled);
+      return memberView(
+        updated,
+        { email: viewer.isAdmin, seat: viewer.role === "OWNER" },
+        this.config.billing.enabled,
+      );
     });
   }
 
@@ -1181,7 +1267,7 @@ export class MembersService {
     await tx.$queryRaw`SELECT 1 FROM "world_members" WHERE "projectId" = ${projectId} AND "userId" = ${userId} FOR UPDATE`;
     return tx.worldMember.findUnique({
       where: { projectId_userId: { projectId, userId } },
-      select: { id: true, status: true },
+      select: { id: true, userId: true, status: true },
     });
   }
 
@@ -1252,7 +1338,7 @@ function assertAuthorSeat(allowance: MemberAllowance, kind: WorldKind): void {
         : `${total === 1 ? `The plan's one ${label} seat is` : `All ${total} ${label} seats are`} in use.`;
     throw new ForbiddenException(
       allowance.planSource === "paid"
-        ? `${full} The world's owner can add a seat on their account page.`
+        ? `${full} The world's owner can add a seat on the Members page.`
         : `${full}${total === 0 ? "" : " Remove someone to free a seat."}`,
     );
   }
@@ -1300,7 +1386,7 @@ function plural(label: string): string {
 
 function memberView(
   row: MemberRow,
-  forAdmin: boolean,
+  shows: { email: boolean; seat: boolean },
   billingEnabled: boolean,
 ): WorldMemberView {
   const status =
@@ -1315,12 +1401,12 @@ function memberView(
     userId: row.user.id,
     name: displayName(row.user),
     username: row.user.username,
-    email: forAdmin ? row.user.email : null,
+    email: shows.email ? row.user.email : null,
     avatarUrl: row.user.avatarUrl,
     role: row.role,
     // A READ_ONLY member keeps the switch but can't use it.
     isAdmin: row.role === "AUTHOR" && row.isAdmin && status === "ACTIVE",
-    usesSeat: forAdmin ? row.role === "AUTHOR" && !row.grandfathered : null,
+    usesSeat: shows.seat ? row.role === "AUTHOR" && !row.grandfathered : null,
     status,
     characters: row.characters.map((c): MemberCharacter => c.entity),
     // Abilities are players' switches; Authors/GMs have them all.

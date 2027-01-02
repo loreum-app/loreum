@@ -1,28 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type {
   BillingSummary,
   ImageStorageUsage,
+  HistoryCut,
   MemberLimitNotice,
   OverLimitNotice,
+  PaidPlan,
+  PaidSubscription,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
 import {
-  changeStorage,
   formatBillingDate,
-  moveToTeam,
+  formatCents,
   openBillingPortal,
+  openPayment,
+  paidPlanOf,
   planName,
   type ShowBilling,
+  suggestedTeamSeats,
 } from "@/lib/billing";
 import { roleLabel } from "@/lib/members";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
+import { useBusyUntilBack } from "@/lib/use-busy-until-back";
+import { useCheckoutConfirmation } from "@/lib/use-checkout-confirmation";
 import { SignalPanel } from "@/components/signal-panel";
-import { ConfirmMemberDialog } from "@/components/members/member-dialogs";
+import { historyCutText } from "./plan-limit-banners";
+import { PlanChangeDialog } from "./plan-change-dialog";
 import { SeatControls } from "./seat-controls";
 
 /**
@@ -42,11 +50,19 @@ export function BillingPanel({
   checkoutReturned: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useBusyUntilBack<"portal">();
   const subscription = billing?.subscription;
+  const paidPlan = paidPlanOf(subscription ?? null);
+  const awaitingPlan =
+    checkoutReturned &&
+    billing?.billingEnabled === true &&
+    !billing.subscription;
+  const confirming = useCheckoutConfirmation(awaitingPlan, () =>
+    api<BillingSummary>("/billing/me").then(onChange),
+  );
 
   const manage = async () => {
-    setOpening(true);
+    setOpening("portal");
     setError(null);
     try {
       await openBillingPortal();
@@ -54,13 +70,13 @@ export function BillingPanel({
       setError(
         err instanceof ApiError ? err.message : "Couldn't open billing.",
       );
-      setOpening(false);
+      setOpening(null);
     }
   };
 
-  // After a refusal, the control for seats or for the move to Team is gone
-  // when the account turns out to be on another plan, so the panel says why.
-  const showSeats: ShowBilling = (next, refusal) => {
+  // After a refusal, the control that asked is gone when the account turns
+  // out to be on another plan, so the panel says why.
+  const showPlan: ShowBilling = (next, refusal) => {
     const samePlan = next.subscription?.plan === billing?.subscription?.plan;
     setError(refusal !== undefined && !samePlan ? refusal : null);
     onChange(next);
@@ -74,6 +90,7 @@ export function BillingPanel({
       {billing?.membersOverLimit && (
         <MembersOverLimitPanel notice={billing.membersOverLimit} />
       )}
+      {billing?.historyCut && <HistoryCutPanel cut={billing.historyCut} />}
       <SignalPanel label="Plan">
         <div className="p-6">
           {billing ? (
@@ -97,42 +114,45 @@ export function BillingPanel({
                   )
                 )}
               </p>
-              {checkoutReturned && billing.plan === "FREE" && (
-                <p className="mt-2 text-sm leading-relaxed">
-                  Thanks for subscribing. Your plan shows here once Stripe
-                  confirms the payment, usually within a minute; reload the page
-                  to check.
+              {checkoutReturned && (confirming || subscription) && (
+                <p role="status" className="mt-2 text-sm leading-relaxed">
+                  {confirming === "waiting"
+                    ? "Thanks for subscribing. Your new plan shows here in a moment."
+                    : confirming === "slow"
+                      ? "Your new plan isn't here yet. Reload this page in a minute."
+                      : `Thanks for subscribing. You're on ${planName(billing.plan)} now.`}
                 </p>
               )}
+              {subscription && (
+                <UnfinishedPayment
+                  subscription={subscription}
+                  onChange={onChange}
+                />
+              )}
               <PlanDescription billing={billing} onChange={onChange} />
-              <TeamSeats billing={billing} onChange={showSeats} />
+              <TeamSeats billing={billing} onChange={showPlan} />
               <ImageStorageMeter usage={billing.imageStorage} />
-              {subscription &&
-                subscription.plan !== "FREE" &&
-                subscription.billingInterval &&
-                billing.limits.addonBlockBytes && (
-                  <StorageAddon
-                    blocks={subscription.addonBlocks}
-                    blockBytes={billing.limits.addonBlockBytes}
-                    plan={subscription.plan}
-                    interval={subscription.billingInterval}
-                    onChange={onChange}
-                  />
-                )}
+              {paidPlan && billing.planLimits.addonBlockBytes && (
+                <StorageAddon
+                  plan={paidPlan}
+                  blockBytes={billing.planLimits.addonBlockBytes}
+                  onChange={onChange}
+                />
+              )}
               {billing.billingEnabled && (
                 <div className="mt-5 flex flex-wrap gap-3 border-t pt-4">
                   {billing.canManageBilling && (
                     <Button
                       variant="outline"
-                      disabled={opening}
+                      disabled={opening !== null}
                       onClick={manage}
                     >
                       {opening ? "Opening..." : "Manage billing"}
                     </Button>
                   )}
-                  {!billing.subscription && !billing.complimentary && (
+                  {!subscription && !confirming && canBuyMore(billing) && (
                     <Link href="/pricing" className={buttonVariants()}>
-                      See Pro
+                      {billing.complimentary ? "See Team" : "See Pro"}
                     </Link>
                   )}
                 </div>
@@ -150,6 +170,119 @@ export function BillingPanel({
       </SignalPanel>
     </div>
   );
+}
+
+/** Whether an account that pays for nothing can buy a higher plan. */
+function canBuyMore({ complimentary, teamAvailable }: BillingSummary): boolean {
+  return !complimentary || (complimentary.plan === "PRO" && teamAvailable);
+}
+
+/**
+ * A payment the owner still has to make, with the button to Stripe's page for
+ * it: a failed renewal, or the payment a plan change waits for. Stripe's page
+ * doesn't lead back, so the plan is read again when the owner returns.
+ */
+function UnfinishedPayment({
+  subscription,
+  onChange,
+}: {
+  subscription: PaidSubscription;
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const [opening, setOpening] = useBusyUntilBack<"payment">();
+  const [error, setError] = useState<string | null>(null);
+  const pastDue = subscription.status === "PAST_DUE";
+  const owes = pastDue || subscription.changePayBy !== null;
+
+  useEffect(() => {
+    if (!owes) return;
+    const refresh = () => {
+      // A failed read leaves the page as it is; the button still works.
+      api<BillingSummary>("/billing/me")
+        .then(onChange)
+        .catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [owes, onChange]);
+
+  if (!owes) return null;
+
+  const pay = async () => {
+    setOpening("payment");
+    setError(null);
+    try {
+      await openPayment(onChange);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't open the payment.",
+      );
+      setOpening(null);
+    }
+  };
+
+  return (
+    <div
+      role="alert"
+      className="mt-4 space-y-3 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm"
+    >
+      <p>
+        {pastDue
+          ? `Your last payment didn't go through. Pay it to keep ${planName(subscription.plan)}.`
+          : waitingChange(subscription)}
+      </p>
+      <Button size="sm" disabled={opening !== null} onClick={pay}>
+        {opening ? "Opening..." : pastDue ? "Pay now" : "Finish payment"}
+      </Button>
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+/** What the change that waits for its payment is, its cost, and the deadline. */
+function waitingChange(subscription: PaidSubscription): string {
+  const { pendingChange, changePayBy } = subscription;
+  const payBy = new Date(changePayBy!).toLocaleString("en-US", {
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  if (!pendingChange) {
+    return `Your plan change is waiting for your payment. Pay by ${payBy}.`;
+  }
+  const { plan, billingInterval, seats, addonBlocks, amountDue } =
+    pendingChange;
+  const parts: string[] = [];
+  if (plan !== subscription.plan) {
+    parts.push(
+      plan === "TEAM"
+        ? `move to Team with ${countOf(seats, "seat")}`
+        : `move to ${planName(plan)}`,
+    );
+  } else if (seats !== subscription.seats) {
+    parts.push(`change to ${countOf(seats, "seat")}`);
+  }
+  if (billingInterval !== subscription.billingInterval) {
+    parts.push(
+      `switch to ${billingInterval === "year" ? "yearly" : "monthly"} billing`,
+    );
+  }
+  if (addonBlocks !== subscription.addonBlocks) {
+    parts.push(`change to ${countOf(addonBlocks, "block")} of extra storage`);
+  }
+  const what = parts.length > 0 ? parts.join(" and ") : "plan change";
+  return amountDue === null
+    ? `Your ${what} is waiting for your payment. Pay by ${payBy}.`
+    : `Your ${what} costs ${formatCents(amountDue)}. Pay by ${payBy}.`;
+}
+
+function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 const EXCEPT_CO_AUTHORS =
@@ -170,15 +303,29 @@ function PlanDescription({
       complimentary.plan === "TEAM" && complimentary.seats > 1
         ? ` for ${complimentary.seats} seats`
         : "";
+    const paid = billing.subscription;
     return (
-      <p className={text}>
-        {complimentary.endsAt
-          ? `The Loreum team gave you ${name}${seats} until ${formatBillingDate(complimentary.endsAt)}, at no charge.`
-          : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
-        {billing.billingEnabled
-          ? "Every feature and limit of the plan applies."
-          : `Loreum is in early access, so every feature is open to you${complimentary.plan === "TEAM" ? "" : EXCEPT_CO_AUTHORS}, and your image storage is the plan's allowance.`}
-      </p>
+      <>
+        <p className={text}>
+          {complimentary.endsAt
+            ? `The Loreum team gave you ${name}${seats} until ${formatBillingDate(complimentary.endsAt)}, at no charge.`
+            : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
+          {billing.billingEnabled
+            ? "Every feature and limit of the plan applies."
+            : `Loreum is in early access, so every feature is open to you${complimentary.plan === "TEAM" ? "" : EXCEPT_CO_AUTHORS}, and your image storage is the plan's allowance.`}
+        </p>
+        {paid && (
+          <>
+            <p className={text}>
+              You also pay for {planName(paid.plan)}
+              {paid.billingInterval &&
+                `, billed ${paid.billingInterval === "year" ? "yearly" : "monthly"}`}
+              . You can cancel it under Manage billing.
+            </p>
+            <Renewal subscription={paid} onChange={onChange} />
+          </>
+        )}
+      </>
     );
   }
   if (!billing.billingEnabled) {
@@ -201,34 +348,35 @@ function PlanDescription({
       </p>
     );
   }
+  return <Renewal subscription={subscription} onChange={onChange} />;
+}
+
+/** When the plan the account pays for renews or ends, and its billing period. */
+function Renewal({
+  subscription,
+  onChange,
+}: {
+  subscription: PaidSubscription;
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const plan = paidPlanOf(subscription);
   const periodEnd = subscription.currentPeriodEnd
     ? formatBillingDate(subscription.currentPeriodEnd)
     : null;
   return (
     <>
-      {subscription.status === "PAST_DUE" && (
-        <p
-          role="alert"
-          className="mt-2 text-sm leading-relaxed text-destructive"
-        >
-          Your last payment didn&apos;t go through. Stripe is trying again;
-          update your card under Manage billing to keep{" "}
-          {planName(subscription.plan)}.
-        </p>
-      )}
-      {periodEnd && (
-        <p className={text}>
+      {periodEnd && subscription.status !== "PAST_DUE" && (
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           {subscription.cancelAtPeriodEnd
             ? `${planName(subscription.plan)} ends on ${periodEnd}. You can renew it under Manage billing until then.`
             : `Renews on ${periodEnd}.`}
         </p>
       )}
-      {subscription.billingInterval && (
-        <IntervalSwitch
-          interval={subscription.billingInterval}
-          onChange={onChange}
-        />
-      )}
+      {plan &&
+        !subscription.cancelAtPeriodEnd &&
+        subscription.status !== "PAST_DUE" && (
+          <IntervalSwitch plan={plan} onChange={onChange} />
+        )}
     </>
   );
 }
@@ -238,54 +386,48 @@ function PlanDescription({
  * billing portal so storage blocks move to the new interval's price too.
  */
 function IntervalSwitch({
-  interval,
+  plan,
   onChange,
 }: {
-  interval: "month" | "year";
+  plan: PaidPlan;
   onChange: (billing: BillingSummary) => void;
 }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const target = interval === "year" ? "month" : "year";
-
-  const change = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      onChange(
-        await api<BillingSummary>("/billing/interval", {
-          method: "PUT",
-          body: JSON.stringify({ interval: target }),
-        }),
-      );
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Couldn't change your billing period.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
+  const [open, setOpen] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const target = plan.interval === "year" ? "month" : "year";
+  const label = target === "year" ? "yearly billing" : "monthly billing";
   return (
     <div className="mt-3 text-sm">
-      <Button variant="outline" size="sm" disabled={saving} onClick={change}>
-        {saving
-          ? "Switching..."
-          : target === "year"
-            ? "Switch to yearly billing"
-            : "Switch to monthly billing"}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setRefusal(null);
+          setOpen(true);
+        }}
+      >
+        Switch to {label}
       </Button>
-      <p className="mt-1 text-xs text-muted-foreground">
-        A new {target === "year" ? "yearly" : "monthly"} period starts at once,
-        charged now with credit for the time left on this one. Extra storage
-        keeps its blocks.
-      </p>
-      {error && (
+      {open && (
+        <PlanChangeDialog
+          title={`Switch to ${label}?`}
+          confirmLabel="Switch"
+          change={{ change: "interval", interval: target }}
+          shown={plan}
+          onChange={(billing, refused) => {
+            // The plan may be on the other period by now.
+            if (refused !== undefined) {
+              setRefusal(refused);
+              setOpen(false);
+            }
+            onChange(billing);
+          }}
+          onOpenChange={setOpen}
+        />
+      )}
+      {refusal && (
         <p role="alert" className="mt-1 text-destructive">
-          {error}
+          {refusal}
         </p>
       )}
     </div>
@@ -294,7 +436,7 @@ function IntervalSwitch({
 
 /**
  * The seats of the Team plan the account holds, with the buttons to change
- * them when it pays for the plan; or, for a paid Pro plan, the move to Team.
+ * them or move to Pro when it pays for Team; or, for a paid Pro plan, the move to Team.
  */
 function TeamSeats({
   billing,
@@ -303,10 +445,10 @@ function TeamSeats({
   billing: BillingSummary;
   onChange: ShowBilling;
 }) {
-  const { teamSeats, subscription, planSource } = billing;
+  const { teamSeats, subscription } = billing;
+  const paidPlan = paidPlanOf(subscription);
   const section = "mt-5 space-y-2 border-t pt-4 text-sm";
   if (teamSeats) {
-    const interval = subscription?.billingInterval;
     return (
       <div className={section}>
         <div className="flex items-baseline justify-between gap-3">
@@ -319,47 +461,90 @@ function TeamSeats({
           You are one seat, and so is each author or GM you invite, however many
           of your worlds they help with.
         </p>
-        {planSource === "paid" && interval && (
-          <SeatControls
-            {...teamSeats}
-            interval={interval}
-            onChange={onChange}
-          />
+        {paidPlan?.plan === "TEAM" && (
+          <>
+            <SeatControls
+              used={teamSeats.used}
+              plan={paidPlan}
+              onChange={onChange}
+            />
+            <MoveToPro
+              plan={paidPlan}
+              losesCoAuthors={teamSeats.used > 1 && !billing.complimentary}
+              onChange={onChange}
+            />
+          </>
         )}
       </div>
     );
   }
-  if (
-    !billing.teamAvailable ||
-    planSource !== "paid" ||
-    subscription?.plan !== "PRO" ||
-    !subscription.billingInterval
-  ) {
-    return null;
-  }
+  if (!billing.teamAvailable || paidPlan?.plan !== "PRO") return null;
   return (
     <div className={section}>
-      <MoveToTeam interval={subscription.billingInterval} onChange={onChange} />
+      <MoveToTeam
+        plan={paidPlan}
+        suggestedSeats={suggestedTeamSeats(billing)}
+        onChange={onChange}
+      />
     </div>
   );
 }
 
-function MoveToTeam({
-  interval,
+function MoveToPro({
+  plan,
+  losesCoAuthors,
   onChange,
 }: {
-  interval: "month" | "year";
+  plan: PaidPlan;
+  losesCoAuthors: boolean;
   onChange: ShowBilling;
 }) {
-  const [seats, setSeats] = useState(2);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        Move to Pro
+      </Button>
+      {open && (
+        <PlanChangeDialog
+          title="Move to Pro?"
+          confirmLabel="Move to Pro"
+          change={{ change: "pro" }}
+          shown={plan}
+          onChange={onChange}
+          onOpenChange={setOpen}
+        >
+          <p>Pro has one seat, yours, and less image storage.</p>
+          {losesCoAuthors && (
+            <p>
+              Your co-authors will become read-only. We&apos;ll email you the
+              date.
+            </p>
+          )}
+        </PlanChangeDialog>
+      )}
+    </>
+  );
+}
+
+function MoveToTeam({
+  plan,
+  suggestedSeats,
+  onChange,
+}: {
+  plan: PaidPlan;
+  suggestedSeats: number;
+  onChange: ShowBilling;
+}) {
+  const [seats, setSeats] = useState(suggestedSeats);
   const [confirming, setConfirming] = useState(false);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <label htmlFor="team-seats" className="font-medium">
         Move to Team
         <span className="block text-xs font-normal text-muted-foreground">
-          Seats for you and each co-author or co-GM, at {teamPrice(1, interval)}{" "}
-          each, plus tax
+          Seats for you and each co-author or co-GM, at{" "}
+          {teamPrice(1, plan.interval)} each, plus tax
         </span>
       </label>
       <div className="flex items-center gap-2">
@@ -384,23 +569,16 @@ function MoveToTeam({
         </Button>
       </div>
       {confirming && (
-        <ConfirmMemberDialog
+        <PlanChangeDialog
           title="Move to Team?"
           confirmLabel="Move to Team"
+          change={{ change: "team", seats }}
+          shown={plan}
+          onChange={onChange}
           onOpenChange={setConfirming}
-          onConfirm={() =>
-            moveToTeam(
-              { seats, currentPlan: "PRO", currentInterval: interval },
-              onChange,
-            )
-          }
         >
-          <p>
-            Team with {seats === 1 ? "1 seat" : `${seats} seats`} is{" "}
-            {teamPrice(seats, interval)}, plus tax. The rest of this {interval}{" "}
-            is charged now, with credit for the unused part of Pro.
-          </p>
-        </ConfirmMemberDialog>
+          <p>Team has {countOf(seats, "seat")}, yours included.</p>
+        </PlanChangeDialog>
       )}
     </div>
   );
@@ -440,50 +618,23 @@ function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
   );
 }
 
+/** The most blocks of extra storage the API sells one account. */
+const MAX_STORAGE_BLOCKS = 100;
+
 /** Extra storage in blocks on a paid plan. */
 function StorageAddon({
-  blocks,
-  blockBytes,
   plan,
-  interval,
+  blockBytes,
   onChange,
 }: {
-  blocks: number;
+  plan: PaidPlan;
   blockBytes: number;
-  plan: "PRO" | "TEAM";
-  interval: "month" | "year";
   onChange: (billing: BillingSummary) => void;
 }) {
-  const yearly = interval === "year";
+  const { blocks } = plan;
   const [wanted, setWanted] = useState(blocks);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const block = formatBytes(blockBytes);
-
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await changeStorage(
-        {
-          blocks: wanted,
-          currentBlocks: blocks,
-          currentPlan: plan,
-          currentInterval: interval,
-        },
-        (billing) => {
-          setWanted(billing.subscription?.addonBlocks ?? 0);
-          onChange(billing);
-        },
-      );
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Couldn't change your storage.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
+  const [confirming, setConfirming] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   return (
     <div className="mt-4 text-sm">
@@ -491,7 +642,8 @@ function StorageAddon({
         <label htmlFor="storage-blocks" className="font-medium">
           Extra storage
           <span className="block text-xs font-normal text-muted-foreground">
-            {block} blocks at {yearly ? "$20 a year" : "$2 a month"} each, plus
+            {formatBytes(blockBytes)} blocks at{" "}
+            {plan.interval === "year" ? "$20 a year" : "$2 a month"} each, plus
             tax
           </span>
         </label>
@@ -500,37 +652,70 @@ function StorageAddon({
             id="storage-blocks"
             type="number"
             min={0}
-            max={100}
+            max={MAX_STORAGE_BLOCKS}
             value={wanted}
             onChange={(event) =>
               setWanted(
-                Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                Math.min(
+                  MAX_STORAGE_BLOCKS,
+                  Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                ),
               )
             }
             className="h-9 w-20 rounded-md border bg-background px-2 text-right"
           />
           <Button
             variant="outline"
-            disabled={saving || wanted === blocks}
-            onClick={save}
+            disabled={wanted === blocks}
+            onClick={() => {
+              setRefusal(null);
+              setConfirming(true);
+            }}
           >
-            {saving ? "Saving..." : "Save"}
+            Change
           </Button>
         </div>
       </div>
-      {wanted > blocks && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          The added blocks are charged now for the rest of this{" "}
-          {yearly ? "year" : "month"}, and the storage is yours once the payment
-          goes through.
-        </p>
+      {confirming && (
+        <PlanChangeDialog
+          title="Change your extra storage?"
+          confirmLabel="Change storage"
+          change={{ change: "storage", blocks: wanted }}
+          shown={plan}
+          onChange={(billing, refused) => {
+            setWanted(billing.subscription?.addonBlocks ?? 0);
+            // The number of blocks was chosen from the old one.
+            if (refused !== undefined) {
+              setRefusal(refused);
+              setConfirming(false);
+            }
+            onChange(billing);
+          }}
+          onOpenChange={setConfirming}
+        >
+          <p>
+            Your extra storage goes from {countOf(blocks, "block")} to{" "}
+            {countOf(wanted, "block")}.
+          </p>
+        </PlanChangeDialog>
       )}
-      {error && (
+      {refusal && (
         <p role="alert" className="mt-2 text-destructive">
-          {error}
+          {refusal}
         </p>
       )}
     </div>
+  );
+}
+
+/** Says when older change history is deleted because the plan keeps less. */
+function HistoryCutPanel({ cut }: { cut: HistoryCut }) {
+  return (
+    <SignalPanel label="Change history">
+      <p className="p-6 text-sm leading-relaxed">
+        {historyCutText(cut)} Upgrade before then to keep more.
+      </p>
+    </SignalPanel>
   );
 }
 
@@ -586,7 +771,7 @@ function MembersOverLimitPanel({ notice }: { notice: MemberLimitNotice }) {
         <p className="text-muted-foreground">
           {passed
             ? `Since ${deadline}, the members past your plan's limits can read your worlds but can't change them. You can change who stays on each world's Members page, and adding seats or upgrading makes everyone active again.`
-            : `Choose who stays active on each world's Members page by ${deadline}. After that the others become read-only; without a choice, the people who joined most recently become read-only first. Nothing is deleted, and adding seats or upgrading makes everyone active again.`}
+            : `Choose who stays active on each world's Members page by ${deadline}. After that the others become read-only; without a choice, the people who joined most recently become read-only first. No one is removed, and adding seats or upgrading makes everyone active again.`}
         </p>
       </div>
       {rows.length > 0 && (
@@ -659,8 +844,10 @@ function OverLimitPanel({
         </p>
         <p className="text-muted-foreground">
           {passed
-            ? "Your other worlds are read-only. You can switch which world you keep editing, delete worlds you no longer need, or upgrade to Pro to edit them all."
-            : `Choose the world you keep editing. On ${deadline} the others become read-only; nothing is deleted. Without a choice, the world you changed most recently stays editable.`}
+            ? notice.nextChoiceAt
+              ? `Your other worlds are read-only. You can choose another world to edit on ${formatBillingDate(notice.nextChoiceAt)}, or upgrade to Pro to edit them all.`
+              : "Your other worlds are read-only. You can choose another world to edit, or upgrade to Pro to edit them all."
+            : `Choose the world you keep editing. On ${deadline} the others become read-only, and you can still read and export them. Without a choice, the world you changed most recently stays editable.`}
         </p>
       </div>
       <ul className="divide-y border-t">
@@ -684,14 +871,16 @@ function OverLimitPanel({
                   Kept editable
                 </span>
               ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={saving !== null}
-                  onClick={() => keep(world.id)}
-                >
-                  {saving === world.id ? "Saving..." : "Keep this one"}
-                </Button>
+                !notice.nextChoiceAt && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={saving !== null}
+                    onClick={() => keep(world.id)}
+                  >
+                    {saving === world.id ? "Saving..." : "Keep this one"}
+                  </Button>
+                )
               )}
             </li>
           );

@@ -102,7 +102,7 @@ The code an account enters to prove its address. One row per account, replaced b
 | `userId`          | String   | PK, FK -> User                                   |
 | `email`           | String   | Address the code went to; a new address voids it |
 | `codeHash`        | String   | HMAC-SHA256 of the code with the server secret   |
-| `expiresAt`       | DateTime | 15 minutes after sending                         |
+| `expiresAt`       | DateTime | 10 minutes after sending                         |
 | `attempts`        | Int      | Wrong codes; the code stops working at 5         |
 | `sentAt`          | DateTime | For the minute between codes                     |
 | `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)   |
@@ -119,7 +119,7 @@ A code emailed to an invite's address, which lets the account that asked accept 
 | `inviteId`        | String   | FK -> WorldInvite, deleted with it                |
 | `userId`          | String   | FK -> User, deleted with it                       |
 | `codeHash`        | String   | HMAC-SHA256 of the code, for this invite and user |
-| `expiresAt`       | DateTime | 15 minutes after sending                          |
+| `expiresAt`       | DateTime | 10 minutes after sending                          |
 | `attempts`        | Int      | Codes entered; the code stops working at 5        |
 | `sentAt`          | DateTime | For the minute between codes                      |
 | `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)    |
@@ -127,6 +127,20 @@ A code emailed to an invite's address, which lets the account that asked accept 
 
 **Primary key:** `[inviteId, userId]`
 **Indexes:** `userId`
+
+---
+
+### EmailCodeLimit `email_code_limits` - Built
+
+Counts of emailed codes for the daily limits, which both kinds of codes have. An address is part of a key only as a hash. Counts whose day is over are deleted daily.
+
+| Field             | Type     | Notes                                                   |
+| ----------------- | -------- | ------------------------------------------------------- |
+| `key`             | String   | PK. The kind of code with the account, address, or both |
+| `count`           | Int      | Codes sent since `windowStartedAt`                      |
+| `windowStartedAt` | DateTime | The first code of the day being counted                 |
+
+**Indexes:** `windowStartedAt`
 
 ---
 
@@ -207,20 +221,58 @@ Per-user settings. 1:1 with User.
 
 Stripe subscription state. 1:1 with User.
 
-| Field                  | Type          | Notes                                        |
-| ---------------------- | ------------- | -------------------------------------------- |
-| `id`                   | String (cuid) | PK                                           |
-| `userId`               | String        | FK -> User, unique                           |
-| `stripeCustomerId`     | String        | Stripe customer ref                          |
-| `stripeSubscriptionId` | String?       | Active subscription ref                      |
-| `tier`                 | String        | `"free"` or `"pro"`                          |
-| `status`               | String        | `"active"`, `"canceled"`, `"past_due"`, etc. |
-| `currentPeriodEnd`     | DateTime?     | When current billing period expires          |
-| `cancelAtPeriodEnd`    | Boolean       | If user chose to cancel at renewal           |
-| `createdAt`            | DateTime      |                                              |
-| `updatedAt`            | DateTime      |                                              |
+| Field                     | Type          | Notes                                        |
+| ------------------------- | ------------- | -------------------------------------------- |
+| `id`                      | String (cuid) | PK                                           |
+| `userId`                  | String        | FK -> User, unique                           |
+| `stripeCustomerId`        | String        | Stripe customer ref                          |
+| `stripeSubscriptionId`    | String?       | Active subscription ref                      |
+| `tier`                    | String        | `"free"` or `"pro"`                          |
+| `status`                  | String        | `"active"`, `"canceled"`, `"past_due"`, etc. |
+| `currentPeriodEnd`        | DateTime?     | When current billing period expires          |
+| `cancelAtPeriodEnd`       | Boolean       | If user chose to cancel at renewal           |
+| `changePayBy`             | DateTime?     | Until when a waiting change can be paid      |
+| `stripeCheckedAt`         | DateTime?     | When the row was last compared with Stripe   |
+| `overLimitEndedAt`        | DateTime?     | When the last notice about worlds ended      |
+| `membersOverLimitEndedAt` | DateTime?     | When the last notice about members ended     |
+| `keptWorldChangedAt`      | DateTime?     | When the owner last moved their kept world   |
+| `pastDueSince`            | DateTime?     | When the unpaid renewal was first seen       |
+| `pendingChange`           | Json?         | The plan change that waits for its payment   |
+| `createdAt`               | DateTime      |                                              |
+| `updatedAt`               | DateTime      |                                              |
 
 **Design rationale:** Stripe is the source of truth for billing state. This table caches the status locally so the API can gate features without calling Stripe on every request. Webhooks keep it in sync.
+
+---
+
+### HistoryRetention - Built
+
+Keeps an account's change history as its earlier plan did for 30 days after the plan drops or billing starts. 1:1 with User; an account without a row keeps what its plan does.
+
+| Field            | Type      | Notes                                          |
+| ---------------- | --------- | ---------------------------------------------- |
+| `userId`         | String    | PK, FK -> User                                 |
+| `plan`           | Plan      | The plan whose history is kept                 |
+| `nextPlan`       | Plan?     | The lower plan that applies after `until`      |
+| `until`          | DateTime? | When older history can be deleted              |
+| `announcedUntil` | DateTime? | The `until` the owner was told of              |
+| `lastUntil`      | DateTime? | The `until` of the last period that ended      |
+| `endedAt`        | DateTime? | When that period ended, or the plan covered it |
+
+---
+
+### FirstVatSale - Built
+
+The first paid sale to a customer in the EU and the first in the UK, one row each. Each starts the time to register for VAT there, and the operators are emailed once.
+
+| Field        | Type     | Notes                             |
+| ------------ | -------- | --------------------------------- |
+| `region`     | String   | PK, `"EU"` or `"UK"`              |
+| `country`    | String   | The customer's two-letter country |
+| `invoiceId`  | String   | Stripe invoice ref                |
+| `soldAt`     | DateTime | When the invoice was paid         |
+| `registerBy` | DateTime | The last day to register          |
+| `createdAt`  | DateTime |                                   |
 
 ---
 
@@ -846,7 +898,7 @@ One uploaded image file. The bytes are stored in a private Cloudflare R2 bucket 
 
 **Design rationale:** One row per file, independent of where it is used, so the same upload can appear in a gallery and in Markdown. A key is never reused or overwritten, so an image id always names the same bytes and its ETag stays valid. Rows are deleted only by the image sweep (`ImageSweepService`, daily at 03:30 UTC) once no gallery row, ledger entry, or text of the project mentions the id and the upload is more than a day old; the sweep then deletes the R2 object. Keeping files that ledger entries mention is what lets undo restore a removed gallery image or a deleted entity with its gallery. Deleting a project deletes its files.
 
-**Storage quota:** the bytes of an account's images (all projects it owns) are limited by plan; see "Image storage quota" in API_REFERENCE.md. `Subscription.seats` (default 1) and `Subscription.addonStorageBytes` feed the plan limit; `User.imageStorageOverrideBytes`, set by an admin script, replaces it.
+**Storage quota:** the bytes of an account's images (all projects it owns) are limited by plan; see "Image storage quota" in API_REFERENCE.md. `Subscription.seats` (default 1) and `Subscription.addonStorageBytes` feed the plan limit; `User.imageStorageOverrideBytes`, set by an admin script, applies where it is larger.
 
 ### EntityImage `entity_images` - Built
 

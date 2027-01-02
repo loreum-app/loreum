@@ -237,6 +237,22 @@ describe("Writing together", () => {
       });
     });
 
+    it("lets authors see each other on a quest, a conversation, and a map", async () => {
+      const data = { projectId, name: "Relay", slug: "relay" };
+      const records = [
+        ["Quest", await prisma.quest.create({ data })],
+        ["Conversation", await prisma.conversation.create({ data })],
+        [
+          "Map",
+          await prisma.map.create({ data: { ...data, width: 8, height: 8 } }),
+        ],
+      ] as const;
+      for (const [model, { id }] of records) {
+        await askTicket(author, { model, id }).expect(201);
+        await askTicket(author, { model, id: "no-such-record" }).expect(404);
+      }
+    });
+
     it("answers a stranger as if the world did not exist", async () => {
       const stranger = await fixture.signIn("Stranger");
 

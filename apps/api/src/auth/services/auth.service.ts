@@ -29,6 +29,11 @@ import { generateUniqueUsername } from "../../common/utils/slug";
  * in other tabs and for a browser whose rotation response was lost.
  */
 const TOKEN_REUSE_GRACE_SECONDS = 60;
+/**
+ * How long a session lasts however often it is used: twice a year, each
+ * browser signs in again.
+ */
+const SESSION_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -150,9 +155,7 @@ export class AuthService {
       if (!created) throw error;
       return created.user;
     }
-    this.logger.log(
-      `New user created: ${user.username} via ${profile.provider}`,
-    );
+    this.logger.log(`New user created: ${user.id} via ${profile.provider}`);
     if (!user.emailVerified) {
       // The account can ask for another code from the page it lands on, so
       // a failure here is logged, not fatal.
@@ -160,7 +163,7 @@ export class AuthService {
         .sendCode(user.id)
         .catch((error: unknown) =>
           this.logger.error(
-            `Could not send ${user.username} a verification code: ${(error as Error).message}`,
+            `Could not send user ${user.id} a verification code: ${(error as Error).message}`,
           ),
         );
     }
@@ -201,12 +204,12 @@ export class AuthService {
   }
 
   /**
-   * The user signed in by an auth cookie's token, or null when the token is
-   * missing, forged, or its session has ended. For the OAuth callback, which
-   * runs without JwtAuthGuard because sign-ins arrive with no session.
+   * Ends the session of an auth cookie's token, when it has one that still
+   * works. For a sign-in that replaces that cookie in the browser: nobody
+   * could sign out of the old session from there any more.
    */
-  async userIdForSessionToken(token: unknown): Promise<string | null> {
-    if (typeof token !== "string" || !token) return null;
+  async endReplacedSession(token: unknown): Promise<void> {
+    if (typeof token !== "string" || !token) return;
     let payload: JwtPayload;
     try {
       // Expiry is enforced by the session, as in JwtStrategy.
@@ -214,21 +217,13 @@ export class AuthService {
         ignoreExpiration: true,
       });
     } catch {
-      return null;
+      return;
     }
-    const session = await this.prisma.session.findUnique({
-      where: { id: payload.sessionId },
-      select: { userId: true, isValid: true, expiresAt: true },
+    const { count } = await this.prisma.session.updateMany({
+      where: { id: payload.sessionId, userId: payload.sub, isValid: true },
+      data: { isValid: false },
     });
-    if (
-      !session ||
-      !session.isValid ||
-      session.expiresAt <= new Date() ||
-      session.userId !== payload.sub
-    ) {
-      return null;
-    }
-    return session.userId;
+    if (count) await this.accessChanges.publish({ userId: payload.sub });
   }
 
   private findIdentity(profile: OAuthUserData) {
@@ -255,17 +250,28 @@ export class AuthService {
    * other's.
    */
   async createSession(userId: string, ipAddress?: string, userAgent?: string) {
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + this.config.session.ttlDays);
+    const createdAt = new Date();
     return this.prisma.session.create({
       data: {
         userId,
         tokenFamily: crypto.randomUUID(),
-        expiresAt,
+        createdAt,
+        expiresAt: this.sessionExpiry(createdAt),
         ipAddress,
         userAgent,
       },
     });
+  }
+
+  /**
+   * When a session used now expires: SESSION_TTL_DAYS from now, and never
+   * later than SESSION_MAX_AGE_MS after its sign-in.
+   */
+  private sessionExpiry(createdAt: Date): Date {
+    const unused = new Date();
+    unused.setDate(unused.getDate() + this.config.session.ttlDays);
+    const end = new Date(createdAt.getTime() + SESSION_MAX_AGE_MS);
+    return unused < end ? unused : end;
   }
 
   /**
@@ -303,7 +309,12 @@ export class AuthService {
       throw new UnauthorizedException("Session not found");
     }
 
-    if (new Date() > session.expiresAt) {
+    // The second check ends a session whose expiry an older release moved past
+    // the longest a session lasts.
+    if (
+      new Date() > session.expiresAt ||
+      this.sessionExpiry(session.createdAt) <= new Date()
+    ) {
       await this.prisma.session.update({
         where: { id: session.id },
         data: { isValid: false },
@@ -365,15 +376,12 @@ export class AuthService {
     }
 
     // Rolling session expiry + update last active
-    const newExpiry = new Date();
-    newExpiry.setDate(newExpiry.getDate() + this.config.session.ttlDays);
-
     await Promise.all([
       this.prisma.session.update({
         where: { id: session.id },
         data: {
           lastActiveAt: new Date(),
-          expiresAt: newExpiry,
+          expiresAt: this.sessionExpiry(session.createdAt),
           ...(ipAddress && { ipAddress }),
           ...(userAgent && { userAgent }),
         },

@@ -5,8 +5,10 @@ import { PrismaService } from "../prisma/prisma.service";
 import { MetricsService } from "../observability/metrics.service";
 
 /**
- * OPS_ALERT goes to the operator; PLAN_LIMIT_NOTICE tells an account owner
- * that their plan no longer covers all their worlds, and MEMBER_LIMIT_NOTICE
+ * OPS_ALERT goes to the operator, and so does FIRST_VAT_SALE, which has a
+ * deadline and so isn't held back by the alerts' limits (FirstVatSales); PLAN_LIMIT_NOTICE tells an account owner
+ * that their plan no longer covers all their worlds, HISTORY_LIMIT_NOTICE
+ * that older change history will be deleted, and MEMBER_LIMIT_NOTICE
  * all their members (PlanLimitsService);
  * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
  * address (EmailVerificationService); WORLD_INVITE carries an invite link to
@@ -16,8 +18,10 @@ import { MetricsService } from "../observability/metrics.service";
  */
 export type OutboundEmailKind =
   | "OPS_ALERT"
+  | "FIRST_VAT_SALE"
   | "PLAN_LIMIT_NOTICE"
   | "MEMBER_LIMIT_NOTICE"
+  | "HISTORY_LIMIT_NOTICE"
   | "EMAIL_VERIFICATION_CODE"
   | "WORLD_INVITE"
   | "INVITE_CODE"
@@ -39,8 +43,9 @@ export interface OutgoingMessage {
   /**
    * Names one email across tries: every try with the same key updates one
    * outbound_emails row, and a try after a recorded send does not send
-   * again. The queue listener sets a random one when it queues the email,
-   * and the job's data carries it to every try.
+   * again. The queue listener sets a random one when it queues an email
+   * without a key, and the job's data carries it to every try. A caller that
+   * may emit the same email twice sets its own.
    */
   idempotencyKey?: string;
 }
@@ -184,6 +189,14 @@ export class OutboundMail {
       data: { digestedAt: new Date() },
     });
     return held.length;
+  }
+
+  /** Whether a try of the email with this idempotency key is recorded. */
+  async wasTried(idempotencyKey: string): Promise<boolean> {
+    const tries = await this.prisma.outboundEmail.count({
+      where: { idempotencyKey },
+    });
+    return tries > 0;
   }
 
   private async alreadySent(
@@ -370,7 +383,7 @@ export class OutboundMail {
  * alerts" suits only the operator.
  */
 export function senderFor(kind: OutboundEmailKind, mailFrom: string): string {
-  if (kind === "OPS_ALERT") return mailFrom;
+  if (kind === "OPS_ALERT" || kind === "FIRST_VAT_SALE") return mailFrom;
   const address =
     /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(mailFrom)?.[1] ?? mailFrom.trim();
   return `Loreum <${address}>`;

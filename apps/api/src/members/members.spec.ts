@@ -16,6 +16,7 @@ import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AppConfig } from "../config/app.config";
 import { ConnectionsService } from "../oauth/connections.service";
 import { TestMcpClient } from "../test/mcp-client";
+import { SharedRedis } from "../redis/shared-redis";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import {
@@ -35,11 +36,11 @@ import {
   MembersService,
 } from "./members.service";
 import {
-  INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY,
-  INVITE_CODES_PER_ACCOUNT_PER_DAY,
-  INVITE_CODES_PER_ADDRESS_PER_DAY,
-  InviteCodes,
-} from "./invite-codes";
+  CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY,
+  CODES_PER_ACCOUNT_PER_DAY,
+  CODES_PER_ADDRESS_PER_DAY,
+} from "../auth/services/email-code-limits";
+import { InviteCodes } from "./invite-codes";
 
 type Session = {
   cookie: string;
@@ -265,6 +266,47 @@ describe("World members", () => {
     });
 
     it.each([
+      ["expired", { expiresAt: new Date(Date.now() - 1000) }],
+      ["revoked", { revokedAt: new Date() }],
+      ["used_up", { uses: 1 }],
+      ["outdated", { email: null }],
+    ])(
+      "says only that an invite is %s once it no longer works",
+      async (state, change) => {
+        const mira = await signIn("Mira");
+        const token = await invite(owner, { for: mira, characterId: kaelId });
+        await prisma.worldInvite.updateMany({
+          where: { projectId },
+          data: change,
+        });
+
+        const signedOut = await request(app.getHttpServer())
+          .get(`/v1/invites/${token}`)
+          .expect(200);
+        const invited = await as(mira, "get", `/v1/invites/${token}`).expect(
+          200,
+        );
+
+        expect(signedOut.body).toEqual({ state });
+        expect(invited.body).toEqual({ state });
+      },
+    );
+
+    it("still leads a member to the world from the invite they used", async () => {
+      const mira = await signIn("Mira");
+      const token = await invite(owner, { for: mira });
+      await as(mira, "post", `/v1/invites/${token}/accept`).expect(201);
+
+      const res = await as(mira, "get", `/v1/invites/${token}`).expect(200);
+
+      expect(res.body).toMatchObject({
+        state: "used_up",
+        world: { name: "Saltmere" },
+        yourWorldSlug: slug,
+      });
+    });
+
+    it.each([
       [
         "expired",
         { expiresAt: new Date(Date.now() - 1000) },
@@ -367,7 +409,7 @@ describe("World members", () => {
       );
 
       expect(res.body.message).toBe(
-        "The plan's one GM seat is in use. The world's owner can add a seat on their account page.",
+        "The plan's one GM seat is in use. The world's owner can add a seat on the Members page.",
       );
       expect(await membership(priya.userId)).toBeNull();
       expect(await membership(ravi.userId)).toEqual({
@@ -583,7 +625,7 @@ describe("World members", () => {
 
       expect(await slugSeenBy(sam)).toBe(slug);
       expect(await slugSeenBy(owner)).toBe(slug);
-      expect(await slugSeenBy(mira)).toBeNull();
+      expect(await slugSeenBy(mira)).toBeUndefined();
     });
 
     it("refuses an invite made before invites named an address", async () => {
@@ -606,10 +648,7 @@ describe("World members", () => {
         410,
       );
 
-      expect(preview.body).toMatchObject({
-        state: "outdated",
-        emailLock: null,
-      });
+      expect(preview.body).toEqual({ state: "outdated" });
       expect(res.body.message).toBe(
         "This invite link no longer works. Ask for a new one.",
       );
@@ -641,7 +680,7 @@ describe("World members", () => {
             new RegExp(`^${stored.id}:${stored.tokenHash.slice(0, 16)}:`),
           ),
           to: [email],
-          subject: "Dana invited you to Saltmere on Loreum",
+          subject: "You have an invite on Loreum",
           text: [
             "Dana invited you to join Saltmere on Loreum as a Player.",
             `Accept the invite: ${res.body.url}`,
@@ -1076,7 +1115,7 @@ describe("World members", () => {
       expect(res.text).toBe("");
       expect((await lockSeenBy(mira)).codeSent).toBe(true);
       expect((await lockSeenBy(sam)).codeSent).toBe(false);
-      await age(15 * 60_000);
+      await age(10 * 60_000);
       expect((await lockSeenBy(mira)).codeSent).toBe(false);
     });
 
@@ -1154,10 +1193,10 @@ describe("World members", () => {
       expect(await membership(mira.userId)).toBeNull();
     });
 
-    it("refuses a code after 15 minutes, and an earlier code once a new one is sent", async () => {
+    it("refuses a code after 10 minutes, and an earlier code once a new one is sent", async () => {
       await sendCode(mira).expect(204);
       const first = lastCode();
-      await age(15 * 60_000);
+      await age(10 * 60_000);
       const late = await accept(mira, first).expect(400);
       await sendCode(mira).expect(204);
       const second = lastCode();
@@ -1217,7 +1256,7 @@ describe("World members", () => {
     });
 
     it("limits the codes one address receives in a day, whoever asks", async () => {
-      for (let i = 0; i < INVITE_CODES_PER_ADDRESS_PER_DAY; i++) {
+      for (let i = 0; i < CODES_PER_ADDRESS_PER_DAY; i++) {
         await sendCode(await signIn(`Guest${i}`)).expect(204);
       }
 
@@ -1226,13 +1265,28 @@ describe("World members", () => {
       expect(res.body.message).toBe(
         "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
       );
-      expect(sent).toHaveLength(INVITE_CODES_PER_ADDRESS_PER_DAY);
+      expect(sent).toHaveLength(CODES_PER_ADDRESS_PER_DAY);
+    });
+
+    it("keeps the daily limit while Redis is down", async () => {
+      const redis = module.get(SharedRedis, { strict: false });
+      vi.spyOn(redis, "ready", "get").mockReturnValue(false);
+      try {
+        for (let i = 0; i < CODES_PER_ADDRESS_PER_DAY; i++) {
+          await sendCode(await signIn(`Guest${i}`)).expect(204);
+        }
+        await sendCode(mira).expect(429);
+      } finally {
+        vi.restoreAllMocks();
+      }
+
+      expect(sent).toHaveLength(CODES_PER_ADDRESS_PER_DAY);
     });
 
     it("limits the codes one account asks for in a day, to one address and in all, leaving the rest to others", async () => {
       const refused =
         "You've asked for as many codes as Loreum sends one account in a day. Try again tomorrow.";
-      for (let i = 0; i < INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY; i++) {
+      for (let i = 0; i < CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY; i++) {
         await sendCode(mira).expect(204);
         // Past the hourly limit's window, which is per invite.
         await age(61 * 60_000);
@@ -1251,11 +1305,8 @@ describe("World members", () => {
           await tx.inviteCode.deleteMany({ where: { userId: mira.userId } });
           return codes.create(tx, { id, email }, mira.userId);
         });
-      // The refused request above counted toward the account's limit too.
       const left =
-        INVITE_CODES_PER_ACCOUNT_PER_DAY -
-        INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY -
-        1;
+        CODES_PER_ACCOUNT_PER_DAY - CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY;
       for (let i = 0; i < left; i++) {
         await askFor(`${randomUUID()}@example.com`);
       }
@@ -1528,7 +1579,7 @@ describe("World members", () => {
         .expect(403);
 
       expect(res.body.message).toBe(
-        "The plan has no GM seats beyond the owner's. The world's owner can add a seat on their account page.",
+        "The plan has no GM seats beyond the owner's. The world's owner can add a seat on the Members page.",
       );
       expect((await membership(mira.userId))?.role).toBe("PLAYER");
     });
@@ -1602,6 +1653,211 @@ describe("World members", () => {
         .expect(403);
       await as(priya, "delete", members(`/${mira.memberId}`)).expect(403);
 
+      expect((await membership(mira.userId))?.status).toBe("ACTIVE");
+    });
+  });
+
+  describe("leaving a world", () => {
+    it("takes away the member's access, characters, and credentials, and lets a new invite bring them back", async () => {
+      const mira = await join("PLAYER", "Mira", { characterId: kaelId });
+      await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+        .send({ connectAi: true })
+        .expect(200);
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, mira.userId, { name: "mira" });
+      const withKey = () =>
+        request(app.getHttpServer())
+          .get(`/v1/projects/${slug}/entities`)
+          .set("Authorization", `Bearer ${key}`);
+      await withKey().expect(200);
+
+      await as(mira, "delete", members("/me")).expect(204);
+
+      expect((await membership(mira.userId))?.status).toBe("REMOVED");
+      expect(await prisma.characterAssignment.count()).toBe(0);
+      await as(mira, "get", members("/me")).expect(404);
+      await withKey().expect(401);
+      expect((await as(mira, "get", "/v1/memberships")).body).toEqual([]);
+
+      const token = await invite(owner, { for: mira });
+      await as(mira, "post", `/v1/invites/${token}/accept`).expect(201);
+      expect((await membership(mira.userId))?.status).toBe("ACTIVE");
+    });
+
+    describe("and coming back", () => {
+      const RESOURCE = "http://localhost:3021/v1/mcp";
+      type Credentials = Awaited<ReturnType<typeof credentialsOf>>;
+
+      /** An API key, a connected AI app, and an app's unused sign-in code. */
+      async function credentialsOf(
+        person: Session,
+        world: { id: string; slug: string },
+      ) {
+        const { key } = await module
+          .get(ApiKeysService)
+          .create(world.id, person.userId, { name: "key" });
+        const client = await prisma.oAuthClient.create({
+          data: {
+            clientId: `app-${randomUUID()}`,
+            redirectUris: ["https://app.example/callback"],
+          },
+        });
+        const connections = module.get(ConnectionsService);
+        const connection = await connections.create({
+          clientId: client.id,
+          userId: person.userId,
+          projectId: world.id,
+          permissions: "READ_ONLY",
+          resource: RESOURCE,
+        });
+        const { accessToken } = await connections.issueTokens(connection.id);
+        const code = await prisma.oAuthAuthorizationCode.create({
+          data: {
+            codeHash: randomUUID(),
+            clientId: client.id,
+            userId: person.userId,
+            projectId: world.id,
+            permissions: "READ_ONLY",
+            redirectUri: "https://app.example/callback",
+            codeChallenge: "challenge",
+            resource: RESOURCE,
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+        return { key, accessToken, codeId: code.id, slug: world.slug };
+      }
+
+      async function working({ key, accessToken, codeId, slug }: Credentials) {
+        const byKey = await request(app.getHttpServer())
+          .get(`/v1/projects/${slug}/entities`)
+          .set("Authorization", `Bearer ${key}`);
+        return {
+          key: byKey.status === 200,
+          connection:
+            (await module
+              .get(ConnectionsService)
+              .resolveAccessToken(accessToken)) !== null,
+          code:
+            (await prisma.oAuthAuthorizationCode.count({
+              where: { id: codeId },
+            })) === 1,
+        };
+      }
+
+      const ALL = { key: true, connection: true, code: true };
+      const NONE = { key: false, connection: false, code: false };
+
+      async function rejoin(person: Session) {
+        const token = await invite(owner, { for: person });
+        await as(person, "post", `/v1/invites/${token}/accept`).expect(201);
+        return prisma.worldMember.findUniqueOrThrow({
+          where: { projectId_userId: { projectId, userId: person.userId } },
+          select: { canComment: true, canPartyNotes: true, canConnectAi: true },
+        });
+      }
+      const DEFAULTS = {
+        canComment: true,
+        canPartyNotes: true,
+        canConnectAi: false,
+      };
+
+      it.each(["removed", "left"])(
+        "starts a player who was %s with the default switches and none of their old keys or AI apps",
+        async (how) => {
+          const mira = await join("PLAYER", "Mira");
+          const ravi = await join("PLAYER", "Ravi");
+          await prisma.worldMember.updateMany({
+            data: {
+              canConnectAi: true,
+              canComment: false,
+              canPartyNotes: false,
+            },
+          });
+          const elsewhere = await module
+            .get(ProjectsService)
+            .create(mira.userId, { name: "Own World" });
+          const world = { id: projectId, slug };
+          const ended = await credentialsOf(mira, world);
+          const ownWorld = await credentialsOf(mira, elsewhere);
+          const other = await credentialsOf(ravi, world);
+          expect(await working(ended)).toEqual(ALL);
+
+          await (
+            how === "removed"
+              ? as(owner, "delete", members(`/${mira.memberId}`))
+              : as(mira, "delete", members("/me"))
+          ).expect(204);
+
+          expect(await working(ended)).toEqual(NONE);
+          expect(await rejoin(mira)).toEqual(DEFAULTS);
+          // Turned on again, the switch brings back nothing they had.
+          await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+            .send({ connectAi: true })
+            .expect(200);
+          expect(await working(ended)).toEqual(NONE);
+          expect(await working(ownWorld)).toEqual(ALL);
+          expect(await working(other)).toEqual(ALL);
+        },
+      );
+
+      it("ends what a player removed by an earlier release still had", async () => {
+        const mira = await join("PLAYER", "Mira");
+        const kept = await credentialsOf(mira, { id: projectId, slug });
+        await prisma.worldMember.update({
+          where: { id: mira.memberId },
+          data: {
+            status: "REMOVED",
+            removedAt: new Date(),
+            canConnectAi: true,
+          },
+        });
+
+        expect(await rejoin(mira)).toEqual(DEFAULTS);
+        await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+          .send({ connectAi: true })
+          .expect(200);
+
+        expect(await working(kept)).toEqual(NONE);
+      });
+    });
+
+    it("frees the seat of a GM who leaves, whatever their rights", async () => {
+      await giveComplimentaryTeam(2);
+      const ravi = await signIn("Ravi");
+      const token = await invite(owner, {
+        role: "AUTHOR",
+        isAdmin: false,
+        for: ravi,
+      });
+      await as(ravi, "post", `/v1/invites/${token}/accept`).expect(201);
+      const seats = async () =>
+        (await as(owner, "get", members())).body.allowance.authorSeats;
+      expect(await seats()).toEqual({ used: 1, total: 1 });
+
+      await as(ravi, "delete", members("/me")).expect(204);
+
+      expect(await seats()).toEqual({ used: 0, total: 1 });
+    });
+
+    it("refuses the owner and someone who isn't a member", async () => {
+      const stranger = await signIn("Sol");
+
+      const res = await as(owner, "delete", members("/me")).expect(403);
+      await as(stranger, "delete", members("/me")).expect(404);
+
+      expect(res.body.message).toBe("You own Saltmere, so you can't leave it.");
+    });
+
+    it("refuses a GM who views the world as a player, and removes nobody", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      const mira = await join("PLAYER", "Mira");
+
+      await as(ravi, "delete", members("/me"))
+        .set("Loreum-View-As", mira.memberId)
+        .expect(403);
+
+      expect((await membership(ravi.userId))?.status).toBe("ACTIVE");
       expect((await membership(mira.userId))?.status).toBe("ACTIVE");
     });
   });
@@ -1751,11 +2007,28 @@ describe("World members", () => {
           description: null,
           kind: "TABLETOP",
           theme: "loreum",
+          ownerName: "Dana",
           role: "AUTHOR",
           isAdmin: true,
           status: "ACTIVE",
+          worldReadOnly: false,
         },
       ]);
+    });
+
+    it("marks a shared world that its owner's plan made read-only", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { readOnlySince: new Date() },
+      });
+      const shared = async () =>
+        (await as(ravi, "get", "/v1/memberships").expect(200)).body[0]
+          .worldReadOnly;
+
+      expect(await shared()).toBe(false);
+      process.env.BILLING_ENABLED = "true";
+      expect(await shared()).toBe(true);
     });
 
     it("shows a GM only their own API keys, and the owner every key", async () => {
@@ -1939,7 +2212,7 @@ describe("World members", () => {
         .expect(403);
 
       expect(res.body.message).toBe(
-        "The plan's one GM seat is in use. The world's owner can add a seat on their account page.",
+        "The plan's one GM seat is in use. The world's owner can add a seat on the Members page.",
       );
       expect(await prisma.worldInvite.count()).toBe(0);
     });

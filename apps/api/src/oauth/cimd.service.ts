@@ -9,6 +9,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { OAuthError } from "./oauth.errors";
 import { assertValidRedirectUri } from "./redirect-uris";
+import { logText, logValue, quotedLogValue } from "../common/utils/log-value";
 
 /**
  * OAuth Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document).
@@ -138,7 +139,7 @@ export class CimdService {
       update: data,
     });
     this.logger.log(
-      `resolved client metadata document ${clientId} (${doc.client_name})`,
+      `resolved client metadata document ${logValue(clientId)} (${quotedLogValue(doc.client_name)})`,
     );
     return client;
   }
@@ -191,7 +192,7 @@ export class CimdService {
       } catch (err) {
         lastError = `${pinned.address}: ${err instanceof Error ? err.message : String(err)}`;
         this.logger.warn(
-          `metadata document fetch via ${pinned.address} failed: ${lastError}`,
+          `metadata document fetch via ${pinned.address} failed: ${logText(lastError)}`,
         );
       }
     }

@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import type { Readable } from "stream";
 import { imageSize } from "image-size";
+import type { ImageContentType } from "@loreum/types";
 
 /**
  * The fingerprint stored with each image file (Image.sha256 and
@@ -54,7 +55,7 @@ export const IMAGE_UPLOAD_LIMITS = {
 };
 
 /** image-size's type names for the formats we accept, and their media types. */
-const ACCEPTED: Record<string, string> = {
+const ACCEPTED: Record<string, ImageContentType> = {
   png: "image/png",
   jpg: "image/jpeg",
   webp: "image/webp",
@@ -64,7 +65,7 @@ const ACCEPTED: Record<string, string> = {
 export const ACCEPTED_CONTENT_TYPES = Object.values(ACCEPTED);
 
 export interface DetectedImage {
-  contentType: string;
+  contentType: ImageContentType;
   width: number;
   height: number;
 }
@@ -93,4 +94,27 @@ export function detectImage(bytes: Uint8Array): DetectedImage | null {
     width: rotated ? result.height : result.width,
     height: rotated ? result.width : result.height,
   };
+}
+
+/** The most images in one world, of any size. */
+export const MAX_WORLD_IMAGES = 20_000;
+
+/**
+ * Ends the object key of an original that the images:remove-metadata script
+ * replaced with a file without metadata (see metadata-cleanup.ts).
+ */
+export const CLEANED_KEY_SUFFIX = "-clean";
+
+/**
+ * The ETag of an image's original. Its bytes change only when the script
+ * replaces the file, so a replaced file has an ETag of its own; every other
+ * image keeps the one that browsers and earlier exports already have.
+ */
+export function originalEtag(image: {
+  id: string;
+  storageKey: string;
+}): string {
+  return image.storageKey.endsWith(CLEANED_KEY_SUFFIX)
+    ? `"${image.id}@clean"`
+    : `"${image.id}"`;
 }

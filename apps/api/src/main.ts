@@ -31,6 +31,8 @@ async function bootstrap() {
   installClientIp(app, config.trustedProxies);
   // Read now, so a missing or inconsistent setting stops startup instead of
   // failing on first use.
+  void config.api;
+  void config.jwt;
   void config.exportCursorSecret;
   void config.mail;
   void config.stripe;
@@ -141,9 +143,11 @@ async function bootstrap() {
     SwaggerModule.setup("docs", app, document);
   }
 
-  await app.listen(config.api.port);
+  await app.listen(config.api.port, config.api.host);
   shutDownOnSignals(app, new Logger("Shutdown"));
-  console.log(`Loreum API running on http://localhost:${config.api.port}`);
+  console.log(
+    `Loreum API running on http://${config.api.host}:${config.api.port}`,
+  );
   console.log(`MCP endpoint: ${config.mcp.resourceUrlTemplate}`);
   console.log(`OAuth issuer: ${config.mcp.issuer}`);
   if (config.enableSwagger) {

@@ -20,6 +20,22 @@ const read = (
   );
 
 describe("readSpreadsheets", () => {
+  it("refuses more than 200 sheets, or more than 3,000 columns in all", async () => {
+    const sheets = (count: number, columns: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, n) => [
+          `s${n}.csv`,
+          `${["Name", ...Array.from({ length: columns - 1 }, (_, c) => `C${c}`)].join()}\nMara`,
+        ]),
+      );
+    const TOO_MANY =
+      "These spreadsheets have too many sheets or columns for one import. Split them into smaller imports.";
+
+    expect((await read(sheets(200, 15), {}, 5_000)).tables).toHaveLength(200);
+    await expect(read(sheets(201, 1), {}, 5_000)).rejects.toThrow(TOO_MANY);
+    await expect(read(sheets(31, 100), {}, 5_000)).rejects.toThrow(TOO_MANY);
+  });
+
   it("doesn't hide the rows of a file for a name that is one of the world's types", async () => {
     const files = {
       "Secret Societies.csv": "Name,Secret\nThe Gulls,\nEmber,yes",

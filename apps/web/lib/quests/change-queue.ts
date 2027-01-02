@@ -476,6 +476,22 @@ export function createChangeQueue<Saved extends QueuedRecord, Change>({
         }
       }),
 
+    /**
+     * Reads the record again, after someone else can have changed it, and
+     * shows it with the changes made here that wait. Rejects when it can't be
+     * read.
+     */
+    refresh: async (): Promise<Saved> => {
+      await enqueue(async () => {
+        if (closed) return;
+        const record = await storage.reload(saved);
+        if (sameRecord(record, saved)) return;
+        replace(record);
+        emit();
+      });
+      return saved;
+    },
+
     undo: () => {
       void request(async () => {
         const latest = stacks.done.at(-1);
@@ -565,6 +581,10 @@ export function createChangeQueue<Saved extends QueuedRecord, Change>({
       } while (last !== queue);
     },
   };
+}
+
+function sameRecord(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Whether a stored draft is a list of changes, as the queue writes it. */

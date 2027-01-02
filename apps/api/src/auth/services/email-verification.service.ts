@@ -18,6 +18,7 @@ import {
   newCode,
   sameCodeHash,
 } from "./emailed-code";
+import { countTowardDailyLimits } from "./email-code-limits";
 import { lockEmail, providersOfVerifiedAccounts } from "./verified-email";
 
 /**
@@ -25,9 +26,10 @@ import { lockEmail, providersOfVerifiedAccounts } from "./verified-email";
  * emailed to it. Accounts created through Discord or LinkedIn need this:
  * Loreum does not trust those providers' verification. The code is stored
  * only as an HMAC keyed with the server secret and compared in constant
- * time. A code expires after 15 minutes and after 5 wrong tries, and an
+ * time. A code expires after 10 minutes and after 5 wrong tries, and an
  * account can have at most one code sent a minute to the same address, and
- * 5 an hour in all. The email holds the code and no link.
+ * 5 an hour in all. Each address and account also has a limit for the day
+ * (email-code-limits.ts). The email holds the code and no link.
  */
 @Injectable()
 export class EmailVerificationService {
@@ -65,51 +67,61 @@ export class EmailVerificationService {
    * address is verified.
    */
   async sendCode(userId: string, now = new Date()): Promise<void> {
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: {
-        email: true,
-        emailVerified: true,
-        emailVerification: true,
-      },
-    });
-    if (user.emailVerified) {
-      throw new ConflictException("Your email address is already verified.");
-    }
-    const previous = user.emailVerification;
-    const window = countSend(previous, previous?.email === user.email, now);
-
     const code = newCode();
-    const row = {
-      email: user.email,
-      codeHash: this.hash(userId, user.email, code),
-      expiresAt: new Date(now.getTime() + CODE_TTL_MS),
-      attempts: 0,
-      sentAt: now,
-      ...window,
-    };
-    await this.prisma.emailVerification.upsert({
-      where: { userId },
-      create: { userId, ...row },
-      update: row,
+    const email = await this.prisma.$transaction(async (tx) => {
+      // Requests made at once are counted one after the other.
+      await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${userId} FOR UPDATE`;
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: {
+          email: true,
+          emailVerified: true,
+          emailVerification: true,
+        },
+      });
+      if (user.emailVerified) {
+        throw new ConflictException("Your email address is already verified.");
+      }
+      const previous = user.emailVerification;
+      const window = countSend(previous, previous?.email === user.email, now);
+      await countTowardDailyLimits(tx, {
+        kind: "address",
+        email: user.email,
+        userId,
+        now,
+      });
+      const row = {
+        email: user.email,
+        codeHash: this.hash(userId, user.email, code),
+        expiresAt: new Date(now.getTime() + CODE_TTL_MS),
+        attempts: 0,
+        sentAt: now,
+        ...window,
+      };
+      await tx.emailVerification.upsert({
+        where: { userId },
+        create: { userId, ...row },
+        update: row,
+      });
+      return user.email;
     });
 
     if (!this.config.mail.smtp && !this.config.isProduction) {
       // Development without SMTP: OutboundMail only logs the subject.
-      this.logger.log(`Verification code for ${user.email}: ${code}`);
+      this.logger.log(`Verification code for ${email}: ${code}`);
     }
     this.events.emit("email.send", {
       kind: "EMAIL_VERIFICATION_CODE",
       // One email per code, however often the job is tried.
       periodKey: `${userId}:${now.toISOString()}`,
-      to: [user.email],
+      to: [email],
       // outbound_emails records the subject, so it does not hold the code.
       subject: "Your Loreum verification code",
       // Plain text with no address or link in it, so nothing in the email
       // signs anyone in or can be followed by mistake.
       text: [
         `Your Loreum verification code is ${code}.`,
-        "Enter it on the page that asked for it. It works for 15 minutes.",
+        "Enter it on the page that asked for it. It works for 10 minutes.",
         "If you didn't create a Loreum account, you can ignore this email.",
       ].join("\n\n"),
     } satisfies OutgoingMessage);

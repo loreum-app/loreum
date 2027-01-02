@@ -24,6 +24,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import type { CalendarReview } from "@loreum/types";
 import { calendarVersion } from "../timeline/calendar-version";
 import { TimelineConfigDto } from "./dto/timeline-config.dto";
+import { OwnSiteGuard } from "./own-site.guard";
 import { ProjectsService } from "./projects.service";
 import {
   isArchiveLimitRefusal,
@@ -78,7 +79,7 @@ export class ProjectsController {
   }
 
   @WorldAccess("admin")
-  @UseGuards(WorldAccessGuard)
+  @UseGuards(OwnSiteGuard, WorldAccessGuard)
   @Get(":slug/export")
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({
@@ -120,7 +121,7 @@ export class ProjectsController {
   }
 
   @WorldAccess("admin")
-  @UseGuards(WorldAccessGuard)
+  @UseGuards(OwnSiteGuard, WorldAccessGuard)
   @Get(":slug/export/markdown")
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({
@@ -143,7 +144,7 @@ export class ProjectsController {
   }
 
   @WorldAccess("admin")
-  @UseGuards(WorldAccessGuard)
+  @UseGuards(OwnSiteGuard, WorldAccessGuard)
   @Get(":slug/export/game-data")
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({

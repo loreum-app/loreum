@@ -44,4 +44,20 @@ describe("NotificationListener", () => {
     );
     expect(first).not.toBe(second);
   });
+
+  it("keeps the key of an email that brings its own", async () => {
+    const keys: (string | undefined)[] = [];
+    const queue = {
+      add: async (_name: string, data: OutgoingMessage) => {
+        keys.push(data.idempotencyKey);
+      },
+    } as unknown as Queue;
+
+    await new NotificationListener(queue).handleEmailSend({
+      ...message,
+      idempotencyKey: "first-vat-sale-EU",
+    });
+
+    expect(keys).toEqual(["first-vat-sale-EU"]);
+  });
 });

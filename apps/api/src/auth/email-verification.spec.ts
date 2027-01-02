@@ -324,7 +324,7 @@ describe("Email verification (integration)", () => {
       ).rejects.toMatchObject({ response: { error: "code_expired" } });
     });
 
-    it("refuses a code 15 minutes after it was sent", async () => {
+    it("refuses a code 10 minutes after it was sent", async () => {
       const auth = await unverifiedUser();
       const verification = module.get(EmailVerificationService);
       const sentAt = new Date("2026-12-15T10:00:00Z");
@@ -334,7 +334,7 @@ describe("Email verification (integration)", () => {
         verification.verify(
           auth.user.id,
           lastCode(),
-          new Date("2026-12-15T10:15:00Z"),
+          new Date("2026-12-15T10:10:00Z"),
         ),
       ).rejects.toMatchObject({ response: { error: "code_expired" } });
     });
@@ -392,12 +392,16 @@ describe("Email verification (integration)", () => {
     it("sends at most 5 codes an hour, even to new addresses", async () => {
       const auth = await unverifiedUser();
       const verification = module.get(EmailVerificationService);
+      const moveTo = (email: string) =>
+        prisma.user.update({ where: { id: auth.user.id }, data: { email } });
       for (let minute = 0; minute < 5; minute++) {
+        await moveTo(`frodo${minute}@shire.example`);
         await verification.sendCode(
           auth.user.id,
           new Date(Date.UTC(2026, 11, 15, 10, minute * 2)),
         );
       }
+      await moveTo("frodo@shire.example");
 
       await expect(
         verification.sendCode(auth.user.id, new Date("2026-12-15T10:30:00Z")),
@@ -406,6 +410,60 @@ describe("Email verification (integration)", () => {
         auth.user.id,
         new Date("2026-12-15T11:00:00Z"),
       );
+      expect(sent).toHaveLength(6);
+    });
+
+    it("sends one address at most 10 codes a day, from any accounts and with any +tag", async () => {
+      const verification = module.get(EmailVerificationService);
+      const at = (hour: number) => new Date(Date.UTC(2026, 11, 15, hour));
+      for (let i = 0; i < 10; i++) {
+        const { user } = await unverifiedUser(`Bilbo+${i}@shire.example`);
+        await verification.sendCode(user.id, at(0));
+      }
+      const { user } = await unverifiedUser("bilbo@shire.example");
+
+      await expect(
+        verification.sendCode(user.id, at(23)),
+      ).rejects.toMatchObject({
+        status: 429,
+        response: {
+          error: "code_rate_limited",
+          message:
+            "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
+        },
+      });
+      await verification.sendCode(user.id, at(24));
+
+      expect(sent).toHaveLength(11);
+    });
+
+    it("sends one address no more than 10 codes when many accounts ask at once", async () => {
+      const verification = module.get(EmailVerificationService);
+      const users = [];
+      for (let i = 0; i < 12; i++) {
+        users.push((await unverifiedUser("bilbo@shire.example")).user.id);
+      }
+
+      const answers = await Promise.allSettled(
+        users.map((id) => verification.sendCode(id)),
+      );
+
+      expect(answers.filter((a) => a.status === "fulfilled")).toHaveLength(10);
+      expect(sent).toHaveLength(10);
+    });
+
+    it("lets one account use at most 5 of an address's codes in a day", async () => {
+      const verification = module.get(EmailVerificationService);
+      const { user } = await unverifiedUser("bilbo@shire.example");
+      const at = (hour: number) => new Date(Date.UTC(2026, 11, 15, hour));
+      for (let i = 0; i < 5; i++) await verification.sendCode(user.id, at(i));
+
+      await expect(verification.sendCode(user.id, at(6))).rejects.toMatchObject(
+        { status: 429 },
+      );
+      const other = await unverifiedUser("bilbo@shire.example");
+      await verification.sendCode(other.user.id, at(6));
+
       expect(sent).toHaveLength(6);
     });
 

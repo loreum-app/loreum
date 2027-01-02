@@ -8,7 +8,7 @@ import * as crypto from "crypto";
  */
 
 /** How long a code works after it is sent. */
-export const CODE_TTL_MS = 15 * 60 * 1000;
+export const CODE_TTL_MS = 10 * 60 * 1000;
 /** Wrong codes an account may enter before the code stops working. */
 export const MAX_CODE_ATTEMPTS = 5;
 /** The wait before another code can be sent to the same address. */

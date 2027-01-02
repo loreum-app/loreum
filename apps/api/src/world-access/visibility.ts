@@ -252,6 +252,8 @@ interface WorldHiding {
     bareBeats: ReadonlyMap<string, readonly string[]>;
     /** Works, chapters, plotlines, and plot structures. */
     other: ReadonlySet<string>;
+    /** Each work's chapters in order, each with its scenes in order. */
+    chapters: readonly (readonly StoredChapter[])[];
     /** Also in `other`. Never on the wiki, so no player sees them. */
     plotStructures: ReadonlySet<string>;
   };
@@ -260,6 +262,22 @@ interface WorldHiding {
     /** Quests not shown to players, and every conversation. */
     unshown: ReadonlySet<string>;
   };
+  /** The records that authors put in an order of their own. */
+  ordered: {
+    events: readonly OrderedRecord[];
+    eras: readonly OrderedRecord[];
+    categories: readonly (OrderedRecord & { loreIds: readonly string[] })[];
+  };
+}
+
+interface StoredChapter {
+  id: string;
+  sceneIds: readonly string[];
+}
+
+interface OrderedRecord {
+  id: string;
+  sortOrder: number;
 }
 
 const ids = (rows: { id: string }[]) => new Set(rows.map((row) => row.id));
@@ -390,7 +408,6 @@ async function loadWorldHiding(
   const [
     ends,
     works,
-    chapters,
     scenes,
     plotlines,
     plotStructures,
@@ -400,6 +417,9 @@ async function loadWorldHiding(
     conversations,
     storyFacts,
     scriptTracks,
+    orderedEvents,
+    orderedEras,
+    categories,
   ] = await Promise.all([
     hiddenEntityList.length
       ? db.relationship.findMany({
@@ -413,8 +433,19 @@ async function loadWorldHiding(
           select: { id: true, sourceEntityId: true, targetEntityId: true },
         })
       : [],
-    db.work.findMany({ where: { projectId }, select: { id: true } }),
-    db.chapter.findMany({ where: { projectId }, select: { id: true } }),
+    db.work.findMany({
+      where: { projectId },
+      select: {
+        id: true,
+        chapters: {
+          orderBy: inStoryOrder,
+          select: {
+            id: true,
+            scenes: { orderBy: inStoryOrder, select: { id: true } },
+          },
+        },
+      },
+    }),
     db.scene.findMany({ where: { projectId }, select: { id: true } }),
     db.plotline.findMany({ where: { projectId }, select: { id: true } }),
     db.plotStructure.findMany({ where: { projectId }, select: { id: true } }),
@@ -427,6 +458,18 @@ async function loadWorldHiding(
     db.conversation.findMany({ where: { projectId }, select: { id: true } }),
     db.storyFact.findMany({ where: { projectId }, select: { id: true } }),
     db.scriptTrack.findMany({ where: { projectId }, select: { id: true } }),
+    db.timelineEvent.findMany({
+      where: { projectId, id: { not: withoutEventId } },
+      select: { id: true, sortOrder: true },
+    }),
+    db.era.findMany({
+      where: { projectId },
+      select: { id: true, sortOrder: true },
+    }),
+    db.loreCategory.findMany({
+      where: { projectId },
+      select: { id: true, sortOrder: true, articles: { select: { id: true } } },
+    }),
   ]);
   return {
     cutoff,
@@ -453,9 +496,15 @@ async function loadWorldHiding(
       bareBeats,
       other: union(
         ids(works),
-        ids(chapters),
+        ids(works.flatMap((work) => work.chapters)),
         ids(plotlines),
         ids(plotStructures),
+      ),
+      chapters: works.map((work) =>
+        work.chapters.map((chapter) => ({
+          id: chapter.id,
+          sceneIds: chapter.scenes.map((scene) => scene.id),
+        })),
       ),
       plotStructures: ids(plotStructures),
     },
@@ -468,7 +517,67 @@ async function loadWorldHiding(
         ids(scriptTracks),
       ),
     },
+    ordered: {
+      events: orderedEvents,
+      eras: orderedEras,
+      categories: categories.map(({ id, sortOrder, articles }) => ({
+        id,
+        sortOrder,
+        loreIds: articles.map((article) => article.id),
+      })),
+    },
   };
+}
+
+const inStoryOrder = [
+  { sequenceNumber: "asc" as const },
+  { id: "asc" as const },
+];
+
+/**
+ * The numbers a reader sees on what authors put in order (see
+ * StoryCutoff.numberOf), worked out when the first is asked for. Chapters and
+ * scenes are counted from 1, and only in a world with a cutoff, since nothing
+ * else hides a scene alone. Events, eras, and lore categories are counted
+ * from 0; those an author gave the same place keep the same number.
+ */
+function numbersFor(
+  world: WorldHiding,
+  hidden: Pick<StoryCutoff, "scenes" | "chapters" | "events" | "eras" | "lore">,
+): StoryCutoff["numberOf"] {
+  const count = () => {
+    const numbers = new Map<string, number>();
+    const number = (shown: readonly string[]) =>
+      shown.forEach((id, index) => numbers.set(id, index + 1));
+    if (world.cutoff) {
+      for (const work of world.storyboard.chapters) {
+        const chapters = work.filter(({ id }) => !hidden.chapters.has(id));
+        number(chapters.map(({ id }) => id));
+        for (const { sceneIds } of chapters) {
+          number(sceneIds.filter((id) => !hidden.scenes.has(id)));
+        }
+      }
+    }
+    const rank = (shown: readonly OrderedRecord[]) => {
+      const places = [...new Set(shown.map((row) => row.sortOrder))].sort(
+        (a, b) => a - b,
+      );
+      const placeOf = new Map(places.map((place, index) => [place, index]));
+      for (const row of shown) numbers.set(row.id, placeOf.get(row.sortOrder)!);
+    };
+    const { events, eras, categories } = world.ordered;
+    rank(events.filter(({ id }) => !hidden.events.has(id)));
+    rank(eras.filter(({ id }) => !hidden.eras.has(id)));
+    // A reader gets the categories that hold an article they may see.
+    rank(
+      categories.filter(({ loreIds }) =>
+        loreIds.some((id) => !hidden.lore.has(id)),
+      ),
+    );
+    return numbers;
+  };
+  let counted: Map<string, number> | undefined;
+  return (id) => (counted ??= count()).get(id);
 }
 
 /** What one reader may not see, and the secret records they may. */
@@ -538,8 +647,22 @@ function hiddenFor(
       ? publicStory(world)
       : {
           scenes: union(storyboard.scenes, storyboard.other),
+          chapters: new Set<string>(),
           plotPoints: new Set(storyboard.plotPoints),
         };
+  const scenes = hiddenStory?.scenes ?? new Set(cutoff?.scenes ?? []);
+  const chapters =
+    hiddenStory?.chapters ??
+    new Set(
+      cutoff
+        ? storyboard.chapters
+            .flat()
+            .filter(({ sceneIds }) => sceneIds.every((id) => scenes.has(id)))
+            .map(({ id }) => id)
+        : [],
+    );
+  const eras = union(cutoff?.eras ?? [], secret.eras);
+  const lore = union(cutoff?.lore ?? [], secret.lore);
   const linkHidden = (id: string) =>
     entities.has(id) || events.has(id) || !!cutoff?.scenes.has(id);
   const unwrittenBeats = [...storyboard.bareBeats]
@@ -556,9 +679,10 @@ function hiddenFor(
     hidesPosition: cutoff?.hidesPosition ?? (() => false),
     label: cutoff?.label ?? "",
     events,
-    eras: union(cutoff?.eras ?? [], secret.eras),
-    lore: union(cutoff?.lore ?? [], secret.lore),
-    scenes: hiddenStory?.scenes ?? new Set(cutoff?.scenes ?? []),
+    eras,
+    lore,
+    scenes,
+    chapters,
     plotPoints:
       hiddenStory?.plotPoints ??
       union(cutoff?.plotPoints ?? [], unwrittenBeats),
@@ -591,6 +715,7 @@ function hiddenFor(
       asOf.map(([entityId, { name, slug }]) => [entityId, { name, slug }]),
     ),
     asOfNames: new Set(asOf.map(([, { id }]) => id)),
+    numberOf: numbersFor(world, { scenes, chapters, events, eras, lore }),
   };
   const kinds = [
     [world.secret.entities, hidden.entities],
@@ -613,10 +738,11 @@ function hiddenFor(
 /** What a player who may open the storyboard doesn't see of it. */
 function publicStory(
   world: WorldHiding,
-): Pick<StoryCutoff, "scenes" | "plotPoints"> {
+): Pick<StoryCutoff, "scenes" | "chapters" | "plotPoints"> {
   const { hidden } = hiddenFor(world, PUBLIC_READER, NOTHING_LIFTED);
   return {
     scenes: union(hidden.scenes, world.storyboard.plotStructures),
+    chapters: hidden.chapters,
     plotPoints: hidden.plotPoints,
   };
 }
@@ -1008,6 +1134,7 @@ export class Visibility {
         hidden.eras,
         hidden.lore,
         hidden.scenes,
+        hidden.chapters,
         hidden.plotPoints,
         hidden.names,
         hidden.statuses,
@@ -1372,10 +1499,13 @@ export class Visibility {
    * links a hidden entity is dropped. `secrets` is removed except on the
    * reader's own characters, `notes` text, `secret` flags and author-only
    * text are removed, ends past the story cutoff read as open, a world's
-   * calendar settings stop at the cutoff, and entities carry
-   * the name they go by at the cutoff. Each secret section's marker becomes
-   * its words when the reader may see it, and nothing when not, and the
-   * authors' `sections` lists are removed. Throws NotFoundException when the
+   * calendar settings stop at the cutoff, entities carry the name they go by
+   * at the cutoff, and numbers have no gaps where a record was left out. An
+   * entity is known by its `id`, or by a `<link>Id` beside `<link>Name` or
+   * `<link>Slug`; code that copies a name anywhere else uses showAsOf or
+   * shownName first. Each secret section's marker becomes its words when the
+   * reader may see it, and nothing when not, and the authors' `sections`
+   * lists are removed. Throws NotFoundException when the
    * response itself is a hidden record. Returns a new value; authors get
    * `value` unchanged.
    */
@@ -1492,7 +1622,21 @@ export class Visibility {
       out[key] = this.walk(child, shown, key);
     }
     if (isCalendarReach(out)) Object.assign(out, calendarUpTo(out, hidden));
+    if (hidden.asOf.size) {
+      for (const [key, value] of Object.entries(node)) {
+        if (typeof value !== "string" || !/.Id$/.test(key)) continue;
+        const known = hidden.asOf.get(value);
+        if (!known) continue;
+        const link = key.slice(0, -2);
+        if (`${link}Name` in node) out[`${link}Name`] = known.name;
+        if (`${link}Slug` in node) out[`${link}Slug`] = known.slug;
+      }
+    }
     if (id) {
+      for (const key of ["sequenceNumber", "sortOrder"]) {
+        if (typeof node[key] !== "number") continue;
+        out[key] = hidden.numberOf(id) ?? node[key];
+      }
       if (
         hidden.openEvents.has(id) ||
         hidden.openEras.has(id) ||

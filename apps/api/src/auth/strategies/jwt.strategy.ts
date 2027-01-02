@@ -5,7 +5,7 @@ import { Request } from "express";
 import { AppConfig } from "../../config/app.config";
 import { AuthService } from "../services/auth.service";
 import { CookieService } from "../services/cookie.service";
-import { JwtPayload, AuthUser } from "../types/jwt.types";
+import { JwtPayload, AuthUser, SESSION_ALGORITHM } from "../types/jwt.types";
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -21,6 +21,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       ]),
       ignoreExpiration: true, // We handle expiration via session validation
       secretOrKey: appConfig.jwt.secret,
+      algorithms: [SESSION_ALGORITHM],
       passReqToCallback: true,
     });
   }

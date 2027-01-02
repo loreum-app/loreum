@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { hexColor } from "@/lib/hex-color";
 import { cn } from "@/lib/utils";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
 
@@ -15,9 +16,10 @@ export function EntityTypeIcon({
   color?: string | null;
   className?: string;
 }) {
+  const shown = hexColor(color);
   return createElement(entityTypeIcon(icon), {
     "aria-hidden": true,
     className: cn("size-4 shrink-0", className),
-    style: color ? { color } : undefined,
+    style: shown ? { color: shown } : undefined,
   });
 }

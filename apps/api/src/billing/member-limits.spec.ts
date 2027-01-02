@@ -475,6 +475,65 @@ describe("Plan member limits (integration)", () => {
     ).toBe(0);
   });
 
+  describe("a plan that ends again soon after it came back", () => {
+    it("makes the members read-only at once when the 30 days are used up", async () => {
+      await setPlan("TEAM", 2);
+      await addMember("Ravi", "AUTHOR", 1);
+      await endPlan();
+      await daysLater(30);
+      await setPlan("TEAM", 2);
+      expect(await statuses()).toEqual({ Ravi: "ACTIVE" });
+      emails = [];
+
+      await daysLater(30);
+      await endPlan();
+
+      expect(await statuses()).toEqual({ Ravi: "READ_ONLY (plan_limit)" });
+      expect(emails).toHaveLength(1);
+      expect(emails[0]!.text).toContain(
+        "The people past your plan's limits are read-only now:",
+      );
+    });
+
+    it("gives 30 days when it cuts members the earlier notice didn't", async () => {
+      await setPlan("TEAM", 2);
+      const ravi = await addMember("Ravi", "AUTHOR", 1);
+      await setPlan("PRO");
+      await as(
+        owner,
+        "delete",
+        `/projects/${saltmere.slug}/members/${ravi.memberId}`,
+      ).expect(204);
+      await fourPlayers();
+      await daysLater(30);
+
+      await endPlan();
+
+      expect((await membersNotice()).readOnlyAfter).toBe(
+        new Date(now.getTime() + 30 * DAY_MS).toISOString(),
+      );
+      expect(Object.values(await statuses())).not.toContain(
+        "READ_ONLY (plan_limit)",
+      );
+    });
+
+    it("gives 30 days again once a plan covered everyone for 90 days", async () => {
+      await setPlan("TEAM", 2);
+      await addMember("Ravi", "AUTHOR", 1);
+      await endPlan();
+      await daysLater(30);
+      await setPlan("TEAM", 2);
+
+      await daysLater(90);
+      await endPlan();
+
+      expect(await statuses()).toEqual({ Ravi: "ACTIVE" });
+      expect((await membersNotice()).readOnlyAfter).toBe(
+        new Date(now.getTime() + 30 * DAY_MS).toISOString(),
+      );
+    });
+  });
+
   it("gives a removed player's place to the player the plan made read-only", async () => {
     const { mira } = await fourPlayers();
     await planLimits.reconcile(owner.userId);

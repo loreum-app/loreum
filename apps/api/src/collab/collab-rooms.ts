@@ -235,7 +235,7 @@ export class CollabRooms {
       authenticationTimeout: limits.joinMs,
       debounce: limits.saveAfterMs,
       maxDebounce: limits.saveAtLeastMs,
-      maxUnauthenticatedQueueSize: limits.messageBytes,
+      maxUnauthenticatedQueueSize: limits.unauthenticatedBytes,
       maxUnauthenticatedQueueMessages: 200,
       maxPendingDocuments: limits.roomsPerSocket,
 

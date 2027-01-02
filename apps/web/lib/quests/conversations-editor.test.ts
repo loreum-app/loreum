@@ -852,6 +852,27 @@ describe("undo and redo", () => {
     expect(server.undone).toEqual([]);
   });
 
+  it("shows a line that another author changed, and keeps what is being typed", async () => {
+    const { editor, server, textOf } = setup();
+    editor.type("go", { text: "Mine" });
+    server.setSaved(
+      applyConversationChange(
+        server.saved(),
+        { lines: [{ id: "sable-line", text: "Theirs" }] },
+        lookups,
+      ),
+    );
+
+    await editor.refresh();
+
+    expect(textOf("sable-line")).toBe("Theirs");
+    expect(editor.getTyping()).toEqual({ lineId: "go", text: "Mine" });
+    editor.flush();
+    await editor.idle();
+    expect(textOf("go")).toBe("Mine");
+    expect(textOf("sable-line")).toBe("Theirs");
+  });
+
   it("can undo and redo again after the connection failed", async () => {
     const { editor, server, textOf } = setup();
     editor.change({ lines: [{ id: "go", text: "One" }] });

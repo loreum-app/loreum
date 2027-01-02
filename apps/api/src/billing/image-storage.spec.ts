@@ -225,15 +225,24 @@ describe("Image storage quota (integration)", () => {
       );
     });
 
-    it("keeps an admin override over the plan", async () => {
-      await subscribe("PRO", { addonStorageBytes: 10 * GB });
+    it("gives the larger of an admin's limit and what the account pays for", async () => {
       await prisma.user.update({
         where: { id: userId },
-        data: { imageStorageOverrideBytes: BigInt(100 * MB) },
+        data: { imageStorageOverrideBytes: BigInt(15 * GB) },
+      });
+      await subscribe("PRO");
+      expect(await storageSummary()).toMatchObject({
+        limitBytes: 15 * GB,
+        source: "override",
+      });
+
+      await prisma.subscription.update({
+        where: { userId },
+        data: { addonStorageBytes: BigInt(10 * GB) },
       });
       expect(await storageSummary()).toMatchObject({
-        limitBytes: 100 * MB,
-        source: "override",
+        limitBytes: 20 * GB,
+        source: "plan",
       });
     });
   });

@@ -2,6 +2,42 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2027-01-02
+
+Plans for writers and teams, and a safer Loreum.
+
+### Features
+
+- The Pro and Team plans are on sale, by the month or by the year.
+- You can invite co-authors with the Team plan, right from the invite or the Members page.
+- Every change to your plan shows what you pay now, with tax, before you confirm it.
+- You can move between Pro and Team, and unused time becomes credit.
+- You can finish a payment that your bank asks about, or that failed, from your account page.
+- When your plan keeps less change history, we email you a month before older changes are deleted.
+- The terms say when you can get a refund, and you can write to support@loreum.app.
+- Anyone except the owner can leave a world.
+- Quests, conversations, and maps show what your co-authors save while you have them open, and who else is there.
+- Your worlds page says whose each shared world is, and which are read-only.
+- The notes page lists your newest notes first and shows more when you ask.
+- The page that connects an AI app says when Loreum hasn't checked the app, and where it sends you.
+
+### Fixes
+
+- Where a photo was taken, and other camera details, are removed from pictures you upload.
+- Players and the wiki see names, ages, and links only as far as the story has reached.
+- Chapters and scenes that readers can't see yet leave no gaps in the numbering.
+- A link to an invite that no longer works doesn't show the world any more.
+- You can make a read-only world private.
+- Leaving a world, or being removed, ends your API keys and AI apps for it for good.
+- Being removed from a world no longer looks as if someone deleted the page you had open.
+- Saving a map's name or place no longer replaces what a co-author changed meanwhile.
+- Downloading your notes works in a world whose address isn't in Latin letters.
+- Emailed codes work for a shorter time, and there are daily limits on sending them.
+- You sign in again after a long time, even if you use Loreum every day, and AI apps ask for your approval again once a year.
+- All your API keys and connected AI apps share one request limit, and there is a limit on keys per world.
+- Loreum is better protected against harmful scripts and very large requests.
+- API change: era and tag colors must be hex codes, notes come in pages, and a picture has one exact address.
+
 ## [0.21.0] - 2027-01-01
 
 Restore a whole world to an earlier moment, and find your way around the relationship map.

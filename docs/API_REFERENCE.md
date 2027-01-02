@@ -14,7 +14,7 @@ Complete reference for the Loreum REST API and MCP tools, and the co-editing soc
 | Auth          | Cookie-based JWT (`auth_token`) or Bearer token                                     |
 | Content-Type  | `application/json`                                                                  |
 | CSRF          | Required for state-changing requests when using cookie auth (`x-csrf-token` header) |
-| Rate Limiting | Per credential or IP; see [Rate limits and fair use](#rate-limits-and-fair-use)     |
+| Rate Limiting | Per person or IP; see [Rate limits and fair use](#rate-limits-and-fair-use)         |
 | Docs (local)  | `http://localhost:3021/docs` (Swagger, dev only)                                    |
 
 ### Slugs
@@ -37,7 +37,7 @@ Send a slug percent-encoded in a URL path, as HTTP clients do with non-ASCII cha
 
 ### Updating a record that someone else may have changed
 
-The `PATCH` of an entity, lore article, relationship, timeline event, era, plotline, plot point, work, chapter, scene, or style guide can carry `expected`: values of the record as the API last returned them, by their name in the response.
+The `PATCH` of an entity, lore article, relationship, timeline event, era, plotline, plot point, work, chapter, scene, map, or style guide can carry `expected`: values of the record as the API last returned them, by their name in the response.
 
 ```json
 { "summary": "A retired sailor.", "expected": { "summary": "A sailor." } }
@@ -86,7 +86,7 @@ An object such as `character` or `customFields` can hold only the keys to compar
 
 - Access token TTL: 2 hours (configurable via `JWT_ACCESS_TTL`)
 - Token rotation: every 100 minutes (configurable via `TOKEN_ROTATION_MINUTES`)
-- Session TTL: 60 days (configurable via `SESSION_TTL_DAYS`)
+- Session TTL: 60 days without use (configurable via `SESSION_TTL_DAYS`), and at most 180 days after signing in
 - Token family tracking for refresh token reuse detection
 
 ### CSRF Protection
@@ -256,16 +256,37 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 - `DELETE /admin/accounts/:userId/complimentary-plan` ends the plan now; 404 when the account has none.
 - `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
 
-`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
+`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan that is as high as the one it asks for. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
 
 `GET /billing/availability` returns `{ checkout, team }`: whether Pro and Team can be bought on this server. `teamSeats: { used, total }` in `GET /billing/me` counts the owner's own seat, and is null on a plan without seats; `teamAvailable` says whether Team is on sale. These routes change what an account pays for, and answer 404 while billing is off:
 
 - `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. 409 when Team isn't on sale or the account already pays for a plan.
-- `PUT /billing/team` takes `{ seats, currentPlan, currentInterval }` and moves a paid Pro plan to Team at the same interval.
-- `PUT /billing/seats` takes `{ seats, currentSeats, currentPlan, currentInterval }`, where `seats` is the new total. More seats are charged at once and work once paid (402 when the payment fails); fewer are credited to the next invoice, and refused with 409 below the seats in use.
-- `PUT /billing/storage-addon` takes `{ blocks, currentBlocks, currentPlan, currentInterval }`, where `blocks` is the new number. It and `PUT /billing/interval` work on Pro and Team.
+- `POST /billing/change/preview` takes a change and the plan the owner was shown, changes nothing, and returns what the change costs now, in cents: `{ prorationDate, dueNow, tax, creditUsed, credit, renewsAt }`. `dueNow` includes `tax`, `credit` is unused time that pays for coming invoices, and `renewsAt` is null on a plan set to end.
+- `PUT /billing/change` takes the same body with the preview's `prorationDate`, `dueNow`, and `credit`, and makes the change at that price. It answers 409 with `error: "quote_outdated"` and charges nothing when the price is another by now or the preview is older than 15 minutes.
 
-The `current` fields say what the owner was shown: `currentPlan` is `PRO` or `TEAM`, and `currentInterval` is `month` or `year`. When the subscription differs from them, nothing changes and the answer is 409 with `error: "plan_changed"`. A repeat of a request that already took effect succeeds without a charge.
+- `POST /billing/payment` returns `{ url }`, Stripe's page for the payment the account still owes: a failed renewal, or the payment a change waits for. 409 with `error: "plan_changed"` when nothing is owed.
+
+- `PUT /billing/kept-world` takes `{ projectId }`, the world that stays editable while the account has more worlds than its plan covers. Once the others are read-only, the owner can change it once in 30 days; `overLimit.nextChoiceAt` in `GET /billing/me` is the next time, and an earlier request answers 409.
+
+These routes, except the last, have a stricter rate limit than the default. The preview has its own.
+
+`historyCut` in `GET /billing/me` is set while the account has change history that its plan doesn't keep: `{ deleteAfter, keepsDays, keepsChanges }`. A read-only world still takes `PATCH /projects/:projectSlug` with only `visibility`, when it shows the world to fewer people.
+
+A change that isn't paid at once, because the card was declined or the bank asks the customer to confirm, answers 402 with `error: "payment_unfinished"`. It takes effect when the customer pays, and in `GET /billing/me`, `subscription.changePayBy` says until when they can and `subscription.pendingChange` what the plan becomes and the `amountDue`. While a renewal is unpaid, and for a new billing period on a plan set to end, changes answer 409.
+
+A change is one of these:
+
+| `change`   | Field                    | What it does                                               |
+| ---------- | ------------------------ | ---------------------------------------------------------- |
+| `seats`    | `seats`, the new total   | Changes the seats of a Team plan                           |
+| `storage`  | `blocks`, the new number | Changes the extra storage of a Pro or Team plan            |
+| `team`     | `seats`                  | Moves a Pro plan to Team                                   |
+| `pro`      |                          | Moves a Team plan to Pro; co-authors get the member notice |
+| `interval` | `interval`               | Bills the plan by `month` or by `year`                     |
+
+Changes that cost more are charged at once and work once paid. Fewer seats, less storage, and the move to Pro apply now, and bring credit unless the plan is set to end. They are refused with 409 below the seats in use or the storage the account's images use.
+
+The `current` fields say what the owner was shown: `currentPlan` is `PRO` or `TEAM`, `currentInterval` is `month` or `year`, and `currentSeats` and `currentBlocks` are numbers. When the subscription differs from them, nothing changes and the answer is 409 with `error: "plan_changed"`. A repeat of a request that already took effect succeeds without a charge.
 
 ---
 
@@ -295,7 +316,7 @@ Until an account verifies its address, every route answers it `403` with `error:
 
 - `GET /auth/email-verification`: `{ "email": string, "verified": boolean, "codeSentAt": ISO date | null }`.
 - `POST /auth/email-verification/code`: emails a new code to the account's address (204). `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code to that address or after 5 codes in an hour; `409` once verified.
-- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 15 minutes, was sent to another address, or had 5 wrong tries. `409` with `error: "account_exists"` when the code is right but another account has already verified the address; the message names its providers.
+- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 10 minutes, was sent to another address, or had 5 wrong tries. `409` with `error: "account_exists"` when the code is right but another account has already verified the address; the message names its providers.
 - `PUT /auth/email-verification/email` with `{ "email": string }`: changes the address of an unverified account and emails a code to it (204); `409` once verified.
 
 #### `GET /auth/me` - Built
@@ -835,6 +856,8 @@ Upload an image as multipart field `file`. PNG, JPEG, WebP, GIF, or SVG, at most
 
 An SVG is stored and served as a PNG picture 2048 pixels on its longer side, so script in it never runs. It must be UTF-8 with no document type, and may link only to its own elements (`#id`) and to embedded PNG, JPEG, GIF, or WebP data; other links, `@import`, `<marker>`, `<feImage>`, `<feMorphology>`, `<feConvolveMatrix>`, `<feTurbulence>`, `href` on elements other than `<use>`, `<textPath>`, gradients, and `<image>`, CSS transform properties (the `transform` attribute is fine), a root `preserveAspectRatio` other than the default, blurs wider than 100 rendered pixels or in a document that enlarges content, and SVGs too complex to render get 415. These checks catch obvious abuse early; the time limit on rendering is the bound. Rendering runs in a separate process with a 10-second limit, two at a time per API process, with up to six more waiting; past that, or after 20 seconds of waiting, the upload gets `503` with `Retry-After`, as it does if the renderer fails.
 
+Metadata in the file, such as where a photo was taken and the camera's details, is removed before it is stored, so `byteSize` can be smaller than the upload. The picture keeps its orientation and color profile.
+
 **Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
 
 **Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 404 no such project or no role in it. Players can upload, for their characters' galleries; the storage counts against the world owner's plan.
@@ -849,7 +872,7 @@ Every image in a project counts against the storage of the project's owner, incl
 | Pro  | 10 GB          | 10 GB each    |
 | Team | 25 GB per seat | 10 GB each    |
 
-The limits are `maxImageStorageBytes` and `addonBlockBytes` in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). Add-on storage (`Subscription.addonStorageBytes`) counts on paid plans only. Unlike other limits, storage is enforced while `BILLING_ENABLED` is false: every account then gets the Free allowance. An admin override (`User.imageStorageOverrideBytes`) replaces the plan's allowance on any plan:
+The limits are `maxImageStorageBytes` and `addonBlockBytes` in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). Add-on storage (`Subscription.addonStorageBytes`) counts on paid plans only. Unlike other limits, storage is enforced while `BILLING_ENABLED` is false: every account then gets the Free allowance. An admin can set a larger limit for an account (`User.imageStorageOverrideBytes`), which applies where the plan, its seats, and its add-ons give less:
 
 ```sh
 pnpm --filter api admin:storage <email> 5GB     # set
@@ -860,7 +883,9 @@ pnpm --filter api admin:storage <email> clear   # back to the plan
 
 #### `GET /images/:imageId` - Built
 
-The image's bytes, streamed from private storage. An image of a `PUBLIC` or `UNLISTED` project that a record the public may see uses (as a gallery or profile picture, a map's picture, or an `image:<id>` mention in text) needs no auth and is served with `Cache-Control: public, max-age=300, s-maxage=86400, must-revalidate`; a shared cache such as Cloudflare's may keep them for a day, and the API purges an image from Cloudflare's cache when it stops being public, including when a change makes the only records that use it secret. Any other image of a world needs the session of someone with a role in it, or an API key of the world whose creator still has one: the owner and Authors/GMs open every image, and a player only an image that a record they may see uses. While an author [views the world as a player](#viewing-as-a-player), the preview cookie makes this route answer as that player. These are served with `Cache-Control: private, max-age=300, must-revalidate` and `Vary: Cookie, Authorization`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+The image's bytes, streamed from private storage. An image of a `PUBLIC` or `UNLISTED` project that a record the public may see uses (as a gallery or profile picture, a map's picture, or an `image:<id>` mention in text) needs no auth and is served with `Cache-Control: public, max-age=300, s-maxage=86400, must-revalidate`; a shared cache such as Cloudflare's may keep them for a day, and the API purges an image from Cloudflare's cache when it stops being public, including when a change makes the only records that use it secret. Any other image of a world needs the session of someone with a role in it, or an API key of the world whose creator still has one: the owner and Authors/GMs open every image, and a player only an image that a record they may see uses. While an author [views the world as a player](#viewing-as-a-player), the preview cookie makes this route answer as that player. These are served with `Cache-Control: private, max-age=300, must-revalidate` and `Vary: Cookie, Authorization`. Any refusal is a 404. The ETag is made from the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+
+An image has one address, exactly as `url` gives it. Another spelling of the path, such as one with escaped characters or a trailing slash, gets 400 with `Cache-Control: no-store`.
 
 An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
 
@@ -1236,7 +1261,7 @@ Positions are era years in a standard calendar and the world's own values in a c
 | Field   | Type   | Required | Validation                     |
 | ------- | ------ | -------- | ------------------------------ |
 | `name`  | string | yes      | 1-50 chars, unique per project |
-| `color` | string | no       | Hex color code                 |
+| `color` | string | no       | Hex color, such as `#3b82f6`   |
 
 #### `GET /projects/:projectSlug/tags` - Built
 
@@ -1625,18 +1650,18 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 
 #### `POST /projects/:projectSlug/timeline/eras` - Built
 
-| Field          | Type    | Required | Notes                                    |
-| -------------- | ------- | -------- | ---------------------------------------- |
-| `name`         | string  | yes      | 1-100 chars                              |
-| `description`  | string  | no       |                                          |
-| `color`        | string  | no       | Hex color, used as Gantt band background |
-| `startDate`    | number  | yes      | Not needed with `startWritten`           |
-| `endDate`      | number  | yes      | Not needed with `endWritten`             |
-| `startWritten` | string  | no       | See [Written dates](#written-dates)      |
-| `endWritten`   | string  | no       | See [Written dates](#written-dates)      |
-| `sortOrder`    | number  | no       |                                          |
-| `secret`       | boolean | no       | See [Secret records](#secret-records)    |
-| `knowledge`    | object  | no       | See [Who knows what](#who-knows-what)    |
+| Field          | Type    | Required | Notes                                                      |
+| -------------- | ------- | -------- | ---------------------------------------------------------- |
+| `name`         | string  | yes      | 1-100 chars                                                |
+| `description`  | string  | no       |                                                            |
+| `color`        | string  | no       | Hex color such as `#3b82f6`, used as Gantt band background |
+| `startDate`    | number  | yes      | Not needed with `startWritten`                             |
+| `endDate`      | number  | yes      | Not needed with `endWritten`                               |
+| `startWritten` | string  | no       | See [Written dates](#written-dates)                        |
+| `endWritten`   | string  | no       | See [Written dates](#written-dates)                        |
+| `sortOrder`    | number  | no       |                                                            |
+| `secret`       | boolean | no       | See [Secret records](#secret-records)                      |
+| `knowledge`    | object  | no       | See [Who knows what](#who-knows-what)                      |
 
 #### `GET /projects/:projectSlug/timeline/eras` - Built
 
@@ -2029,6 +2054,8 @@ An import is one entry of the list, however many records it saved, and so is its
 
 `person` is `{ id, name }`, the person who made the change: the signed-in user, or the user who created the API key or AI connection that made it. It is null for an entry written before 0.13.0 whose user, key, or connection was deleted before the operator's backfill ran (see docs/DEPLOYMENT.md). For a change to a quest or conversation, `beforeData` and `afterData` list only the cards, paths, and lines that changed, with digests of their texts. Changes to a table name its rows in `summary` and `changes`: rows added, removed, changed, or moved, and where a moved row went.
 
+A page holds at most 16 MB of `beforeData` and `afterData`. Entries past that have only the record's `name`, `title`, and `type` in them; `GET .../history/:id` has the whole.
+
 Repeated automatic saves of one text extend one entry while the pauses between them stay under 5 minutes, for at most 15 minutes. A save that removes more than half of a text starts a new entry. `lastChangedAt` is the time of the last of those saves, and null for any other entry. `contributors` lists everyone whose changes the entry holds as `{ id, name }`; unless several people wrote in the text, that is only `person`. An extended entry keeps its place in the list, by `createdAt`.
 
 `restorableTexts` lists the texts whose version the restore route below can bring back, each as `{ field, label }`. It is empty for a record's newest entry, for a record that was deleted, and for a player.
@@ -2129,12 +2156,13 @@ These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed
 
 #### `GET /projects/:projectSlug/members` - Built
 
-Anyone with a role in the world. Returns `{ world, viewer, members, invites, allowance, limitNotice }`.
+Anyone with a role in the world. Returns `{ world, viewer, members, invites, allowance, playerPlaces, limitNotice }`.
 
 - `world` is `{ slug, name, kind }`, and `viewer` is `{ userId, role, isAdmin }`.
-- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, `overLimit`, and `usesSeat`, which says whether they count toward the seats of the owner's plan. `email` and `usesSeat` are null unless the caller has admin rights.
+- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, `overLimit`, and `usesSeat`, which says whether they count toward the seats of the owner's plan. `email` is null unless the caller has admin rights, and `usesSeat` unless the caller is the owner.
 - `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `url`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `url` is the invite link, or null when only the owner can manage the invite or when the server's `JWT_SECRET` changed after it was made; resending the invite then gives it a link again. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
-- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, planSource, billingInterval, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. `includesAuthors` says whether the plan has seats for other Authors/GMs, and `teamPlanAvailable` whether the owner has the Team plan or could buy it. `authorSeats` leaves out the owner's own seat. `billingInterval` is `month` or `year` for a plan bought through Stripe, otherwise null. `held` counts the places pending player invites hold. A null `limit` means no limit, as while billing is off.
+- `allowance` is the owner's plan and its limits, or null unless the caller is the owner: `{ billingEnabled, plan, planSource, paidPlan, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. `includesAuthors` says whether the plan has seats for other Authors/GMs, and `teamPlanAvailable` whether the owner has the Team plan or could buy it. `authorSeats` leaves out the owner's own seat. `paidPlan` is `{ plan, interval, seats, blocks }` for an owner who pays through Stripe, otherwise null; its `seats` count the owner. `held` counts the places pending player invites hold. A null `limit` means no limit, as while billing is off.
+- `playerPlaces` is the `players` of `allowance`, or null unless the caller has admin rights.
 - `limitNotice` and each member's `overLimit` are described in [Plan limits](#plan-limits-for-members).
 
 #### `GET /projects/:projectSlug/members/me` - Built
@@ -2167,11 +2195,11 @@ Admin rights; only the owner revokes an Author/GM invite. An invite that was alr
 
 #### `GET /invites/:token` - Built
 
-No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock, yourWorldSlug }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou, canEmailCode, codeSent }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. `canEmailCode` is false on a server without `USER_EMAIL_ENABLED`, and `codeSent` says whether the caller has an invite code that still works. `yourWorldSlug` is the world's slug when the signed-in caller already belongs to it, otherwise null. 404 for a token that doesn't exist.
+No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock, yourWorldSlug }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou, canEmailCode, codeSent }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. `canEmailCode` is false on a server without `USER_EMAIL_ENABLED`, and `codeSent` says whether the caller has an invite code that still works. `yourWorldSlug` is the world's slug when the signed-in caller already belongs to it, otherwise null. For an invite that isn't `open`, the answer is only `{ state }`, unless the signed-in caller already belongs to the world. 404 for a token that doesn't exist.
 
 #### `POST /invites/:token/code` - Built
 
-Signed-in session. Emails a 6-digit code to the invited address, for a caller whose own verified address is another one (204). The code works for 15 minutes and 5 tries, only for this invite and this caller, and replaces the caller's earlier code. `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code or past 5 an hour, and `429` past 10 codes a day to one address, 10 for one caller, or 5 for one caller to one address. 410 for an invite that no longer works; 409 when the caller owns the world, belongs to it, or has the invited address; 503 on a server without `USER_EMAIL_ENABLED`.
+Signed-in session. Emails a 6-digit code to the invited address, for a caller whose own verified address is another one (204). The code works for 10 minutes and 5 tries, only for this invite and this caller, and replaces the caller's earlier code. `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code or past 5 an hour, and `429` past 10 codes a day to one address, 10 for one caller, or 5 for one caller to one address. 410 for an invite that no longer works; 409 when the caller owns the world, belongs to it, or has the invited address; 503 on a server without `USER_EMAIL_ENABLED`.
 
 #### `POST /invites/:token/accept` - Built
 
@@ -2179,7 +2207,7 @@ Signed-in session. Joins the caller to the world and returns `{ projectSlug, rol
 
 #### `GET /memberships` - Built
 
-Signed-in session. The worlds the caller belongs to without owning them: `[{ id, slug, name, description, kind, theme, role, isAdmin, status }]`.
+Signed-in session. The worlds the caller belongs to without owning them: `[{ id, slug, name, description, kind, theme, ownerName, role, isAdmin, status, worldReadOnly }]`. `worldReadOnly` is true while the owner's plan makes the whole world read-only.
 
 #### `PATCH /projects/:projectSlug/members/:memberId` - Built
 
@@ -2195,7 +2223,11 @@ Admin rights. `{ comment?, partyNotes? }` turns a player's commenting, and their
 
 #### `DELETE /projects/:projectSlug/members/:memberId` - Built
 
-Admin rights; only the owner removes an Author/GM. The member's characters stay in the world with no player, their history entries keep their name, and what was [revealed to them](#who-knows-what) rather than to a character is deleted for good. An invite can bring them back. **Response:** 204.
+Admin rights; only the owner removes an Author/GM. The member's characters stay in the world with no player, their history entries keep their name, and what was [revealed to them](#who-knows-what) rather than to a character is deleted for good. Their API keys and AI connections for the world end for good. An invite can bring them back, with the default abilities, and they then make new keys and connections. **Response:** 204.
+
+#### `DELETE /projects/:projectSlug/members/me` - Built
+
+Any member except the owner, who gets 403. The caller leaves the world, with the same effects as being removed from it. **Response:** 204.
 
 #### `PUT /projects/:projectSlug/members/:memberId/preview` and `DELETE /projects/:projectSlug/members/preview` - Built
 
@@ -2213,7 +2245,7 @@ While `BILLING_ENABLED` is on, the owner's plan limits a world's members. While 
 
 The limits are in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). An Author/GM in several of the owner's worlds takes one seat. Players who joined while billing was off, and those who were players when billing started, are grandfathered: they never count toward a limit and never become read-only, until the owner changes their role. So are Authors/GMs who joined before they needed a seat; later ones always count. When a complimentary Team plan ends while billing is off, its Authors/GMs keep editing.
 
-When a plan stops covering everyone, such as after a downgrade, the owner is emailed, and everyone stays active for 30 days. `limitNotice` on the Members page is then `{ readOnlyAfter, passed, authors, players }`, where `authors` and `players` are `{ limit, count }` for the group that is over, or null. After `readOnlyAfter`, the members over the limit become read-only: those the owner didn't choose to keep, the most recently joined first. Each member's `overLimit` is `{ kept, staysActive }` while their group is over; both are shown only to callers with admin rights. When a seat or place frees up, a read-only member takes it.
+When a plan stops covering everyone, such as after a downgrade, the owner is emailed, and everyone stays active for 30 days, or for the days left of the last notice when the plan covered everyone for less than 90 days since. `limitNotice` on the Members page is then `{ readOnlyAfter, passed, authors, players }`, where `authors` and `players` are `{ limit, count }` for the group that is over, or null. After `readOnlyAfter`, the members over the limit become read-only: those the owner didn't choose to keep, the most recently joined first. Each member's `overLimit` is `{ kept, staysActive }` while their group is over; both are shown only to callers with admin rights. When a seat or place frees up, a read-only member takes it.
 
 `PUT /projects/:projectSlug/members/:memberId/kept` (the owner only) takes `{ kept }` and returns the Members page. Keeping an Author/GM keeps them in every world of the owner. It answers 404 while billing is off, and 409 when the member's group is within its limit or the owner already keeps as many as the limit. `GET /billing/me` reports the same notice as `membersOverLimit`, naming each world that is over.
 
@@ -2245,7 +2277,7 @@ The writer, or the owner and Authors/GMs with admin rights, delete a comment. It
 
 #### `GET /projects/:projectSlug/notes` - Built
 
-The notes the caller can read, as `{ notes, canWrite, canWriteParty }`, filtered by `audience`, `mine`, `session` (`true` or `false`), and `eventId`. A note's `audience` is `PRIVATE` (its writer only; the owner and Authors/GMs can't read it), `GM` (its writer and the owner and Authors/GMs), or `PARTY` (everyone in the world). A session note names a timeline event in `timelineEventId`; `event` is null when the caller can't read the event.
+The notes the caller can read, as `{ notes, total, canWrite, canWriteParty }`, filtered by `audience`, `mine`, `session` (`true` or `false`), and `eventId`. `limit` (50 by default, at most 100) and `offset` page. A list leaves out each note's `body`, which `GET .../notes/:noteId` has. A member can have 1,000 notes in one world. A note's `audience` is `PRIVATE` (its writer only; the owner and Authors/GMs can't read it), `GM` (its writer and the owner and Authors/GMs), or `PARTY` (everyone in the world). A session note names a timeline event in `timelineEventId`; `event` is null when the caller can't read the event.
 
 #### `GET /projects/:projectSlug/notes/:noteId`, `POST /projects/:projectSlug/notes`, `PATCH /projects/:projectSlug/notes/:noteId`, `DELETE /projects/:projectSlug/notes/:noteId` - Built
 
@@ -2285,7 +2317,7 @@ No authentication required. Only returns data from projects with `PUBLIC` or `UN
 
 #### Story cutoff
 
-A world can show its story on the wiki up to a date (`publicUntil` in the [timeline config](#put-projectsslugtimeline-config---built)). Every route under `/worlds/:slug` then leaves out what is dated after it: timeline events and eras that start later, status changes and other names that start later, relationships that start later, and lore articles, scenes, and plot points tied to a hidden event, era, or scene. An event, era, name, or relationship that starts before the cutoff and ends after it is shown as still running, with its end left out (null; the relationship map draws it up to the cutoff). Entities whose life starts after the cutoff (by their public status changes) are left out everywhere, like a secret: their page answers 404, and lists, links, backlinks, search, and the map leave them out. Every other entity is shown by the name it goes by at the cutoff when an other name applies then, and its address is that name's slug; its main name, which may be a later one, isn't shown, and its stored slug still leads to the page. A custom calendar's cutoff is labelled with the world's current labels. Records without a date are shown. The world overview gives the cutoff as `publicUntil` and counts only what is shown; an entity article adds `asOf: { date, displayName, age }`, the name that applies at the cutoff and the age then. Search, the search index, reference resolution (a reference to a hidden record or through a later name resolves to nothing), backlinks, and the relationship map follow it too. Lore articles and addresses made from a hidden name answer 404. Players read with the cutoff applied, as the wiki does; the owner and Authors/GMs see everything in the workspace, the REST routes under `/projects`, and MCP.
+A world can show its story on the wiki up to a date (`publicUntil` in the [timeline config](#put-projectsslugtimeline-config---built)). Every route under `/worlds/:slug` then leaves out what is dated after it: timeline events and eras that start later, status changes and other names that start later, relationships that start later, and lore articles, scenes, and plot points tied to a hidden event, era, or scene. An event, era, name, or relationship that starts before the cutoff and ends after it is shown as still running, with its end left out (null; the relationship map draws it up to the cutoff). Entities whose life starts after the cutoff (by their public status changes) are left out everywhere, like a secret: their page answers 404, and lists, links, backlinks, search, and the map leave them out. Every other entity is shown by the name it goes by at the cutoff when an other name applies then, and its address is that name's slug; its main name, which may be a later one, isn't shown, and its stored slug still leads to the page. Chapters whose scenes are all hidden are left out, and `sequenceNumber` and `sortOrder` count only what is shown. A custom calendar's cutoff is labelled with the world's current labels. Records without a date are shown. The world overview gives the cutoff as `publicUntil` and counts only what is shown; an entity article adds `asOf: { date, displayName, age }`, the name that applies at the cutoff and the age then. Search, the search index, reference resolution (a reference to a hidden record or through a later name resolves to nothing), backlinks, and the relationship map follow it too. Lore articles and addresses made from a hidden name answer 404. Players read with the cutoff applied, as the wiki does; the owner and Authors/GMs see everything in the workspace, the REST routes under `/projects`, and MCP.
 
 Text is shown as written: a description written before the cutoff that names a later event or name still shows those words, unlinked. A scene published later but set before the cutoff (a flashback) is shown, because only its event's date counts.
 
@@ -2368,7 +2400,7 @@ While `CO_EDITING_ENABLED` is off, the routes answer 404 and the socket doesn't 
 
 #### `POST /projects/:projectSlug/collab/tickets` - Built
 
-`{ model, id, field?, schemaVersion? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's. `schemaVersion` is required with `field`: the `COLLAB_SCHEMA_VERSION` that the page was built with.
+`{ model, id, field?, schemaVersion? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, `Quest`, `Conversation`, `Map`, or `StyleGuide`, whose `id` is the world's. `schemaVersion` is required with `field`: the `COLLAB_SCHEMA_VERSION` that the page was built with.
 
 **Response:** `{ room, ticket, userId, mode, epoch }`. The ticket admits this session to this room once, within 60 seconds. `userId` is the person it admits. A page that another account opened must not use it, because the server would take what that page sends for this person's. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets, or when a later release stored the text's document.
 
@@ -2450,7 +2482,7 @@ A credential acts as the person who created it, with that person's role in the w
 
 Design notes:
 
-- Access tokens (1h), refresh tokens (90d, rotating) and authorization codes (10min, single use) are opaque and stored as SHA-256 hashes. Reuse of a consumed code or refresh token revokes the whole connection.
+- Access tokens (1h), refresh tokens (90d, rotating) and authorization codes (10min, single use) are opaque and stored as SHA-256 hashes. Reuse of a consumed code or refresh token revokes the whole connection, except that a refresh token works again for 30 seconds after its first use, so a client that refreshes twice at once stays connected. A connection ends a year after the user approved it, and the client then asks for approval again.
 - Redirect URIs are matched exactly, except loopback (`http://localhost`, `http://127.0.0.1`) where the port is ignored per RFC 8252 so Claude Code's ephemeral-port callback works.
 - The `iss` parameter is included in authorization responses (RFC 9207).
 - Token and revocation endpoints accept `client_secret_basic`, `client_secret_post`, and `none` (public clients with PKCE).
@@ -2591,7 +2623,7 @@ Comments and notes, registered while `COLLABORATION_ENABLED` is on. They act as 
 | `add_comment`    | `kind`, `record`, `body`, `audience?`, `parentId?`                                              | The comment                                                                                            |
 | `update_comment` | `commentId`, `body?`, `resolved?`                                                               | The comment                                                                                            |
 | `delete_comment` | `commentId`                                                                                     | `{ deleted }`                                                                                          |
-| `list_notes`     | `audience?`, `mine?`, `session?`, `eventId?`                                                    | As `GET .../notes`                                                                                     |
+| `list_notes`     | `audience?`, `mine?`, `session?`, `eventId?`, `limit?`, `offset?`, `noteId?`                    | As `GET .../notes`; with `noteId`, that note and its text                                              |
 | `write_note`     | `noteId?`, `title?`, `body?`, `audience?`, `timelineEventId?`, `sessionDate?`, `baseUpdatedAt?` | The note. Without `noteId` it creates one, which needs a `title`                                       |
 | `delete_note`    | `noteId`                                                                                        | `{ deleted }`                                                                                          |
 
@@ -2611,13 +2643,13 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. Searches have lower limits, counted per person. See Rate limits and fair use.
+Requests with a valid credential are rate limited per person rather than per IP, with one count for all of a person's keys and connections, so many users behind one hosted assistant's egress range do not throttle each other. Searches have lower limits, counted per person. See Rate limits and fair use.
 
 ---
 
 ## Rate limits and fair use
 
-A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with `error: "rate_limited"` in the body and a `Retry-After` header in seconds; wait that long before retrying.
+A request that an API key or OAuth access token signs in is counted for the person it acts as, with one count for all of their keys and connections, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a request signed in with a session, a token sent to a route that doesn't take it, and a token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with `error: "rate_limited"` in the body and a `Retry-After` header in seconds; wait that long before retrying.
 
 | Route class     | Per second | Per 10 seconds | Per minute |
 | --------------- | ---------- | -------------- | ---------- |
@@ -2639,6 +2671,10 @@ Scheduled backups of your own projects are fine. A well-behaved job:
 
 A project with thousands of entities and images fits these limits: the data is one request, and each new image is one request. There is no separate bandwidth quota. Operators are alerted when one client is refused repeatedly, downloads an unusually large number of image bytes in an hour, or requests many exports in a day.
 
+### How much a world can hold
+
+On every plan, a world holds up to 100 MB of records and text, 20,000 images, and 1,000 comments on one record. A change that makes a full world larger is refused with 400; edits that don't make it larger, and deletes, still work. A name, title, tag, or date in a request has at most 500 characters. Public lists give the first 300 characters of a linked record's `summary`.
+
 ---
 
 ## Configuration
@@ -2648,12 +2684,13 @@ A project with thousands of entities and images fits these limits: the data is o
 | Variable               | Description                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `DATABASE_URL`         | PostgreSQL connection string                                                               |
-| `JWT_SECRET`           | Secret key for JWT signing                                                                 |
+| `JWT_SECRET`           | Secret key for JWT signing; in production, a random value of 32 or more characters         |
 | `GOOGLE_CLIENT_ID`     | Google OAuth client ID                                                                     |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret                                                                 |
 | `GOOGLE_CALLBACK_URL`  | Google OAuth callback URL                                                                  |
 | `CORS_ORIGIN`          | Allowed origin for CORS                                                                    |
 | `API_PORT`             | API port (default: 3021)                                                                   |
+| `API_HOST`             | IP address the API listens on (default: 127.0.0.1)                                         |
 | `NODE_ENV`             | `production` or `development`                                                              |
 | `R2_ENDPOINT`          | Cloudflare R2 S3 endpoint, `https://<account-id>.r2.cloudflarestorage.com`                 |
 | `R2_ACCESS_KEY_ID`     | R2 token access key (object read and write on the bucket)                                  |

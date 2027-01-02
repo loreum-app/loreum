@@ -1,6 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { AppConfig } from "../config/app.config";
-import { describeTracker } from "../common/utils/tracker";
 import { SharedRedis } from "../redis/shared-redis";
 import { OperatorAlerts } from "./operator-alerts";
 
@@ -14,7 +13,7 @@ interface Rule {
 }
 
 /**
- * Counts what each client (credential or IP) does in a window, shared across
+ * Counts what each client (a person's credentials, or an IP) does in a window, shared across
  * API processes, and raises one alert when a client first crosses a limit in
  * a window. Recording never throws: a failure here must not fail a request.
  */
@@ -42,8 +41,8 @@ export class AbuseMonitor {
       const total = Number(results?.[0]?.[1] ?? 0);
       if (total >= rule.threshold && total - amount < rule.threshold) {
         this.alerts.raise(
-          `${kind} by ${describeTracker(tracker)}`,
-          `Possible abuse: ${describeTracker(tracker)} ${rule.what} ` +
+          `${kind} by ${tracker}`,
+          `Possible abuse: ${tracker} ${rule.what} ` +
             `(${total} against a limit of ${rule.threshold} per ${rule.windowSeconds / 60} min)`,
         );
       }

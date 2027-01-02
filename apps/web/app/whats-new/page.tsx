@@ -7,6 +7,18 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.22.0",
+    date: "January 2027",
+    title: "Write together with the Team plan",
+    highlights: [
+      "Get Pro for unlimited worlds, or Team to write with co-authors, by the month or by the year",
+      "See what a change to your plan costs, with tax, before you confirm it",
+      "See what your co-authors save in quests, conversations, and maps while you have them open",
+      "Leave a world you no longer take part in",
+      "Share pictures without the hidden details of where they were taken",
+    ],
+  },
+  {
     version: "0.21.0",
     date: "January 2027",
     title: "Go back in time, and a clearer map",

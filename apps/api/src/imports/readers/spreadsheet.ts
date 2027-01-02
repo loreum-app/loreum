@@ -40,6 +40,10 @@ const SAMPLE_LENGTH = 80;
 /** Room for the longest label of a field, and for what `headingForField` adds. */
 const HEADING_MAX = 120;
 
+/** The most sheets, and columns of them all, that an author can look through. */
+const TABLES_MAX = 200;
+const COLUMNS_MAX = 3_000;
+
 /** Reads each sheet as one kind of record, a row for each. */
 export async function readSpreadsheets(
   inputs: readonly InputFile[],
@@ -53,6 +57,7 @@ export async function readSpreadsheets(
     typeSheets(typeNames).map(({ type, sheet }) => [sheet.toLowerCase(), type]),
   );
   let rowsLeft = maxRecords;
+  let columns = 0;
   for (const input of inputs) {
     const sheets =
       extensionOf(input.name) === "xlsx"
@@ -67,6 +72,12 @@ export async function readSpreadsheets(
       const id = `t${tables.length + 1}`;
       const table = tableOf(id, input.name, sheet, ownTypes, choices[id] ?? {});
       tables.push(table);
+      columns += table.columns.length;
+      if (tables.length > TABLES_MAX || columns > COLUMNS_MAX) {
+        throw new FileRefusal(
+          "These spreadsheets have too many sheets or columns for one import. Split them into smaller imports.",
+        );
+      }
       for (const record of recordsOf(
         table,
         sheet.hidden,

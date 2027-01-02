@@ -111,6 +111,15 @@ const withWorld = {
 } satisfies Prisma.WorldImportInclude;
 type ImportRow = Prisma.WorldImportGetPayload<{ include: typeof withWorld }>;
 
+/** What a list leaves in the database: it can be megabytes for each import. */
+const NOT_LISTED = {
+  tables: [],
+  choices: {},
+  readyChoices: null,
+  confirmed: null,
+  saved: {},
+} satisfies Partial<WorldImport>;
+
 const isRunning = ({ state }: Pick<WorldImport, "state">) =>
   state === "SAVING" || state === "UNDOING";
 
@@ -237,16 +246,25 @@ export class ImportsService {
     return importTemplate(await this.snapshots.typesOf(project.id));
   }
 
-  /** The author's imports, newest first, without their reviews. */
+  /** The author's imports, newest first, without what only the review shows. */
   async list(userId: string): Promise<WorldImportView[]> {
     await this.freeStalled({ userId });
     const rows = await this.prisma.worldImport.findMany({
       where: { userId },
       include: withWorld,
+      omit: {
+        tables: true,
+        choices: true,
+        readyChoices: true,
+        confirmed: true,
+        saved: true,
+      },
       orderBy: { createdAt: "desc" },
       take: 20,
     });
-    return Promise.all(rows.map((row) => this.view(row, { brief: true })));
+    return Promise.all(
+      rows.map((row) => this.view({ ...row, ...NOT_LISTED }, { brief: true })),
+    );
   }
 
   async get(userId: string, id: string): Promise<WorldImportView> {

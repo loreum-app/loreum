@@ -1,4 +1,4 @@
-import type { PlanSource } from "../billing";
+import type { PaidPlan, PlanSource } from "../billing";
 import type { ProjectTheme } from "../projects";
 
 /** What a world is made for. Its rules are in WORLD_KIND_RULES. */
@@ -72,7 +72,7 @@ export interface WorldMemberView {
   /**
    * Whether they count toward the seats of the owner's plan: the owner and
    * Authors/GMs, except those who joined before Authors/GMs needed a seat.
-   * Null unless the viewer has admin rights.
+   * Null unless the viewer is the owner.
    */
   usesSeat: boolean | null;
   status: MemberStatus;
@@ -152,14 +152,27 @@ export interface WorldInviteView {
   createdBy: string;
 }
 
+/**
+ * Players in one world. `held` counts the unused places of live player
+ * invite links. Null limit means no limit, as while billing is off.
+ */
+export interface PlayerPlaces {
+  used: number;
+  held: number;
+  limit: number | null;
+}
+
 /** How many Authors/GMs and players the owner's plan allows. */
 export interface MemberAllowance {
   billingEnabled: boolean;
   plan: "FREE" | "PRO" | "TEAM";
   /** Where the plan comes from. */
   planSource: PlanSource;
-  /** How often a plan bought through Stripe is billed; null for any other. */
-  billingInterval: "month" | "year" | null;
+  /**
+   * The plan the owner pays for through Stripe, which a complimentary plan
+   * can hide; null without one.
+   */
+  paidPlan: PaidPlan | null;
   /** Whether the owner has the Team plan or could buy it on this server. */
   teamPlanAvailable: boolean;
   /**
@@ -175,11 +188,7 @@ export interface MemberAllowance {
    * worlds.
    */
   authorSeats: { used: number; total: number };
-  /**
-   * Players in this world. `held` counts the unused places of live player
-   * invite links. Null limit means no limit, as while billing is off.
-   */
-  players: { used: number; held: number; limit: number | null };
+  players: PlayerPlaces;
 }
 
 /** GET /projects/:slug/members */
@@ -190,8 +199,10 @@ export interface WorldMembersResponse {
   members: WorldMemberView[];
   /** Live invites; empty unless the viewer has admin rights. */
   invites: WorldInviteView[];
-  /** The owner's plan limits; null unless the viewer has admin rights. */
+  /** The owner's plan and its limits; null unless the viewer is the owner. */
   allowance: MemberAllowance | null;
+  /** Null unless the viewer has admin rights. */
+  playerPlaces: PlayerPlaces | null;
   /**
    * Shown to the owner and Authors/GMs with admin rights while the owner's
    * plan doesn't cover everyone; null otherwise. Only the owner chooses who
@@ -248,9 +259,12 @@ export interface SharedWorld {
   description: string | null;
   kind: WorldKind;
   theme: ProjectTheme;
+  ownerName: string;
   role: MemberRole;
   isAdmin: boolean;
   status: MemberStatus;
+  /** The owner's plan made the whole world read-only, for everyone in it. */
+  worldReadOnly: boolean;
 }
 
 /** How long an invite link works, in days. */
@@ -285,8 +299,15 @@ export interface CreatedInvite {
 export type InviteState =
   "open" | "expired" | "revoked" | "used_up" | "outdated";
 
-/** GET /invites/:token, for the invite page. */
-export interface InvitePreview {
+/**
+ * GET /invites/:token, for the invite page. An invite that no longer works
+ * tells only why, unless the signed-in account belongs to its world.
+ */
+export type InvitePreview =
+  InviteDetails | { state: Exclude<InviteState, "open"> };
+
+/** An invite as the invited person, or a member of its world, sees it. */
+export interface InviteDetails {
   world: { name: string; kind: WorldKind };
   role: MemberRole;
   isAdmin: boolean;

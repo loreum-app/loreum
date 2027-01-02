@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Logger,
   Get,
   Post,
   Put,
@@ -45,6 +46,9 @@ import { AppConfig } from "../../config/app.config";
 @ApiTags("Auth")
 @Controller("auth")
 export class AuthController {
+  // Ids and addresses only: the log holds no name, email address, or token.
+  private readonly logger = new Logger("Auth");
+
   constructor(
     private authService: AuthService,
     private emailVerification: EmailVerificationService,
@@ -132,6 +136,9 @@ export class AuthController {
       reason: string,
       existingProviders: OAuthProvider[] = [],
     ) => {
+      this.logger.warn(
+        `sign-in refused provider=${provider} reason=${reason} ip=${req.ip}`,
+      );
       const query = new URLSearchParams({ error: reason, provider });
       if (existingProviders.length > 0) {
         query.set("existing", existingProviders.join(","));
@@ -152,8 +159,12 @@ export class AuthController {
         : refuse(result.reason);
     }
 
+    await this.authService.endReplacedSession(req.cookies?.["auth_token"]);
     this.cookieService.setCookie(res, result.token);
     this.cookieService.setCsrfCookie(res, result.user.sessionId);
+    this.logger.log(
+      `sign-in provider=${provider} user=${result.user.id} session=${result.user.sessionId} ip=${req.ip}`,
+    );
     // Honour a same-site return_to set at login start (e.g. the MCP consent
     // screen).
     res.redirect(postLoginRedirect(this.config.webUrl, returnTo));
@@ -250,6 +261,7 @@ export class AuthController {
     @Param("sessionId") sessionId: string,
   ) {
     await this.authService.invalidateSession(sessionId, user.id);
+    this.logger.log(`session ended user=${user.id} session=${sessionId}`);
   }
 
   @Delete("sessions")
@@ -261,6 +273,7 @@ export class AuthController {
       user.id,
       user.sessionId,
     );
+    this.logger.log(`other sessions ended user=${user.id} count=${count}`);
     return { invalidated: count };
   }
 
@@ -275,6 +288,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.authService.invalidateSession(user.sessionId);
+    this.logger.log(`sign-out user=${user.id} session=${user.sessionId}`);
     this.cookieService.clearCookie(res);
   }
 }

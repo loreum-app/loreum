@@ -6,7 +6,9 @@ import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
 import { OperatorRecipients } from "../../observability/operator-recipients";
+import { OperatorAlerts } from "../../observability/operator-alerts";
 import { PlanLimitsService } from "../../billing/plan-limits.service";
+import { SubscriptionReconciler } from "../../billing/subscription-reconciler";
 import { ComplimentaryPlansService } from "../../billing/complimentary-plans.service";
 import {
   EdgeCachePurger,
@@ -17,6 +19,7 @@ import { ladderBackoff } from "../retry-ladder";
 import { ImportsService } from "../../imports/imports.service";
 import { WorldRestoreService } from "../../world-restore/world-restore.service";
 import { OAuthClientsService } from "../../oauth/oauth-clients.service";
+import { pruneEmailCodeLimits } from "../../auth/services/email-code-limits";
 
 // Purges use the retry ladder; the scheduled jobs keep the queue's default.
 // QueueWorkerGate starts the worker (autorun: false).
@@ -40,6 +43,8 @@ export class MaintenanceProcessor extends WorkerHost {
     private textDocuments: TextDocuments,
     private imports: ImportsService,
     private restores: WorldRestoreService,
+    private subscriptions: SubscriptionReconciler,
+    private alerts: OperatorAlerts,
   ) {
     super();
   }
@@ -91,7 +96,7 @@ export class MaintenanceProcessor extends WorkerHost {
         }
 
         case "oauth-client-prune": {
-          const pruned = await this.oauthClients.pruneUnusedDynamicClients();
+          const pruned = await this.oauthClients.pruneUnusedClients();
           this.logger.log(`Deleted ${pruned} unused OAuth clients`);
           break;
         }
@@ -99,6 +104,14 @@ export class MaintenanceProcessor extends WorkerHost {
         case "text-document-sweep": {
           const deleted = await this.textDocuments.sweep();
           this.logger.log(`Deleted ${deleted} documents of deleted records`);
+          break;
+        }
+
+        case "stripe-subscriptions": {
+          const read = await this.subscriptions.run();
+          if (read) {
+            this.logger.log(`Compared ${read} subscriptions with Stripe`);
+          }
           break;
         }
 
@@ -139,6 +152,14 @@ export class MaintenanceProcessor extends WorkerHost {
       this.logger.error(
         `Maintenance job ${job.name} (${job.id}) failed after ${job.attemptsMade} tries and moved to the failed set: ${error.message}`,
       );
+      if (job.name === "stripe-subscriptions") {
+        // One email a day, though the job runs every hour.
+        const day = new Date().toISOString().slice(0, 10);
+        void this.alerts.raiseOnce(
+          `the hourly check with Stripe fails ${day}`,
+          `Loreum couldn't compare its subscriptions with Stripe in ${job.attemptsMade} tries: ${error.message}. Until this works, a plan whose event from Stripe was lost stays wrong.`,
+        );
+      }
     }
   }
 
@@ -155,5 +176,6 @@ export class MaintenanceProcessor extends WorkerHost {
       },
     });
     this.logger.log(`Cleaned up ${result.count} expired/invalid sessions`);
+    await pruneEmailCodeLimits(this.prisma);
   }
 }

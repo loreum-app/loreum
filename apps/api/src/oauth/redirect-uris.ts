@@ -13,6 +13,25 @@ export function isLoopback(url: URL): boolean {
 }
 
 /**
+ * Where the AI apps that Loreum's makers have checked send people back to.
+ * Anyone can register a client under any name, so this address is the only
+ * sign of which app a sign-in goes to.
+ */
+const CHECKED_APP_ORIGINS = new Set([
+  "https://claude.ai",
+  "https://claude.com",
+  "https://chatgpt.com",
+]);
+
+/** Whether a redirect URI goes back to an app Loreum's makers have checked. */
+export function isCheckedApp(redirectUri: URL): boolean {
+  return (
+    redirectUri.protocol === "https:" &&
+    CHECKED_APP_ORIGINS.has(redirectUri.origin)
+  );
+}
+
+/**
  * Exact-match redirect URI comparison (no wildcards), with the RFC 8252 §7.3
  * loopback exception: the port of http://localhost / http://127.0.0.1 /
  * http://[::1] redirects is ignored because native clients (Claude Code,

@@ -6,7 +6,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { OAuthError } from "./oauth.errors";
 import { generateSecret, hashSecret, safeEqual } from "./tokens";
-import { CimdService, isCimdClientId } from "./cimd.service";
+import { CIMD_REGISTRATION, CimdService, isCimdClientId } from "./cimd.service";
 import { assertValidRedirectUri, redirectUriMatches } from "./redirect-uris";
 
 const AUTH_METHODS = [
@@ -145,25 +145,32 @@ export class OAuthClientsService {
   }
 
   /**
-   * Deletes dynamically registered clients that never got a grant (no
-   * authorization code and no connection) and either are over a week old or
-   * had neither a registration nor an authorization request in the last day.
-   * Registration is open to anyone, so this bounds the rows unused
-   * registrations leave behind; a client that comes back after that
-   * registers again. Returns the number deleted.
+   * Deletes clients that never got a grant (no authorization code and no
+   * connection). A dynamically registered one goes when it is over a week old
+   * or had neither a registration nor an authorization request in the last
+   * day; one known by its metadata document goes when the document was last
+   * read over a day ago. Both kinds are open to anyone, so this bounds the
+   * rows unused clients leave behind; a client that comes back after that
+   * registers, or has its document read, again. Returns the number deleted.
    */
-  async pruneUnusedDynamicClients(now = new Date()): Promise<number> {
+  async pruneUnusedClients(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - UNUSED_CLIENT_TTL_MS);
     const oldest = new Date(now.getTime() - GRANTLESS_CLIENT_MAX_AGE_MS);
     const { count } = await this.prisma.oAuthClient.deleteMany({
       where: {
-        registration: "dynamic",
         authorizationCodes: { none: {} },
         connections: { none: {} },
         OR: [
-          { createdAt: { lt: oldest } },
-          { lastAuthorizeAt: null, createdAt: { lt: cutoff } },
-          { lastAuthorizeAt: { lt: cutoff } },
+          {
+            registration: "dynamic",
+            OR: [
+              { createdAt: { lt: oldest } },
+              { lastAuthorizeAt: null, createdAt: { lt: cutoff } },
+              { lastAuthorizeAt: { lt: cutoff } },
+            ],
+          },
+          // Saving a document it read again is what sets updatedAt.
+          { registration: CIMD_REGISTRATION, updatedAt: { lt: cutoff } },
         ],
       },
     });
@@ -206,6 +213,10 @@ export class OAuthClientsService {
     // URL-shaped ids are Client ID Metadata Documents: fetch (or use the
     // cached copy of) the document instead of looking for a registration.
     if (isCimdClientId(clientId)) return this.cimd.resolve(clientId);
+    return this.requireStored(clientId);
+  }
+
+  private async requireStored(clientId: string): Promise<OAuthClient> {
     const client = await this.findByClientId(clientId);
     if (!client)
       throw new OAuthError("invalid_client", "Unknown client_id", {
@@ -218,13 +229,16 @@ export class OAuthClientsService {
    * Authenticate a client at the token/revocation endpoint (RFC 6749 §2.3).
    * Confidential clients must present their secret (HTTP Basic or body);
    * public clients (`token_endpoint_auth_method: none`) are identified by
-   * client_id alone and rely on PKCE.
+   * client_id alone and rely on PKCE. No metadata document is fetched here: a
+   * client with a code or a token was stored when it was authorized.
    */
   async authenticate(
     clientId: string | undefined,
     clientSecret: string | undefined,
   ): Promise<OAuthClient> {
-    const client = await this.requireByClientId(clientId);
+    if (!clientId)
+      throw new OAuthError("invalid_request", "client_id is required");
+    const client = await this.requireStored(clientId);
     if (client.secretHash) {
       if (!clientSecret) {
         throw new OAuthError(

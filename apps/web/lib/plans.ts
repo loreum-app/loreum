@@ -1,3 +1,5 @@
+import type { PaidPlan } from "@loreum/types";
+
 /**
  * What each plan offers, as the pricing page and the new-world page show it.
  * Keep these in step with the API's PLAN_LIMITS in billing/entitlements.
@@ -76,14 +78,25 @@ export const PLANS: PlanFacts[] = [
   },
 ];
 
-/** The price of one Team seat in dollars, before tax, as Stripe charges it. */
+/** Prices in dollars, before tax, as Stripe charges them. */
+const PRO_DOLLARS = { month: 8, year: 80 } as const;
 const TEAM_SEAT_DOLLARS = { month: 12, year: 120 } as const;
+const STORAGE_BLOCK_DOLLARS = { month: 2, year: 20 } as const;
 /** The most seats the API sells one account (MAX_TEAM_SEATS). */
 export const MAX_TEAM_SEATS = 100;
 
 /** What Team costs for a number of seats: "$36 a month". */
 export function teamPrice(seats: number, interval: "month" | "year"): string {
   return `$${seats * TEAM_SEAT_DOLLARS[interval]} a ${interval}`;
+}
+
+/** What a paid plan costs with its seats and extra storage: "$38 a month". */
+export function planPrice({ plan, interval, seats, blocks }: PaidPlan): string {
+  const base =
+    plan === "TEAM"
+      ? seats * TEAM_SEAT_DOLLARS[interval]
+      : PRO_DOLLARS[interval];
+  return `$${base + blocks * STORAGE_BLOCK_DOLLARS[interval]} a ${interval}`;
 }
 
 /** The facts of one plan. */

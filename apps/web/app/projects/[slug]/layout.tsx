@@ -16,7 +16,6 @@ export const metadata: Metadata = { title: "Loreum" };
  * here before (the runtime's per-project cookie), so a repeat visit paints in
  * the theme even when localStorage was cleared. A first visit has no cookie;
  * the boot script then keeps the page hidden until the project loads.
- * Reading cookies makes only this signed-in segment dynamic.
  */
 export default async function ProjectLayout({
   children,

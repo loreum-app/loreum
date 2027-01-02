@@ -403,6 +403,7 @@ describe("The storyboard for readers (integration)", () => {
             title: "Setting sail",
             sequenceNumber: 1,
             chapter: {
+              id: ids.departure,
               title: "Departure",
               sequenceNumber: 1,
               work: { title: "Tides", slug: "tides", format: "NOVEL" },
@@ -553,6 +554,165 @@ describe("The storyboard for readers (integration)", () => {
     expect(await pagesReadBy(owner, reader.memberId)).toEqual(
       answered(expectedPages()),
     );
+  });
+
+  /** A work whose first scenes, and whole first chapter, come later. */
+  async function ashes() {
+    const siege = await create("/timeline", {
+      name: `${HIDDEN} battle`,
+      date: "1900-01-01",
+    });
+    const work = await create("/storyboard/works", {
+      title: "Ashes",
+      chronologicalOrder: 3,
+      releaseOrder: 3,
+    });
+    const chapter = (title: string, sequenceNumber: number) =>
+      create(`/storyboard/works/${work.slug}/chapters`, {
+        title,
+        sequenceNumber,
+      });
+    const fall = await chapter(`${HIDDEN} fall`, 1);
+    const embers = await chapter("Embers", 2);
+    const scene = (chapterId: string, body: object) =>
+      create("/storyboard/scenes", { chapterId, ...body });
+    await scene(fall.id, { sequenceNumber: 1, timelineEventId: siege.id });
+    await scene(embers.id, { sequenceNumber: 1, timelineEventId: siege.id });
+    const glow = await scene(embers.id, {
+      sequenceNumber: 2,
+      description: "[[Kael]] sees a light.",
+    });
+    await create(`/storyboard/plotlines/the-crossing/points`, {
+      sequenceNumber: 3,
+      title: "A light",
+      sceneId: glow.id,
+    });
+    return { embers, glow };
+  }
+
+  it("leaves out a chapter whose scenes all come later, and numbers what is left without a gap", async () => {
+    await letReadersIn(true);
+    await change("", { visibility: "PUBLIC" });
+    const { embers, glow } = await ashes();
+    const connection = await mcp(reader);
+    const wiki = async <T>(path: string) =>
+      (
+        await request(app.getHttpServer())
+          .get(`/v1/worlds/${slug}${path}`)
+          .expect(200)
+      ).body as T;
+    type Chapter = {
+      id: string;
+      title: string;
+      sequenceNumber: number;
+      scenes: { id: string; sequenceNumber: number }[];
+    };
+    const numbered = (chapters: Chapter[]) =>
+      chapters.map(({ id, title, sequenceNumber, scenes }) => ({
+        id,
+        title,
+        sequenceNumber,
+        scenes: scenes.map((scene) => [scene.id, scene.sequenceNumber]),
+      }));
+    const expected = [
+      {
+        id: embers.id,
+        title: "Embers",
+        sequenceNumber: 1,
+        scenes: [[glow.id, 1]],
+      },
+    ];
+    const ofAshes = ({ works }: { works: { slug: string }[] }) =>
+      works.find((work) => work.slug === "ashes") as unknown as {
+        chapters: Chapter[];
+      };
+    const pages: { chapters: Chapter[] }[] = [
+      await wiki("/works/ashes"),
+      ofAshes(await wiki("/storyboard")),
+      (await get(reader, "/storyboard/reader/works/ashes")).body,
+      (
+        await connection.call<{ chapters: Chapter[] }>("get_work", {
+          workSlug: "ashes",
+        })
+      ).data,
+    ];
+    const plotline = await wiki<{
+      plotPoints: {
+        title: string;
+        scene: { sequenceNumber: number; chapter: { sequenceNumber: number } };
+      }[];
+    }>("/plotlines/the-crossing");
+    const light = plotline.plotPoints.find(({ title }) => title === "A light")!;
+    const index =
+      await wiki<{ id: string; title: string; label: string }[]>(
+        "/search-index",
+      );
+    const entry = index.find(({ id }) => id === glow.id)!;
+    const links = await get(
+      reader,
+      `/references/backlinks?targetModel=Entity&targetId=${ids.kael}`,
+    ).expect(200);
+
+    for (const { chapters } of pages) {
+      expect(numbered(chapters)).toEqual(expected);
+    }
+    expect([
+      light.scene.sequenceNumber,
+      light.scene.chapter.sequenceNumber,
+    ]).toEqual([1, 1]);
+    expect([entry.title, entry.label]).toEqual(["Scene 1", "Ashes, chapter 1"]);
+    expect(
+      links.body.map(
+        (link: { source: { title: string } }) => link.source.title,
+      ),
+    ).toEqual(["Scene 1"]);
+    expect((await get(reader, `/search?q=${HIDDEN}`)).body.total).toBe(0);
+  });
+
+  it("gives no age or name from a secret event for the characters of its scene", async () => {
+    await letReadersIn(true);
+    await change("", { visibility: "PUBLIC" });
+    const birth = await create("/timeline", {
+      name: "A birth",
+      date: "1170-01-01",
+    });
+    const tryst = await create("/timeline", {
+      name: `${HIDDEN} tryst`,
+      date: "1200-01-01",
+      secret: true,
+    });
+    await create("/entities", {
+      type: "CHARACTER",
+      name: "Ada",
+      statuses: [{ status: "Born", eventId: birth.id }],
+      names: [
+        {
+          name: "Ada the Bold",
+          start: { date: "1190-01-01" },
+          end: { date: "1210-01-01" },
+        },
+      ],
+    });
+    const scene = await create("/storyboard/scenes", {
+      chapterId: ids.departure,
+      sequenceNumber: 3,
+      title: "A meeting",
+      povCharacterSlug: "ada",
+      timelineEventId: tryst.id,
+    });
+    const shown = (page: { chapters: { scenes: { id: string }[] }[] }) =>
+      page.chapters[0]!.scenes.find(({ id }) => id === scene.id);
+    const wiki = await request(app.getHttpServer())
+      .get(`/v1/worlds/${slug}/works/tides`)
+      .expect(200);
+    const workspace = await get(reader, PAGES.unpublishedWork).expect(200);
+
+    for (const { body } of [wiki, workspace]) {
+      expect(shown(body)).toMatchObject({
+        timelineEvent: null,
+        characters: [{ entity: { name: "Ada", displayName: null, age: null } }],
+      });
+    }
   });
 
   it("shows the same as the world's public wiki", async () => {

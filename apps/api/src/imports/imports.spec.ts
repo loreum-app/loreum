@@ -1178,6 +1178,23 @@ describe("Imports (integration)", () => {
     });
   }, 60_000);
 
+  it("lists imports without their sheets and choices, which each import has", async () => {
+    const read = await start({ "a.csv": "Name,Role\nMara,Smuggler" });
+    await choose(read.id, {
+      records: { [read.review!.records[0]!.key]: { secret: true } },
+    }).expect(200);
+
+    const one = await settled(read.id);
+    expect(one.tables).toHaveLength(1);
+    expect(one.choices.records).toBeDefined();
+    const { body } = await people
+      .as(owner, "get", "/v1/me/imports")
+      .expect(200);
+    expect(body).toMatchObject([
+      { id: read.id, state: "READY", tables: [], choices: {}, review: null },
+    ]);
+  });
+
   it("refuses a new world past the plan's limit at the upload, and says so in the review", async () => {
     const files = { "a.csv": "Name\nMara" };
     const into = { worldName: "The Tern" } as never;

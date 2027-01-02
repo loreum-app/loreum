@@ -839,6 +839,7 @@ describe("Public wiki (integration)", () => {
             title: "A price in salt",
             sequenceNumber: 1,
             chapter: {
+              id: expect.any(String),
               title: "Lanterns over Saltmere",
               sequenceNumber: 1,
               work: {
@@ -943,8 +944,8 @@ describe("Public wiki (integration)", () => {
       const res = await get("/worlds/ashen-reach/lore-categories").expect(200);
 
       expect(res.body).toEqual([
-        { id: expect.any(String), name: "Religion", sortOrder: 1 },
-        { id: expect.any(String), name: "History", sortOrder: 2 },
+        { id: expect.any(String), name: "Religion", sortOrder: 0 },
+        { id: expect.any(String), name: "History", sortOrder: 1 },
       ]);
     });
 

@@ -92,6 +92,7 @@ describe("Billing (integration)", () => {
         canManageBilling: false,
         overLimit: null,
         membersOverLimit: null,
+        historyCut: null,
         // No world allowance while billing is off.
         worldAllowance: null,
       });
@@ -124,6 +125,7 @@ describe("Billing (integration)", () => {
           canManageBilling: false,
           overLimit: null,
           membersOverLimit: null,
+          historyCut: null,
           // Pro has no world limit.
           worldAllowance: null,
         });

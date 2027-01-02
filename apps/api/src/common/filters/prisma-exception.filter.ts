@@ -13,6 +13,8 @@ import { Request, Response } from "express";
 import { WORLD_BUSY } from "@loreum/types";
 import {
   isRetryableConflict,
+  isUnstorableText,
+  UNSTORABLE_TEXT_MESSAGE,
   WORLD_BUSY_MESSAGE,
   WorldBusy,
 } from "../database-conflicts";
@@ -48,6 +50,14 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         statusCode: HttpStatus.CONFLICT,
         code: WORLD_BUSY,
         message: WORLD_BUSY_MESSAGE,
+      });
+      return;
+    }
+
+    if (isUnstorableText(exception)) {
+      response.status(HttpStatus.BAD_REQUEST).json({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: UNSTORABLE_TEXT_MESSAGE,
       });
       return;
     }

@@ -14,6 +14,8 @@ let searchParams = new URLSearchParams();
 let user: { id: string } | null = null;
 let checkoutAvailable = false;
 let teamAvailable = false;
+/** Co-authors the signed-in account's plan doesn't cover. */
+let coAuthorsOverLimit = 0;
 const apiCalls: [string, RequestInit | undefined][] = [];
 
 vi.mock("next/navigation", () => ({
@@ -31,6 +33,14 @@ vi.mock("@/lib/api", () => ({
     apiCalls.push([path, options]);
     if (path === "/billing/availability")
       return { checkout: checkoutAvailable, team: teamAvailable };
+    if (path === "/billing/me") {
+      return {
+        teamSeats: null,
+        membersOverLimit: coAuthorsOverLimit
+          ? { authors: { count: coAuthorsOverLimit } }
+          : null,
+      };
+    }
     if (path === "/billing/checkout") {
       return { url: "https://checkout.stripe.com/c/pay/cs_test_1" };
     }
@@ -45,6 +55,7 @@ beforeEach(() => {
   user = null;
   checkoutAvailable = false;
   teamAvailable = false;
+  coAuthorsOverLimit = 0;
   apiCalls.length = 0;
 });
 
@@ -195,6 +206,19 @@ describe("Pricing page", () => {
     );
   });
 
+  it("suggests a seat for each co-author a lapsed plan made read-only", async () => {
+    checkoutAvailable = true;
+    teamAvailable = true;
+    user = { id: "u1" };
+    coAuthorsOverLimit = 3;
+
+    render(<PricingPage />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Seats, counting yours/)).toHaveValue(4),
+    );
+  });
+
   it("starts only the Team checkout when a visitor who chose it comes back signed in", async () => {
     checkoutAvailable = true;
     teamAvailable = true;
@@ -206,7 +230,7 @@ describe("Pricing page", () => {
     render(<PricingPage />);
 
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
-    expect(apiCalls.slice(1)).toEqual([
+    expect(apiCalls.filter(([path]) => path === "/billing/checkout")).toEqual([
       [
         "/billing/checkout",
         {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectThemeScope } from "./project-theme-scope";
+import { CspNonceProvider } from "@/lib/csp-nonce";
 import { ProjectThemeScript } from "./project-theme-script";
 import {
   installMatchMedia,
@@ -133,6 +134,16 @@ describe("ProjectThemeScript", () => {
     );
     expect(markup).not.toContain("</script><b>");
     expect(markup).toContain("\\u003c/script>");
+  });
+
+  it("carries the page's nonce, without which the browser would not run it", () => {
+    const markup = renderToStaticMarkup(
+      <CspNonceProvider value="abc">
+        <ProjectThemeScript slug="ashen" theme="console" />
+      </CspNonceProvider>,
+    );
+
+    expect(markup).toContain('<script nonce="abc">');
   });
 
   it("applies the theme when the browser runs the server-rendered script", () => {

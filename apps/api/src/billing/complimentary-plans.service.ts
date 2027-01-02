@@ -92,6 +92,7 @@ export class ComplimentaryPlansService {
       const account = resolveAccountPlan(
         subscription,
         complimentaryPlans[0] ?? null,
+        now,
       );
       return { ...user, plan: account.plan, planSource: account.source };
     });

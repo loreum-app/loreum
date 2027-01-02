@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
@@ -11,15 +17,29 @@ import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 /**
  * Text being typed. It is saved after a pause, when the person leaves the
  * field, and when the field or the page goes away. The field keeps showing
- * what was typed until the person leaves it. `onSave` receives trimmed text
- * that differs from the saved text.
+ * what was typed until the person leaves it, or until another value replaces
+ * the one it saved. `onSave` receives trimmed text that differs from the saved
+ * text.
  */
 function useDraft(saved: string, onSave: (text: string) => void) {
   const [draft, setDraftState] = useState<string | null>(null);
+  // The saved text that the draft was last saved as, until more is typed.
+  const [savedAs, setSavedAs] = useState<string | null>(null);
+  if (draft !== null && savedAs === null && draft.trim() === saved.trim())
+    setSavedAs(saved);
+  if (draft !== null && savedAs !== null && savedAs !== saved) {
+    setDraftState(null);
+    setSavedAs(null);
+  }
   const latest = useRef({ draft, saved, onSave });
   useEffect(() => {
     latest.current = { draft: latest.current.draft, saved, onSave };
   });
+
+  // Before the next event, so a draft that was replaced isn't saved after all.
+  useLayoutEffect(() => {
+    latest.current.draft = draft;
+  }, [draft]);
 
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const send = useCallback(() => {
@@ -30,6 +50,7 @@ function useDraft(saved: string, onSave: (text: string) => void) {
   const keep = useCallback((text: string | null) => {
     latest.current.draft = text;
     setDraftState(text);
+    setSavedAs(null);
   }, []);
   const setDraft = useCallback(
     (text: string) => {

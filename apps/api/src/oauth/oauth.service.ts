@@ -6,9 +6,10 @@ import { WorldAccessService } from "../world-access/world-access.service";
 import { canConnectMcp } from "../world-access/world-viewer";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { OAuthClientsService } from "./oauth-clients.service";
-import { ConnectionsService } from "./connections.service";
+import { ConnectionsService, connectionEnd } from "./connections.service";
 import { OAuthError } from "./oauth.errors";
 import { verifyPkceS256 } from "./pkce";
+import { isCheckedApp } from "./redirect-uris";
 import {
   AUTH_CODE_PREFIX,
   REFRESH_TOKEN_PREFIX,
@@ -24,6 +25,9 @@ import {
   scopesForPermission,
 } from "./oauth.types";
 import { SLUG_PATTERN } from "../common/utils/slug";
+
+/** How long a refresh token that was just used still gives a new pair. */
+const REFRESH_GRACE_MS = 30_000;
 
 export interface ValidatedAuthorizeRequest {
   client: OAuthClient;
@@ -109,10 +113,18 @@ export class OAuthService {
     if (unknown.length) {
       throw fail("invalid_scope", `Unknown scope(s): ${unknown.join(", ")}`);
     }
-    // No scope requested means "everything the user is willing to grant".
-    const scopes = (
-      requested.length ? requested : [...MCP_SCOPES]
-    ) as McpScope[];
+    // No scope requested means "everything the user is willing to grant", and
+    // a client never gets a scope beyond those it registered, if it
+    // registered any that Loreum knows.
+    const registered = (client.scope ?? "").split(/\s+/);
+    const known = MCP_SCOPES.filter((s) => registered.includes(s));
+    const allowed: readonly McpScope[] = known.length ? known : MCP_SCOPES;
+    const scopes = allowed.filter(
+      (s) => requested.length === 0 || requested.includes(s),
+    );
+    if (!scopes.length) {
+      throw fail("invalid_scope", "The client did not register this scope");
+    }
 
     let resource: string | undefined;
     let projectSlug: string | undefined;
@@ -199,6 +211,9 @@ export class OAuthService {
         uri: v.client.uri,
         logoUri: v.client.logoUri,
         redirectHost: redirect.host || redirect.protocol,
+        // A custom scheme has no origin; its scheme and host name the app.
+        redirectOrigin: `${redirect.protocol}//${redirect.host}`,
+        verified: isCheckedApp(redirect),
         isLoopbackRedirect: /^(localhost|127\.0\.0\.1|\[::1\])$/.test(
           redirect.hostname,
         ),
@@ -452,9 +467,11 @@ export class OAuthService {
   }
 
   /**
-   * Rotating refresh: the presented token is consumed and a new pair issued.
-   * Presenting an already-consumed token means it leaked (or the client is
-   * broken); either way the whole connection is revoked.
+   * Rotating refresh: the presented token is consumed, a new pair issued, and
+   * the access tokens from before it end soon after. A client that refreshes
+   * twice at once, or lost the first answer, gets a pair each time within
+   * REFRESH_GRACE_MS. Presenting a consumed token later than that means it
+   * leaked (or the client is broken), and the whole connection is revoked.
    */
   async refresh(
     client: OAuthClient,
@@ -480,7 +497,13 @@ export class OAuthService {
     if (conn.revokedAt) {
       throw new OAuthError("invalid_grant", "This connection has been revoked");
     }
-    if (token.consumedAt) {
+    if (connectionEnd(conn) <= new Date()) {
+      throw new OAuthError("invalid_grant", "This connection has ended");
+    }
+    if (
+      token.consumedAt &&
+      Date.now() - token.consumedAt.getTime() > REFRESH_GRACE_MS
+    ) {
       this.logger.warn(
         `Refresh token reuse detected (client ${client.clientId}); revoking connection ${conn.id}`,
       );
@@ -513,18 +536,16 @@ export class OAuthService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      // Guard the rotation itself against a concurrent double-spend.
+      // One request consumes the token. Another that arrived within the grace
+      // period gets a pair too, and leaves the first one's tokens as they are.
       const { count } = await tx.oAuthRefreshToken.updateMany({
         where: { id: token.id, consumedAt: null },
         data: { consumedAt: new Date() },
       });
-      if (count !== 1) {
-        throw new OAuthError(
-          "invalid_grant",
-          "Refresh token has already been used",
-        );
+      if (count === 1) {
+        await this.connections.pruneExpiredAccessTokens(conn.id, tx);
+        await this.connections.retireAccessTokens(conn.id, tx);
       }
-      await this.connections.pruneExpiredAccessTokens(conn.id, tx);
       const issued = await this.connections.issueTokens(conn.id, tx);
       return {
         access_token: issued.accessToken,

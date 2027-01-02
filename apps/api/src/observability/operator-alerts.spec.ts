@@ -73,15 +73,15 @@ describe("OperatorAlerts", () => {
 
   it("queues an alert email to the configured address", async () => {
     alertsWith(EMAIL_ENV).raise(
-      "throttled by bearer:1a2b3c4",
-      "Possible abuse: bearer:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
+      "throttled by user:1a2b3c4",
+      "Possible abuse: user:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
     );
     await vi.advanceTimersByTimeAsync(0);
 
     expect(queued).toEqual([
       alertEmail(
-        "throttled by bearer:1a2b3c4",
-        "Possible abuse: bearer:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
+        "throttled by user:1a2b3c4",
+        "Possible abuse: user:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
       ),
     ]);
     expect(sentDirectly).toEqual([]);

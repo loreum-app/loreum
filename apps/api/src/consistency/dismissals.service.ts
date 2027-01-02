@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -8,7 +9,10 @@ import { PrismaService } from "../prisma/prisma.service";
  */
 @Injectable()
 export class DismissalsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
   /** Which of the keys were dismissed. */
   async among(
@@ -25,6 +29,7 @@ export class DismissalsService {
   }
 
   async dismiss(projectId: string, key: string): Promise<void> {
+    await this.entitlements.assertProjectWritable(this.prisma, projectId);
     await this.prisma.dismissedProblem.createMany({
       data: [{ projectId, key }],
       skipDuplicates: true,
@@ -32,6 +37,7 @@ export class DismissalsService {
   }
 
   async restore(projectId: string, key: string): Promise<void> {
+    await this.entitlements.assertProjectWritable(this.prisma, projectId);
     await this.prisma.dismissedProblem.deleteMany({
       where: { projectId, key },
     });

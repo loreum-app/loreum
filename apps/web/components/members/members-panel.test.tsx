@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,6 +9,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  ChangeQuote,
+  MemberAllowance,
   Project,
   WorldInviteView,
   WorldMembersResponse,
@@ -22,10 +25,15 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   api: vi.fn(),
 }));
 
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
 const mockedApi = vi.mocked(api);
 
 afterEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
+  router.push.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -86,6 +94,16 @@ const MIRA = person({
   characters: [{ id: "kael", slug: "kael", name: "Kael" }],
 });
 
+/** What the API says a change costs. */
+const QUOTE: ChangeQuote = {
+  prorationDate: 1_798_000_000,
+  dueNow: 630,
+  tax: 30,
+  creditUsed: 0,
+  credit: 0,
+  renewsAt: "2027-01-15T12:00:00.000Z",
+};
+
 function membersResponse(
   viewer: WorldMembersResponse["viewer"],
   overrides: Partial<WorldMembersResponse> = {},
@@ -95,19 +113,21 @@ function membersResponse(
     viewer,
     members: [DANA, RAVI, PRIYA, MIRA],
     invites: [],
-    // The API sends the plan's counts only to people who manage members.
-    allowance: viewer.isAdmin
-      ? {
-          billingEnabled: true,
-          plan: "TEAM",
-          planSource: "paid",
-          billingInterval: "month",
-          teamPlanAvailable: true,
-          includesAuthors: true,
-          authorSeats: { used: 2, total: 2 },
-          players: { used: 1, held: 0, limit: 30 },
-        }
-      : null,
+    // The API tells only the owner about the plan.
+    allowance:
+      viewer.role === "OWNER"
+        ? {
+            billingEnabled: true,
+            plan: "TEAM",
+            planSource: "paid",
+            paidPlan: { plan: "TEAM", interval: "month", seats: 3, blocks: 0 },
+            teamPlanAvailable: true,
+            includesAuthors: true,
+            authorSeats: { used: 2, total: 2 },
+            players: { used: 1, held: 0, limit: 30 },
+          }
+        : null,
+    playerPlaces: viewer.isAdmin ? { used: 1, held: 0, limit: 30 } : null,
     limitNotice: null,
     ...overrides,
   };
@@ -576,23 +596,53 @@ describe("MembersPanel", () => {
 
   describe("the Team plan's seats", () => {
     const asOwner = { userId: "dana", role: "OWNER", isAdmin: true } as const;
+    /** A paid Team plan unless `allowance` says otherwise. */
     const teamPlan = (
-      allowance: Partial<NonNullable<WorldMembersResponse["allowance"]>>,
+      allowance: Partial<MemberAllowance>,
       overrides: Partial<WorldMembersResponse> = {},
-      viewer: WorldMembersResponse["viewer"] = asOwner,
+      interval: "month" | "year" = "month",
     ): WorldMembersResponse => {
-      const response = membersResponse(viewer, overrides);
+      const response = membersResponse(asOwner, overrides);
+      const seats = allowance.authorSeats ?? response.allowance!.authorSeats;
       return {
         ...response,
-        allowance: { ...response.allowance!, ...allowance },
+        allowance: {
+          ...response.allowance!,
+          paidPlan:
+            allowance.planSource === "complimentary"
+              ? null
+              : { plan: "TEAM", interval, seats: 1 + seats.total, blocks: 0 },
+          ...allowance,
+        },
       };
     };
+    /** The plan that changes to seats name, as the page shows it. */
+    const shown = (currentSeats: number, currentInterval = "month") => ({
+      currentPlan: "TEAM",
+      currentInterval,
+      currentSeats,
+      currentBlocks: 0,
+    });
+    const agreed = { prorationDate: 1_798_000_000, dueNow: 630, credit: 0 };
+    const sentChanges = () =>
+      mockedApi.mock.calls
+        .filter(([path]) => path === "/billing/change")
+        .map(([, options]) => JSON.parse(String(options?.body)));
+
+    /** Presses a dialog's button once the price has loaded. */
+    async function agree(dialog: HTMLElement, name: string) {
+      const button = within(dialog).getByRole("button", { name });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+    }
+
     it("adds a seat after showing the new price, then loads the page again", async () => {
       let total = 2;
       mockedApi.mockImplementation(async (path, options) => {
-        if (path === "/billing/seats") {
+        if (path === "/billing/change/preview") return QUOTE;
+        if (path === "/billing/change") {
           total = JSON.parse(String(options?.body)).seats - 1;
-          return undefined;
+          return { subscription: { plan: "TEAM" } };
         }
         if (path === "/projects/saltmere/members") {
           return teamPlan({ authorSeats: { used: 2, total } });
@@ -610,39 +660,28 @@ describe("MembersPanel", () => {
       expect(dialog).toHaveTextContent(
         "Your plan goes from $36 a month to $48 a month, plus tax.",
       );
-      expect(
-        mockedApi.mock.calls.some(([path]) => path === "/billing/seats"),
-      ).toBe(false);
-      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+      expect(await within(dialog).findByText(/^You pay/)).toHaveTextContent(
+        "You pay $6.30 now, including $0.30 tax.",
+      );
+      expect(sentChanges()).toEqual([]);
+      await agree(dialog, "Add seat");
 
       expect(await screen.findByText("$48 a month")).toBeInTheDocument();
       expect(screen.getByText("3 of 4")).toBeInTheDocument();
-      expect(
-        mockedApi.mock.calls.filter(([path]) => path === "/billing/seats"),
-      ).toEqual([
-        [
-          "/billing/seats",
-          {
-            method: "PUT",
-            body: JSON.stringify({
-              seats: 4,
-              currentSeats: 3,
-              currentPlan: "TEAM",
-              currentInterval: "month",
-            }),
-          },
-        ],
+      expect(sentChanges()).toEqual([
+        { change: "seats", seats: 4, ...shown(3), ...agreed },
       ]);
     });
 
     it("prices a yearly plan by the year and removes a free seat", async () => {
       mockedApi.mockImplementation(async (path) =>
         path === "/projects/saltmere/members"
-          ? teamPlan({
-              billingInterval: "year",
-              authorSeats: { used: 2, total: 3 },
-            })
-          : [],
+          ? teamPlan({ authorSeats: { used: 2, total: 3 } }, {}, "year")
+          : path === "/billing/change/preview"
+            ? { ...QUOTE, dueNow: 0, tax: 0, credit: 4200 }
+            : path === "/billing/change"
+              ? { subscription: { plan: "TEAM" } }
+              : [],
       );
       renderPanel();
       expect(await screen.findByText("$480 a year")).toBeInTheDocument();
@@ -652,24 +691,24 @@ describe("MembersPanel", () => {
       expect(dialog).toHaveTextContent(
         "Your plan goes from $480 a year to $360 a year",
       );
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove seat" }),
+      expect(await within(dialog).findByText(/^You get/)).toHaveTextContent(
+        "You get $42.00 credit for your next payments.",
       );
+      await agree(dialog, "Remove seat");
 
       await waitFor(() =>
-        expect(mockedApi).toHaveBeenCalledWith("/billing/seats", {
-          method: "PUT",
-          body: JSON.stringify({
+        expect(sentChanges()).toEqual([
+          {
+            change: "seats",
             seats: 3,
-            currentSeats: 4,
-            currentPlan: "TEAM",
-            currentInterval: "year",
-          }),
-        }),
+            ...shown(4, "year"),
+            ...agreed,
+            dueNow: 0,
+            credit: 4200,
+          },
+        ]),
       );
     });
-
-    const MONTHLY_TEAM = { currentPlan: "TEAM", currentInterval: "month" };
 
     /**
      * The page shows `shown` seats besides the owner's while the plan has
@@ -678,7 +717,8 @@ describe("MembersPanel", () => {
     function serveChangedSeats(used: number, shown: number, actual: number) {
       let total = shown;
       mockedApi.mockImplementation(async (path, options) => {
-        if (path === "/billing/seats") {
+        if (path === "/billing/change/preview") return QUOTE;
+        if (path === "/billing/change") {
           const { currentSeats } = JSON.parse(String(options?.body));
           if (currentSeats !== actual + 1) {
             total = actual;
@@ -688,7 +728,7 @@ describe("MembersPanel", () => {
               "Your plan changed.",
             );
           }
-          return undefined;
+          return { subscription: { plan: "TEAM" } };
         }
         if (path === "/billing/me") return { subscription: { plan: "TEAM" } };
         if (path === "/projects/saltmere/members") {
@@ -707,27 +747,20 @@ describe("MembersPanel", () => {
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent("from $60 a month to $48 a month");
 
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove seat" }),
-      );
+      await agree(dialog, "Remove seat");
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
         "Your plan changed.",
       );
       expect(dialog).toHaveTextContent("from $36 a month to $24 a month");
-      const sent = () =>
-        mockedApi.mock.calls
-          .filter(([path]) => path === "/billing/seats")
-          .map(([, options]) => JSON.parse(String(options?.body)));
-      expect(sent()).toEqual([{ seats: 4, currentSeats: 5, ...MONTHLY_TEAM }]);
+      const first = { change: "seats", seats: 4, ...shown(5), ...agreed };
+      expect(sentChanges()).toEqual([first]);
 
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove seat" }),
-      );
+      await agree(dialog, "Remove seat");
       await waitFor(() =>
-        expect(sent()).toEqual([
-          { seats: 4, currentSeats: 5, ...MONTHLY_TEAM },
-          { seats: 2, currentSeats: 3, ...MONTHLY_TEAM },
+        expect(sentChanges()).toEqual([
+          first,
+          { change: "seats", seats: 2, ...shown(3), ...agreed },
         ]),
       );
     });
@@ -740,7 +773,8 @@ describe("MembersPanel", () => {
     ) {
       let current = before;
       mockedApi.mockImplementation(async (path) => {
-        if (path === "/billing/seats") {
+        if (path === "/billing/change/preview") return QUOTE;
+        if (path === "/billing/change") {
           current = after;
           throw new ApiError(
             409,
@@ -758,7 +792,7 @@ describe("MembersPanel", () => {
       const authorSeats = { used: 1, total: 2 };
       serveRefusal(
         teamPlan({ authorSeats }),
-        teamPlan({ authorSeats, billingInterval: "year" }),
+        teamPlan({ authorSeats }, {}, "year"),
         "TEAM",
       );
       renderPanel();
@@ -768,7 +802,7 @@ describe("MembersPanel", () => {
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent("from $36 a month to $48 a month");
 
-      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+      await agree(dialog, "Add seat");
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
         "Your plan changed.",
@@ -781,6 +815,7 @@ describe("MembersPanel", () => {
         teamPlan({ authorSeats: { used: 0, total: 2 } }),
         teamPlan({
           plan: "PRO",
+          paidPlan: { plan: "PRO", interval: "month", seats: 1, blocks: 0 },
           includesAuthors: false,
           authorSeats: { used: 0, total: 0 },
         }),
@@ -790,11 +825,7 @@ describe("MembersPanel", () => {
       fireEvent.click(
         await screen.findByRole("button", { name: "Add a seat" }),
       );
-      fireEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("button", {
-          name: "Add seat",
-        }),
-      );
+      await agree(await screen.findByRole("dialog"), "Add seat");
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Your plan changed.",
@@ -809,9 +840,7 @@ describe("MembersPanel", () => {
         await screen.findByRole("button", { name: "Remove a seat" }),
       );
       const dialog = await screen.findByRole("dialog");
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove seat" }),
-      );
+      await agree(dialog, "Remove seat");
 
       expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
       expect(dialog).toHaveTextContent("Every seat is in use");
@@ -830,7 +859,7 @@ describe("MembersPanel", () => {
         within(invite).getByRole("button", { name: "Add a seat" }),
       );
       const dialog = await screen.findByRole("dialog", { name: "Add a seat?" });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+      await agree(dialog, "Add seat");
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
         "Your plan changed.",
@@ -844,7 +873,6 @@ describe("MembersPanel", () => {
           {
             billingEnabled: false,
             planSource: "complimentary",
-            billingInterval: null,
             authorSeats: { used: 1, total: 2 },
             players: { used: 1, held: 0, limit: null },
           },
@@ -871,7 +899,6 @@ describe("MembersPanel", () => {
         teamPlan({
           billingEnabled: false,
           planSource: "complimentary",
-          billingInterval: null,
         }),
       );
       renderPanel();
@@ -888,17 +915,85 @@ describe("MembersPanel", () => {
       ).toBeNull();
     });
 
-    it("shows a GM with admin rights the seats without the owner's buttons", async () => {
+    it("shows a GM with admin rights the player places and nothing about the plan", async () => {
+      serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
+      const { container } = renderPanel();
+
+      expect(await screen.findByText("1 of 30")).toBeInTheDocument();
+      expect(screen.queryByText("Team plan")).toBeNull();
+      expect(container).not.toHaveTextContent(/seat|\$/);
+
+      fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("radio", { name: /^GM/ })).toBeDisabled();
+      expect(dialog).toHaveTextContent("Only the owner can invite GMs.");
+    });
+
+    it("says that other invites can take the free seats first", async () => {
       serve(
-        teamPlan({}, {}, { userId: "ravi", role: "AUTHOR", isAdmin: true }),
+        teamPlan(
+          { authorSeats: { used: 2, total: 3 } },
+          {
+            invites: [
+              { ...SAM_INVITE, role: "AUTHOR", email: "lee@example.com" },
+            ],
+          },
+        ),
       );
       renderPanel();
 
-      expect(await screen.findByText("3 of 3")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /a seat/ })).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
+
+      expect(dialog).toHaveTextContent(
+        "Another GM invite is waiting, and you have 1 free seat.",
+      );
       expect(
-        screen.getByText(/Dana uses one seat, and so does every GM/),
+        within(dialog).getAllByRole("button", { name: "Add a seat" })[0],
+      ).toBeVisible();
+    });
+
+    it("keeps the invite being written while the owner adds a seat", async () => {
+      let total = 2;
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/billing/change/preview") return QUOTE;
+        if (path === "/billing/change") {
+          total += 1;
+          return { subscription: { plan: "TEAM" } };
+        }
+        if (path === "/projects/saltmere/members")
+          return teamPlan({ authorSeats: { used: 2, total } });
+        return [];
+      });
+      renderPanel();
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const invite = await screen.findByRole("dialog");
+      fireEvent.click(within(invite).getByRole("radio", { name: /^GM/ }));
+      fireEvent.change(within(invite).getByLabelText("Email"), {
+        target: { value: "sam@example.com" },
+      });
+
+      fireEvent.click(
+        within(invite).getByRole("button", { name: "Add a seat" }),
+      );
+      await agree(
+        await screen.findByRole("dialog", { name: "Add a seat?" }),
+        "Add seat",
+      );
+
+      expect(
+        await within(invite).findByText(/1 of 4 seats free/),
       ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Add a seat?" }),
+        ).toBeNull(),
+      );
+      expect(within(invite).getByLabelText("Email")).toHaveValue(
+        "sam@example.com",
+      );
+      expect(within(invite).getByRole("radio", { name: /^GM/ })).toBeChecked();
     });
 
     it.each([
@@ -921,12 +1016,12 @@ describe("MembersPanel", () => {
     );
 
     it.each([
-      ["paid", "month", true],
-      ["complimentary", null, false],
+      ["paid", true],
+      ["complimentary", false],
     ] as const)(
       "says whether the owner keeps paying for a removed GM's seat on a %s plan",
-      async (planSource, billingInterval, pays) => {
-        serve(teamPlan({ planSource, billingInterval }));
+      async (planSource, pays) => {
+        serve(teamPlan({ planSource }));
         renderPanel();
 
         fireEvent.click(
@@ -945,6 +1040,281 @@ describe("MembersPanel", () => {
     );
   });
 
+  describe("an owner whose plan has no seats", () => {
+    /** A world with one player, and an owner on Free or paid Pro. */
+    const withoutTeam = (
+      interval: "month" | "year" | null = null,
+      overrides: Partial<WorldMembersResponse> = {},
+    ) =>
+      membersResponse(
+        { userId: "dana", role: "OWNER", isAdmin: true },
+        {
+          members: [DANA, MIRA],
+          allowance: {
+            billingEnabled: true,
+            plan: interval ? "PRO" : "FREE",
+            planSource: interval ? "paid" : "free",
+            paidPlan: interval && {
+              plan: "PRO",
+              interval,
+              seats: 1,
+              blocks: 0,
+            },
+            teamPlanAvailable: true,
+            includesAuthors: false,
+            authorSeats: { used: 0, total: 0 },
+            players: { used: 1, held: 0, limit: 3 },
+          },
+          ...overrides,
+        },
+      );
+    const withTeam = () =>
+      membersResponse(
+        { userId: "dana", role: "OWNER", isAdmin: true },
+        {
+          members: [DANA, MIRA],
+          allowance: {
+            ...withoutTeam("month").allowance!,
+            plan: "TEAM",
+            includesAuthors: true,
+            authorSeats: { used: 0, total: 1 },
+          },
+        },
+      );
+
+    async function writeGmInvite(email: string) {
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Email"), {
+        target: { value: email },
+      });
+      fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
+      return dialog;
+    }
+
+    it("buys Team from the invite, with a seat for them and the GM, and comes back to it", async () => {
+      const assign = vi.fn();
+      vi.stubGlobal("location", { ...window.location, assign });
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/billing/checkout")
+          return { url: "https://checkout.example.com/1" };
+        return path === "/projects/saltmere/members" ? withoutTeam() : [];
+      });
+      const { unmount } = renderPanel();
+      const dialog = await writeGmInvite("sam@example.com");
+
+      expect(
+        within(dialog).getByLabelText("Seats, counting yours"),
+      ).toHaveValue(2);
+      expect(dialog).toHaveTextContent("$24 a month or $240 a year, plus tax");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Get Team monthly" }),
+      );
+
+      await waitFor(() =>
+        expect(assign.mock.calls).toEqual([["https://checkout.example.com/1"]]),
+      );
+      const [, request] = mockedApi.mock.calls.find(
+        ([path]) => path === "/billing/checkout",
+      )!;
+      expect(JSON.parse(String(request!.body))).toEqual({
+        interval: "month",
+        plan: "TEAM",
+        seats: 2,
+        returnTo: "/projects/saltmere/members?invite=1",
+      });
+      unmount();
+
+      serve(withTeam());
+      renderPanel({ startInviting: true, checkoutDone: true });
+      const back = await screen.findByRole("dialog");
+      expect(within(back).getByLabelText("Email")).toHaveValue(
+        "sam@example.com",
+      );
+      expect(within(back).getByRole("radio", { name: /^GM/ })).toBeChecked();
+    });
+
+    it("waits for the paid plan to arrive before it shows the invite again", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let response = withoutTeam();
+      mockedApi.mockImplementation(async (path) =>
+        path === "/projects/saltmere/members" ? response : [],
+      );
+      renderPanel({ startInviting: true, checkoutDone: true });
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Thanks for your payment. Your Team plan will be ready in a few seconds.",
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      response = withTeam();
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(screen.queryByText(/Thanks for your payment/)).toBeNull();
+      vi.useRealTimers();
+    });
+
+    it("moves a yearly Pro plan to Team and keeps the invite being written", async () => {
+      let response = withoutTeam("year");
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/billing/change/preview") return QUOTE;
+        if (path === "/billing/change") {
+          response = withTeam();
+          return { subscription: { plan: "TEAM" } };
+        }
+        return path === "/projects/saltmere/members" ? response : [];
+      });
+      renderPanel();
+      const dialog = await writeGmInvite("sam@example.com");
+      expect(dialog).toHaveTextContent("Team is $240 a year, plus tax.");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Move to Team" }),
+      );
+      const confirm = await screen.findByRole("dialog", {
+        name: "Move to Team?",
+      });
+      expect(confirm).toHaveTextContent(
+        "Your plan goes from $80 a year to $240 a year, plus tax.",
+      );
+      const move = within(confirm).getByRole("button", {
+        name: "Move to Team",
+      });
+      await waitFor(() => expect(move).toBeEnabled());
+      fireEvent.click(move);
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Move to Team?" }),
+        ).toBeNull(),
+      );
+      expect(await within(dialog).findByLabelText("Email")).toHaveValue(
+        "sam@example.com",
+      );
+      const [, request] = mockedApi.mock.calls.find(
+        ([path]) => path === "/billing/change",
+      )!;
+      expect(JSON.parse(String(request!.body))).toEqual({
+        change: "team",
+        seats: 2,
+        currentPlan: "PRO",
+        currentInterval: "year",
+        currentSeats: 1,
+        currentBlocks: 0,
+        prorationDate: 1_798_000_000,
+        dueNow: 630,
+        credit: 0,
+      });
+    });
+
+    it("comes back from the checkout to the player being made a GM", async () => {
+      vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/billing/checkout")
+          return { url: "https://checkout.example.com/1" };
+        return path === "/projects/saltmere/members" ? withoutTeam() : [];
+      });
+      const { unmount } = renderPanel();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Actions for Mira Okafor" }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Make GM" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Make Mira a GM",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Get Team yearly" }),
+      );
+      await waitFor(() =>
+        expect(
+          JSON.parse(
+            String(
+              mockedApi.mock.calls.find(
+                ([path]) => path === "/billing/checkout",
+              )?.[1]?.body,
+            ),
+          ),
+        ).toEqual({
+          interval: "year",
+          plan: "TEAM",
+          seats: 2,
+          returnTo: "/projects/saltmere/members?promote=m-mira",
+        }),
+      );
+      unmount();
+
+      serve(withTeam());
+      renderPanel({ startPromoting: "m-mira", checkoutDone: true });
+      expect(
+        within(
+          await screen.findByRole("dialog", { name: "Make Mira a GM" }),
+        ).getByRole("button", { name: "Make Mira a GM" }),
+      ).toBeEnabled();
+    });
+
+    it("offers enough seats for everyone when the plan stopped covering them", async () => {
+      const response = withoutTeam(null, {
+        members: [DANA, RAVI, PRIYA],
+        limitNotice: {
+          readOnlyAfter: "2027-01-31T12:00:00.000Z",
+          passed: false,
+          authors: { limit: 0, count: 2 },
+          players: null,
+        },
+      });
+      // Those who are read-only by now take no seat.
+      response.allowance!.authorSeats = { used: 1, total: 0 };
+      serve(response);
+      renderPanel();
+      expect(await screen.findByRole("status")).not.toHaveTextContent(
+        "Keep active",
+      );
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Get Team for everyone" }),
+      );
+      expect(
+        within(await screen.findByRole("dialog")).getByLabelText(
+          "Seats, counting yours",
+        ),
+      ).toHaveValue(3);
+    });
+  });
+
+  it("lets a member leave the world after asking, and shows their worlds", async () => {
+    serve(membersResponse({ userId: "priya", role: "AUTHOR", isAdmin: false }));
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave this world" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Leave Saltmere?",
+    });
+    expect(dialog).toHaveTextContent("You need a new invite to come back.");
+    mockedApi.mockResolvedValue(undefined);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave world" }),
+    );
+
+    await waitFor(() =>
+      expect(router.push.mock.calls).toEqual([["/projects"]]),
+    );
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      "/projects/saltmere/members/me",
+      { method: "DELETE" },
+    );
+  });
+
+  it("offers the owner no way to leave their own world", async () => {
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    renderPanel();
+
+    await screen.findByRole("table");
+    expect(
+      screen.queryByRole("button", { name: "Leave this world" }),
+    ).toBeNull();
+  });
+
   describe("before the Team plan is available", () => {
     const beforeTeam = () =>
       membersResponse(
@@ -954,7 +1324,7 @@ describe("MembersPanel", () => {
             billingEnabled: false,
             plan: "FREE",
             planSource: "free",
-            billingInterval: null,
+            paidPlan: null,
             teamPlanAvailable: false,
             includesAuthors: false,
             authorSeats: { used: 2, total: 0 },

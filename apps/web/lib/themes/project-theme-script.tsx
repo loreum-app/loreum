@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { ProjectTheme } from "@loreum/types";
+import { useCspNonce } from "@/lib/csp-nonce";
 
 /**
  * Renders an inline script that runs only from the server-rendered HTML.
@@ -18,8 +19,12 @@ function FirstPaintScript({ code }: { code: string }) {
     () => true,
     () => false,
   );
+  const nonce = useCspNonce();
   return (
     <script
+      nonce={nonce}
+      // Browsers hide a nonce from scripts, so hydration can't compare it.
+      suppressHydrationWarning
       type={createdInBrowser ? "application/json" : undefined}
       dangerouslySetInnerHTML={{ __html: code }}
     />

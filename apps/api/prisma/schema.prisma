@@ -65,9 +65,10 @@ model User {
   accountImages Image[]   @relation("AccountImages")
 
   // MCP / OAuth
-  mcpConnections McpConnection[]
-  oauthCodes     OAuthAuthorizationCode[]
-  subscription   Subscription?
+  mcpConnections   McpConnection[]
+  oauthCodes       OAuthAuthorizationCode[]
+  subscription     Subscription?
+  historyRetention HistoryRetention?
 
   complimentaryPlans        ComplimentaryPlan[]
   complimentaryPlansGranted ComplimentaryPlan[] @relation("ComplimentaryPlanGrantedBy")
@@ -147,6 +148,18 @@ model EmailVerification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("email_verifications")
+}
+
+/// How many codes Loreum emailed in the day that began at windowStartedAt,
+/// for one limit: an address, an account, or an account and address. Keys
+/// hold a hash of the address, never the address.
+model EmailCodeLimit {
+  key             String   @id
+  count           Int
+  windowStartedAt DateTime
+
+  @@index([windowStartedAt])
+  @@map("email_code_limits")
 }
 
 model Session {
@@ -799,7 +812,7 @@ model ItemType {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
   items   Item[]
   trees   TreeLayout[]
 
@@ -1328,6 +1341,9 @@ model Image {
   /// file. Null for a file stored before fingerprints existed until the
   /// images:backfill-sha256 script reaches it.
   sha256              String?
+  /// When the file was known to hold no metadata, such as where a photo was
+  /// taken: at upload, or when the images:remove-metadata script reached it.
+  metadataRemovedAt   DateTime?
 
   project        Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   accountOwner   User?          @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
@@ -2578,6 +2594,17 @@ model Subscription {
   cancelAtPeriodEnd          Boolean            @default(false)
   /// "month" or "year" for a paid plan; null on Free.
   billingInterval            String?
+  /// Set while a plan change waits for its payment: when Stripe drops the
+  /// change if it is still unpaid. The other columns hold the plan without it.
+  changePayBy                DateTime?
+  /// The change that waits for its payment, and its cost (PendingChange in
+  /// stripe-subscription.ts). Null with changePayBy.
+  pendingChange              Json?
+  /// When Loreum first saw the renewal unpaid. Null while the plan is paid.
+  /// The plan ends PAST_DUE_DAYS later even if Stripe never ends it.
+  pastDueSince               DateTime?
+  /// When this row was last compared with Stripe (see SubscriptionReconciler).
+  stripeCheckedAt            DateTime?
   /// When the account was told it has more worlds than its plan allows.
   /// Null while it is within the limit.
   overLimitSince             DateTime?
@@ -2585,14 +2612,22 @@ model Subscription {
   /// the notice period. Kept after it passes, until the account is within
   /// the limit again.
   readOnlyAfter              DateTime?
+  /// When the account last came back within the limit. With readOnlyAfter,
+  /// which is kept, it says how many days of that notice were left.
+  overLimitEndedAt           DateTime?
   /// The world the owner chose to keep editing while over the limit.
   keptProjectId              String?
+  /// When the owner last chose another world than the one kept after the
+  /// deadline. They can choose again 30 days later.
+  keptWorldChangedAt         DateTime?
   /// When the account was told its plan no longer covers all its
   /// Authors/GMs or a world's players. Null while it is within those limits.
   membersOverLimitSince      DateTime?
   /// When the members past those limits become read-only: the notice's
   /// start plus the notice period. Kept until the account is within them.
   membersReadOnlyAfter       DateTime?
+  /// As overLimitEndedAt, for the notice about members.
+  membersOverLimitEndedAt    DateTime?
   /// The Author/GM and per-world player limits the open member notice
   /// announced. A later cut below either starts a new notice.
   membersNoticeAuthorLimit   Int?
@@ -2619,6 +2654,47 @@ model BillingStart {
   startedAt DateTime @default(now())
 
   @@map("billing_start")
+}
+
+/// The plan whose change history an account's worlds keep, which stays the
+/// earlier plan's for 30 days after the plan drops (see HistoryNotices). An
+/// account without a row keeps the history of the plan it has.
+model HistoryRetention {
+  userId         String    @id
+  /// The plan whose history is kept: until `until`, or while it is null.
+  plan           Plan
+  /// The lowest plan the owner was told of, which applies from `until`.
+  nextPlan       Plan?
+  /// When older history can be deleted. Null while the plan hasn't dropped.
+  until          DateTime?
+  /// The `until` the owner was told of, which happens once there is history
+  /// that would be deleted.
+  announcedUntil DateTime?
+  /// The last period's `until`, and when that period ended or the plan next
+  /// went up. They say how many days a plan that ends again soon has left.
+  lastUntil      DateTime?
+  endedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("history_retention")
+}
+
+/// The first paid sale to a customer in the EU and the first in the UK, one
+/// row each, written once. Each starts the time to register for VAT there,
+/// which the operators are emailed about (see FirstVatSales).
+model FirstVatSale {
+  /// EU or UK.
+  region     String   @id
+  /// The customer's country, as Stripe's two-letter code.
+  country    String
+  invoiceId  String
+  soldAt     DateTime
+  /// The day by which to register.
+  registerBy DateTime
+  createdAt  DateTime @default(now())
+
+  @@map("first_vat_sales")
 }
 
 /// A plan an admin gave an account without payment. While active it counts

@@ -18,4 +18,16 @@ describe("toolErrorMessage", () => {
       "Another change to this world is in progress. Try again in a moment.",
     );
   });
+
+  it("says that a text has a character that can't be saved", () => {
+    const refused = new PrismaClientKnownRequestError("Database error", {
+      code: "P2039",
+      clientVersion: "7.10.0",
+      meta: { driverAdapterError: { cause: { originalCode: "22021" } } },
+    });
+
+    expect(toolErrorMessage(refused, new Logger("test"))).toBe(
+      "A text has a character that can't be saved (U+0000).",
+    );
+  });
 });

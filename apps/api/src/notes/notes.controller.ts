@@ -3,22 +3,24 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
   Patch,
   Post,
   Query,
-  Res,
+  StreamableFile,
   UseGuards,
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import type { Response } from "express";
+import { Readable } from "node:stream";
 import { auditContextFromUser } from "../audit/audit.types";
 import { User } from "../auth/decorators/user.decorator";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { CollaborationEnabledGuard } from "../members/collaboration.guard";
+import { attachment } from "../projects/export/file-names";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -52,18 +54,13 @@ export class NotesController {
 
   @WorldAccess("member")
   @Get("export")
+  @Header("Cache-Control", "private, no-store")
   @ApiOperation({ summary: "Download the notes the caller wrote, as JSON" })
-  async export(
-    @Viewer() viewer: WorldViewer,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const body = await this.notes.exportOwn(viewer);
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${viewer.project.slug}-notes.json"`,
-    );
-    res.setHeader("Cache-Control", "private, no-store");
-    return body;
+  export(@Viewer() viewer: WorldViewer): StreamableFile {
+    return new StreamableFile(Readable.from(this.notes.exportOwn(viewer)), {
+      type: "application/json; charset=utf-8",
+      disposition: attachment(viewer.project.slug, "notes", "json"),
+    });
   }
 
   @WorldAccess("member")

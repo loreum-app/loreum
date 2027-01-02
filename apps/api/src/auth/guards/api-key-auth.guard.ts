@@ -10,6 +10,7 @@ import { Request } from "express";
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuthUser } from "../types/jwt.types";
 import { extractBearerToken } from "../../common/utils/bearer";
+import { isApiKey } from "../../oauth/tokens";
 import { Reflector } from "@nestjs/core";
 import { READ_ROUTE } from "../decorators/read-route.decorator";
 import { SESSION_ONLY } from "../decorators/session-only.decorator";
@@ -33,6 +34,16 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
     private reflector: Reflector,
   ) {
     super();
+  }
+
+  /**
+   * The API key that signs a request in, or null when its session does; see
+   * CredentialGuard.
+   */
+  static credentialOf(this: void, req: Request): string | null {
+    if (req.cookies?.["auth_token"]) return null;
+    const token = extractBearerToken(req.headers.authorization);
+    return token && isApiKey(token) ? token : null;
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {

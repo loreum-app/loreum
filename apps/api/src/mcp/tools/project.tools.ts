@@ -164,7 +164,10 @@ const typeFieldSchemaArg = z
 
 const tagName = z.string().min(1).max(50);
 
-const tagColorArg = z.string().max(20).describe("Hex color, e.g. #3b82f6");
+const tagColorArg = z
+  .string()
+  .regex(TYPE_COLOR_PATTERN, TYPE_COLOR_MESSAGE)
+  .describe("Hex color, e.g. #3b82f6");
 
 /** A credit string as UpdateWorldCreditDto stores it: trimmed, blank as null. */
 const trimToNull = (value: string | null | undefined) => value?.trim() || null;

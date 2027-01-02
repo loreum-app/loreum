@@ -8,9 +8,13 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateMapRequest } from "@loreum/types";
+import { ExpectedValues } from "../../audit/expected-values";
 import { MAX_DISTANCE_UNIT_LENGTH } from "../maps.service";
 
 export class UpdateMapDto implements UpdateMapRequest {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

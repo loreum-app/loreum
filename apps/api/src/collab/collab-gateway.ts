@@ -11,6 +11,7 @@ import { HttpAdapterHost } from "@nestjs/core";
 import { WebSocketServer } from "ws";
 import { COLLAB_CLOSE, COLLAB_PATH } from "@loreum/types";
 import {
+  clientNetwork,
   compileProxyTrust,
   resolveClientIp,
   type ProxyTrust,
@@ -188,7 +189,8 @@ export class CollabGateway
       return refuse(connection, 403);
     }
     if (!(await this.accepts())) return refuse(connection, 503);
-    const address = resolveClientIp(req, this.trust) ?? "unknown";
+    const ip = resolveClientIp(req, this.trust);
+    const address = ip ? clientNetwork(ip) : "unknown";
     if (!(await this.mayConnect(address))) {
       void this.abuse.record("socket_refused", address);
       return refuse(connection, 429);
@@ -207,6 +209,7 @@ export class CollabGateway
           void this.abuse.record("socket_refused", address);
         },
       });
+      this.closeOldestUnauthenticated();
       this.sockets.add(socket);
       socket.start((wsLike) => this.rooms.connect(socket, wsLike));
     });
@@ -225,16 +228,27 @@ export class CollabGateway
 
   private hasRoomFor(address: string): boolean {
     let sameAddress = 0;
-    let unauthenticated = 0;
     for (const socket of this.sockets) {
       if (socket.address === address) sameAddress += 1;
-      if (!socket.session) unauthenticated += 1;
     }
     return (
       this.sockets.size < this.limits.sockets &&
-      unauthenticated < this.limits.unauthenticatedSockets &&
       sameAddress < this.limits.socketsPerAddress
     );
+  }
+
+  /**
+   * Makes place for one more socket that hasn't joined a room. The browsers
+   * of people who sign in join at once, so the oldest is the least likely to
+   * be theirs; refusing new ones would let idle sockets keep everyone out.
+   */
+  private closeOldestUnauthenticated(): void {
+    // A set keeps the order in which its sockets were added.
+    const waiting = [...this.sockets].filter((socket) => !socket.session);
+    const tooMany = waiting.length - this.limits.unauthenticatedSockets + 1;
+    for (const socket of waiting.slice(0, Math.max(0, tooMany))) {
+      socket.close(COLLAB_CLOSE.limit, "limit", { discard: true });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -315,10 +329,15 @@ export class CollabGateway
   ): void {
     const { limits } = this;
     let inRoom = 0;
+    let ofUserInRoom = 0;
     let ofUser = 0;
     for (const seat of this.seats()) {
-      if (seat.name === name) inRoom += 1;
-      if (seat.session.userId === userId) ofUser += 1;
+      const isOwn = seat.session.userId === userId;
+      if (seat.name === name) {
+        inRoom += 1;
+        if (isOwn) ofUserInRoom += 1;
+      }
+      if (isOwn) ofUser += 1;
     }
     let socketsOfUser = 0;
     for (const other of this.sockets) {
@@ -328,6 +347,7 @@ export class CollabGateway
     }
     if (
       inRoom >= limits.connectionsPerRoom ||
+      ofUserInRoom >= limits.connectionsPerRoomPerUser ||
       ofUser >= limits.roomsPerUser ||
       socketsOfUser >= limits.socketsPerUser ||
       socket.seats.size >= limits.roomsPerSocket

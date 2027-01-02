@@ -24,6 +24,7 @@ import {
   bandEndUpTo,
   mapRangeUpTo,
   settingUpTo,
+  showAsOf,
   shownName,
 } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
@@ -430,7 +431,9 @@ export class MapViewService {
     }
     const range = rangeOf(positions);
 
-    return {
+    // Named here as well as where the response is redacted: a caller that
+    // takes names out of the view would leave their ids behind.
+    return showAsOf(cutoff, {
       map: mapSummary(map),
       calendar: {
         timelineMode: calendar.mode,
@@ -471,6 +474,6 @@ export class MapViewService {
         cutoff,
         locationRows.filter((row) => shownEntity(row.id)),
       ) satisfies MapPlace[],
-    };
+    });
   }
 }

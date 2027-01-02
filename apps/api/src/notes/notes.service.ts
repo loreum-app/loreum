@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import type {
   MemberNotesResponse,
+  MemberNoteSummary,
   MemberNoteView,
   RecordLabel,
   WorldPerson,
@@ -43,15 +44,24 @@ import {
   type RecordRef,
 } from "../world-access/readable-records";
 import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
-import type {
-  CreateMemberNoteDto,
-  ListMemberNotesQueryDto,
-  UpdateMemberNoteDto,
+import {
+  NOTES_PAGE_DEFAULT,
+  type CreateMemberNoteDto,
+  type ListMemberNotesQueryDto,
+  type UpdateMemberNoteDto,
 } from "./dto/member-note.dto";
 
 /** The format name and version of a member's notes export. */
 export const NOTES_EXPORT_FORMAT = "loreum-notes";
 export const NOTES_EXPORT_VERSION = 1;
+
+/** The most notes one member keeps in one world. */
+const MEMBER_NOTES_MAX = 1_000;
+/** How many notes the export holds in memory at once. */
+const EXPORT_BATCH = 50;
+
+/** A note without its text, which lists leave in the database. */
+type NoteRow = Omit<MemberNote, "body">;
 
 /**
  * Members' notes. Notes are not world data: they stay out of the world's
@@ -97,9 +107,13 @@ export class NotesService {
       filters.push({ timelineEventId: query.eventId });
     }
 
-    const [rows, abilities] = await Promise.all([
+    const where = { projectId: viewer.project.id, AND: filters };
+    const [rows, total, abilities] = await Promise.all([
       this.prisma.memberNote.findMany({
-        where: { projectId: viewer.project.id, AND: filters },
+        where,
+        omit: { body: true },
+        take: query.limit ?? NOTES_PAGE_DEFAULT,
+        skip: query.offset ?? 0,
         // Session notes by the day they were played, then newest first.
         orderBy: [
           { sessionDate: { sort: "desc", nulls: "last" } },
@@ -107,10 +121,12 @@ export class NotesService {
           { id: "asc" },
         ],
       }),
+      this.prisma.memberNote.count({ where }),
       abilitiesOf(this.prisma, this.entitlements, viewer),
     ]);
     return {
       notes: await this.views(viewer, abilities, rows),
+      total,
       canWrite: abilities.write,
       canWriteParty: abilities.partyNotes,
     };
@@ -119,8 +135,7 @@ export class NotesService {
   async get(viewer: WorldViewer, noteId: string): Promise<MemberNoteView> {
     const note = await this.readableNote(viewer, noteId);
     const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
-    const [view] = await this.views(viewer, abilities, [note]);
-    return view!;
+    return this.view(viewer, abilities, note);
   }
 
   async create(
@@ -133,6 +148,18 @@ export class NotesService {
     if (dto.timelineEventId) {
       await this.assertReadableEvent(viewer, dto.timelineEventId);
     }
+    const count = await this.prisma.memberNote.count({
+      where: {
+        projectId: viewer.project.id,
+        authorUserId: viewer.principal.userId,
+        deletedAt: null,
+      },
+    });
+    if (count >= MEMBER_NOTES_MAX) {
+      throw new BadRequestException(
+        `You have ${MEMBER_NOTES_MAX.toLocaleString("en-US")} notes in this world. Delete one before you add more.`,
+      );
+    }
     const note = await this.prisma.memberNote.create({
       data: {
         projectId: viewer.project.id,
@@ -144,8 +171,7 @@ export class NotesService {
         sessionDate: dateOnly(dto.sessionDate),
       },
     });
-    const [view] = await this.views(viewer, abilities, [note]);
-    return view!;
+    return this.view(viewer, abilities, note);
   }
 
   async update(
@@ -320,43 +346,61 @@ export class NotesService {
   /**
    * The viewer's own notes, every audience, for them to keep. An author
    * viewing the world as a player gets that player's notes without the
-   * private ones, which only the player reads.
+   * private ones, which only the player reads. Given as the JSON's parts, so
+   * that the texts of all the notes are never in memory together.
    */
-  async exportOwn(viewer: WorldViewer) {
-    const rows = await this.prisma.memberNote.findMany({
-      where: {
-        projectId: viewer.project.id,
-        authorUserId: readerUserId(viewer),
-        ...(viewer.viewingAs && { audience: { not: "PRIVATE" as const } }),
-        deletedAt: null,
-      },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    });
-    const events = await readableRecords(
-      this.prisma,
-      viewer,
-      rows.flatMap((n) => eventRef(n) ?? []),
-    );
-    return {
+  async *exportOwn(viewer: WorldViewer): AsyncGenerator<string> {
+    const where: Prisma.MemberNoteWhereInput = {
+      projectId: viewer.project.id,
+      authorUserId: readerUserId(viewer),
+      ...(viewer.viewingAs && { audience: { not: "PRIVATE" as const } }),
+      deletedAt: null,
+    };
+    const orderBy = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+    const ids = (
+      await this.prisma.memberNote.findMany({
+        where,
+        orderBy,
+        select: { id: true },
+      })
+    ).map(({ id }) => id);
+
+    const about = JSON.stringify({
       format: NOTES_EXPORT_FORMAT,
       version: NOTES_EXPORT_VERSION,
       exportedAt: this.clock.now().toISOString(),
       world: { slug: viewer.project.slug, name: viewer.project.name },
-      notes: rows.map((note) => {
+    });
+    yield `${about.slice(0, -1)},"notes":[`;
+    let separator = "";
+    for (let start = 0; start < ids.length; start += EXPORT_BATCH) {
+      const rows = await this.prisma.memberNote.findMany({
+        where: { ...where, id: { in: ids.slice(start, start + EXPORT_BATCH) } },
+        orderBy,
+      });
+      const events = await readableRecords(
+        this.prisma,
+        viewer,
+        rows.flatMap((note) => eventRef(note) ?? []),
+      );
+      for (const note of rows) {
         const ref = eventRef(note);
         const event = ref ? events.get(recordKey(ref)) : undefined;
-        return {
-          id: note.id,
-          audience: note.audience,
-          title: note.title,
-          body: note.body,
-          event: event ? { id: event.id, name: event.name } : null,
-          sessionDate: dateString(note.sessionDate),
-          createdAt: note.createdAt.toISOString(),
-          updatedAt: note.updatedAt.toISOString(),
-        };
-      }),
-    };
+        yield separator +
+          JSON.stringify({
+            id: note.id,
+            audience: note.audience,
+            title: note.title,
+            body: note.body,
+            event: event ? { id: event.id, name: event.name } : null,
+            sessionDate: dateString(note.sessionDate),
+            createdAt: note.createdAt.toISOString(),
+            updatedAt: note.updatedAt.toISOString(),
+          });
+        separator = ",";
+      }
+    }
+    yield "]}";
   }
 
   private async appendToEvent(
@@ -412,11 +456,20 @@ export class NotesService {
     return { model: "LoreArticle", id: article.id };
   }
 
+  private async view(
+    viewer: WorldViewer,
+    abilities: ViewerAbilities,
+    note: MemberNote,
+  ): Promise<MemberNoteView> {
+    const [summary] = await this.views(viewer, abilities, [note]);
+    return { ...summary!, body: note.body };
+  }
+
   private async views(
     viewer: WorldViewer,
     abilities: ViewerAbilities,
-    notes: MemberNote[],
-  ): Promise<MemberNoteView[]> {
+    notes: NoteRow[],
+  ): Promise<MemberNoteSummary[]> {
     const refs = notes.flatMap((n) => [
       ...(eventRef(n) ? [eventRef(n)!] : []),
       ...(addedRef(n) ? [addedRef(n)!] : []),
@@ -488,7 +541,7 @@ export function readableWhere(
 }
 
 /** Viewing the world as a player answers as that player would see it. */
-function isWriter(viewer: WorldViewer, note: MemberNote): boolean {
+function isWriter(viewer: WorldViewer, note: NoteRow): boolean {
   return note.authorUserId === readerUserId(viewer);
 }
 
@@ -504,7 +557,7 @@ function assertCanWrite(abilities: ViewerAbilities, audience: NoteAudience) {
 function canEdit(
   viewer: WorldViewer,
   abilities: ViewerAbilities,
-  note: MemberNote,
+  note: NoteRow,
 ): boolean {
   if (!abilities.write) return false;
   if (note.audience === "PARTY") {
@@ -520,14 +573,14 @@ function canEdit(
  * Who changes a note's event and session date: its writer and the world's
  * authors. Others who may edit a party session note change its text only.
  */
-function canEditSession(viewer: WorldViewer, note: MemberNote): boolean {
+function canEditSession(viewer: WorldViewer, note: NoteRow): boolean {
   return isWriter(viewer, note) || isAuthorRole(viewer);
 }
 
 function canDelete(
   viewer: WorldViewer,
   abilities: ViewerAbilities,
-  note: MemberNote,
+  note: NoteRow,
 ): boolean {
   if (!abilities.write) return false;
   if (isWriter(viewer, note)) return true;
@@ -542,13 +595,13 @@ function canAddToWorld(
   return abilities.write && isAuthorRole(viewer);
 }
 
-function eventRef(note: MemberNote): RecordRef | null {
+function eventRef(note: NoteRow): RecordRef | null {
   return note.timelineEventId
     ? { model: "TimelineEvent", id: note.timelineEventId }
     : null;
 }
 
-function addedRef(note: MemberNote): RecordRef | null {
+function addedRef(note: NoteRow): RecordRef | null {
   return note.promotedToId &&
     (note.promotedToModel === "TimelineEvent" ||
       note.promotedToModel === "LoreArticle")
@@ -563,7 +616,7 @@ function addedRef(note: MemberNote): RecordRef | null {
  */
 async function addedStates(
   db: Pick<PrismaService, "ledgerEntry">,
-  notes: MemberNote[],
+  notes: NoteRow[],
 ): Promise<Map<string, boolean>> {
   const entryIds = notes.flatMap((n) => n.promotedEntryId ?? []);
   const undone = new Set(
@@ -594,7 +647,7 @@ function dateString(value: Date | null): string | null {
 }
 
 function noteView(
-  note: MemberNote,
+  note: NoteRow,
   viewer: WorldViewer,
   abilities: ViewerAbilities,
   people: Map<string, WorldPerson>,
@@ -603,7 +656,7 @@ function noteView(
     isAdded: boolean;
     added: RecordLabel | null;
   },
-): MemberNoteView {
+): MemberNoteSummary {
   const editedByOther =
     note.lastEditedByUserId !== null &&
     note.lastEditedByUserId !== note.authorUserId;
@@ -611,7 +664,6 @@ function noteView(
     id: note.id,
     audience: note.audience,
     title: note.title,
-    body: note.body,
     author: personOf(people, note.authorUserId),
     lastEditedBy: editedByOther
       ? personOf(people, note.lastEditedByUserId)

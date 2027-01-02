@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
   CreatedInvite,
   EntityListItem,
   MemberAllowance,
+  PlayerPlaces,
   WorldInviteView,
   WorldKind,
   WorldMemberLimitNotice,
@@ -25,16 +27,24 @@ import { Switch } from "@loreum/ui/switch";
 import { startViewingAs } from "@/lib/view-as-actions";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
-import { playedAtTable, roleLabel, withArticle } from "@/lib/members";
+import {
+  playedAtTable,
+  roleLabel,
+  useMembership,
+  withArticle,
+} from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
-import type { ShowBilling } from "@/lib/billing";
+import { planName, type ShowBilling } from "@/lib/billing";
+import { draftKey } from "@/lib/drafts";
+import { useCheckoutConfirmation } from "@/lib/use-checkout-confirmation";
 import {
   AddSeatButton,
   SeatControls,
 } from "@/components/billing/seat-controls";
 import { teamPrice } from "@/lib/plans";
+import { GetTeamDialog, seatsFor } from "./get-team";
 import {
   AssignCharactersDialog,
   ConfirmMemberDialog,
@@ -52,6 +62,7 @@ type Pending =
   | { kind: "demote"; member: WorldMemberView }
   | { kind: "admin"; member: WorldMemberView; on: boolean }
   | { kind: "remove"; member: WorldMemberView }
+  | { kind: "leave"; member: WorldMemberView }
   | { kind: "revoke"; invite: WorldInviteView }
   | { kind: "resend"; invite: WorldInviteView };
 
@@ -62,17 +73,27 @@ type Pending =
  */
 export function MembersPanel({
   startInviting = false,
+  startPromoting = null,
+  checkoutDone = false,
 }: {
   /** Opens the invite form as soon as the members have loaded. */
   startInviting?: boolean;
+  /** The id of a player whom the owner was making an Author/GM. */
+  startPromoting?: string | null;
+  /** The owner paid for Team just now, and the plan can be on its way. */
+  checkoutDone?: boolean;
 }) {
+  const router = useRouter();
   const { project } = useProject();
+  const viewingAs = useMembership()?.viewingAs != null;
   const [data, setData] = useState<WorldMembersResponse | null>(null);
   const [characters, setCharacters] = useState<EntityListItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(startInviting);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [promoting, setPromoting] = useState(startPromoting);
+  const [gettingTeam, setGettingTeam] = useState(false);
   const [resent, setResent] = useState<CreatedInvite | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -118,6 +139,11 @@ export function MembersPanel({
     };
   }, [project.slug, project.kind]);
 
+  const confirming = useCheckoutConfirmation(
+    checkoutDone && data?.allowance?.includesAuthors === false,
+    load,
+  );
+
   if (loadError) {
     return <LoadFailure message={loadError} onRetry={() => void load()} />;
   }
@@ -125,12 +151,27 @@ export function MembersPanel({
     return <p className="text-sm text-muted-foreground">Loading...</p>;
   }
 
-  const { world, viewer, members, invites, allowance, limitNotice } = data;
+  const {
+    world,
+    viewer,
+    members,
+    invites,
+    allowance,
+    playerPlaces,
+    limitNotice,
+  } = data;
   const hasSeats = allowance?.includesAuthors === true;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
   const isOwner = viewer.role === "OWNER";
   const owner = members.find((m) => m.role === "OWNER")!;
+  const self = members.find((m) => m.userId === viewer.userId);
+  if (promoting !== null && !confirming) {
+    setPromoting(null);
+    const member = members.find((m) => m.id === promoting);
+    if (isOwner && member?.role === "PLAYER")
+      setPending({ kind: "upgrade", member });
+  }
   const memberUrl = (m: WorldMemberView, suffix = "") =>
     `/projects/${world.slug}/members/${m.id}${suffix}`;
 
@@ -370,10 +411,10 @@ export function MembersPanel({
 
   // Only the owner of a plan bought through Stripe changes its seats.
   const paidSeats =
-    allowance && hasSeats && isOwner && allowance.billingInterval
+    allowance && hasSeats && isOwner && allowance.paidPlan?.plan === "TEAM"
       ? {
-          ...planSeats(allowance),
-          interval: allowance.billingInterval,
+          used: planSeats(allowance).used,
+          plan: allowance.paidPlan,
           onChange: showSeats,
         }
       : null;
@@ -390,7 +431,13 @@ export function MembersPanel({
           >
             Members
           </Title>
-          {allowance && <UsageLine allowance={allowance} kind={world.kind} />}
+          {playerPlaces && (
+            <UsageLine
+              allowance={allowance}
+              places={playerPlaces}
+              kind={world.kind}
+            />
+          )}
         </div>
         {viewer.isAdmin && (
           <Button onClick={() => setInviteOpen(true)}>
@@ -400,11 +447,25 @@ export function MembersPanel({
         )}
       </div>
 
-      {limitNotice && (
+      {confirming && (
+        <p role="status" className="text-sm">
+          {confirming === "waiting"
+            ? "Thanks for your payment. Your Team plan will be ready in a few seconds."
+            : "Your payment is taking longer than usual. Refresh this page in a minute."}
+        </p>
+      )}
+      {limitNotice && !confirming && (
         <LimitNoticeBanner
           notice={limitNotice}
           kind={world.kind}
           chooser={isOwner ? null : firstName(owner.name)}
+          onGetTeam={
+            allowance?.teamPlanAvailable &&
+            !allowance.includesAuthors &&
+            limitNotice.authors
+              ? () => setGettingTeam(true)
+              : null
+          }
         />
       )}
       {seatRefusal && (
@@ -538,7 +599,6 @@ export function MembersPanel({
           <TeamPlanPanel
             allowance={allowance}
             kind={world.kind}
-            ownerName={isOwner ? null : firstName(owner.name)}
             uncounted={
               members.filter((m) => m.role === "AUTHOR" && m.usesSeat === false)
                 .length
@@ -558,14 +618,33 @@ export function MembersPanel({
           : `Only ${firstName(owner.name)}, the owner, can change roles or delete the world.`}
       </p>
 
-      {inviteOpen && allowance && (
+      {!isOwner && self && !viewingAs && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setPending({ kind: "leave", member: self })}
+        >
+          Leave this world
+        </Button>
+      )}
+
+      {inviteOpen && viewer.isAdmin && !confirming && (
         <InviteDialog
           open
           onOpenChange={setInviteOpen}
           data={data}
           allowance={allowance}
           characters={characters}
-          addSeat={paidSeats && <AddSeatButton {...paidSeats} />}
+          draftKey={draftKey(project.id, "member-invite")}
+          addSeat={
+            paidSeats && (
+              <AddSeatButton
+                plan={paidSeats.plan}
+                onChange={paidSeats.onChange}
+              />
+            )
+          }
+          onPlanChange={showSeats}
           onCreated={() => void load()}
         />
       )}
@@ -579,7 +658,21 @@ export function MembersPanel({
           onSaved={() => void load()}
         />
       )}
-      {pending && allowance && (
+      {gettingTeam && allowance && (
+        <GetTeamDialog
+          title="Get the Team plan"
+          onOpenChange={setGettingTeam}
+          allowance={allowance}
+          kind={world.kind}
+          minSeats={seatsFor(data, 0)}
+          returnTo={membersPath(world.slug)}
+          onChange={async (...change) => {
+            await showSeats(...change);
+            setGettingTeam(false);
+          }}
+        />
+      )}
+      {pending && (
         <PendingChange
           pending={pending}
           data={data}
@@ -588,6 +681,13 @@ export function MembersPanel({
           setUpgradeAdmin={setUpgradeAdmin}
           onClose={() => setPending(null)}
           change={change}
+          onPlanChange={showSeats}
+          onLeave={async () => {
+            await api(`/projects/${world.slug}/members/me`, {
+              method: "DELETE",
+            });
+            router.push("/projects");
+          }}
           memberUrl={memberUrl}
           onResend={async (invite) => {
             setResent(
@@ -641,16 +741,21 @@ function PendingChange({
   setUpgradeAdmin,
   onClose,
   change,
+  onPlanChange,
+  onLeave,
   memberUrl,
   onResend,
 }: {
   pending: Pending;
   data: WorldMembersResponse;
-  allowance: MemberAllowance;
+  /** Null for an Author/GM with admin rights, who doesn't see the plan. */
+  allowance: MemberAllowance | null;
   upgradeAdmin: boolean;
   setUpgradeAdmin: (on: boolean) => void;
   onClose: () => void;
   change: (path: string, init: RequestInit) => Promise<void>;
+  onPlanChange: ShowBilling;
+  onLeave: () => Promise<void>;
   memberUrl: (m: WorldMemberView, suffix?: string) => string;
   onResend: (invite: WorldInviteView) => Promise<void>;
 }) {
@@ -698,8 +803,21 @@ function PendingChange({
 
   const m = pending.member;
   const n = firstName(m.name);
+  if (pending.kind === "leave") {
+    return (
+      <ConfirmMemberDialog
+        title={`Leave ${world.name}?`}
+        confirmLabel="Leave world"
+        destructive
+        onOpenChange={close}
+        onConfirm={onLeave}
+      >
+        <p>You need a new invite to come back.</p>
+      </ConfirmMemberDialog>
+    );
+  }
   const freesSeat =
-    m.role === "AUTHOR" && m.usesSeat === true && allowance.includesAuthors;
+    m.role === "AUTHOR" && m.usesSeat === true && allowance?.includesAuthors;
   const noAuthorAgain = `${n} can't be made ${withArticle(author)} again until the Team plan arrives.`;
   if (pending.kind === "remove") {
     const chars = m.characters.map((c) => c.name);
@@ -716,9 +834,9 @@ function PendingChange({
           {chars.length > 0 &&
             ` ${listNames(chars)} ${chars.length === 1 ? "stays" : "stay"} in the world without a ${player.toLowerCase()}.`}
           {freesSeat &&
-            allowance.planSource === "paid" &&
+            allowance?.planSource === "paid" &&
             " You keep paying for their seat until you remove it from your plan."}
-          {m.role === "AUTHOR" && !allowance.teamPlanAvailable && (
+          {m.role === "AUTHOR" && allowance?.teamPlanAvailable === false && (
             <> {noAuthorAgain}</>
           )}
         </p>
@@ -745,8 +863,23 @@ function PendingChange({
       </ConfirmMemberDialog>
     );
   }
+  // Only the owner changes roles, and the owner gets the plan.
+  if (!allowance) return null;
   if (pending.kind === "upgrade") {
     const seats = freeAuthorSeats(allowance);
+    if (!allowance.includesAuthors && allowance.teamPlanAvailable) {
+      return (
+        <GetTeamDialog
+          title={`Make ${n} ${withArticle(author)}`}
+          onOpenChange={close}
+          allowance={allowance}
+          kind={world.kind}
+          minSeats={seatsFor(data, 1)}
+          returnTo={`${membersPath(world.slug)}?promote=${m.id}`}
+          onChange={onPlanChange}
+        />
+      );
+    }
     if (!allowance.includesAuthors) {
       return (
         <ConfirmMemberDialog
@@ -756,9 +889,7 @@ function PendingChange({
           onConfirm={async () => {}}
         >
           <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
-            {allowance.teamPlanAvailable
-              ? `${author}s need the Team plan, where each ${author} uses one seat. You can change your plan from your account page.`
-              : `Other ${author}s arrive with the Team plan.`}
+            Other {author}s arrive with the Team plan.
           </p>
         </ConfirmMemberDialog>
       );
@@ -790,7 +921,7 @@ function PendingChange({
           ) : (
             <li>
               Every seat is taken, so this only works if {n} already has one.
-              {allowance.billingInterval &&
+              {allowance.paidPlan?.plan === "TEAM" &&
                 " You can add a seat under Team plan on this page."}
             </li>
           )}
@@ -850,11 +981,14 @@ function LimitNoticeBanner({
   notice,
   kind,
   chooser,
+  onGetTeam,
 }: {
   notice: WorldMemberLimitNotice;
   kind: WorldKind;
   /** The owner's name when someone else is looking; only the owner chooses. */
   chooser: string | null;
+  /** Buys seats for everyone, for an owner whose plan has none. */
+  onGetTeam: (() => void) | null;
 }) {
   const author = roleLabel(kind, "AUTHOR");
   const player = roleLabel(kind, "PLAYER");
@@ -863,9 +997,13 @@ function LimitNoticeBanner({
   const plan = chooser ? `${chooser}'s plan` : "your plan";
   const Plan = chooser ? plan : "Your plan";
   const worlds = chooser ? `${chooser}'s worlds` : "your worlds";
-  const choose = chooser
-    ? `${chooser} chooses who stays active`
-    : "Use Keep active to choose who stays active";
+  // A plan with no Author/GM seats can keep none of them active.
+  const choose =
+    !notice.players && notice.authors?.limit === 0
+      ? ""
+      : chooser
+        ? ` ${chooser} chooses who stays active.`
+        : " Use Keep active to choose who stays active.";
   const counts: string[] = [];
   if (notice.authors) {
     counts.push(
@@ -892,8 +1030,8 @@ function LimitNoticeBanner({
       <p>{counts.join(" ")}</p>
       <p className="text-muted-foreground">
         {notice.passed
-          ? `They can still read the world. ${choose}. Adding seats or changing the plan makes everyone active again.`
-          : `After that, the members marked below can only read the world. ${choose}. Nothing is deleted.`}
+          ? `They can still read the world.${choose} Adding seats or changing the plan makes everyone active again.`
+          : `After that, the members marked below can only read the world.${choose} No one is removed.`}
         {!chooser && (
           <>
             {" "}
@@ -906,6 +1044,11 @@ function LimitNoticeBanner({
           </>
         )}
       </p>
+      {onGetTeam && (
+        <Button size="sm" onClick={onGetTeam}>
+          Get Team for everyone
+        </Button>
+      )}
     </div>
   );
 }
@@ -957,14 +1100,11 @@ function formatLongDate(iso: string): string {
 function TeamPlanPanel({
   allowance,
   kind,
-  ownerName,
   uncounted,
   children,
 }: {
   allowance: MemberAllowance;
   kind: WorldKind;
-  /** The owner's name when someone else is looking. */
-  ownerName: string | null;
   /** Authors/GMs here who joined before Authors/GMs needed a seat. */
   uncounted: number;
   /** The buttons that change the seats, for an owner who pays for them. */
@@ -989,11 +1129,9 @@ function TeamPlanPanel({
           <p>This plan is complimentary.</p>
         )}
         <p className="text-muted-foreground">
-          {ownerName
-            ? `${ownerName} uses one seat, and so does every ${author} in ${ownerName}'s worlds.`
-            : `You use one seat, and so does every ${author} in your worlds.`}{" "}
-          {allowance.billingInterval &&
-            `A seat is ${teamPrice(1, allowance.billingInterval)}, plus tax. `}
+          You use one seat, and so does every {author} in your worlds.{" "}
+          {allowance.paidPlan?.plan === "TEAM" &&
+            `A seat is ${teamPrice(1, allowance.paidPlan.interval)}, plus tax. `}
           {player}s are free.
         </p>
         {uncounted > 0 && (
@@ -1011,17 +1149,19 @@ function TeamPlanPanel({
 
 function UsageLine({
   allowance,
+  places: players,
   kind,
 }: {
-  allowance: MemberAllowance;
+  /** Null for an Author/GM with admin rights, who doesn't see the plan. */
+  allowance: MemberAllowance | null;
+  places: PlayerPlaces;
   kind: WorldKind;
 }) {
   const author = roleLabel(kind, "AUTHOR");
   const player = roleLabel(kind, "PLAYER").toLowerCase();
-  const { players } = allowance;
   return (
     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {!allowance.includesAuthors && (
+      {allowance?.includesAuthors === false && (
         <span className="text-muted-foreground">
           {allowance.teamPlanAvailable
             ? `${author}s need the Team plan`
@@ -1044,13 +1184,15 @@ function UsageLine({
           <Meter used={players.used + players.held} total={players.limit} />
         </span>
       )}
-      <span className="text-muted-foreground">
-        {allowance.billingEnabled
-          ? `${planName(allowance.plan)} plan`
-          : allowance.includesAuthors
-            ? `No ${player} limit during early access`
-            : "No member limits during early access"}
-      </span>
+      {allowance && (
+        <span className="text-muted-foreground">
+          {allowance.billingEnabled
+            ? `${planName(allowance.plan)} plan`
+            : allowance.includesAuthors
+              ? `No ${player} limit during early access`
+              : "No member limits during early access"}
+        </span>
+      )}
     </div>
   );
 }
@@ -1158,8 +1300,8 @@ function inviteName(invite: WorldInviteView): string {
   return invite.email ?? "Old invite link";
 }
 
-function planName(plan: MemberAllowance["plan"]): string {
-  return plan === "FREE" ? "Free" : plan === "PRO" ? "Pro" : "Team";
+function membersPath(worldSlug: string): string {
+  return `/projects/${encodeURIComponent(worldSlug)}/members`;
 }
 
 /** The members list, and the world's characters when the viewer assigns them. */

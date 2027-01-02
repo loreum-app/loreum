@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { MemberNotesResponse, MemberNoteView } from "@loreum/types";
+import type { MemberNotesResponse, MemberNoteSummary } from "@loreum/types";
 import { api } from "@/lib/api";
 import { SignalPanel } from "@/components/signal-panel";
 
@@ -36,17 +36,19 @@ export function NotesListSection({
   /** What the section says when there are no notes. */
   empty: string;
   /** The line under a note's title. */
-  detail: (note: MemberNoteView) => string;
+  detail: (note: MemberNoteSummary) => string;
   action?: React.ReactNode;
   /** Shown under the list, or under what stands in for it. */
   footer?: React.ReactNode;
 }) {
-  const [notes, setNotes] = useState<MemberNoteView[] | null>(null);
+  const [notes, setNotes] = useState<MemberNoteSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let current = true;
-    api<MemberNotesResponse>(`/projects/${projectSlug}/notes?${query}`).then(
+    api<MemberNotesResponse>(
+      `/projects/${projectSlug}/notes?${query}&limit=${SECTION_LIMIT}`,
+    ).then(
       (loaded) => current && setNotes(loaded.notes),
       () => current && setFailed(true),
     );
@@ -77,7 +79,7 @@ export function NotesListSection({
         <p className="px-4 py-4 text-sm text-muted-foreground">{empty}</p>
       ) : (
         <ul className="divide-y">
-          {notes.slice(0, SECTION_LIMIT).map((note) => (
+          {notes.map((note) => (
             <li key={note.id} className="px-4 py-3 text-sm">
               <Link
                 href={notesHref(projectSlug, note.id)}

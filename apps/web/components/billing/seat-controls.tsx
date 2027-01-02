@@ -1,40 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import type { PaidPlan } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import {
-  type BillingInterval,
-  changeSeats,
-  type ShowBilling,
-} from "@/lib/billing";
+import type { ShowBilling } from "@/lib/billing";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
-import { ConfirmMemberDialog } from "@/components/members/member-dialogs";
+import { PlanChangeDialog } from "./plan-change-dialog";
 
 interface SeatPlan {
-  /** Seats of the owner's paid Team plan, the owner's own included. */
-  total: number;
-  interval: BillingInterval;
+  /** The owner's paid Team plan. */
+  plan: PaidPlan;
   onChange: ShowBilling;
 }
 
-/** Asks for `change` more seats, or fewer, than the page shows. */
-function changeSeatsBy(
-  change: 1 | -1,
-  { total, interval, onChange }: SeatPlan,
-): Promise<void> {
-  return changeSeats(
-    {
-      seats: total + change,
-      currentSeats: total,
-      currentPlan: "TEAM",
-      currentInterval: interval,
-    },
-    onChange,
-  );
-}
-
-/** Adds one seat to a paid Team plan, after showing the new price. */
-export function AddSeatButton({ total, interval, onChange }: SeatPlan) {
+/** Adds one seat to a paid Team plan, after showing what it costs. */
+export function AddSeatButton({ plan, onChange }: SeatPlan) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -42,25 +22,20 @@ export function AddSeatButton({ total, interval, onChange }: SeatPlan) {
         type="button"
         variant="outline"
         size="sm"
-        disabled={total >= MAX_TEAM_SEATS}
+        disabled={plan.seats >= MAX_TEAM_SEATS}
         onClick={() => setOpen(true)}
       >
         Add a seat
       </Button>
       {open && (
-        <ConfirmMemberDialog
+        <PlanChangeDialog
           title="Add a seat?"
           confirmLabel="Add seat"
+          change={{ change: "seats", seats: plan.seats + 1 }}
+          shown={plan}
+          onChange={onChange}
           onOpenChange={setOpen}
-          onConfirm={() => changeSeatsBy(1, { total, interval, onChange })}
-        >
-          <p>
-            Your plan goes from {teamPrice(total, interval)} to{" "}
-            {teamPrice(total + 1, interval)}, plus tax. The rest of this{" "}
-            {interval} is charged now, and the seat is yours once the payment
-            goes through.
-          </p>
-        </ConfirmMemberDialog>
+        />
       )}
     </>
   );
@@ -69,14 +44,14 @@ export function AddSeatButton({ total, interval, onChange }: SeatPlan) {
 /** Adds and removes seats of a paid Team plan, and shows its price. */
 export function SeatControls({
   used,
-  total,
-  interval,
+  plan,
   onChange,
 }: SeatPlan & {
   /** Seats people take, the owner's included. */
   used: number;
 }) {
   const [removing, setRemoving] = useState(false);
+  const hasFreeSeat = plan.seats > used;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -84,34 +59,40 @@ export function SeatControls({
           type="button"
           variant="outline"
           size="sm"
-          disabled={total <= used}
+          disabled={!hasFreeSeat}
           onClick={() => setRemoving(true)}
         >
           Remove a seat
         </Button>
-        <AddSeatButton total={total} interval={interval} onChange={onChange} />
+        <AddSeatButton plan={plan} onChange={onChange} />
       </div>
       <p className="text-sm">
-        <b className="font-semibold">{teamPrice(total, interval)}</b>, plus tax
+        <b className="font-semibold">{teamPrice(plan.seats, plan.interval)}</b>,
+        plus tax
       </p>
+      {used > 1 && !hasFreeSeat && (
+        <p className="text-sm text-muted-foreground">
+          Every seat is in use. To free one, remove someone on a world&apos;s
+          Members page.
+        </p>
+      )}
       {removing && (
-        <ConfirmMemberDialog
+        <PlanChangeDialog
           title="Remove a seat?"
-          confirmLabel={total > used ? "Remove seat" : null}
+          confirmLabel="Remove seat"
+          change={{ change: "seats", seats: plan.seats - 1 }}
+          shown={plan}
+          // The free seat can be taken while the dialog is open.
+          blocked={
+            hasFreeSeat
+              ? null
+              : "Every seat is in use, so there is none to remove."
+          }
+          onChange={onChange}
           onOpenChange={setRemoving}
-          onConfirm={() => changeSeatsBy(-1, { total, interval, onChange })}
         >
-          {total > used ? (
-            <p>
-              Your plan goes from {teamPrice(total, interval)} to{" "}
-              {teamPrice(total - 1, interval)}, plus tax, with credit for the
-              rest of this {interval} on your next invoice. The seat&apos;s
-              image storage and player places go with it.
-            </p>
-          ) : (
-            <p>Every seat is in use, so there is none to remove.</p>
-          )}
-        </ConfirmMemberDialog>
+          <p>The seat&apos;s image storage and player places go with it.</p>
+        </PlanChangeDialog>
       )}
     </div>
   );

@@ -14,10 +14,12 @@ import type {
 import { Button } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { LoadFailure } from "@/components/load-failure";
+import { LiveRecordStatus } from "@/components/live/live-record";
 import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapViewer, type MapEditing } from "@/components/maps/map-viewer";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { undoHistoryEntry } from "@/lib/history";
+import { useLivePage, useLoadOfRecord } from "@/lib/live/live-page";
 import { undoFailureText } from "@/lib/undo-failure";
 import { audienceLabel } from "@/lib/members";
 import {
@@ -35,16 +37,20 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 import { useRouteParams } from "@/lib/use-route-params";
 
+/** Everything the page shows of the world. */
+interface Shown {
+  view: MapView;
+  entities: EntityListItem[];
+  events: TimelineEvent[];
+}
+
 type Load =
   | { status: "loading" }
   | { status: "missing" }
   | { status: "failed"; message: string }
-  | {
-      status: "ready";
-      view: MapView;
-      entities: EntityListItem[];
-      events: TimelineEvent[];
-    };
+  | { status: "ready"; shown: Shown };
+
+const mapOf = (view: MapView) => view.map;
 
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -70,17 +76,28 @@ export default function MapPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const busy = useRef(false);
-  const base = `/projects/${slug}/maps/${encodeURIComponent(mapSlug)}`;
-  useBreadcrumbLabel(load.status === "ready" ? load.view.map.name : undefined);
+  const shown = load.status === "ready" ? load.shown : null;
+  // After someone else renames the map, the page's address has its old slug.
+  const base = `/projects/${slug}/maps/${encodeURIComponent(shown?.view.map.slug ?? mapSlug)}`;
+  useBreadcrumbLabel(shown?.view.map.name);
+
+  const read = useLoadOfRecord<MapView>(
+    `/projects/${slug}/maps`,
+    mapSlug,
+    mapOf,
+  );
+  const readAll = useCallback(async (): Promise<Shown> => {
+    const [view, entities, events] = await Promise.all([
+      read(),
+      api<EntityListItem[]>(`/projects/${slug}/entities`),
+      api<TimelineEvent[]>(`/projects/${slug}/timeline`),
+    ]);
+    return { view, entities, events };
+  }, [read, slug]);
 
   const reload = useCallback(async () => {
     try {
-      const [view, entities, events] = await Promise.all([
-        api<MapView>(base),
-        api<EntityListItem[]>(`/projects/${slug}/entities`),
-        api<TimelineEvent[]>(`/projects/${slug}/timeline`),
-      ]);
-      setLoad({ status: "ready", view, entities, events });
+      setLoad({ status: "ready", shown: await readAll() });
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         setLoad({ status: "missing" });
@@ -93,11 +110,19 @@ export default function MapPage() {
       );
       setNotice(`The map couldn't load. ${failureMessage(error)}`);
     }
-  }, [base, slug]);
+  }, [readAll]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const live = useLivePage<Shown>({
+    ...(shown && { record: { model: "Map", id: shown.view.map.id } }),
+    shown,
+    load: readAll,
+    show: (next) => setLoad({ status: "ready", shown: next }),
+    showsTexts: false,
+  });
 
   /**
    * Sends one change, remembers its history entry, and reloads the map.
@@ -209,7 +234,7 @@ export default function MapPage() {
     );
   }
 
-  const { view, entities, events } = load;
+  const { view, entities, events } = load.shown;
   const locations = entities.filter((entity) => entity.type === "LOCATION");
   const calendar = chartCalendar(view.calendar);
   const pinPath = (locationSlug: string) =>
@@ -413,6 +438,7 @@ export default function MapPage() {
           )}
         </div>
       </header>
+      <LiveRecordStatus live={live} className="m-4" />
       {notice && (
         <p
           role="status"
@@ -452,6 +478,11 @@ export default function MapPage() {
             } else {
               void reload();
             }
+          }}
+          onOutdated={async () => {
+            const now = await readAll();
+            setLoad({ status: "ready", shown: now });
+            return now.view.map;
           }}
         />
       )}

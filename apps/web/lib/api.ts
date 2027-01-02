@@ -119,6 +119,20 @@ export function onWorldWrite(listener: WorldWriteListener): () => void {
   };
 }
 
+const worldRefusalListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` after the API refused a change to a world with 403 or 404,
+ * which can mean that the person's access to it ended. Returns a function that
+ * stops it.
+ */
+export function onWorldRefusal(listener: () => void): () => void {
+  worldRefusalListeners.add(listener);
+  return () => {
+    worldRefusalListeners.delete(listener);
+  };
+}
+
 /** The world a /projects/<slug>/... path is about, or null for any other path. */
 function worldSlugOf(path: string): string | null {
   const match = /^\/projects\/([^/?#]+)/.exec(path);
@@ -162,9 +176,21 @@ async function requestAndAnnounce(
   path: string,
   options?: RequestInit,
 ): Promise<Response> {
-  const res = await request(path, options);
-  announceWorldWrite(path, options?.method?.toUpperCase());
-  return res;
+  const method = options?.method?.toUpperCase() ?? "GET";
+  try {
+    const res = await request(path, options);
+    announceWorldWrite(path, method);
+    return res;
+  } catch (error) {
+    if (
+      method !== "GET" &&
+      worldSlugOf(path) !== null &&
+      error instanceof ApiError &&
+      (error.status === 403 || error.status === 404)
+    )
+      worldRefusalListeners.forEach((listener) => listener());
+    throw error;
+  }
 }
 
 /** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */

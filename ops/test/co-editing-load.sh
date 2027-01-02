@@ -44,7 +44,7 @@ settings=(
   -e GOOGLE_CALLBACK_URL=http://localhost/unused
   -e R2_ENDPOINT=http://localhost:1 -e R2_ACCESS_KEY_ID=unused
   -e R2_SECRET_ACCESS_KEY=unused -e R2_BUCKET=unused
-  -e API_PORT=3021 -e CORS_ORIGIN=http://localhost:3020
+  -e API_HOST=0.0.0.0 -e API_PORT=3021 -e CORS_ORIGIN=http://localhost:3020
   -e COLLABORATION_ENABLED=true -e SECRET_SECTIONS_ENABLED=true
   -e CO_EDITING_ENABLED=true
 )

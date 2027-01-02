@@ -1,6 +1,9 @@
 import { Role, ApiKeyPermission } from "../../../generated/prisma/client";
 import type { OAuthProvider } from "../oauth/providers";
 
+/** The one algorithm session tokens are signed and accepted with. */
+export const SESSION_ALGORITHM = "HS256";
+
 export interface JwtPayload {
   sub: string; // userId
   email: string;

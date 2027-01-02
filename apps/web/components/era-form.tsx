@@ -9,6 +9,7 @@ import { unreadableDateMessage } from "@/components/calendar-date-field";
 import { WorldDateInput } from "@/components/calendar/world-date-input";
 import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import { WhoKnows } from "@/components/knowledge/who-knows";
+import { hexColor } from "@/lib/hex-color";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import {
   customDateLabel,
@@ -54,7 +55,7 @@ export interface EraRequest {
 export function eraFormValues(era?: Era): EraFormValues {
   return {
     name: era?.name ?? "",
-    color: era?.color ?? ERA_COLORS[0]!,
+    color: hexColor(era?.color) ?? ERA_COLORS[0]!,
     start: era ? String(era.startDate) : "",
     end: era ? String(era.endDate) : "",
     startWritten: era?.startWritten ?? "",
@@ -260,9 +261,7 @@ export function EraFormFields({
           <input
             id={`${idPrefix}-color`}
             type="color"
-            value={
-              /^#[0-9a-f]{6}$/i.test(values.color) ? values.color : "#7a7a7a"
-            }
+            value={values.color}
             onChange={(e) => onChange({ color: e.target.value })}
             className="h-6 w-8 cursor-pointer rounded border bg-transparent"
           />

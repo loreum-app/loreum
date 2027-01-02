@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
+import type { Visibility } from "../../world-access/visibility";
 
 /**
  * Guards against cross-project references. Several DTOs accept raw ids
@@ -91,25 +92,37 @@ export async function assertOrganizationInProject(
 }
 
 /**
- * Maps entity references, each an entity id or its current slug, to ids. A
- * reference that matches neither is left out, so the caller's own check
- * reports it as unknown.
+ * Maps entity references, each an entity id or the slug the writer knows it
+ * by, to ids. A reference that matches neither is left out, so the caller's
+ * own check reports it as unknown. That includes an entity the writer may
+ * not see, and the current slug of one that goes by another name at the
+ * story cutoff (see Visibility.reachesEntityAt): a match would confirm it.
  */
 export async function resolveEntityRefs(
   prisma: Prisma.TransactionClient,
   projectId: string,
   refs: string[],
+  writer: Visibility,
 ): Promise<Map<string, string>> {
   const wanted = [...new Set(refs)];
   if (!wanted.length) return new Map();
+  const asOf = writer.hidden?.asOf ?? new Map<string, { slug: string }>();
+  const renamed = [...asOf]
+    .filter(([, { slug }]) => wanted.includes(slug))
+    .map(([id]) => id);
   const found = await prisma.entity.findMany({
     where: {
       projectId,
-      OR: [{ id: { in: wanted } }, { slug: { in: wanted } }],
+      OR: [{ id: { in: [...wanted, ...renamed] } }, { slug: { in: wanted } }],
     },
     select: { id: true, slug: true },
   });
-  return idsByRef(wanted, found);
+  const known = found
+    .filter(({ id }) => !writer.hides(id))
+    .map(({ id, slug }) => ({ id, slug: asOf.get(id)?.slug ?? slug }));
+  // A current slug wins over a cutoff name's, as in resolveEntityAddress.
+  known.sort((a, b) => Number(asOf.has(b.id)) - Number(asOf.has(a.id)));
+  return idsByRef(wanted, known);
 }
 
 /** Maps quest references, each an id or a current slug, as resolveEntityRefs does. */

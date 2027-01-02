@@ -29,6 +29,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { newWorldPath, signUpPath } from "@/lib/return-to";
+import { useCheckoutConfirmation } from "@/lib/use-checkout-confirmation";
 import { useImportsAvailable } from "@/lib/use-imports-available";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import {
@@ -71,10 +72,6 @@ const EMPTY_FORM: NewWorldValues = {
 };
 
 const DRAFT_KEY = "new-world";
-
-/** How often, and how many times, to look for a finished checkout's plan. */
-const CHECKOUT_POLL_MS = 2_000;
-const CHECKOUT_POLL_TRIES = 10;
 
 const sectionHeading = "eyebrow text-muted-foreground";
 const sectionNumber = "mr-3 text-signal-text";
@@ -214,9 +211,8 @@ function NewWorldForm({
   const template = templates.find((t) => t.key === form.templateKey) ?? null;
   const firstEntities = template?.firstEntities ?? [];
   const full = billing?.billingEnabled === true && atWorldLimit(billing);
-  const confirming = useCheckoutConfirmation(
-    checkoutDone && full,
-    onBillingChange,
+  const confirming = useCheckoutConfirmation(checkoutDone && full, () =>
+    api<BillingSummary>("/billing/me").then(onBillingChange),
   );
   const returnTo = newWorldPath(form.templateKey);
 
@@ -505,32 +501,4 @@ function kindOf(
   templateKey: string | null,
 ): WorldKind {
   return templates.find((t) => t.key === templateKey)?.worldKind ?? "STORY";
-}
-
-/**
- * After Stripe returns from a finished checkout, the webhook that records
- * the plan can arrive a moment later. While `waiting` is true, reads the
- * billing summary again every CHECKOUT_POLL_MS, at most CHECKOUT_POLL_TRIES
- * times, and hands each to `onBillingChange`; the caller stops the wait when
- * the summary shows room. Returns "waiting" during the wait and "slow" once
- * the tries run out.
- */
-function useCheckoutConfirmation(
-  waiting: boolean,
-  onBillingChange: (billing: BillingSummary) => void,
-): "waiting" | "slow" | null {
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    if (!waiting || tries >= CHECKOUT_POLL_TRIES) return;
-    const timer = window.setTimeout(() => {
-      api<BillingSummary>("/billing/me")
-        .then(onBillingChange)
-        // A failed read counts as a try; the next one may succeed.
-        .catch(() => {})
-        .finally(() => setTries((n) => n + 1));
-    }, CHECKOUT_POLL_MS);
-    return () => window.clearTimeout(timer);
-  }, [waiting, tries, onBillingChange]);
-  if (!waiting) return null;
-  return tries >= CHECKOUT_POLL_TRIES ? "slow" : "waiting";
 }

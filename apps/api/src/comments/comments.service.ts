@@ -39,6 +39,9 @@ import type { CreateCommentDto, UpdateCommentDto } from "./dto/comment.dto";
 
 /** How many comments the home page's "Recent comments" shows at most. */
 export const RECENT_COMMENTS_MAX = 50;
+
+/** The most comments on one record: its page lists them all. */
+const RECORD_COMMENTS_MAX = 1_000;
 /** Comments read per page while filling "Recent comments". */
 const RECENT_PAGE = 100;
 /**
@@ -189,6 +192,20 @@ export class CommentsService {
       audience = head.audience;
     }
 
+    const count = await this.prisma.comment.count({
+      where: {
+        projectId: viewer.project.id,
+        targetModel: ref.model,
+        targetId: ref.id,
+        deletedAt: null,
+      },
+    });
+    if (count >= RECORD_COMMENTS_MAX) {
+      throw new BadRequestException(
+        `This record has ${RECORD_COMMENTS_MAX.toLocaleString("en-US")} comments. Delete some before you add more.`,
+      );
+    }
+
     const row = await this.prisma.comment.create({
       data: {
         projectId: viewer.project.id,
@@ -286,7 +303,7 @@ export class CommentsService {
     const where = { projectId, OR: [{ id: slugOrId }, { slug: slugOrId }] };
     const found =
       model === "Entity"
-        ? await this.prisma.entity.findFirst({ where, select: { id: true } })
+        ? await this.findEntity(viewer, slugOrId)
         : model === "LoreArticle"
           ? await this.prisma.loreArticle.findFirst({
               where,
@@ -298,6 +315,26 @@ export class CommentsService {
             });
     if (!found) throw new NotFoundException("Record not found");
     return { model, id: found.id };
+  }
+
+  /** By id, or by address with the rule that reads follow. */
+  private async findEntity(
+    viewer: WorldViewer,
+    slugOrId: string,
+  ): Promise<{ id: string } | null> {
+    const projectId = viewer.project.id;
+    const byId = await this.prisma.entity.findFirst({
+      where: { projectId, id: slugOrId },
+      select: { id: true },
+    });
+    if (byId) return byId;
+    const visibility = await viewer.visibility();
+    const id = await visibility.resolveEntityAddress(
+      this.prisma,
+      projectId,
+      slugOrId,
+    );
+    return id === null ? null : { id };
   }
 
   /** The record, or the same 404 whether it is missing or hidden. */

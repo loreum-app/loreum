@@ -53,8 +53,8 @@ export default function MembersDocsPage() {
         The roles work the same way in all three. This guide says GMs and
         players; in a story or a video game, read Authors or Designers, and
         Readers. Inviting other GMs, Authors, or Designers to run the world with
-        you arrives with the Team plan. The owner and GMs with admin rights can
-        change the type later on the world&apos;s setup page. Changing it keeps
+        you needs the Team plan. The owner and GMs with admin rights can change
+        the type later on the world&apos;s setup page. Changing it keeps
         everything in the world.
       </P>
 
@@ -90,9 +90,10 @@ export default function MembersDocsPage() {
       />
       <P>
         Worlds shared with you are listed under <Ui>Shared with you</Ui> on your
-        worlds page. A player who opens a world sees a home page with{" "}
-        <Ui>My characters</Ui>, <Ui>My notes</Ui>, and <Ui>Recent comments</Ui>,
-        and in a tabletop game, <Ui>Session notes</Ui>.
+        worlds page, each with its owner&apos;s name. A player who opens a world
+        sees a home page with <Ui>My characters</Ui>, <Ui>My notes</Ui>, and{" "}
+        <Ui>Recent comments</Ui>, and in a tabletop game, <Ui>Session notes</Ui>
+        .
       </P>
 
       <H2 id="invite">Invite people</H2>
@@ -100,7 +101,7 @@ export default function MembersDocsPage() {
         You invite each person by their email address. Loreum emails them a link
         that only someone who receives mail at that address can accept. The
         owner and GMs with admin rights can invite players. Inviting other GMs
-        arrives with the Team plan.
+        needs the Team plan, and only the owner can do it.
       </P>
       <Steps
         items={[
@@ -108,8 +109,7 @@ export default function MembersDocsPage() {
             Press <Ui>Invite</Ui> at the top of the world&apos;s Dashboard.
           </>,
           <>
-            Under <Ui>Invite as</Ui>, keep <Ui>Player</Ui>. The GM choice says{" "}
-            <Ui>Arrives with the Team plan</Ui>.
+            Under <Ui>Invite as</Ui>, choose <Ui>Player</Ui> or <Ui>GM</Ui>.
           </>,
           <>
             Type their address under <Ui>Email</Ui>. In a tabletop game you can
@@ -140,7 +140,7 @@ export default function MembersDocsPage() {
         they sign in with a personal Google account, they choose{" "}
         <Ui>Email a code to the invited address</Ui>, type the 6-digit code from
         that email, and join with the account they are signed in to. A code
-        works for 15 minutes. The Members page then shows the address of the
+        works for 10 minutes. The Members page then shows the address of the
         account that joined. If the server that runs Loreum doesn&apos;t send
         email, only an account with the invited address can accept.
       </P>
@@ -178,7 +178,7 @@ export default function MembersDocsPage() {
           <>
             <Ui>Make Player</Ui>, <Ui>Turn admin rights on</Ui>, or{" "}
             <Ui>Turn admin rights off</Ui> for a GM (the owner).{" "}
-            <Ui>Make GM</Ui> for a player arrives with the Team plan.
+            <Ui>Make GM</Ui> for a player needs the Team plan.
           </>,
           <>
             <Ui>Remove from world</Ui> (admins for players, the owner for GMs).
@@ -194,6 +194,20 @@ export default function MembersDocsPage() {
       <P>
         The <Ui>Rights</Ui> column lists what each player can do and has a
         GM&apos;s <Ui>Admin rights</Ui> switch, which only the owner changes.
+      </P>
+      <P>
+        Everyone except the owner can choose <Ui>Leave this world</Ui> at the
+        bottom of the page. Coming back takes a new invite.
+      </P>
+      <P>
+        When someone leaves or is removed, their API keys and AI apps stop
+        working in the world for good. Someone who comes back makes new ones. If
+        they were writing, the page shows them the words that weren&apos;t
+        saved, so that they can copy them.
+      </P>
+      <P>
+        Only the owner sees the plan, its seats, and its price. GMs with admin
+        rights see how many player places are left.
       </P>
 
       <H2 id="emails">Emails about a world</H2>
@@ -531,16 +545,14 @@ export default function MembersDocsPage() {
 
       <H2 id="plan-limits">Plan limits</H2>
       <P>
-        Plans aren&apos;t on sale yet, so worlds have no member limits for now,
-        and the Members page says <Ui>No member limits during early access</Ui>.
-        Players join free whatever the plan. When plans go on sale, the
-        owner&apos;s plan sets these limits for all their worlds:
+        Players join free whatever the plan. The owner&apos;s plan sets these
+        limits for all their worlds:
       </P>
       <List
         items={[
           "Free: up to 3 players in each world, and no GMs.",
           "Pro: up to 10 players in each world, and no GMs.",
-          "Team, coming soon: GMs besides the owner, each using one paid seat, and 10 players in each world for each seat. The owner takes the first seat, and a GM counts once however many of the owner's worlds they help with.",
+          "Team: GMs besides the owner, each using one paid seat, and 10 players in each world for each seat. The owner takes the first seat, and a GM counts once however many of the owner's worlds they help with.",
         ]}
       />
       <P>
@@ -548,9 +560,10 @@ export default function MembersDocsPage() {
         <DocLink href="/pricing">pricing page</DocLink> has the prices.
       </P>
       <P>
-        Every player who joins a world before plans go on sale is grandfathered:
-        they never count toward a plan&apos;s limits and never become read-only.
-        A grandfathered member whose role the owner changes counts from then on.
+        Every player who joined a world before plans went on sale is
+        grandfathered: they never count toward a plan&apos;s limits and never
+        become read-only. A grandfathered member whose role the owner changes
+        counts from then on.
       </P>
 
       <H3 id="over-the-limit">When a plan stops covering everyone</H3>
@@ -561,15 +574,16 @@ export default function MembersDocsPage() {
         <Ui>Keep active</Ui> in each person&apos;s actions menu. On that date,
         the members past the plan&apos;s limits become read-only, starting with
         the people who joined most recently. Read-only members can read the
-        world but can&apos;t edit it, comment, or write notes. Nothing is
-        deleted, and adding seats or changing the plan makes everyone active
+        world but can&apos;t edit it, comment, or write notes. No one is
+        removed, and adding seats or changing the plan makes everyone active
         again.
       </P>
       <Callout title="Read-only worlds">
         A world can also become read-only for everyone when the owner&apos;s
         plan covers fewer worlds than they have. Nobody can then edit it,
         comment, or write notes. That notice works the same way, and the owner
-        chooses which world stays editable.
+        chooses which world stays editable. A read-only world can still be made
+        private.
       </Callout>
     </>
   );

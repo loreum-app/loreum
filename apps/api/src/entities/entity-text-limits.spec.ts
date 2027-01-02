@@ -79,6 +79,30 @@ describe("How much text a world's records hold (integration)", () => {
     ]);
   });
 
+  it("refuses a null character, which can't be saved, in a text, a custom field, an address, and a search", async () => {
+    const refused = {
+      statusCode: 400,
+      message: "A text has a character that can't be saved (U+0000).",
+    };
+    await call("put", "/entity-schemas/CHARACTER", {
+      fieldSchema: [{ key: "habits", label: "Habits", type: "textarea" }],
+    }).expect(200);
+
+    for (const response of [
+      await call("post", "/entities", { ...mira, summary: "salt\0" }),
+      await call("post", "/entities", {
+        ...mira,
+        character: { customFields: { habits: "salt\0" } },
+      }),
+      await call("get", "/entities/mira%00"),
+      await request(app.getHttpServer()).get("/v1/worlds?q=salt%00"),
+    ]) {
+      expect(response.body).toEqual(refused);
+      expect(response.status).toBe(400);
+    }
+    expect((await call("get", "/entities")).body).toEqual([]);
+  });
+
   it("refuses custom fields that hold more than 100,000 characters together", async () => {
     await call("put", "/entity-schemas/CHARACTER", {
       fieldSchema: [

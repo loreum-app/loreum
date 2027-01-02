@@ -20,11 +20,24 @@ export interface IssuedTokens {
 
 type Tx = Prisma.TransactionClient;
 
+/** How long a connection works before its user has to allow it again. */
+const CONNECTION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+/** How long access tokens still work after a refresh replaced them. */
+const REPLACED_TOKEN_TTL_MS = 60_000;
+
+/** When a connection ends, however often its tokens are refreshed. */
+export function connectionEnd(connection: { createdAt: Date }): Date {
+  return new Date(connection.createdAt.getTime() + CONNECTION_MAX_AGE_MS);
+}
+
+const earlier = (a: Date, b: Date) => (a < b ? a : b);
+
 /**
  * An McpConnection is a user's grant of one project to one OAuth client.
  * Access tokens and rotating refresh tokens belong to the connection, so
  * revoking it invalidates everything at once, and reuse of a rotated refresh
- * token (theft signal) revokes the whole connection.
+ * token (theft signal) revokes the whole connection. A connection ends a
+ * year after it was allowed (connectionEnd).
  */
 @Injectable()
 export class ConnectionsService {
@@ -66,7 +79,16 @@ export class ConnectionsService {
     const { accessTokenTtlSeconds, refreshTokenTtlSeconds } = this.config.oauth;
     const accessToken = generateSecret(ACCESS_TOKEN_PREFIX);
     const refreshToken = generateSecret(REFRESH_TOKEN_PREFIX);
-    const expiresAt = new Date(Date.now() + accessTokenTtlSeconds * 1000);
+    const connection = await tx.mcpConnection.findUniqueOrThrow({
+      where: { id: connectionId },
+      select: { userId: true, createdAt: true },
+    });
+    const end = connectionEnd(connection);
+    const now = Date.now();
+    const expiresAt = earlier(
+      new Date(now + accessTokenTtlSeconds * 1000),
+      end,
+    );
 
     const tokenHash = hashSecret(accessToken);
     await tx.oAuthAccessToken.create({
@@ -76,19 +98,19 @@ export class ConnectionsService {
       data: {
         tokenHash: hashSecret(refreshToken),
         connectionId,
-        expiresAt: new Date(Date.now() + refreshTokenTtlSeconds * 1000),
+        expiresAt: earlier(new Date(now + refreshTokenTtlSeconds * 1000), end),
       },
     });
 
-    // Added before the transaction commits, so the token has its own rate
-    // limit bucket from its first request. If the transaction rolls back, the
+    // Added before the transaction commits, so the token counts against its
+    // user's rate limit from its first request. If the transaction rolls back, the
     // hash matches no token anyone holds.
-    await this.liveCredentials.add(tokenHash, expiresAt);
+    await this.liveCredentials.add(tokenHash, expiresAt, connection.userId);
 
     return {
       accessToken,
       refreshToken,
-      expiresIn: accessTokenTtlSeconds,
+      expiresIn: Math.floor((expiresAt.getTime() - now) / 1000),
       expiresAt,
     };
   }
@@ -122,7 +144,7 @@ export class ConnectionsService {
     if (!token) return null;
     if (token.expiresAt < new Date()) return null;
     const conn = token.connection;
-    if (conn.revokedAt) return null;
+    if (conn.revokedAt || connectionEnd(conn) <= new Date()) return null;
 
     this.prisma.mcpConnection
       .update({ where: { id: conn.id }, data: { lastUsedAt: new Date() } })
@@ -148,11 +170,15 @@ export class ConnectionsService {
     };
   }
 
-  /** Active connections for a project (the "Connected apps" list). */
   /** The world's live connections; with `userId`, only that user's. */
   async listByProject(projectId: string, userId?: string) {
     const rows = await this.prisma.mcpConnection.findMany({
-      where: { projectId, revokedAt: null, userId },
+      where: {
+        projectId,
+        revokedAt: null,
+        createdAt: { gt: new Date(Date.now() - CONNECTION_MAX_AGE_MS) },
+        userId,
+      },
       orderBy: { createdAt: "desc" },
       include: {
         client: {
@@ -187,6 +213,24 @@ export class ConnectionsService {
     await this.liveCredentials.remove(tokens.map((t) => t.tokenHash));
   }
 
+  /**
+   * Ends every connection the user made to the world, and the sign-in codes
+   * their apps haven't used yet, as part of ending their membership.
+   */
+  async revokeAllOf(
+    member: { projectId: string; userId: string },
+    tx: Tx,
+  ): Promise<void> {
+    await tx.oAuthAuthorizationCode.deleteMany({
+      where: { ...member, consumedAt: null },
+    });
+    const connections = await tx.mcpConnection.findMany({
+      where: { ...member, revokedAt: null },
+      select: { id: true },
+    });
+    for (const { id } of connections) await this.revoke(id, tx);
+  }
+
   /** Revoke from the project settings UI; 404 if the id isn't in this project. */
   async revokeForProject(
     connectionId: string,
@@ -210,5 +254,24 @@ export class ConnectionsService {
     });
     await tx.oAuthAccessToken.deleteMany({ where: expired });
     await this.liveCredentials.remove(tokens.map((t) => t.tokenHash));
+  }
+
+  /**
+   * Ends a connection's access tokens shortly, after a refresh replaced them.
+   * Calls the client already sent with them still go through.
+   */
+  async retireAccessTokens(connectionId: string, tx: Tx = this.prisma) {
+    const expiresAt = new Date(Date.now() + REPLACED_TOKEN_TTL_MS);
+    const replaced = await tx.oAuthAccessToken.updateManyAndReturn({
+      where: { connectionId, expiresAt: { gt: expiresAt } },
+      data: { expiresAt },
+      select: {
+        tokenHash: true,
+        connection: { select: { userId: true } },
+      },
+    });
+    for (const { tokenHash, connection } of replaced) {
+      await this.liveCredentials.add(tokenHash, expiresAt, connection.userId);
+    }
   }
 }

@@ -403,6 +403,44 @@ describe("undo and redo", () => {
     expect(result.current.canRedo).toBe(false);
   });
 
+  it("shows what another author saved, beside a change of its own that waits", async () => {
+    const { result } = renderEditor();
+    stored = applyChange(stored, rename("board", "Theirs"), lookups);
+
+    act(() => {
+      result.current.change(rename("fly", "Mine"));
+      void result.current.refresh();
+    });
+
+    await waitFor(() =>
+      expect(titleOf(result.current.quest, "board")).toBe("Theirs"),
+    );
+    expect(titleOf(result.current.quest, "fly")).toBe("Mine");
+    expect(result.current.canUndo).toBe(true);
+  });
+
+  it("keeps words for a card that another author deleted", async () => {
+    const { result } = renderEditor();
+    stored = applyChange(
+      stored,
+      { kind: "flow", flow: { deleteNodeIds: ["fly"] } },
+      lookups,
+    );
+    await act(async () => void (await result.current.refresh()));
+
+    act(() => void result.current.change(rename("fly", "Words")));
+
+    await waitFor(() =>
+      expect(result.current.failed).toEqual([
+        {
+          id: expect.any(Number),
+          message: "Something these changes are for no longer exists.",
+          changes: [{ change: rename("fly", "Words"), sent: false }],
+        },
+      ]),
+    );
+  });
+
   it("loads a renamed quest from its old address after undoing the rename", async () => {
     const { result } = renderEditor();
     // The API gives a renamed quest a new address.

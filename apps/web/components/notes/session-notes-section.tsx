@@ -1,9 +1,9 @@
 "use client";
 
-import type { MemberNoteView, WorldKind } from "@loreum/types";
+import type { MemberNoteSummary, WorldKind } from "@loreum/types";
 import { formatSessionDate, NotesListSection } from "./notes-list-section";
 
-function sessionDetail(note: MemberNoteView): string {
+function sessionDetail(note: MemberNoteSummary): string {
   const parts = [
     note.event?.name ?? "An event you can't see",
     note.sessionDate ? `played ${formatSessionDate(note.sessionDate)}` : null,

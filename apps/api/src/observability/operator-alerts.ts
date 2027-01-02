@@ -14,13 +14,12 @@ export const MAX_ALERTS_PER_HOUR = 10;
  * turned them on, or ALERT_EMAIL_TO while none has (see
  * OperatorRecipients), and to ALERT_WEBHOOK_URL (Slack- or Discord-compatible, when set), and logs
  * every one. Callers pass a key naming what the alert is about, such as the abuse
- * kind and the shortened client; a key is delivered once per
+ * kind and the client; a key is delivered once per
  * ALERT_KEY_WINDOW_MS, and a process delivers at most MAX_ALERTS_PER_HOUR in
  * an hour. Alerts held back are counted and sent as one summary at the end of
  * the hour, so a sustained attack sends a handful of messages, not thousands.
  *
- * Messages must not contain tokens or other secrets; callers shorten client
- * identifiers (see describeTracker).
+ * Messages must not contain tokens or other secrets.
  *
  * An email is queued (the email.send event becomes a send-email job on the
  * notifications queue, sent on the retry ladder), so the request that crossed
@@ -52,7 +51,7 @@ export class OperatorAlerts implements OnModuleDestroy {
   raise(
     key: string,
     message: string,
-    options: { direct?: boolean } = {},
+    options: { direct?: boolean; once?: boolean } = {},
   ): void {
     this.logger.warn(message);
     const now = Date.now();
@@ -70,7 +69,16 @@ export class OperatorAlerts implements OnModuleDestroy {
     this.sentThisHour += 1;
     // Delivery runs in the background and logs its own failures, so an
     // alert raised on the request path never fails or delays the request.
-    this.deliver(key, message, options.direct ?? false);
+    this.deliver(key, message, options);
+  }
+
+  /**
+   * Raises an alert whose email is sent once, however often and by whichever
+   * process it is raised, for a condition that is found again on every check.
+   */
+  async raiseOnce(key: string, message: string): Promise<void> {
+    if (await this.mail.wasTried(onceKey(key))) return;
+    this.raise(key, message, { once: true });
   }
 
   /**
@@ -106,17 +114,25 @@ export class OperatorAlerts implements OnModuleDestroy {
     this.deliver(
       "alerts held back",
       `${total} more alert${total === 1 ? " was" : "s were"} held back in the last hour:\n${lines.join("\n")}`,
-      false,
+      {},
     );
   }
 
-  private deliver(key: string, message: string, direct: boolean) {
+  private deliver(
+    key: string,
+    message: string,
+    options: { direct?: boolean; once?: boolean },
+  ) {
     this.inBackground(this.webhook(message));
-    this.inBackground(this.email(key, message, direct));
+    this.inBackground(this.email(key, message, options));
   }
 
   /** `key` doubles as the email subject: it is short and names the cause. */
-  private async email(key: string, message: string, direct: boolean) {
+  private async email(
+    key: string,
+    message: string,
+    { direct, once }: { direct?: boolean; once?: boolean },
+  ) {
     const to = await this.recipients.list();
     if (to.length === 0) return;
     const email: OutgoingMessage = {
@@ -125,6 +141,7 @@ export class OperatorAlerts implements OnModuleDestroy {
       to,
       subject: `Loreum alert: ${key}`,
       text: `${message}\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.`,
+      ...(once && { idempotencyKey: onceKey(key) }),
     };
     if (direct) {
       const outcome = await this.mail.send(email);
@@ -155,4 +172,8 @@ export class OperatorAlerts implements OnModuleDestroy {
       this.logger.error(`Alert webhook failed: ${(error as Error).message}`);
     }
   }
+}
+
+function onceKey(key: string): string {
+  return `alert-${key}`;
 }

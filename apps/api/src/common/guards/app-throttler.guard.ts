@@ -17,14 +17,15 @@ import { Request, Response } from "express";
 import { AbuseMonitor } from "../../observability/abuse-monitor";
 import { MetricsService } from "../../observability/metrics.service";
 import { ClientIdentity } from "../../throttle/client-identity";
-import { trackerOf } from "../utils/tracker";
+import { ipTracker, trackerOf } from "../utils/tracker";
 
 /**
- * Global rate limiter. A verified credential (API key or OAuth token, see
- * ClientIdentity) gets its own bucket instead of the IP's: hosted assistants
- * such as claude.ai fan many users out of a small egress range, so per-IP
- * limits would throttle unrelated users together. Everything else, including
- * unverified tokens, counts against the IP. Every refusal is counted for the
+ * Global rate limiter. A request signed in with an API key or OAuth token
+ * counts against the person it acts as instead of the IP (see
+ * ClientIdentity): hosted assistants such as claude.ai fan many users out of
+ * a small egress range, so per-IP limits would throttle unrelated users
+ * together. Everything else, including unverified tokens, counts against the
+ * IP. Every refusal is counted for the
  * abuse monitor.
  */
 @Injectable()
@@ -45,8 +46,12 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     return process.env.THROTTLE_DISABLED === "true";
   }
 
-  protected async getTracker(req: Request): Promise<string> {
-    return this.identity.trackerOf(req);
+  // The library passes the context as well, though its type leaves it out.
+  protected async getTracker(
+    req: Request,
+    context?: ExecutionContext,
+  ): Promise<string> {
+    return context ? this.identity.trackerOf(req, context) : ipTracker(req);
   }
 
   protected async throwThrottlingException(
@@ -57,7 +62,7 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     const tracker = trackerOf(req);
     this.metrics.throttled.inc({
       route: (req.route as { path?: string } | undefined)?.path ?? "unmatched",
-      client: tracker.startsWith("bearer:") ? "credential" : "ip",
+      client: tracker.startsWith("user:") ? "credential" : "ip",
     });
     await this.abuse.record("throttled", tracker);
     // The library only sets suffixed headers (Retry-After-short, ...), which

@@ -18,7 +18,7 @@ import {
 import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
 import { periodPositions } from "../timeline/period-bounds";
 import type { Moment, Period } from "@loreum/references";
-import type { StoryCutoff } from "../projects/story-cutoff";
+import { hides, type StoryCutoff } from "../projects/story-cutoff";
 
 /*
  * What an entity is at a moment of the timeline: the name it goes by then and
@@ -41,7 +41,10 @@ export interface MomentFacts {
 
 export interface MomentOptions {
   includeSecret: SecretsShown;
-  /** The public wiki's cutoff; names and statuses it hides don't count. */
+  /**
+   * What the reader may not see: names and statuses it hides don't count,
+   * and neither does an event, whose date a name or an age could tell.
+   */
   cutoff?: StoryCutoff | null;
 }
 
@@ -105,7 +108,10 @@ async function factsAt(
 
 /** A timeline event whose linked entities carry their name and age then. */
 export type WithMomentFacts<
-  E extends EventDates & { entities: { entity: MomentEntity }[] },
+  E extends EventDates & {
+    id: string;
+    entities: { entity: MomentEntity }[];
+  },
 > = Omit<E, "entities"> & {
   entities: (E["entities"][number] & {
     entity: E["entities"][number]["entity"] & MomentFacts;
@@ -117,7 +123,10 @@ export type WithMomentFacts<
  * start, as `displayName` and `age`. Returns new objects.
  */
 export async function withNamesAndAges<
-  E extends EventDates & { entities: { entity: MomentEntity }[] },
+  E extends EventDates & {
+    id: string;
+    entities: { entity: MomentEntity }[];
+  },
 >(
   db: Tx,
   projectId: string,
@@ -130,7 +139,11 @@ export async function withNamesAndAges<
     select: calendarSelect,
   });
   const calendar = statusCalendarOf(project);
-  const starts = events.map((e) => eventMoments(e, calendar)?.start ?? null);
+  const starts = events.map((event) =>
+    hides(options.cutoff ?? null, "events", event.id)
+      ? null
+      : (eventMoments(event, calendar)?.start ?? null),
+  );
   const wanted = events.flatMap((event, i) =>
     event.entities.map((link) => ({ entity: link.entity, at: starts[i]! })),
   );
@@ -148,7 +161,7 @@ export async function withNamesAndAges<
 /** A scene whose cast carries their name and age at the scene's event. */
 export type WithCastFacts<
   S extends {
-    timelineEvent: (EventDates & object) | null;
+    timelineEvent: (EventDates & { id: string }) | null;
     characters: { entity: MomentEntity }[];
   },
 > = Omit<S, "characters"> & {
@@ -160,11 +173,12 @@ export type WithCastFacts<
 /**
  * Adds to each cast member of each scene their name and age at the start of
  * the scene's timeline event, as `displayName` and `age` (null for both when
- * the scene has no event). Returns new objects.
+ * the scene has no event, or one the reader may not see, which is left out).
+ * Returns new objects.
  */
 export async function withCastNamesAndAges<
   S extends {
-    timelineEvent: (EventDates & object) | null;
+    timelineEvent: (EventDates & { id: string }) | null;
     characters: { entity: MomentEntity }[];
   },
 >(
@@ -174,15 +188,18 @@ export async function withCastNamesAndAges<
   options: MomentOptions,
 ): Promise<WithCastFacts<S>[]> {
   if (scenes.length === 0) return [];
+  const shownEvent = ({ timelineEvent }: S) =>
+    hides(options.cutoff ?? null, "events", timelineEvent?.id)
+      ? null
+      : timelineEvent;
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
     select: calendarSelect,
   });
   const calendar = statusCalendarOf(project);
   const wanted = scenes.flatMap((scene) => {
-    const at = scene.timelineEvent
-      ? (eventMoments(scene.timelineEvent, calendar)?.start ?? null)
-      : null;
+    const event = shownEvent(scene);
+    const at = event && (eventMoments(event, calendar)?.start ?? null);
     return scene.characters.map((c) => ({ entity: c.entity, at }));
   });
   const facts = await factsAt(db, projectId, wanted, options);
@@ -190,7 +207,7 @@ export async function withCastNamesAndAges<
   return scenes.map((scene) => ({
     ...scene,
     timelineEvent:
-      scene.timelineEvent && withShownDates(scene.timelineEvent, calendar),
+      shownEvent(scene) && withShownDates(scene.timelineEvent!, calendar),
     characters: scene.characters.map((c) => ({
       ...c,
       entity: { ...c.entity, ...facts[next++]! },

@@ -108,6 +108,15 @@ export class MembersController {
     return this.members.me(viewer);
   }
 
+  // Before ":memberId", which would take "me" for a member's id.
+  @WorldAccess("member")
+  @Delete("me")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Leave the world" })
+  leave(@Viewer() viewer: WorldViewer) {
+    return this.members.leave(viewer);
+  }
+
   @WorldAccess("admin")
   @Post("invites")
   @ApiOperation({

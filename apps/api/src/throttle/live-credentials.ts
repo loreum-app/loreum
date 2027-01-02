@@ -7,9 +7,12 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 
-const LIVE_KEY = "credentials:live";
-const STAGING_KEY = "credentials:live:staging";
-const REFRESH_LOCK_KEY = "credentials:live:refresh";
+// A hash from credential hash to "<expiry in ms, or inf>:<user id>". Releases
+// before 0.22 keep a sorted set in "credentials:live", so this one has keys of
+// its own and both can run at once.
+const LIVE_KEY = "credentials:users";
+const STAGING_KEY = "credentials:users:staging";
+const REFRESH_LOCK_KEY = "credentials:users:refresh";
 const REFRESH_INTERVAL_MS = 5 * 60_000;
 // Rows written by transactions that started before a rebuild read its
 // snapshot can commit after it; the catch-up pass looks back this far.
@@ -19,17 +22,18 @@ const BATCH = 1000;
 interface Credential {
   hash: string;
   expiresAt: Date | null;
+  userId: string;
 }
 
 /**
- * The sha256 hashes of every live API key and OAuth access token, kept in
- * Redis so all API processes share one copy. Rate limiting uses it to decide
- * whether a bearer token gets its own bucket without a database query per
- * request. It never grants access: the route's auth guard still checks the
- * token fully.
+ * The sha256 hashes of every live API key and OAuth access token with the
+ * user each one acts as, kept in Redis so all API processes share one copy.
+ * Rate limiting uses it to count a bearer token against its user without a
+ * database query per request. It never grants access: the route's auth guard
+ * still checks the token fully.
  *
  * The services that issue and revoke credentials update the set as they do.
- * Each entry is scored by its expiry, so an expired credential stops counting
+ * Each entry holds its expiry, so an expired credential stops counting
  * at once. A rebuild from the database every five minutes, and at startup,
  * repairs anything those updates missed, such as rows removed by a cascading
  * delete or writes made while Redis was unreachable.
@@ -56,29 +60,40 @@ export class LiveCredentials
     clearInterval(this.timer);
   }
 
-  /** Whether a credential hash is live. False when Redis cannot answer. */
-  async has(hash: string): Promise<boolean> {
-    if (!this.redis.ready) return false;
+  /**
+   * The user a live credential acts as. Null when the hash is unknown or
+   * expired, and when Redis cannot answer.
+   */
+  async userOf(hash: string): Promise<string | null> {
+    if (!this.redis.ready) return null;
     try {
-      const score = await this.redis.zscore(LIVE_KEY, hash);
-      return score === "inf" || (score !== null && Number(score) > Date.now());
+      const entry = await this.redis.hget(LIVE_KEY, hash);
+      const [, expiry, userId] = /^(\d+|inf):(.+)$/.exec(entry ?? "") ?? [];
+      if (!userId) return null;
+      return expiry === "inf" || Number(expiry) > Date.now() ? userId : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   /**
-   * Records a newly issued credential. Never throws: if Redis is down the
+   * Records a credential that was issued or whose expiry changed. Never throws: if Redis is down the
    * credential is counted against its client's IP until the next rebuild.
    */
-  async add(hash: string, expiresAt: Date | null): Promise<void> {
-    await this.write(() => this.redis.zadd(LIVE_KEY, score(expiresAt), hash));
+  async add(
+    hash: string,
+    expiresAt: Date | null,
+    userId: string,
+  ): Promise<void> {
+    await this.write(() =>
+      this.redis.hset(LIVE_KEY, hash, entryOf({ hash, expiresAt, userId })),
+    );
   }
 
   /** Removes revoked credentials. Never throws, for the same reason. */
   async remove(hashes: string[]): Promise<void> {
     if (hashes.length === 0) return;
-    await this.write(() => this.redis.zrem(LIVE_KEY, ...hashes));
+    await this.write(() => this.redis.hdel(LIVE_KEY, ...hashes));
   }
 
   /** Rebuilds the set unless another process did so in the last interval. */
@@ -105,11 +120,9 @@ export class LiveCredentials
     const live = await this.liveCredentials();
     const swap = this.redis.multi().del(STAGING_KEY);
     for (let i = 0; i < live.length; i += BATCH) {
-      swap.zadd(
+      swap.hset(
         STAGING_KEY,
-        ...live
-          .slice(i, i + BATCH)
-          .flatMap((c) => [score(c.expiresAt), c.hash]),
+        ...live.slice(i, i + BATCH).flatMap((c) => [c.hash, entryOf(c)]),
       );
     }
     if (live.length > 0) swap.rename(STAGING_KEY, LIVE_KEY);
@@ -120,10 +133,10 @@ export class LiveCredentials
     // the old set, which the swap replaced. Apply them again.
     const since = new Date(startedAt - CATCH_UP_MARGIN_MS);
     for (const c of await this.liveCredentials(since)) {
-      await this.redis.zadd(LIVE_KEY, score(c.expiresAt), c.hash);
+      await this.redis.hset(LIVE_KEY, c.hash, entryOf(c));
     }
     const revoked = await this.revokedSince(since);
-    if (revoked.length > 0) await this.redis.zrem(LIVE_KEY, ...revoked);
+    if (revoked.length > 0) await this.redis.hdel(LIVE_KEY, ...revoked);
   }
 
   private async liveCredentials(createdSince?: Date): Promise<Credential[]> {
@@ -136,7 +149,7 @@ export class LiveCredentials
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
           ...created,
         },
-        select: { keyHash: true, expiresAt: true },
+        select: { keyHash: true, expiresAt: true, userId: true },
       }),
       this.prisma.oAuthAccessToken.findMany({
         where: {
@@ -144,12 +157,24 @@ export class LiveCredentials
           connection: { revokedAt: null },
           ...created,
         },
-        select: { tokenHash: true, expiresAt: true },
+        select: {
+          tokenHash: true,
+          expiresAt: true,
+          connection: { select: { userId: true } },
+        },
       }),
     ]);
     return [
-      ...keys.map((k) => ({ hash: k.keyHash, expiresAt: k.expiresAt })),
-      ...tokens.map((t) => ({ hash: t.tokenHash, expiresAt: t.expiresAt })),
+      ...keys.map(({ keyHash, expiresAt, userId }) => ({
+        hash: keyHash,
+        expiresAt,
+        userId,
+      })),
+      ...tokens.map(({ tokenHash, expiresAt, connection }) => ({
+        hash: tokenHash,
+        expiresAt,
+        userId: connection.userId,
+      })),
     ];
   }
 
@@ -178,6 +203,6 @@ export class LiveCredentials
   }
 }
 
-function score(expiresAt: Date | null): string {
-  return expiresAt ? String(expiresAt.getTime()) : "+inf";
+function entryOf({ expiresAt, userId }: Credential): string {
+  return `${expiresAt ? expiresAt.getTime() : "inf"}:${userId}`;
 }

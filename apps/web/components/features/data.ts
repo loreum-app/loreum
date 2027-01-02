@@ -392,7 +392,7 @@ export const features: Feature[] = [
       },
       {
         title: "Retention by plan",
-        body: "Free keeps 7 days of history, Pro 30 days, and Team 60 days, and every world always keeps its most recent changes, however old. While Loreum is in early access, every account gets Team history.",
+        body: "Free keeps 7 days of history, Pro 30 days, and Team 60 days, and every world always keeps its most recent changes, however old. ",
       },
     ],
     related: ["mcp", "entities", "connections"],

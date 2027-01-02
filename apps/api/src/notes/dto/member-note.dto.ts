@@ -1,13 +1,16 @@
-import { Transform } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
   IsDateString,
   IsIn,
+  IsInt,
   IsISO8601,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateIf,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
@@ -25,6 +28,8 @@ export const NOTE_AUDIENCES: readonly NoteAudience[] = [
   "PARTY",
 ];
 export const NOTE_TITLE_MAX = 200;
+export const NOTES_PAGE_MAX = 100;
+export const NOTES_PAGE_DEFAULT = 50;
 
 /**
  * A query flag sent as "true" or "false". Reads the raw value: implicit
@@ -68,6 +73,22 @@ export class ListMemberNotesQueryDto {
   @IsString()
   @MaxLength(100)
   eventId?: string;
+
+  @ApiPropertyOptional({ default: NOTES_PAGE_DEFAULT, maximum: NOTES_PAGE_MAX })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(NOTES_PAGE_MAX)
+  limit?: number;
+
+  @ApiPropertyOptional({ description: "How many notes to skip.", default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(2_147_483_647)
+  offset?: number;
 }
 
 class MemberNoteFieldsDto {
