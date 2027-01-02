@@ -8,6 +8,7 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { ExpectedValues } from "../../audit/expected-values";
+import { ERA_BOUND_LIMITS } from "./create-era.dto";
 import { MAX_WRITTEN_DATE } from "../requested-date";
 import { IsTypeColor } from "../../common/validation/type-color";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
@@ -37,7 +38,7 @@ export class UpdateEraDto {
   @IsTypeColor()
   color?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: ERA_BOUND_LIMITS })
   @IsOptional()
   @IsNumber()
   startDate?: number;
@@ -53,7 +54,7 @@ export class UpdateEraDto {
   @MaxLength(MAX_WRITTEN_DATE)
   startWritten?: string | null;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: ERA_BOUND_LIMITS })
   @IsOptional()
   @IsNumber()
   endDate?: number;

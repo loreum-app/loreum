@@ -547,7 +547,7 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 `mapRange` is `{ start, end }`, the timeline positions the relationship map's time slider opens at, or null to open at the whole timeline. The start must come before the end, and both must be numbers, or the request is refused with 400. Leaving the field out keeps the stored range. The response gives it as `mapRangeStart` and `mapRangeEnd`, both null when none is set. A reader's own choice in their browser takes precedence over it.
 
-`timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409.
+`timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409. It also does while an era starts or ends too far from zero for the [standard calendar](#eras).
 
 To replace or remove a calendar, send the `calendarVersion` that was read with it; without one the request is refused with 400. When someone else has changed the calendar since, the save and its preview answer 409 with `error: "calendar_changed"`, and nothing is saved. A world's first calendar needs no version, but one that is sent is checked.
 
@@ -1668,6 +1668,8 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 | `sortOrder`    | number  | no       |                                                            |
 | `secret`       | boolean | no       | See [Secret records](#secret-records)                      |
 | `knowledge`    | object  | no       | See [Who knows what](#who-knows-what)                      |
+
+An era starts and ends between -200000 and 200000 in the standard calendar, and between -1000000000000 and 1000000000000 in a custom one. A bound outside that answers 400, in a move too, except when an edit leaves it as it was.
 
 #### `GET /projects/:projectSlug/timeline/eras` - Built
 

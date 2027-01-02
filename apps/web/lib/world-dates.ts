@@ -3,6 +3,7 @@ import {
   dayFromNumber,
   dayNumber,
   daysOf,
+  isWithinTimeline,
   isoText,
   positionOfDay,
   moonOn,
@@ -222,7 +223,10 @@ export function readDateText(
     readTypedDate(months, labelsOf(calendar), typed);
   if (!written) return null;
   // The app's dates reach less far than the calendar: about 270,000 years.
-  if (calendar.mode === "standard" && Math.abs(written.year) > 200_000) {
+  if (
+    calendar.mode === "standard" &&
+    !isWithinTimeline(written.year, "standard")
+  ) {
     return null;
   }
   return placedDate(written, calendar);

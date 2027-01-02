@@ -10,6 +10,7 @@
 - Clicking a plan again, or in another tab, keeps the checkout you already opened.
 - If you leave before paying, Loreum says nothing was charged and lets you continue.
 - If the payment form can't load, Loreum says so and offers Stripe's own page.
+- The timeline opens again in worlds with an era hundreds of thousands of years long ago, and new eras have a limit.
 
 ## [0.22.0] - 2027-01-02
 

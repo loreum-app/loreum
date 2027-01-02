@@ -18,6 +18,7 @@ import {
 import {
   checkCalendar,
   STANDARD_CALENDAR,
+  TIMELINE_LIMIT,
   writtenLabel,
   type WorldCalendar,
 } from "@loreum/references";
@@ -817,6 +818,9 @@ export class ProjectsService {
         : prepareCutoff(next, config.publicUntil ?? {});
     const from = statusCalendarOf(project);
     const to = statusCalendarOf(next);
+    if (from.mode === "custom" && to.mode === "standard") {
+      await assertErasFitStandard(tx, projectId);
+    }
     const isPlacedAgain = placesDatesAgain(from, to);
     const moves = checkedMoves(from, to, config.dateChanges ?? []);
     const [periodsBefore, readersBefore] = isPlacedAgain
@@ -979,6 +983,27 @@ function calendarConflict(
   review: CalendarReview,
 ): ConflictException {
   return new ConflictException({ statusCode: 409, error, message, review });
+}
+
+/** Refuses the switch to the standard calendar while an era is too far from zero for it. */
+async function assertErasFitStandard(tx: Tx, projectId: string) {
+  const limit = TIMELINE_LIMIT.standard;
+  const isTooFar = [{ lt: -limit }, { gt: limit }];
+  const era = await tx.era.findFirst({
+    where: {
+      projectId,
+      OR: isTooFar.flatMap((bound) => [
+        { startDate: bound },
+        { endDate: bound },
+      ]),
+    },
+    orderBy: { startDate: "asc" },
+    select: { name: true },
+  });
+  if (!era) return;
+  throw new ConflictException(
+    `The era "${era.name}" doesn't fit the standard calendar, whose eras start and end between -${limit} and ${limit}. Change its dates first.`,
+  );
 }
 
 /** Refuses a calendar that was made from another one than the world has now. */

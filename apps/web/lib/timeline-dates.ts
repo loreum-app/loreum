@@ -3,6 +3,7 @@ import {
   readIso,
   readWritten,
   STANDARD_CALENDAR,
+  TIMELINE_LIMIT,
   writtenLabel,
   type WorldCalendar,
   type WrittenDate,
@@ -178,8 +179,32 @@ export function isoDateToPickerValue(text: string): Date | undefined {
   return ms === null ? undefined : new Date(ms);
 }
 
-/** The instant (local time) a standard-calendar era year stands for. */
-export function eraYearToValue(year: number): number {
+/**
+ * How far from zero the charts draw. JavaScript dates end about 800 years past
+ * the last of these years.
+ */
+const CHART_EDGE = {
+  standard: 271_000,
+  custom: TIMELINE_LIMIT.custom,
+} as const;
+
+/** Whether the charts can draw an era year or a custom value where it is. */
+export function isOnChart(position: number, mode: TimelineMode): boolean {
+  return Math.abs(position) <= CHART_EDGE[mode];
+}
+
+/** An era year or a custom value, or the edge of the chart when it is past it. */
+export function cutToChart(position: number, mode: TimelineMode): number {
+  const edge = CHART_EDGE[mode];
+  return Math.min(Math.max(position, -edge), edge);
+}
+
+/**
+ * The instant (local time) a standard-calendar era year stands for. A year
+ * past the edge of the charts gives the edge.
+ */
+export function eraYearToValue(eraYear: number): number {
+  const year = cutToChart(eraYear, "standard");
   const whole = Math.floor(year);
   const start = localDate(whole, 0, 1).getTime();
   const next = localDate(whole + 1, 0, 1).getTime();
@@ -329,6 +354,7 @@ export function formatEraBound(
   if (date && date.precision !== "day") {
     return writtenLabel(STANDARD_CALENDAR, date, NO_YEAR_LABELS);
   }
+  if (!isOnChart(value, "standard")) return String(Math.floor(value));
   if (Number.isInteger(value)) return String(value);
   return new Date(eraYearToValue(value)).toLocaleDateString("en-US", {
     year: "numeric",

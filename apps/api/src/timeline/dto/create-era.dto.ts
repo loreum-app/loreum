@@ -7,6 +7,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { TIMELINE_LIMIT } from "@loreum/references";
 import { MAX_WRITTEN_DATE } from "../requested-date";
 import { IsTypeColor } from "../../common/validation/type-color";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
@@ -14,6 +15,9 @@ import {
   RecordKnowledge,
   RecordKnowledgeDto,
 } from "../../knowledge/dto/knowledge.dto";
+
+/** The limits of an era's start and end, for the API's documentation. */
+export const ERA_BOUND_LIMITS = `A year from -${TIMELINE_LIMIT.standard} to ${TIMELINE_LIMIT.standard} in the standard calendar, or a value from -${TIMELINE_LIMIT.custom} to ${TIMELINE_LIMIT.custom} in a custom one.`;
 
 export class CreateEraDto {
   @ApiProperty({ example: "The Silence" })
@@ -34,7 +38,7 @@ export class CreateEraDto {
 
   @ApiPropertyOptional({
     example: 35800,
-    description: "Needed unless startWritten is sent",
+    description: `Needed unless startWritten is sent. ${ERA_BOUND_LIMITS}`,
   })
   @IsOptional()
   @IsNumber()
@@ -53,7 +57,7 @@ export class CreateEraDto {
 
   @ApiPropertyOptional({
     example: 35900,
-    description: "Needed unless endWritten is sent",
+    description: `Needed unless endWritten is sent. ${ERA_BOUND_LIMITS}`,
   })
   @IsOptional()
   @IsNumber()

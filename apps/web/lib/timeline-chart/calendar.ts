@@ -1,7 +1,9 @@
 import type { Era, TimelineEvent } from "@loreum/types";
 import {
+  cutToChart,
   eraYearToValue,
   formatIsoDate,
+  isOnChart,
   parseIsoDate,
   timelineMode,
   type TimelineConfig,
@@ -137,7 +139,7 @@ export function placementFade(
 /**
  * An event's position on the chart, or null when it has none in this
  * calendar (a standard-mode date that is not ISO, or a custom-mode event
- * without a value).
+ * without a value) or is past the chart's edge.
  */
 export function eventPlacement(
   event: Pick<
@@ -161,6 +163,12 @@ export function eventPlacement(
           event.endDate ? parseIsoDate(event.endDate) : null,
         ];
   if (start === null) return null;
+  const isDrawn = (value: number) =>
+    isOnChart(
+      calendar.mode === "custom" ? value : new Date(value).getFullYear(),
+      calendar.mode,
+    );
+  if (!isDrawn(start) || (end !== null && !isDrawn(end))) return null;
   return normalized(
     at(start, event.dateWritten)!,
     at(end, event.endDateWritten),
@@ -239,13 +247,24 @@ export interface Range {
   end: number;
 }
 
-/** An era's bounds on the chart. */
+/** Everything the chart can draw. */
+export function chartEdges({ mode }: ChartCalendar): Range {
+  const [start, end] = [-Infinity, Infinity].map((side) =>
+    mode === "custom" ? cutToChart(side, mode) : eraYearToValue(side),
+  ) as [number, number];
+  return { start, end };
+}
+
+/** An era's bounds on the chart, cut off at its edges. */
 export function eraRange(
   era: Pick<Era, "startDate" | "endDate">,
   calendar: ChartCalendar,
 ): Range {
   if (calendar.mode === "custom") {
-    return { start: era.startDate, end: era.endDate };
+    return {
+      start: cutToChart(era.startDate, "custom"),
+      end: cutToChart(era.endDate, "custom"),
+    };
   }
   return {
     start: eraYearToValue(era.startDate),

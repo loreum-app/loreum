@@ -345,6 +345,33 @@ describe("RelationshipChart", () => {
     },
   );
 
+  it.each([
+    ["the standard calendar", "standard"],
+    ["a custom calendar", "custom"],
+  ])(
+    "draws a relationship from a position too large to count in %s",
+    (_, mode) => {
+      const start = 1e17;
+      const { container } = render(
+        <RelationshipChart
+          worldSlug="star-wars"
+          rows={[
+            {
+              ...membership,
+              start: dateBound("Long ago", -start),
+              end: dateBound("far ahead", start),
+              period: { start: -start, end: start },
+            },
+          ]}
+          config={{ ...starWars(), timelineMode: mode }}
+        />,
+      );
+
+      expect(barEdges(container)).toEqual([{ left: 0, right: 100 }]);
+      expect(tickLabels(container)).toHaveLength(5);
+    },
+  );
+
   it("renders nothing when no relationship has a period", () => {
     const { container } = render(
       <RelationshipChart

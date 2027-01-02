@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { isWithinTimeline, TIMELINE_LIMIT } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { inRewriteBatches } from "../prisma/batches";
 import { updateRows } from "../prisma/update-rows";
@@ -271,10 +272,18 @@ export class ErasService {
           dto.unit,
           calendar,
         );
-        if (moved) return moved;
-        throw new BadRequestException(
-          "The era can't move that far: the years there have no months or days.",
-        );
+        if (!moved) {
+          throw new BadRequestException(
+            "The era can't move that far: the years there have no months or days.",
+          );
+        }
+        if (!isWithinTimeline(moved.position, calendar.mode)) {
+          const limit = TIMELINE_LIMIT[calendar.mode];
+          throw new BadRequestException(
+            `The era can't move that far: it must start and end between -${limit} and ${limit}.`,
+          );
+        }
+        return moved;
       };
       const start = shiftBound(current.startDate, current.startWritten);
       const end = shiftBound(current.endDate, current.endWritten);
@@ -375,6 +384,21 @@ function eraBounds(
   };
   const start = boundOf("start");
   const end = boundOf("end");
+  for (const [side, { position }] of [
+    ["start", start],
+    ["end", end],
+  ] as const) {
+    // Eras stored before this limit can keep the bound they have.
+    if (
+      position !== stored?.[`${side}Date`] &&
+      !isWithinTimeline(position, calendar.mode)
+    ) {
+      const limit = TIMELINE_LIMIT[calendar.mode];
+      throw new BadRequestException(
+        `The era's ${side} must be between -${limit} and ${limit}.`,
+      );
+    }
+  }
   if (end.position < start.position) {
     throw new BadRequestException("An era can't end before it starts.");
   }

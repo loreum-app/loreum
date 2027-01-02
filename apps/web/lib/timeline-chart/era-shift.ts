@@ -3,6 +3,7 @@ import type { Era, TimelineEvent } from "@loreum/types";
 import {
   eraYearToValue,
   formatIsoDate,
+  isOnChart,
   parseIsoDate,
   roundCustomValue,
   shiftLocalDate,
@@ -97,6 +98,11 @@ function shiftedBound(
   { amount, unit }: EraShift,
   calendar: ChartCalendar,
 ): WorldDate | null {
+  // The chart draws such a bound at its edge, so months and days from there
+  // would be wrong.
+  if (calendar.mode === "standard" && !isOnChart(bound.value, "standard")) {
+    return null;
+  }
   if (unit === "whole" || unit === "tenth") {
     return { value: roundCustomValue(bound.value + amount), written: null };
   }

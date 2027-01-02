@@ -1045,6 +1045,41 @@ describe("Changing a world's calendar (integration)", () => {
     });
   });
 
+  it("keeps a custom calendar while an era is too long ago for the standard one, and names the era", async () => {
+    await save({ timelineMode: "custom" }).expect(200);
+    const era = (
+      await call("post", "/timeline/eras", {
+        name: "Age of Stone",
+        startDate: -300_000,
+        endDate: 0,
+      }).expect(201)
+    ).body;
+
+    const refused = await save({ timelineMode: "standard" }).expect(409);
+    expect(refused.body.message).toBe(
+      'The era "Age of Stone" doesn\'t fit the standard calendar, whose eras start and end between -200000 and 200000. Change its dates first.',
+    );
+
+    await call("patch", `/timeline/eras/${era.slug}`, {
+      startDate: -200_000,
+    }).expect(200);
+    await save({ timelineMode: "standard" }).expect(200);
+  });
+
+  it("lets a world of the standard calendar change its settings with an older era that is too long ago", async () => {
+    await prisma.era.create({
+      data: {
+        projectId,
+        name: "Age of Stone",
+        slug: "age-of-stone",
+        startDate: -300_000,
+        endDate: 0,
+      },
+    });
+
+    await save({ timelineMode: "standard", timelineStart: -5000 }).expect(200);
+  });
+
   it("shows numbers without months, and undo brings the months back", async () => {
     await useMonths();
     await event("Siege", { dateWritten: "14 Frostfall 1182" });

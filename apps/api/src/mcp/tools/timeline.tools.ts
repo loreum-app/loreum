@@ -302,7 +302,7 @@ export function registerTimelineTools(
           .number()
           .optional()
           .describe(
-            "Where the era begins: a calendar year in standard-calendar worlds, a numeric position in custom-calendar worlds. Required without startWritten",
+            "Where the era begins: a calendar year from -200000 to 200000 in standard-calendar worlds, a numeric position in custom-calendar worlds. Required without startWritten",
           ),
         endDate: z
           .number()
@@ -341,7 +341,7 @@ export function registerTimelineTools(
           .number()
           .optional()
           .describe(
-            "Where the era begins: a calendar year in standard-calendar worlds, a numeric position in custom-calendar worlds",
+            "Where the era begins: a calendar year from -200000 to 200000 in standard-calendar worlds, a numeric position in custom-calendar worlds",
           ),
         endDate: z
           .number()
