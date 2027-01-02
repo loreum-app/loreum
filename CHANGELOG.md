@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Features
+
+- You pay for a plan right in Loreum, and your new plan shows at once.
+- A badge by your picture shows your plan.
+
+### Fixes
+
+- Clicking a plan again, or in another tab, keeps the checkout you already opened.
+- If you leave before paying, Loreum says nothing was charged and lets you continue.
+- If the payment form can't load, Loreum says so and offers Stripe's own page.
+- The pricing page tells search engines which plans you can buy.
+
 ## [0.22.0] - 2027-01-02
 
 Plans for writers and teams, and a safer Loreum.

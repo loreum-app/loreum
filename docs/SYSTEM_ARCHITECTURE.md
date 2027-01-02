@@ -203,7 +203,7 @@ sequenceDiagram
     AI-->>User: Summarized answer with world context
 ```
 
-### 3d. Subscription Checkout (Planned)
+### 3d. Subscription Checkout
 
 ```mermaid
 sequenceDiagram
@@ -216,13 +216,19 @@ sequenceDiagram
     Author->>Web: Click "Upgrade to Pro"
     Web->>API: POST /v1/billing/checkout
     API->>Stripe: Create Checkout Session
-    Stripe-->>API: Session URL
-    API-->>Web: Redirect URL
-    Web-->>Author: Redirect to Stripe Checkout
+    Stripe-->>API: Client secret
+    API-->>Web: Client secret and publishable key
+    Web-->>Author: Stripe's payment form on /checkout
 
-    Stripe->>API: Webhook: checkout.session.completed
-    API->>DB: Update user tier to Pro
-    API-->>Author: Pro features unlocked
+    Author->>Stripe: Pay
+    par
+        Stripe->>API: Webhook: checkout.session.completed
+    and
+        Web->>API: POST /v1/billing/checkout/confirm
+    end
+    API->>Stripe: Read the subscription
+    API->>DB: Save the plan
+    API-->>Web: The new plan
 ```
 
 ---

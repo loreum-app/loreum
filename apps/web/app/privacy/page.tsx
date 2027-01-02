@@ -115,6 +115,10 @@ const sections = [
           protection. We do not use tracking or advertising cookies.
         </p>
         <p>
+          On the page where you pay for a plan, Stripe sets cookies that help it
+          prevent fraud.
+        </p>
+        <p>
           We use Cloudflare Web Analytics to count visits and see how fast pages
           load. It gets the address of the page, your browser and system
           version, and loading times. It sets no cookies.
