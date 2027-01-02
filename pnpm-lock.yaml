@@ -451,6 +451,9 @@ importers:
       "@sentry/nextjs":
         specifier: ^11.27.0
         version: 11.27.0(next@16.4.6(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@types/node@26.4.1)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)(vite@8.2.2(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
+      "@stripe/stripe-js":
+        specifier: 10.5.1
+        version: 10.5.1
       "@tailwindcss/postcss":
         specifier: ^4.3.3
         version: 4.3.3
@@ -3902,6 +3905,13 @@ packages:
       {
         integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==,
       }
+
+  "@stripe/stripe-js@10.5.1":
+    resolution:
+      {
+        integrity: sha512-tDWLuYzdwr6r4nFHFPz8M29NZJ6Q0UhJmuqN8+nsWIWCXw29np/7xlmB5P3PC2XEwPbkr7Kf6FTzPV696Umr0g==,
+      }
+    engines: { node: ">=12.16" }
 
   "@swc/core-darwin-arm64@1.16.2":
     resolution:
@@ -13129,6 +13139,8 @@ snapshots:
       tslib: 2.8.1
 
   "@standard-schema/spec@1.1.0": {}
+
+  "@stripe/stripe-js@10.5.1": {}
 
   "@swc/core-darwin-arm64@1.16.2":
     optional: true

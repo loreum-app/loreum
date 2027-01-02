@@ -1095,11 +1095,7 @@ describe("MembersPanel", () => {
     it("buys Team from the invite, with a seat for them and the GM, and comes back to it", async () => {
       const assign = vi.fn();
       vi.stubGlobal("location", { ...window.location, assign });
-      mockedApi.mockImplementation(async (path) => {
-        if (path === "/billing/checkout")
-          return { url: "https://checkout.example.com/1" };
-        return path === "/projects/saltmere/members" ? withoutTeam() : [];
-      });
+      serve(withoutTeam());
       const { unmount } = renderPanel();
       const dialog = await writeGmInvite("sam@example.com");
 
@@ -1111,22 +1107,15 @@ describe("MembersPanel", () => {
         within(dialog).getByRole("button", { name: "Get Team monthly" }),
       );
 
-      await waitFor(() =>
-        expect(assign.mock.calls).toEqual([["https://checkout.example.com/1"]]),
-      );
-      const [, request] = mockedApi.mock.calls.find(
-        ([path]) => path === "/billing/checkout",
-      )!;
-      expect(JSON.parse(String(request!.body))).toEqual({
-        interval: "month",
-        plan: "TEAM",
-        seats: 2,
-        returnTo: "/projects/saltmere/members?invite=1",
-      });
+      expect(assign.mock.calls).toEqual([
+        [
+          "/checkout?plan=team&seats=2&interval=month&return_to=%2Fprojects%2Fsaltmere%2Fmembers%3Finvite%3D1",
+        ],
+      ]);
       unmount();
 
       serve(withTeam());
-      renderPanel({ startInviting: true, checkoutDone: true });
+      renderPanel({ startInviting: true });
       const back = await screen.findByRole("dialog");
       expect(within(back).getByLabelText("Email")).toHaveValue(
         "sam@example.com",
@@ -1207,12 +1196,9 @@ describe("MembersPanel", () => {
     });
 
     it("comes back from the checkout to the player being made a GM", async () => {
-      vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
-      mockedApi.mockImplementation(async (path) => {
-        if (path === "/billing/checkout")
-          return { url: "https://checkout.example.com/1" };
-        return path === "/projects/saltmere/members" ? withoutTeam() : [];
-      });
+      const assign = vi.fn();
+      vi.stubGlobal("location", { ...window.location, assign });
+      serve(withoutTeam());
       const { unmount } = renderPanel();
       fireEvent.click(
         await screen.findByRole("button", { name: "Actions for Mira Okafor" }),
@@ -1224,26 +1210,15 @@ describe("MembersPanel", () => {
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Get Team yearly" }),
       );
-      await waitFor(() =>
-        expect(
-          JSON.parse(
-            String(
-              mockedApi.mock.calls.find(
-                ([path]) => path === "/billing/checkout",
-              )?.[1]?.body,
-            ),
-          ),
-        ).toEqual({
-          interval: "year",
-          plan: "TEAM",
-          seats: 2,
-          returnTo: "/projects/saltmere/members?promote=m-mira",
-        }),
-      );
+      expect(assign.mock.calls).toEqual([
+        [
+          "/checkout?plan=team&seats=2&interval=year&return_to=%2Fprojects%2Fsaltmere%2Fmembers%3Fpromote%3Dm-mira",
+        ],
+      ]);
       unmount();
 
       serve(withTeam());
-      renderPanel({ startPromoting: "m-mira", checkoutDone: true });
+      renderPanel({ startPromoting: "m-mira" });
       expect(
         within(
           await screen.findByRole("dialog", { name: "Make Mira a GM" }),

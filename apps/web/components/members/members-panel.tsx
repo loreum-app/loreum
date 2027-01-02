@@ -8,6 +8,7 @@ import type {
   CreatedInvite,
   EntityListItem,
   MemberAllowance,
+  Plan,
   PlayerPlaces,
   WorldInviteView,
   WorldKind,
@@ -75,6 +76,7 @@ export function MembersPanel({
   startInviting = false,
   startPromoting = null,
   checkoutDone = false,
+  plan,
 }: {
   /** Opens the invite form as soon as the members have loaded. */
   startInviting?: boolean;
@@ -82,6 +84,8 @@ export function MembersPanel({
   startPromoting?: string | null;
   /** The owner paid for Team just now, and the plan can be on its way. */
   checkoutDone?: boolean;
+  /** The viewer's plan; the members load again when it changes. */
+  plan?: Plan;
 }) {
   const router = useRouter();
   const { project } = useProject();
@@ -117,7 +121,8 @@ export function MembersPanel({
     [project.slug],
   );
 
-  // project.kind: the role names come from the members response.
+  // project.kind: the role names come from the members response, and so do
+  // the plan's seats.
   useEffect(() => {
     let current = true;
     fetchMembers(project.slug).then(
@@ -137,7 +142,7 @@ export function MembersPanel({
     return () => {
       current = false;
     };
-  }, [project.slug, project.kind]);
+  }, [project.slug, project.kind, plan]);
 
   const confirming = useCheckoutConfirmation(
     checkoutDone && data?.allowance?.includesAuthors === false,

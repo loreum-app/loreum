@@ -6,21 +6,20 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { rememberCheckout, unfinishedCheckout } from "@/lib/checkout";
 import PricingPage from "./page";
 
 const push = vi.fn();
-const replace = vi.fn();
-let searchParams = new URLSearchParams();
-let user: { id: string } | null = null;
+let user: { id: string; plan?: string } | null = null;
 let checkoutAvailable = false;
 let teamAvailable = false;
 /** Co-authors the signed-in account's plan doesn't cover. */
 let coAuthorsOverLimit = 0;
+let checkoutStatus = "open";
 const apiCalls: [string, RequestInit | undefined][] = [];
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, replace }),
-  useSearchParams: () => searchParams,
+  useRouter: () => ({ push }),
 }));
 
 vi.mock("@/lib/auth-context", () => ({
@@ -28,6 +27,7 @@ vi.mock("@/lib/auth-context", () => ({
 }));
 
 vi.mock("@/lib/api", () => ({
+  API_ORIGIN: "http://localhost:3021",
   ApiError: class ApiError extends Error {},
   api: async (path: string, options?: RequestInit) => {
     apiCalls.push([path, options]);
@@ -41,17 +41,15 @@ vi.mock("@/lib/api", () => ({
           : null,
       };
     }
-    if (path === "/billing/checkout") {
-      return { url: "https://checkout.stripe.com/c/pay/cs_test_1" };
-    }
+    if (path === "/billing/checkout/confirm")
+      return { status: checkoutStatus, plan: "FREE", seats: 1 };
     throw new Error(`unexpected ${path}`);
   },
 }));
 
 beforeEach(() => {
   push.mockReset();
-  replace.mockReset();
-  searchParams = new URLSearchParams();
+  window.localStorage.clear();
   user = null;
   checkoutAvailable = false;
   teamAvailable = false;
@@ -184,7 +182,7 @@ describe("Pricing page", () => {
     );
 
     expect(push).toHaveBeenCalledWith(
-      "/auth/signin?return_to=%2Fpricing%3Fcheckout%3Dyear",
+      `/auth/signin?return_to=${encodeURIComponent("/checkout?plan=pro&interval=year")}`,
     );
     expect(apiCalls.map(([path]) => path)).toEqual(["/billing/availability"]);
   });
@@ -202,7 +200,7 @@ describe("Pricing page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Go Team monthly" }));
 
     expect(push).toHaveBeenCalledWith(
-      `/auth/signin?return_to=${encodeURIComponent("/pricing?checkout=month&plan=team&seats=4")}`,
+      `/auth/signin?return_to=${encodeURIComponent("/checkout?plan=team&seats=4&interval=month")}`,
     );
   });
 
@@ -219,51 +217,72 @@ describe("Pricing page", () => {
     );
   });
 
-  it("starts only the Team checkout when a visitor who chose it comes back signed in", async () => {
+  it("opens the checkout page as a new document for someone signed in", async () => {
     checkoutAvailable = true;
-    teamAvailable = true;
-    user = { id: "u1" };
-    searchParams = new URLSearchParams("checkout=year&plan=team&seats=4");
+    user = { id: "u1", plan: "FREE" };
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
 
     render(<PricingPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Go Pro monthly" }),
+    );
 
-    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
-    expect(apiCalls.filter(([path]) => path === "/billing/checkout")).toEqual([
-      [
-        "/billing/checkout",
-        {
-          method: "POST",
-          body: JSON.stringify({ interval: "year", plan: "TEAM", seats: 4 }),
-        },
-      ],
-    ]);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      "/checkout?plan=pro&interval=month",
+    );
+    expect(push).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
-  it("starts the chosen checkout when a visitor comes back signed in", async () => {
+  it("marks the plan someone already has instead of selling it", async () => {
     checkoutAvailable = true;
-    user = { id: "u1" };
-    searchParams = new URLSearchParams("checkout=month");
-    const assign = vi.fn();
-    vi.stubGlobal("location", { ...window.location, assign });
+    user = { id: "u1", plan: "PRO" };
 
     render(<PricingPage />);
 
-    await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith(
-        "https://checkout.stripe.com/c/pay/cs_test_1",
-      ),
-    );
-    expect(apiCalls).toEqual([
-      ["/billing/availability", undefined],
-      [
-        "/billing/checkout",
-        { method: "POST", body: JSON.stringify({ interval: "month" }) },
-      ],
-    ]);
-    expect(replace).toHaveBeenCalledWith("/pricing", { scroll: false });
-    vi.unstubAllGlobals();
+    expect(
+      await screen.findByRole("link", { name: "Your plan" }),
+    ).toHaveAttribute("href", "/account#plan");
+    expect(screen.queryByRole("button", { name: /Go Pro/ })).toBeNull();
+  });
+
+  describe("for someone who left the checkout", () => {
+    const choice = {
+      plan: "PRO",
+      interval: "month",
+      seats: 1,
+      returnTo: null,
+    } as const;
+
+    it("says that nothing was charged and leads back to the same checkout", async () => {
+      rememberCheckout("cs_test_1", choice);
+
+      render(<PricingPage />);
+
+      expect(
+        await screen.findByText(
+          "You left before paying, so nothing was charged.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
+        "href",
+        "/checkout?plan=pro&interval=month",
+      );
+    });
+
+    it("says so once when the checkout has timed out", async () => {
+      checkoutStatus = "expired";
+      rememberCheckout("cs_test_1", choice);
+
+      const { unmount } = render(<PricingPage />);
+      await screen.findByText(
+        "Your checkout timed out, and nothing was charged.",
+      );
+      unmount();
+      checkoutStatus = "open";
+
+      expect(unfinishedCheckout()).toBeNull();
+    });
   });
 });

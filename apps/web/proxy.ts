@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { API_ORIGIN } from "@/lib/api";
+import { CHECKOUT_PATH } from "@/lib/checkout";
 import {
   contentSecurityPolicy,
   NONCE_HEADER,
@@ -22,6 +23,7 @@ export function proxy(request: NextRequest) {
     apiOrigin: API_ORIGIN,
     errorReportingDsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
     development: process.env.NODE_ENV === "development",
+    payment: request.nextUrl.pathname === CHECKOUT_PATH,
   });
 
   const headers = new Headers(request.headers);

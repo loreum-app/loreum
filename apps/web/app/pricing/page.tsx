@@ -12,6 +12,7 @@ import {
   ProCheckoutButtons,
   TeamCheckoutButtons,
 } from "@/components/billing/plan-checkout-buttons";
+import { UnfinishedCheckout } from "@/components/checkout/unfinished-checkout";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
 import { PLANS, PRICES_TAX_NOTE, type PlanFacts } from "@/lib/plans";
 
@@ -187,6 +188,7 @@ export default function PricingPage() {
       />
 
       <CheckoutAvailability>
+        <UnfinishedCheckout className="mt-10" />
         <div className="mt-14 grid gap-6 lg:grid-cols-3">
           {PLANS.map((tier) => (
             <TierCard key={tier.key} tier={tier} />

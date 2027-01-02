@@ -23,6 +23,8 @@ import { PROVIDER_NAMES } from "@/components/sign-in-providers";
 import { OperatorAlertsPanel } from "@/components/operator-alerts-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
 import { EmailNotificationsPanel } from "@/components/notifications/email-notifications-panel";
+import { PlanBadge } from "@/components/billing/plan-badge";
+import { UnfinishedCheckout } from "@/components/checkout/unfinished-checkout";
 import { BillingPanel } from "@/components/billing/billing-panel";
 
 function describeDevice(userAgent: string | null): string {
@@ -69,7 +71,7 @@ export default function AccountPage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
-  // Stripe Checkout sends the owner back here with ?checkout=success.
+  // A checkout started before 0.22.1 comes back here with ?checkout=success.
   // The page renders "Loading..." until the session is known, so reading
   // the address on the first render can't differ from the server's HTML.
   const [checkoutReturned] = useState(
@@ -87,10 +89,21 @@ export default function AccountPage() {
     return api<Session[]>("/auth/sessions").then(setSessions);
   }, []);
 
+  const userId = user?.id;
+  const plan = user?.plan;
+  // Read again when the plan changes in another tab or on another device.
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
+    api<BillingSummary>("/billing/me").then(setBilling, (err: unknown) =>
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't load your plan.",
+      ),
+    );
+  }, [userId, plan]);
+
+  useEffect(() => {
+    if (!userId) return;
     Promise.all([
-      api<BillingSummary>("/billing/me").then(setBilling),
       api<MyProfile>("/me/profile").then(setProfile),
       api<Project[]>("/projects").then(setProjects),
       loadSessions(),
@@ -99,7 +112,7 @@ export default function AccountPage() {
         err instanceof ApiError ? err.message : "Couldn't load your account.",
       ),
     );
-  }, [user, loadSessions]);
+  }, [userId, loadSessions]);
 
   const signOutOthers = async () => {
     setSigningOutOthers(true);
@@ -153,6 +166,8 @@ export default function AccountPage() {
         </p>
       )}
 
+      <UnfinishedCheckout className="mt-8" />
+
       <div className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <div className="space-y-6">
           <SignalPanel label="Account">
@@ -162,8 +177,9 @@ export default function AccountPage() {
                 <AvatarFallback>{initials}</AvatarFallback>
               </Avatar>
               <div className="min-w-0">
-                <p className="truncate font-display text-lg font-semibold tracking-[-0.02em]">
-                  {name}
+                <p className="flex items-center gap-2 font-display text-lg font-semibold tracking-[-0.02em]">
+                  <span className="truncate">{name}</span>
+                  <PlanBadge plan={user.plan} className="shrink-0" />
                 </p>
                 <p className="truncate text-sm text-muted-foreground">
                   {user.email}

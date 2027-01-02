@@ -1,18 +1,21 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { BillingSummary } from "@loreum/types";
 import { cn } from "@/lib/utils";
 import { useBusyUntilBack } from "@/lib/use-busy-until-back";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
-  startCheckout,
+  planName,
   suggestedTeamSeats,
   type BillingInterval,
 } from "@/lib/billing";
+import { checkoutPath, openCheckout } from "@/lib/checkout";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
+import { StripeHints } from "@/components/checkout/stripe-hints";
 import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
 import { useCheckoutAvailability } from "./checkout-availability";
 
@@ -28,57 +31,45 @@ function NotSold({ children }: { children: string }) {
 }
 
 /**
- * The Pro card's buttons. A signed-out visitor signs in first and comes back
- * to the pricing page with the chosen interval in the address, and checkout
- * then starts by itself. While the server sells no plans they read "Coming
- * soon". With `returnTo`, a path on this site, Stripe sends the browser back
- * there after checkout; without it, to the account page. Use inside
- * CheckoutAvailability.
+ * The Pro card's buttons, which lead to the checkout page; a signed-out
+ * visitor signs in on the way. While the server sells no plans they read
+ * "Coming soon". With `returnTo`, a path on this site, the checkout leads back
+ * there. Use inside CheckoutAvailability.
  */
 export function ProCheckoutButtons({ returnTo }: { returnTo?: string } = {}) {
-  const soon = <NotSold>Coming soon</NotSold>;
-  if (!useCheckoutAvailability().checkout) return soon;
-  return (
-    <Suspense fallback={soon}>
-      <CheckoutButtons plan="Pro" returnTo={returnTo} />
-    </Suspense>
-  );
+  if (!useCheckoutAvailability().checkout)
+    return <NotSold>Coming soon</NotSold>;
+  return <CheckoutButtons plan="PRO" returnTo={returnTo} />;
 }
 
 /** The Team card's seat count and buttons, which work like Pro's. */
 export function TeamCheckoutButtons() {
-  const soon = <NotSold>Not on sale yet</NotSold>;
-  if (!useCheckoutAvailability().team) return soon;
-  return (
-    <Suspense fallback={soon}>
-      <CheckoutButtons plan="Team" />
-    </Suspense>
-  );
+  if (!useCheckoutAvailability().team)
+    return <NotSold>Not on sale yet</NotSold>;
+  return <CheckoutButtons plan="TEAM" />;
 }
 
 /** A number of Team seats someone typed, within what the API accepts. */
-function seatCount(text: string | null): number {
+function seatCount(text: string): number {
   const seats = Math.floor(Number(text));
   return seats >= 1 ? Math.min(seats, MAX_TEAM_SEATS) : 1;
 }
 
 function CheckoutButtons({
   plan,
-  returnTo,
+  returnTo = null,
 }: {
-  plan: "Pro" | "Team";
-  returnTo?: string;
+  plan: "PRO" | "TEAM";
+  returnTo?: string | null;
 }) {
   const { user, loading } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
   /** What the visitor typed; until then, the suggested number. */
   const [typedSeats, setTypedSeats] = useState<string | null>(null);
   const [suggestedSeats, setSuggestedSeats] = useState(2);
-  const [starting, setStarting] = useBusyUntilBack<BillingInterval>();
-  const [error, setError] = useState<string | null>(null);
-  const resumed = useRef(false);
-  const isTeam = plan === "Team";
+  const [opening, setOpening] = useBusyUntilBack<BillingInterval>();
+  const isTeam = plan === "TEAM";
+  const name = planName(plan);
   const seatsText = typedSeats ?? String(suggestedSeats);
   const seats = seatCount(seatsText);
 
@@ -97,45 +88,28 @@ function CheckoutButtons({
     };
   }, [isTeam, userId]);
 
-  const checkout = useCallback(
-    async (interval: BillingInterval, teamSeats: number) => {
-      setStarting(interval);
-      setError(null);
-      try {
-        await startCheckout(interval, {
-          ...(isTeam && { team: { seats: teamSeats } }),
-          returnTo,
-        });
-      } catch (err) {
-        setError(
-          err instanceof ApiError ? err.message : "Couldn't start checkout.",
-        );
-        setStarting(null);
-      }
-    },
-    [isTeam, returnTo, setStarting],
-  );
-
   const choose = (interval: BillingInterval) => {
-    if (user) return void checkout(interval, seats);
-    const resumeAt = `/pricing?checkout=${interval}${isTeam ? `&plan=team&seats=${seats}` : ""}`;
-    router.push(`/auth/signin?return_to=${encodeURIComponent(resumeAt)}`);
+    const choice = { plan, interval, seats: isTeam ? seats : 1, returnTo };
+    if (!user) {
+      router.push(
+        `/auth/signin?return_to=${encodeURIComponent(checkoutPath(choice))}`,
+      );
+      return;
+    }
+    setOpening(interval);
+    openCheckout(choice);
   };
 
-  const resume = searchParams.get("checkout");
-  const resumesThis = (searchParams.get("plan") === "team") === isTeam;
-  const resumeSeats = seatCount(searchParams.get("seats"));
-  useEffect(() => {
-    if (resumed.current || loading || !user || !resumesThis) return;
-    if (resume !== "month" && resume !== "year") return;
-    resumed.current = true;
-    router.replace("/pricing", { scroll: false });
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void checkout(resume, resumeSeats);
-  }, [resume, resumesThis, resumeSeats, loading, user, router, checkout]);
-
+  if (user?.plan === plan) {
+    return (
+      <Link href="/account#plan" className={cn(secondaryCta, "w-full")}>
+        Your plan
+      </Link>
+    );
+  }
   return (
     <div className="space-y-2">
+      <StripeHints />
       {isTeam && (
         <label className="flex items-center justify-between gap-3 text-sm">
           <span>
@@ -158,24 +132,19 @@ function CheckoutButtons({
       <button
         type="button"
         className={cn(isTeam ? secondaryCta : primaryCta, "w-full")}
-        disabled={starting !== null}
+        disabled={loading || opening !== null}
         onClick={() => choose("month")}
       >
-        {starting === "month" ? "Opening checkout..." : `Go ${plan} monthly`}
+        {opening === "month" ? "Opening checkout..." : `Go ${name} monthly`}
       </button>
       <button
         type="button"
         className={cn(secondaryCta, "w-full")}
-        disabled={starting !== null}
+        disabled={loading || opening !== null}
         onClick={() => choose("year")}
       >
-        {starting === "year" ? "Opening checkout..." : `Go ${plan} yearly`}
+        {opening === "year" ? "Opening checkout..." : `Go ${name} yearly`}
       </button>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
     </div>
   );
 }

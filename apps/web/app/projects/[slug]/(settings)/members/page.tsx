@@ -3,12 +3,14 @@
 import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { MembersPanel } from "@/components/members/members-panel";
+import { useAuth } from "@/lib/auth-context";
 import { useMembership } from "@/lib/members";
 
 export default function MembersPage() {
   const membership = useMembership();
-  // The Dashboard's Invite button opens the page with its form, and Stripe
-  // comes back to what needed the Team plan.
+  const { user } = useAuth();
+  // The Dashboard's Invite button opens the page with its form, and the
+  // checkout comes back to what needed the Team plan.
   const params = useSearchParams();
   const inviting = params.get("invite") === "1";
   const promoting = params.get("promote");
@@ -26,6 +28,7 @@ export default function MembersPage() {
       startInviting={inviting}
       startPromoting={promoting}
       checkoutDone={checkoutDone}
+      plan={user?.plan}
     />
   ) : (
     // The API hides the members routes while collaboration is off.

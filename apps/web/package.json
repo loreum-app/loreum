@@ -25,6 +25,7 @@
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
     "@sentry/nextjs": "^11.27.0",
+    "@stripe/stripe-js": "10.5.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/typography": "^0.5.20",
     "@tiptap/core": "3.34.0",
