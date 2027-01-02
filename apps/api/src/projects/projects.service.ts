@@ -21,7 +21,11 @@ import {
   writtenLabel,
   type WorldCalendar,
 } from "@loreum/references";
-import type { CalendarDateChange, CalendarReview } from "@loreum/types";
+import type {
+  CalendarDateChange,
+  CalendarReview,
+  ProjectVisibility,
+} from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { calendarMoves, placesDatesAgain } from "../timeline/calendar-change";
@@ -76,6 +80,17 @@ import {
   type StatusCalendar,
 } from "../timeline/era-calendar";
 import { calendarVersion } from "../timeline/calendar-version";
+
+const READERS: Record<ProjectVisibility, number> = {
+  PRIVATE: 0,
+  UNLISTED: 1,
+  PUBLIC: 2,
+};
+
+/** Whether `to` shows a world to fewer people than `from`. */
+function showsLess(from: ProjectVisibility, to: ProjectVisibility): boolean {
+  return READERS[to] < READERS[from];
+}
 
 /**
  * Deleting a world removes everything in it. Postgres checks each record's
@@ -567,15 +582,30 @@ export class ProjectsService {
       return updated;
     }
 
+    // The owner of a read-only world can still show it to fewer people.
+    const onlyVisibility =
+      Object.keys(data).length === 1 && Object.keys(plain).length === 0
+        ? dto.visibility
+        : undefined;
     const updated = await this.auditLedger.transact(
       audit,
       async (tx, ledger) => {
+        if (onlyVisibility) await ledger.allowReadOnly(project.id);
         const before = await ledger.capture(
           project.id,
           "Project",
           project.id,
           "update",
         );
+        if (onlyVisibility) {
+          const current = await tx.project.findUniqueOrThrow({
+            where: { id: project.id },
+            select: { visibility: true, readOnlySince: true },
+          });
+          if (!showsLess(current.visibility, onlyVisibility)) {
+            this.entitlements.assertNotReadOnly(current);
+          }
+        }
         const updated = await tx.project.update({
           where: { id: project.id },
           data: { ...data, ...plain },

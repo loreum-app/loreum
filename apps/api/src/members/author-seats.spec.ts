@@ -190,7 +190,7 @@ describe("Author seats while billing is off", () => {
       billingEnabled: false,
       plan: "TEAM",
       planSource: "complimentary",
-      billingInterval: null,
+      paidPlan: null,
       teamPlanAvailable: true,
       includesAuthors: true,
       authorSeats: { used: 2, total: 2 },
@@ -258,33 +258,54 @@ describe("Author seats while billing is off", () => {
     expect((await allowance()).authorSeats).toEqual({ used: 1, total: 1 });
   });
 
-  it("tells people who manage members which Authors use a seat", async () => {
+  it("tells only the owner about the plan, its seats, and who uses one", async () => {
     await giveComplimentary("TEAM", 2);
     const early = await fixture.join(owner, lantern.slug, "AUTHOR", "Early");
     await joinAsAuthor("Ravi");
     const mira = await fixture.join(owner, lantern.slug, "PLAYER", "Mira");
-    const seats = async (viewer: Session) =>
-      (
-        await fixture
-          .as(viewer, "get", `/v1/projects/${lantern.slug}/members`)
-          .expect(200)
-      ).body.members.map((m: { name: string; usesSeat: boolean | null }) => [
-        m.name,
-        m.usesSeat,
-      ]);
-
-    expect(await seats(early)).toEqual([
-      ["Dana", true],
-      ["Early", false],
-      ["Ravi", true],
-      ["Mira", false],
-    ]);
-    expect(await seats(mira)).toEqual([
+    const page = async (viewer: Session) => {
+      const { body } = await fixture
+        .as(viewer, "get", `/v1/projects/${lantern.slug}/members`)
+        .expect(200);
+      return {
+        seats: body.members.map(
+          (m: { name: string; usesSeat: boolean | null }) => [
+            m.name,
+            m.usesSeat,
+          ],
+        ),
+        plan: body.allowance?.plan ?? null,
+        playerPlaces: body.playerPlaces,
+      };
+    };
+    const nobodysSeat = [
       ["Dana", null],
       ["Early", null],
       ["Ravi", null],
       ["Mira", null],
-    ]);
+    ];
+
+    expect(await page(owner)).toEqual({
+      seats: [
+        ["Dana", true],
+        ["Early", false],
+        ["Ravi", true],
+        ["Mira", false],
+      ],
+      plan: "TEAM",
+      playerPlaces: { used: 0, held: 0, limit: null },
+    });
+    // Early has admin rights, and needs the places to invite Readers.
+    expect(await page(early)).toEqual({
+      seats: nobodysSeat,
+      plan: null,
+      playerPlaces: { used: 0, held: 0, limit: null },
+    });
+    expect(await page(mira)).toEqual({
+      seats: nobodysSeat,
+      plan: null,
+      playerPlaces: null,
+    });
   });
 
   it("keeps Authors editing after the complimentary plan ends, and admits no one through earlier links", async () => {

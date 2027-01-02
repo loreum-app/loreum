@@ -101,6 +101,10 @@ const faqs = [
     q: "How does Team pricing work?",
     a: "$12 per seat a month, or $120 per seat a year, which gives two months free. A team of five is $60 a month, or $600 a year. Each seat adds 25 GB of image storage to the team's shared pool.",
   },
+  {
+    q: "Can I get a refund?",
+    a: "Yes, a full refund within 14 days of your first payment or of a yearly renewal, and within 3 days of a monthly renewal. Write to support@loreum.app. You can cancel at any time and keep your plan until the end of the period you paid for.",
+  },
 ];
 
 function CellValue({ value }: { value: string | boolean }) {

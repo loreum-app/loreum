@@ -107,6 +107,33 @@ export function InvitePage({ token }: { token: string }) {
     );
   }
 
+  if (!("world" in preview)) {
+    return (
+      <AuthShell
+        eyebrow="Invitation"
+        title="Invite closed"
+        description={CLOSED[preview.state]}
+      >
+        {preview.state === "used_up" && !user ? (
+          <p className="text-sm">
+            If you joined with it,{" "}
+            <Link
+              href={`/auth/signin?return_to=${encodeURIComponent(path)}`}
+              className="underline underline-offset-4"
+            >
+              sign in
+            </Link>{" "}
+            to open the world.
+          </p>
+        ) : (
+          <Link href="/" className={buttonVariants({ variant: "outline" })}>
+            Go to Loreum
+          </Link>
+        )}
+      </AuthShell>
+    );
+  }
+
   const role = roleLabel(preview.world.kind, preview.role);
   const lock = preview.emailLock;
   const description = (
@@ -131,32 +158,6 @@ export function InvitePage({ token }: { token: string }) {
         >
           Open {preview.world.name}
         </Link>
-      </AuthShell>
-    );
-  }
-
-  if (preview.state !== "open") {
-    return (
-      <AuthShell
-        eyebrow="Invitation"
-        title={`Join ${preview.world.name}`}
-        description={description}
-      >
-        <p role="alert" className="text-sm text-destructive">
-          {CLOSED[preview.state]}
-        </p>
-        {preview.state === "used_up" && !user && (
-          <p className="mt-4 text-sm">
-            If you joined with it,{" "}
-            <Link
-              href={`/auth/signin?return_to=${encodeURIComponent(path)}`}
-              className="underline underline-offset-4"
-            >
-              sign in
-            </Link>{" "}
-            to open the world.
-          </p>
-        )}
       </AuthShell>
     );
   }
@@ -299,7 +300,7 @@ function InviteCodeStep({
       });
       setSent(true);
       setCode("");
-      setNotice(`We sent a code to ${hint}. It works for 15 minutes.`);
+      setNotice(`We sent a code to ${hint}. It works for 10 minutes.`);
     } catch (err) {
       setError(
         err instanceof ApiError

@@ -76,9 +76,10 @@ interface NamesPatchInput {
 }
 
 /**
- * The entity id of the player's own character with this current slug.
- * Throws NotFoundException when the reader can't see it and
- * ForbiddenException when it isn't theirs.
+ * The entity id of the player's own character at this address, by the
+ * address rule for reads (Visibility.resolveEntityAddress). Throws
+ * NotFoundException when the reader can't see it and ForbiddenException when
+ * it isn't theirs.
  */
 export async function assertOwnCharacter(
   db: Tx,
@@ -86,13 +87,14 @@ export async function assertOwnCharacter(
   slug: string,
 ): Promise<string> {
   const visibility = await viewer.visibility();
-  const entity = await db.entity.findUnique({
-    where: { projectId_slug: { projectId: viewer.project.id, slug } },
-    select: { id: true },
+  const entities = await db.entity.findMany({
+    where: { projectId: viewer.project.id, ...visibility.where.entityAt(slug) },
+    select: { id: true, slug: true },
   });
-  if (!entity || visibility.hides(entity.id)) {
-    throw new NotFoundException("Entity not found");
-  }
+  // Another entity's name at the story cutoff can have the same slug as a
+  // current one, which wins as it does for reads.
+  const entity = entities.find((e) => e.slug === slug) ?? entities[0];
+  if (!entity) throw new NotFoundException("Entity not found");
   if (!visibility.ownCharacters.has(entity.id)) {
     throw new ForbiddenException(
       "Players can change only the characters assigned to them",

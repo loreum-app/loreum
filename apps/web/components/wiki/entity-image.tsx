@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import type { EntityType, ImageCrop } from "@loreum/types";
+import { hexColor } from "@/lib/hex-color";
 import { cropStyle } from "@/lib/image-crop";
 import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
@@ -54,10 +55,11 @@ function TypeIcon({
       />
     );
   }
+  const color = hexColor(builtInColor);
   return createElement(ENTITY_TYPE_ICONS[type], {
     "aria-hidden": true,
     className,
-    style: builtInColor ? { color: builtInColor } : undefined,
+    style: color ? { color } : undefined,
   });
 }
 

@@ -18,6 +18,7 @@ import type {
   ExpectsValues,
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { useAccessEnded, useCheckAccess } from "@/lib/access-watch";
 import { useMembership } from "@/lib/membership-context";
 import { useCanAuthor, useOpenProject } from "@/lib/project-context";
 import { keepPlace } from "./keep-place";
@@ -70,10 +71,11 @@ function useRooms(
   const [people, setPeople] = useState(NOBODY);
   const connection = useRef<LiveConnection | null>(null);
   const editors = useRef(0);
-  const onChanged = useRef(changed);
+  const checkAccess = useCheckAccess();
+  const on = useRef({ changed, checkAccess });
   useEffect(() => {
-    onChanged.current = changed;
-  }, [changed]);
+    on.current = { changed, checkAccess };
+  }, [changed, checkAccess]);
 
   // The rooms by value: a page builds the object on every render.
   const key = rooms === null ? null : JSON.stringify(rooms);
@@ -84,8 +86,9 @@ function useRooms(
     void import("./live-connection").then(({ LiveConnection }) => {
       if (left) return;
       connection.current = new LiveConnection(JSON.parse(key) as LiveRooms, {
-        changed: (texts) => onChanged.current(texts),
+        changed: (texts) => on.current.changed(texts),
         people: setPeople,
+        accessChanged: () => void on.current.checkAccess(),
       });
       connection.current.setEditing(editors.current > 0);
     });
@@ -175,23 +178,32 @@ export function useLivePage<T>(options: LivePageOptions<T>): LivePage {
     project?.liveUpdates === true && (!isPlayer || page !== undefined);
 
   const [gone, setGone] = useState(false);
+  const checkAccess = useCheckAccess();
+  const accessEnded = useAccessEnded();
   // The two overviews show names, dates, and summaries.
   const showsTexts =
     options.showsTexts ??
     (page?.kind !== "Timeline" && page?.kind !== "Relationships");
-  const latest = useRef({ ...options, id, hold, showsTexts });
+  const latest = useRef({ ...options, id, hold, showsTexts, checkAccess });
   useEffect(() => {
-    latest.current = { ...options, id, hold, showsTexts };
+    latest.current = { ...options, id, hold, showsTexts, checkAccess };
   });
   const reloader = useRef<PageReloader<T> | null>(null);
   useEffect(() => {
+    let goneNow = false;
     const started = new PageReloader<T>(
       () => ({
         ...latest.current,
         show: (next) =>
           keepPlace(() => flushSync(() => latest.current.show(next))),
       }),
-      setGone,
+      (isGone) => {
+        goneNow = isGone;
+        if (!isGone) return setGone(false);
+        // The whole world can be gone for this person, which the workspace
+        // says instead.
+        void latest.current.checkAccess().then(() => setGone(goneNow));
+      },
     );
     started.start();
     reloader.current = started;
@@ -239,11 +251,11 @@ export function useLivePage<T>(options: LivePageOptions<T>): LivePage {
       live,
       people,
       beginEditing,
-      hidden: gone && isPlayer,
-      deleted: gone && !isPlayer,
+      hidden: gone && isPlayer && !accessEnded,
+      deleted: gone && !isPlayer && !accessEnded,
       save,
     }),
-    [live, people, beginEditing, gone, isPlayer, save],
+    [live, people, beginEditing, gone, isPlayer, accessEnded, save],
   );
 }
 
@@ -342,7 +354,7 @@ export function useLoadOfRecord<T>(
     /** The path after the record's address, such as "/grid". */
     below?: string;
     readList?: () => Promise<Addressed[]>;
-  },
+  } = {},
 ): () => Promise<T> {
   const found = useRef<{ address: string; id: string; slug: string } | null>(
     null,

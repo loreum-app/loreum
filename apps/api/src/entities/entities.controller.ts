@@ -17,7 +17,9 @@ import type { Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
+import type { EntityType } from "../../generated/prisma/client";
 import { EntitiesService } from "./entities.service";
+import { EntityTypeFilterPipe } from "./entity-type-filter.pipe";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   playerEntityUpdate,
@@ -65,7 +67,7 @@ export class EntitiesController {
   @ApiOperation({ summary: "List entities for a project" })
   async findAll(
     @Viewer() viewer: WorldViewer,
-    @Query("type") type?: string,
+    @Query("type", EntityTypeFilterPipe) type?: EntityType,
     @Query("q") q?: string,
     @Query("itemType") itemType?: string,
     @Query("kind") kind?: string,

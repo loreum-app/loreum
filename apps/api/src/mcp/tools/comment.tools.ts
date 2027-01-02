@@ -5,7 +5,11 @@ import { CommentsService } from "../../comments/comments.service";
 import { COMMENT_MAX } from "../../comments/dto/comment.dto";
 import { PROSE_MAX } from "../../common/prose-limits";
 import { NotesService } from "../../notes/notes.service";
-import { NOTE_TITLE_MAX } from "../../notes/dto/member-note.dto";
+import {
+  NOTE_TITLE_MAX,
+  NOTES_PAGE_DEFAULT,
+  NOTES_PAGE_MAX,
+} from "../../notes/dto/member-note.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import type { WorldAccessService } from "../../world-access/world-access.service";
 import { ToolRegistrar, idArg, limitArg, mcpViewer } from "../tool-utils";
@@ -149,7 +153,7 @@ export function registerCommentTools(
     "list_notes",
     {
       title: "List notes",
-      description: `The notes the user can read in this world: their own, the party's, and, for authors/GMs, notes written to the GM. ${NOTE_AUDIENCE_HELP} A session note names the timeline event the session covered.`,
+      description: `The notes the user can read in this world: their own, the party's, and, for authors/GMs, notes written to the GM. ${NOTE_AUDIENCE_HELP} A session note names the timeline event the session covered. A list leaves out the notes' texts; give noteId to read one note with its text.`,
       access: "read",
       input: z.object({
         audience: z.enum(["PRIVATE", "GM", "PARTY"]).optional(),
@@ -159,9 +163,17 @@ export function registerCommentTools(
           .optional()
           .describe("true: only session notes; false: only other notes"),
         eventId: idArg("timeline event").optional(),
+        noteId: idArg("note to read, with its text").optional(),
+        limit: limitArg(NOTES_PAGE_DEFAULT, NOTES_PAGE_MAX),
+        offset: z.number().int().min(0).optional(),
       }),
     },
-    async (query) => notes.list(await viewer(), query),
+    async ({ noteId, ...query }) => {
+      const v = await viewer();
+      return noteId
+        ? { notes: [await notes.get(v, noteId)] }
+        : notes.list(v, query);
+    },
   );
 
   reg.tool(
@@ -188,7 +200,7 @@ export function registerCommentTools(
           .datetime()
           .optional()
           .describe(
-            "When changing a note: its updatedAt as you read it. If someone saved the note since, the change is refused instead of overwriting theirs; read it again with list_notes.",
+            "When changing a note: its updatedAt as you read it. If someone saved the note since, the change is refused instead of overwriting theirs; read it again with list_notes and its noteId.",
           ),
       }),
     },

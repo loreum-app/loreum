@@ -16,7 +16,8 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
-import { SkipThrottle } from "@nestjs/throttler";
+import { SkipThrottle, Throttle } from "@nestjs/throttler";
+import type { PaidPlan, PlanChange } from "@loreum/types";
 import type { Request } from "express";
 import {
   IsIn,
@@ -26,6 +27,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
@@ -33,7 +35,6 @@ import { AuthUser } from "../auth/types/jwt.types";
 import {
   BillingService,
   type CheckoutPlan,
-  type ShownPlan,
   MAX_STORAGE_ADDON_BLOCKS,
   MAX_TEAM_SEATS,
 } from "./billing.service";
@@ -41,41 +42,66 @@ import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
 import { normalizeReturnTo } from "../common/utils/return-to";
 import { AppConfig } from "../config/app.config";
-
-/** A billing interval, for checkout and for switching. */
-class IntervalDto {
-  @IsIn(["month", "year"])
-  interval!: BillingInterval;
-}
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 
 /**
- * The plan and billing period the page showed when the owner chose a change,
- * so it isn't charged at a price they didn't see.
+ * A change to a paid plan, and the plan the page showed when the owner chose
+ * it, so it isn't charged at a price they didn't see.
  */
-class ShownPlanDto {
+class PlanChangeDto {
+  @IsIn(["seats", "storage", "team", "pro", "interval"])
+  change!: PlanChange["change"];
+
+  /** Team seats, the owner's included. */
+  @ValidateIf(({ change }: PlanChangeDto) => ["seats", "team"].includes(change))
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TEAM_SEATS)
+  seats!: number;
+
+  @ValidateIf(({ change }: PlanChangeDto) => change === "storage")
+  @IsInt()
+  @Min(0)
+  @Max(MAX_STORAGE_ADDON_BLOCKS)
+  blocks!: number;
+
+  @ValidateIf(({ change }: PlanChangeDto) => change === "interval")
+  @IsIn(["month", "year"])
+  interval!: BillingInterval;
+
   @IsIn(["PRO", "TEAM"])
   currentPlan!: "PRO" | "TEAM";
 
   @IsIn(["month", "year"])
   currentInterval!: BillingInterval;
-}
 
-/** A number of Team seats, the owner's included. */
-class SeatsDto extends ShownPlanDto {
-  @IsInt()
-  @Min(1)
-  @Max(MAX_TEAM_SEATS)
-  seats!: number;
-}
-
-class ChangeSeatsDto extends SeatsDto {
-  /** The seats the page showed when the owner chose the new number. */
   @IsInt()
   @Min(1)
   currentSeats!: number;
+
+  @IsInt()
+  @Min(0)
+  currentBlocks!: number;
 }
 
-class CheckoutDto extends IntervalDto {
+/** With the price the preview gave, which is the one the owner agreed to. */
+class AgreedPlanChangeDto extends PlanChangeDto {
+  @IsInt()
+  prorationDate!: number;
+
+  @IsInt()
+  @Min(0)
+  dueNow!: number;
+
+  @IsInt()
+  @Min(0)
+  credit!: number;
+}
+
+class CheckoutDto {
+  @IsIn(["month", "year"])
+  interval!: BillingInterval;
+
   /** Pro when left out. */
   @IsOptional()
   @IsIn(["PRO", "TEAM"])
@@ -96,18 +122,6 @@ class CheckoutDto extends IntervalDto {
   @IsString()
   @MaxLength(2048)
   returnTo?: string;
-}
-
-class StorageAddonDto extends ShownPlanDto {
-  @IsInt()
-  @Min(0)
-  @Max(MAX_STORAGE_ADDON_BLOCKS)
-  blocks!: number;
-
-  /** The blocks the page showed when the owner chose the new number. */
-  @IsInt()
-  @Min(0)
-  currentBlocks!: number;
 }
 
 class KeptWorldDto {
@@ -142,6 +156,7 @@ export class BillingController {
   }
 
   @Post("checkout")
+  @Throttle(THROTTLE_TIERS.billing)
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Start a Stripe Checkout for Pro or Team" })
@@ -163,6 +178,7 @@ export class BillingController {
   }
 
   @Post("portal")
+  @Throttle(THROTTLE_TIERS.billing)
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Open the Stripe customer portal" })
@@ -170,44 +186,41 @@ export class BillingController {
     return this.billing.openPortal(user.id);
   }
 
-  @Put("storage-addon")
-  @UseGuards(JwtAuthGuard)
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Set the number of 10 GB storage add-on blocks" })
-  storageAddon(@User() user: AuthUser, @Body() dto: StorageAddonDto) {
-    return this.billing.setStorageAddon(user.id, dto.blocks, {
-      ...shownPlan(dto),
-      blocks: dto.currentBlocks,
-    });
-  }
-
-  @Put("seats")
-  @UseGuards(JwtAuthGuard)
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Set the number of Team seats" })
-  seats(@User() user: AuthUser, @Body() dto: ChangeSeatsDto) {
-    return this.billing.setSeats(user.id, dto.seats, {
-      ...shownPlan(dto),
-      seats: dto.currentSeats,
-    });
-  }
-
-  @Put("team")
-  @UseGuards(JwtAuthGuard)
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Move a paid Pro plan to Team" })
-  team(@User() user: AuthUser, @Body() dto: SeatsDto) {
-    return this.billing.upgradeToTeam(user.id, dto.seats, shownPlan(dto));
-  }
-
-  @Put("interval")
+  @Post("payment")
+  @Throttle(THROTTLE_TIERS.billing)
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({
-    summary: "Switch a paid plan between monthly and yearly billing",
+    summary: "Open Stripe's page for a payment the account still owes",
   })
-  interval(@User() user: AuthUser, @Body() dto: IntervalDto) {
-    return this.billing.changeInterval(user.id, dto.interval);
+  payment(@User() user: AuthUser) {
+    return this.billing.openPayment(user.id);
+  }
+
+  @Post("change/preview")
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.billingPreview)
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "What a change to a paid plan costs now" })
+  previewChange(@User() user: AuthUser, @Body() dto: PlanChangeDto) {
+    return this.billing.previewChange(user.id, planChange(dto), shownPlan(dto));
+  }
+
+  @Put("change")
+  @Throttle(THROTTLE_TIERS.billing)
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary:
+      "Change a paid plan: its seats, storage, or billing period, or the plan itself",
+  })
+  changePlan(@User() user: AuthUser, @Body() dto: AgreedPlanChangeDto) {
+    return this.billing.changePlan(user.id, planChange(dto), shownPlan(dto), {
+      prorationDate: dto.prorationDate,
+      dueNow: dto.dueNow,
+      credit: dto.credit,
+    });
   }
 
   @Put("kept-world")
@@ -245,8 +258,27 @@ export class BillingController {
   }
 }
 
-function shownPlan(dto: ShownPlanDto): ShownPlan {
-  return { plan: dto.currentPlan, interval: dto.currentInterval };
+function shownPlan(dto: PlanChangeDto): PaidPlan {
+  return {
+    plan: dto.currentPlan,
+    interval: dto.currentInterval,
+    seats: dto.currentSeats,
+    blocks: dto.currentBlocks,
+  };
+}
+
+function planChange(dto: PlanChangeDto): PlanChange {
+  switch (dto.change) {
+    case "seats":
+    case "team":
+      return { change: dto.change, seats: dto.seats };
+    case "storage":
+      return { change: dto.change, blocks: dto.blocks };
+    case "interval":
+      return { change: dto.change, interval: dto.interval };
+    case "pro":
+      return { change: dto.change };
+  }
 }
 
 function checkoutPlan({ plan = "PRO", seats }: CheckoutDto): CheckoutPlan {

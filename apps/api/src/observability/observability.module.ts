@@ -10,6 +10,7 @@ import { MetricsService } from "./metrics.service";
 import { OperatorRecipients } from "./operator-recipients";
 import { OperatorAlertSettingsController } from "./operator-alert-settings.controller";
 import { RequestMetricsMiddleware } from "./request-metrics.middleware";
+import { noStore } from "../common/no-store";
 
 @Global()
 @Module({
@@ -28,6 +29,6 @@ import { RequestMetricsMiddleware } from "./request-metrics.middleware";
 })
 export class ObservabilityModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestMetricsMiddleware).forRoutes("*path");
+    consumer.apply(RequestMetricsMiddleware, noStore).forRoutes("*path");
   }
 }

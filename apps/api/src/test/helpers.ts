@@ -17,6 +17,7 @@ import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
 import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { McpCredentials } from "../mcp/mcp-auth.guard";
+import { StripePrices } from "../billing/stripe-prices";
 import {
   STRIPE_WEBHOOK_PATH,
   stripeWebhookBody,
@@ -94,6 +95,19 @@ export async function createTestApp(options?: {
   const prisma = module.get(PrismaService);
 
   return { app, prisma, module, imageStorage };
+}
+
+/**
+ * For createTestApp's `override`, in a test that boots with billing on: the
+ * app then starts billing without comparing its prices with Stripe.
+ */
+export function withoutStripePrices(
+  builder: TestingModuleBuilder,
+): TestingModuleBuilder {
+  return builder.overrideProvider(StripePrices).useValue({
+    assertReadyToStart: async () => {},
+    alertIfWrong: async () => {},
+  });
 }
 
 /**

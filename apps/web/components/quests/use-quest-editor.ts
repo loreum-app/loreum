@@ -31,6 +31,10 @@ import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
 export interface QuestEditing {
   /** The quest with every change made so far, saved or not. */
   quest: Quest;
+  /** The quest as the API last returned it. */
+  saved: Quest;
+  /** Shows what others changed (see the queue's refresh). */
+  refresh: () => Promise<Quest>;
   /**
    * Shows a change at once and saves it after the ones before it. False when
    * the change can't be made, which the notice explains.
@@ -145,6 +149,7 @@ export function useQuestEditor({
   const actions = useMemo(
     () => ({
       change: queue.change,
+      refresh: queue.refresh,
       undo: queue.undo,
       redo: queue.redo,
       remove: () => queue.remove((slug) => deleteQuest(projectSlug, slug)),
@@ -155,5 +160,5 @@ export function useQuestEditor({
     }),
     [queue, projectSlug],
   );
-  return { quest, saving, ...state, ...actions };
+  return { quest, saved, saving, ...state, ...actions };
 }

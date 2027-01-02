@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { CalculatedValues, FieldDefinition } from "@loreum/types";
-import { CustomFieldSheet, customFieldRows, filledSheetFields } from "./parts";
+import {
+  CustomFieldSheet,
+  customFieldRows,
+  filledSheetFields,
+  TagList,
+} from "./parts";
 import { SearchIndexProvider } from "./search-index";
 
 const homepage: FieldDefinition = {
@@ -33,6 +39,23 @@ describe("customFieldRows", () => {
 
     expect(screen.queryByRole("link")).toBeNull();
     expect(container.textContent).toBe("javascript:alert(document.cookie)");
+  });
+});
+
+describe("TagList", () => {
+  it("shows a tag's color, and ignores a stored color that isn't a hex color", () => {
+    const html = renderToStaticMarkup(
+      <TagList
+        tags={[
+          { id: "1", name: "Sea", color: "#3366cc" },
+          { id: "2", name: "Land", color: "red;position:fixed" },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("background:#3366cc");
+    expect(html).toContain("Land");
+    expect(html).not.toContain("position:fixed");
   });
 });
 

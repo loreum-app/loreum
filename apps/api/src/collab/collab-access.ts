@@ -105,6 +105,9 @@ export class CollabAccess {
       Work: () => this.prisma.work.count({ where }),
       TimelineEvent: () => this.prisma.timelineEvent.count({ where }),
       Relationship: () => this.prisma.relationship.count({ where }),
+      Quest: () => this.prisma.quest.count({ where }),
+      Conversation: () => this.prisma.conversation.count({ where }),
+      Map: () => this.prisma.map.count({ where }),
     }[model];
     return (await count()) > 0;
   }

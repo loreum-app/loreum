@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { hexColor } from "@/lib/hex-color";
 import { referenceWords } from "@/lib/article-outline";
 import type {
   CalculatedValues,
@@ -132,19 +133,22 @@ export function TagList({ tags }: { tags: WikiTag[] }) {
   if (tags.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-1.5">
-      {tags.map((tag) => (
-        <li
-          key={tag.id}
-          className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground"
-        >
-          <span
-            aria-hidden
-            className="size-1.5 rounded-full bg-muted-foreground/50"
-            style={tag.color ? { background: tag.color } : undefined}
-          />
-          {tag.name}
-        </li>
-      ))}
+      {tags.map((tag) => {
+        const color = hexColor(tag.color);
+        return (
+          <li
+            key={tag.id}
+            className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground"
+          >
+            <span
+              aria-hidden
+              className="size-1.5 rounded-full bg-muted-foreground/50"
+              style={color ? { background: color } : undefined}
+            />
+            {tag.name}
+          </li>
+        );
+      })}
     </ul>
   );
 }

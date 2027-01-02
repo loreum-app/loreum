@@ -153,7 +153,7 @@ export default function AccountPage() {
         </p>
       )}
 
-      <div className="mt-12 grid gap-6 lg:grid-cols-[1fr_1.4fr]">
+      <div className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <div className="space-y-6">
           <SignalPanel label="Account">
             <div className="flex items-center gap-4 p-6">

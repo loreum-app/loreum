@@ -214,9 +214,95 @@ describe("What players can derive (integration)", () => {
         missing.body.message.replace("nobody-at-all", "X"),
       );
     });
+
+    it("name a record by the address the player knows, and answer its later one as a missing one", async () => {
+      await as(owner, "put", world("/entity-schemas/CHARACTER"))
+        .send({
+          fieldSchema: [{ key: "mentor", label: "Mentor", type: "entity_ref" }],
+        })
+        .expect(200);
+      const mentorId = await laterRenamed();
+      const send = (mentor: string) =>
+        as(player, "patch", world("/entities/kael")).send({
+          character: { customFields: { mentor } },
+        });
+
+      const later = await send("darth-vader");
+      const missing = await send("nobody-at-all");
+      const known = await send("anakin");
+
+      expect(later.status).toBe(400);
+      expect(later.body.message.replace("darth-vader", "X")).toBe(
+        missing.body.message.replace("nobody-at-all", "X"),
+      );
+      expect(known.status).toBe(200);
+      expect(known.body.character.customFields).toEqual({
+        mentor: mentorId,
+        weapon: null,
+      });
+    });
   });
 
+  /** A character that readers know as Anakin and that is later Darth Vader. */
+  async function laterRenamed() {
+    const entity = await as(owner, "post", world("/entities"))
+      .send({
+        type: "CHARACTER",
+        name: "Darth Vader",
+        names: [
+          {
+            name: "Anakin",
+            start: { date: "1000-01-01" },
+            end: { date: "1800-01-01" },
+          },
+        ],
+      })
+      .expect(201);
+    return entity.body.id as string;
+  }
+
   describe("addresses", () => {
+    it("answer a write to a record's later address as one to a missing record", async () => {
+      await laterRenamed();
+      const answers = async (address: string) => {
+        const writes = [
+          await as(player, "patch", world(`/entities/${address}`)).send({
+            summary: "Mine.",
+          }),
+          await as(player, "post", world(`/entities/${address}/images`)).send({
+            imageId: "cm0000000000000000000000",
+          }),
+        ];
+        return writes.map(({ status, body }) => [status, body.message]);
+      };
+
+      const missing = await answers("nobody-at-all");
+
+      expect(missing.map(([status]) => status)).toEqual([404, 404]);
+      expect(await answers("darth-vader")).toEqual(missing);
+      expect((await answers("anakin")).map(([status]) => status)).toEqual([
+        403, 403,
+      ]);
+    });
+
+    it("answer a comment on a record's later address as one on a missing record", async () => {
+      await laterRenamed();
+      const client = await mcp(player);
+      const comments = async (record: string) => {
+        const { ok, text } = await client.call("list_comments", {
+          kind: "entity",
+          record,
+        });
+        return { ok, text };
+      };
+
+      const missing = await comments("nobody-at-all");
+
+      expect(missing.ok).toBe(false);
+      expect(await comments("darth-vader")).toEqual(missing);
+      expect((await comments("anakin")).ok).toBe(true);
+    });
+
     it("leave a secret former name out of the player's entity", async () => {
       await as(owner, "post", world("/entities"))
         .send({ type: "CHARACTER", name: "Shadow" })
@@ -2202,6 +2288,92 @@ describe("What players can derive (integration)", () => {
   });
 
   describe("order", () => {
+    it("numbers events, eras, and lore categories without a gap where the player's list leaves one out", async () => {
+      const event = (name: string, sortOrder: number, secret: boolean) =>
+        prisma.timelineEvent.create({
+          data: { projectId, name, date: "1000-01-01", sortOrder, secret },
+        });
+      await event("First", 1, false);
+      await event("Plot", 4, true);
+      await event("Last", 7, false);
+      const era = (name: string, sortOrder: number, secret: boolean) =>
+        prisma.era.create({
+          data: {
+            projectId,
+            name,
+            slug: name.toLowerCase(),
+            startDate: 900,
+            endDate: 1100,
+            sortOrder,
+            secret,
+          },
+        });
+      await era("Dawn", 1, false);
+      await era("Shadow", 2, true);
+      await era("Dusk", 3, false);
+      const category = (name: string, sortOrder: number, secret: boolean) =>
+        prisma.loreCategory.create({
+          data: {
+            projectId,
+            name,
+            sortOrder,
+            articles: {
+              create: {
+                projectId,
+                title: `${name} article`,
+                slug: `${name.toLowerCase()}-article`,
+                content: "",
+                secret,
+              },
+            },
+          },
+        });
+      await category("Customs", 2, false);
+      await category("Traitors", 5, true);
+      await category("Trade", 6, false);
+      await module.get(VisibilityVersions).changed(projectId);
+      const numbers = async (root: string, session: Session | null) =>
+        Promise.all(
+          [
+            "/timeline",
+            root.includes("worlds") ? "/eras" : "/timeline/eras",
+          ].map(async (path) => {
+            const res = await as(session, "get", root + path).expect(200);
+            return (res.body as { name: string; sortOrder: number }[]).map(
+              ({ name, sortOrder }) => [name, sortOrder],
+            );
+          }),
+        );
+      const shown = [
+        [
+          ["First", 0],
+          ["Last", 1],
+        ],
+        [
+          ["Dawn", 0],
+          ["Dusk", 1],
+        ],
+      ];
+
+      expect(await numbers(`/v1/projects/${slug}`, player)).toEqual(shown);
+      expect(await numbers(`/v1/worlds/${slug}`, null)).toEqual(shown);
+      const categories = await as(player, "get", world("/lore-categories"));
+      expect(
+        categories.body.map((row: { name: string; sortOrder: number }) => [
+          row.name,
+          row.sortOrder,
+        ]),
+      ).toEqual([
+        ["Customs", 0],
+        ["Trade", 1],
+      ]);
+      expect((await numbers(`/v1/projects/${slug}`, owner))[0]).toEqual([
+        ["First", 1],
+        ["Plot", 4],
+        ["Last", 7],
+      ]);
+    });
+
     /**
      * Two places, Bay and Zed Harbor; until 2000 Zed Harbor goes by Ashore,
      * which is the name a reader sees with the story cut off at 1500. A third

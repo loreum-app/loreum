@@ -27,15 +27,64 @@ export interface PlanLimits {
 export interface ImageStorageUsage {
   usedBytes: number;
   limitBytes: number;
-  /** "override": set by an admin; "plan": the plan, seats, and add-ons. */
+  /** "override": set by an admin, above what the plan, seats, and add-ons give. */
   source: "override" | "plan";
 }
 
 export type SubscriptionStatus = "ACTIVE" | "PAST_DUE" | "CANCELED";
 
+/**
+ * What a paid plan consists of. Every change to it names the plan that the
+ * page showed (POST /billing/change/preview, PUT /billing/change).
+ */
+export interface PaidPlan {
+  plan: "PRO" | "TEAM";
+  interval: "month" | "year";
+  /** Team seats, the owner's included; 1 on Pro. */
+  seats: number;
+  /** Storage add-on blocks. */
+  blocks: number;
+}
+
+/** One change an owner can make to a paid plan. */
+export type PlanChange =
+  | { change: "seats"; seats: number }
+  | { change: "storage"; blocks: number }
+  | { change: "team"; seats: number }
+  | { change: "pro" }
+  | { change: "interval"; interval: "month" | "year" };
+
+/** Response of POST /billing/change/preview. Amounts are in cents. */
+export interface ChangeQuote {
+  /** The moment the price was worked out for, in Unix seconds. */
+  prorationDate: number;
+  /** Charged now, tax included. */
+  dueNow: number;
+  /** The tax in it. */
+  tax: number;
+  /** Earlier credit that pays for part of the change. */
+  creditUsed: number;
+  /** Unused time that becomes credit for the coming payments. */
+  credit: number;
+  /** When the plan next renews; null when it is set to end. ISO date. */
+  renewsAt: string | null;
+}
+
+/** A change that waits for its payment: what the plan becomes once paid. */
+export interface PendingPlanChange {
+  plan: "PRO" | "TEAM";
+  billingInterval: "month" | "year";
+  seats: number;
+  addonBlocks: number;
+  /** In cents, tax included; null when it isn't known. */
+  amountDue: number | null;
+}
+
 /** A paid plan bought through Stripe. */
 export interface PaidSubscription {
   plan: Plan;
+  /** Team seats paid for, the owner's included; 1 on Pro. */
+  seats: number;
   /** PAST_DUE keeps the plan while Stripe retries a failed payment. */
   status: SubscriptionStatus;
   billingInterval: "month" | "year" | null;
@@ -44,6 +93,24 @@ export interface PaidSubscription {
   cancelAtPeriodEnd: boolean;
   /** Storage add-on blocks bought, each PlanLimits.addonBlockBytes. */
   addonBlocks: number;
+  /**
+   * Set while a plan change waits for the owner to pay (POST
+   * /billing/payment opens Stripe's page for it): when the change is dropped
+   * if it is still unpaid. ISO date.
+   */
+  changePayBy: string | null;
+  /** The change that waits, set with changePayBy. */
+  pendingChange: PendingPlanChange | null;
+}
+
+/** Change history the account is about to lose because its plan keeps less. */
+export interface HistoryCut {
+  /** When older history is deleted. ISO date. */
+  deleteAfter: string;
+  /** The days of history the plan keeps. */
+  keepsDays: number;
+  /** The newest changes each world always keeps. */
+  keepsChanges: number;
 }
 
 /** An account with more worlds than its plan allows (see the API's PlanLimitsService). */
@@ -56,6 +123,11 @@ export interface OverLimitNotice {
   maxProjects: number;
   /** The world the owner chose to keep editing, if any. */
   keptProjectId: string | null;
+  /**
+   * When the owner can choose another world to keep; null while they can now.
+   * ISO date.
+   */
+  nextChoiceAt: string | null;
   /** Worlds the limit applies to, most recently changed first. Grandfathered worlds are left out. */
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
 }
@@ -129,11 +201,14 @@ export interface BillingSummary {
   planLimits: PlanLimits;
   /**
    * Enforced even while billing is off; then an account gets the Free
-   * allowance, or its complimentary plan's, unless an admin has set an
-   * override.
+   * allowance, or its complimentary plan's, unless an admin has set a larger
+   * limit.
    */
   imageStorage: ImageStorageUsage;
-  /** The paid plan the account is on, or null on Free. */
+  /**
+   * The subscription the account pays for, or null without one. An account on
+   * a complimentary plan can have one too, and is charged for it.
+   */
   subscription: PaidSubscription | null;
   /**
    * Seats of the Team plan the account holds, the owner's own included, and
@@ -149,6 +224,8 @@ export interface BillingSummary {
   overLimit: OverLimitNotice | null;
   /** Set while the account has more members than its plan allows. */
   membersOverLimit: MemberLimitNotice | null;
+  /** Set while older change history waits to be deleted. */
+  historyCut: HistoryCut | null;
   /**
    * The new worlds the plan allows and how many the account has made, by the
    * rule the API applies when a world is created. Null while billing is off

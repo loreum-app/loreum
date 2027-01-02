@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { MemberNoteView, WorldKind } from "@loreum/types";
+import type { MemberNoteSummary, WorldKind } from "@loreum/types";
 import { noteAudienceLabel } from "@/lib/comments";
 import { PrivateNotesHidden } from "./private-notes-hidden";
 import { NotesListSection, notesHref } from "./notes-list-section";
@@ -35,7 +35,9 @@ export function MyNotesSection({
           />
         )
       }
-      detail={(note: MemberNoteView) => noteAudienceLabel(kind, note.audience)}
+      detail={(note: MemberNoteSummary) =>
+        noteAudienceLabel(kind, note.audience)
+      }
       action={
         <Link href={`${notesHref(projectSlug)}?new=1`} className="underline">
           New note

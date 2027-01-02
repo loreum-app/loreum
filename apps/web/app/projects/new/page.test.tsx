@@ -115,6 +115,7 @@ function freeAccount(overrides: Partial<BillingSummary>): BillingSummary {
     teamAvailable: false,
     canManageBilling: false,
     overLimit: null,
+    historyCut: null,
     membersOverLimit: null,
     worldAllowance: { limit: 1, used: 0 },
     ...overrides,

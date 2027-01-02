@@ -31,20 +31,25 @@ export class CollabLimits {
    */
   roomBytes = 3 * MB;
   connectionsPerRoom = 50;
+  /** A person with one text in many tabs leaves places for the others. */
+  connectionsPerRoomPerUser = 10;
   roomsPerSocket = 10;
   /** A tab uses up to two for its page, and one for each text in it. */
   roomsPerUser = 60;
   /** A tab uses one for its page, and one for each text in it. */
   socketsPerUser = 40;
-  /** People at one address share it, so it allows a group with many tabs. */
+  /** People at one address, or IPv6 network, share it, so it allows a group with many tabs. */
   socketsPerAddress = 100;
   connectsPerAddressPerMinute = 120;
+  /** At the limit, a new socket replaces the oldest without a room. */
   unauthenticatedSockets = 500;
+  /** All a socket may send before it joins a room; a ticket is under 1 KB. */
+  unauthenticatedBytes = 64 * KB;
   sockets = 2_000;
   refusedTicketsPerSocket = 5;
 
   /** How long a socket may stay open without joining a room. */
-  joinMs = 10_000;
+  joinMs = 5_000;
   /** Shorter than Cloudflare's 100 s idle limit and the provider's 30 s. */
   heartbeatMs = 20_000;
   /** How long a closed socket may take to answer before it is cut. */

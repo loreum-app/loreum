@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { InvitePreview } from "@loreum/types";
+import type { InvitePreview, InviteDetails } from "@loreum/types";
 import { InvitePage } from "./invite-page";
 
 const push = vi.fn();
@@ -60,7 +60,7 @@ const MIRA = {
 function invitePreview(
   matchesYou: boolean | null,
   code: { canEmailCode?: boolean; codeSent?: boolean } = {},
-): InvitePreview {
+): InviteDetails {
   return {
     world: { name: "Saltmere", kind: "TABLETOP" },
     role: "PLAYER",
@@ -126,7 +126,7 @@ describe("InvitePage", () => {
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "We sent a code to s•••@example.com. It works for 15 minutes.",
+      "We sent a code to s•••@example.com. It works for 10 minutes.",
     );
     const join = screen.getByRole("button", { name: "Join Saltmere" });
     expect(join).toBeDisabled();
@@ -211,7 +211,7 @@ describe("InvitePage", () => {
   });
 
   it("offers signing in when someone signed out opens a used invite", async () => {
-    preview = { ...invitePreview(null), state: "used_up" };
+    preview = { state: "used_up" };
 
     render(<InvitePage token="lrmi_abc" />);
 
@@ -221,12 +221,14 @@ describe("InvitePage", () => {
   });
 
   it("asks for a new link when the invite is from before invites named an address", async () => {
-    preview = { ...invitePreview(null), state: "outdated", emailLock: null };
+    preview = { state: "outdated" };
 
     render(<InvitePage token="lrmi_abc" />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This invite link no longer works. Ask the person who sent it for a new one.",
-    );
+    expect(
+      await screen.findByText(
+        "This invite link no longer works. Ask the person who sent it for a new one.",
+      ),
+    ).toBeVisible();
   });
 });

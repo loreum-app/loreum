@@ -8,6 +8,7 @@ import { PassportModule } from "@nestjs/passport";
 import { JwtModule } from "@nestjs/jwt";
 import { AppConfig } from "../config/app.config";
 import { AuthService } from "./services/auth.service";
+import { SESSION_ALGORITHM } from "./types/jwt.types";
 import { CookieService } from "./services/cookie.service";
 import { EmailVerificationService } from "./services/email-verification.service";
 import { JwtStrategy } from "./strategies/jwt.strategy";
@@ -27,7 +28,11 @@ import { CsrfMiddleware } from "./middleware/csrf.middleware";
       inject: [AppConfig],
       useFactory: (config: AppConfig) => ({
         secret: config.jwt.secret,
-        signOptions: { expiresIn: config.jwt.accessTTL },
+        signOptions: {
+          algorithm: SESSION_ALGORITHM,
+          expiresIn: config.jwt.accessTTL,
+        },
+        verifyOptions: { algorithms: [SESSION_ALGORITHM] },
       }),
     }),
   ],

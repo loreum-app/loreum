@@ -34,9 +34,10 @@ let connection: LiveConnection;
 const usualTimes = { ...SOCKET_TIMES };
 const changed = vi.fn<() => void>();
 const people = vi.fn<(people: CollabPerson[]) => void>();
+const accessChanged = vi.fn<() => void>();
 
 function open(rooms = TIDES_PAGE) {
-  connection = new LiveConnection(rooms, { changed, people });
+  connection = new LiveConnection(rooms, { changed, people, accessChanged });
 }
 
 /** Until the page hears the server. */
@@ -54,6 +55,7 @@ const joined = () =>
 beforeEach(() => {
   changed.mockReset();
   people.mockReset();
+  accessChanged.mockReset();
   server = new CoEditingServer();
   PageSocket.server = server;
   vi.stubGlobal("WebSocket", PageSocket);
@@ -107,6 +109,7 @@ describe("LiveConnection", () => {
     server.closeAll(4403);
     await joined();
     expect(server.ticketRequests).toBe(4);
+    expect(accessChanged).toHaveBeenCalled();
 
     server.closeAll(4403);
     await new Promise((resolve) => setTimeout(resolve, 60));

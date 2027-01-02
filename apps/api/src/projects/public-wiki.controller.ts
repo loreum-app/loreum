@@ -6,8 +6,11 @@ import { ProjectsService } from "./projects.service";
 import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
+import { withShortSummaries } from "./linked-summaries";
 import { EntityImageUrls } from "../images/entity-image-urls";
+import type { EntityType } from "../../generated/prisma/client";
 import { withNamesAndAges } from "../entities/entity-moments";
+import { EntityTypeFilterPipe } from "../entities/entity-type-filter.pipe";
 import {
   eventDatesSelect,
   sortChronologically,
@@ -60,7 +63,7 @@ export class PublicWikiController {
   @ApiOperation({ summary: "List public entities" })
   listEntities(
     @Param("slug") slug: string,
-    @Query("type") type?: string,
+    @Query("type", EntityTypeFilterPipe) type?: EntityType,
     @Query("itemType") itemType?: string,
   ) {
     return this.wiki.listEntities(slug, { type, itemType });
@@ -151,11 +154,13 @@ export class PublicWikiController {
     );
     // Secret names are left out, so one never becomes a display name here,
     // and so are names and statuses after the cutoff.
-    return this.imageUrls.resolve(
-      await withNamesAndAges(this.prisma, project.id, events, {
-        includeSecret: false,
-        cutoff,
-      }),
+    return withShortSummaries(
+      await this.imageUrls.resolve(
+        await withNamesAndAges(this.prisma, project.id, events, {
+          includeSecret: false,
+          cutoff,
+        }),
+      ),
     );
   }
 

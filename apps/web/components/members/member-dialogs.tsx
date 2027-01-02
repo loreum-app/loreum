@@ -8,6 +8,7 @@ import type {
   InviteExpiryDays,
   MemberAllowance,
   MemberRole,
+  PlayerPlaces,
   WorldKind,
   WorldMembersResponse,
   WorldMemberView,
@@ -33,6 +34,13 @@ import {
 } from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
 import { api, ApiError } from "@/lib/api";
+import type { ShowBilling } from "@/lib/billing";
+import {
+  clearDraft,
+  restoreDraft,
+  sameValues,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { cn } from "@/lib/utils";
 import {
   INVITE_EXPIRY_DAYS,
@@ -40,14 +48,15 @@ import {
   roleLabel,
   withArticle,
 } from "@/lib/members";
+import { GetTeam, seatsFor } from "./get-team";
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
 /** Player places a new invite can still take, or null for no limit. */
-export function freePlayerPlaces(allowance: MemberAllowance): number | null {
-  const { used, held, limit } = allowance.players;
+export function freePlayerPlaces(places: PlayerPlaces): number | null {
+  const { used, held, limit } = places;
   return limit === null ? null : Math.max(0, limit - used - held);
 }
 
@@ -63,10 +72,28 @@ export function planSeats(allowance: MemberAllowance) {
   return { used: used + 1, total: total + 1 };
 }
 
+/** What the invite form holds, kept as a draft so it survives a checkout. */
+interface InviteForm {
+  role: MemberRole;
+  isAdmin: boolean;
+  email: string;
+  characterId: string;
+  expiresInDays: InviteExpiryDays;
+}
+
+const EMPTY_INVITE: InviteForm = {
+  role: "PLAYER",
+  isAdmin: true,
+  email: "",
+  characterId: "",
+  expiresInDays: 7,
+};
+
 /**
  * Invites one email address. Loreum emails the link when the server sends
  * email to users, and the link is shown to copy after it is made. An owner
- * whose plan has seats can invite Authors/GMs as well as players.
+ * whose plan has seats can invite Authors/GMs as well as players, and one
+ * whose plan has none gets the Team plan from here.
  */
 export function InviteDialog({
   open,
@@ -74,42 +101,59 @@ export function InviteDialog({
   data,
   allowance,
   characters,
+  draftKey,
   addSeat,
+  onPlanChange,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: WorldMembersResponse;
-  /** The owner's plan limits; only admins invite, and only they get them. */
-  allowance: MemberAllowance;
+  /** The owner's plan; null for an Author/GM with admin rights. */
+  allowance: MemberAllowance | null;
   characters: EntityListItem[];
+  /** Where this browser keeps an invite that isn't sent yet. */
+  draftKey: string;
   /** The button that adds a seat, for an owner who pays for Team. */
   addSeat: React.ReactNode;
+  onPlanChange: ShowBilling;
   onCreated: () => void;
 }) {
-  const { world, viewer } = data;
+  const { world } = data;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
-  const places = freePlayerPlaces(allowance);
-  const seats = freeAuthorSeats(allowance);
-  const canInviteAuthors =
-    viewer.role === "OWNER" && allowance.teamPlanAvailable;
+  // Only admins invite, and every admin gets the places.
+  const playerPlaces = data.playerPlaces!;
+  const places = freePlayerPlaces(playerPlaces);
+  const seats = allowance ? freeAuthorSeats(allowance) : 0;
+  const hasSeats = allowance?.includesAuthors === true;
+  const canInviteAuthors = allowance?.teamPlanAvailable === true;
+  // Unused invites hold no seat, so they can take the free ones first.
+  const waiting = data.invites.filter((i) => i.role === "AUTHOR").length;
 
-  const [role, setRole] = useState<MemberRole>("PLAYER");
-  const [isAdmin, setIsAdmin] = useState(true);
-  const [email, setEmail] = useState("");
-  const [characterId, setCharacterId] = useState("");
-  const [expiresInDays, setExpiresInDays] = useState<InviteExpiryDays>(7);
+  const [form, setForm] = useState<InviteForm>(
+    () => restoreDraft(draftKey, EMPTY_INVITE) ?? EMPTY_INVITE,
+  );
+  useStoredDraft(draftKey, form, !sameValues(form, EMPTY_INVITE));
+  const change = (fields: Partial<InviteForm>) =>
+    setForm((current) => ({ ...current, ...fields }));
+  const { isAdmin, email, expiresInDays } = form;
+  const role = canInviteAuthors ? form.role : "PLAYER";
+  // A character can be deleted while the draft is kept.
+  const characterId = characters.some((c) => c.id === form.characterId)
+    ? form.characterId
+    : "";
+  const close = (next: boolean) => {
+    if (!next) clearDraft(draftKey);
+    onOpenChange(next);
+  };
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // While every seat is taken, the API still accepts the address of someone
   // who has one already, so the form stays open.
-  const ready =
-    role === "PLAYER"
-      ? places === null || places > 0
-      : allowance.includesAuthors;
+  const ready = role === "PLAYER" ? places === null || places > 0 : hasSeats;
 
   const create = async () => {
     setSubmitting(true);
@@ -128,6 +172,7 @@ export function InviteDialog({
         { method: "POST", body: JSON.stringify(body) },
       );
       setCreated(result);
+      setForm(EMPTY_INVITE);
       onCreated();
     } catch (err) {
       setError(errorMessage(err, "Couldn't make the invite."));
@@ -166,7 +211,7 @@ export function InviteDialog({
         value={value}
         checked={role === value}
         disabled={disabled}
-        onChange={() => setRole(value)}
+        onChange={() => change({ role: value })}
         className="mt-1 accent-primary"
       />
       <span>
@@ -177,7 +222,7 @@ export function InviteDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Invite to {world.name}</DialogTitle>
@@ -195,34 +240,53 @@ export function InviteDialog({
             {choice(
               "PLAYER",
               player,
-              `${playedAtTable(world.kind) ? "Edits only the characters you assign." : "Reads the world."} Free for them.${places === null ? "" : ` ${places} of ${allowance.players.limit} places free.`}`,
+              `${playedAtTable(world.kind) ? "Edits only the characters you assign." : "Reads the world."} Free for them.${places === null ? "" : ` ${places} of ${playerPlaces.limit} places free.`}`,
               false,
             )}
             {choice(
               "AUTHOR",
               author,
-              !allowance.teamPlanAvailable
-                ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Arrives with the Team plan.`
-                : canInviteAuthors
-                  ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Uses a seat.${allowance.includesAuthors ? ` ${seats} of ${planSeats(allowance).total} seats free.` : " Needs the Team plan."}`
-                  : `Only the owner can invite ${author}s.`,
+              !allowance
+                ? `Only the owner can invite ${author}s.`
+                : `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. ${
+                    !canInviteAuthors
+                      ? "Arrives with the Team plan."
+                      : hasSeats
+                        ? `Uses a seat. ${seats} of ${planSeats(allowance).total} seats free.`
+                        : "Needs the Team plan."
+                  }`,
               !canInviteAuthors,
             )}
           </fieldset>
 
           {role === "PLAYER" && places === 0 && (
             <p className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
-              All {allowance.players.limit} places are in use, including unused
+              All {playerPlaces.limit} places are in use, including unused
               invites. Revoke an invite or remove someone first.
             </p>
           )}
-          {role === "AUTHOR" && !allowance.includesAuthors && (
-            <p className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
-              {author}s need the Team plan. You can change your plan from your
-              account page.
-            </p>
+          {role === "AUTHOR" && allowance && !hasSeats && (
+            <GetTeam
+              allowance={allowance}
+              kind={world.kind}
+              minSeats={seatsFor(data, 1)}
+              returnTo={`/projects/${encodeURIComponent(world.slug)}/members?invite=1`}
+              onChange={onPlanChange}
+            />
           )}
-          {role === "AUTHOR" && allowance.includesAuthors && (
+          {role === "AUTHOR" && hasSeats && seats > 0 && waiting >= seats && (
+            <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
+              <p>
+                {waiting === 1
+                  ? `Another ${author} invite is waiting`
+                  : `${waiting} other ${author} invites are waiting`}
+                , and you have{" "}
+                {seats === 1 ? "1 free seat" : `${seats} free seats`}.
+              </p>
+              {addSeat}
+            </div>
+          )}
+          {role === "AUTHOR" && hasSeats && (
             // Hidden rather than removed once a seat is free, so the open
             // "Add a seat?" dialog can still say the seats changed.
             <div
@@ -254,7 +318,7 @@ export function InviteDialog({
                   maxLength={254}
                   value={email}
                   placeholder="sam@example.com"
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => change({ email: e.target.value })}
                 />
               </div>
 
@@ -269,7 +333,9 @@ export function InviteDialog({
                   <Select
                     value={characterId || "later"}
                     onValueChange={(v) =>
-                      setCharacterId(v === "later" || !v ? "" : String(v))
+                      change({
+                        characterId: v === "later" || !v ? "" : String(v),
+                      })
                     }
                   >
                     <SelectTrigger id="invite-character" className="w-full">
@@ -306,7 +372,7 @@ export function InviteDialog({
                   <Switch
                     id="invite-admin"
                     checked={isAdmin}
-                    onCheckedChange={setIsAdmin}
+                    onCheckedChange={(on) => change({ isAdmin: on })}
                   />
                 </div>
               )}
@@ -316,7 +382,7 @@ export function InviteDialog({
                 <Select
                   value={String(expiresInDays)}
                   onValueChange={(v) =>
-                    setExpiresInDays(Number(v) as InviteExpiryDays)
+                    change({ expiresInDays: Number(v) as InviteExpiryDays })
                   }
                 >
                   <SelectTrigger id="invite-expiry" className="w-full">
@@ -342,7 +408,7 @@ export function InviteDialog({
           )}
         </form>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => close(false)}>
             Cancel
           </Button>
           <Button

@@ -7,6 +7,7 @@ import {
   openEventEnd,
   settingUpTo,
   showAsOf,
+  shownNumber,
   shownRelationships,
   cutoffMoment,
   type StoryCutoff,
@@ -25,6 +26,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
+import { withShortSummaries } from "./linked-summaries";
 import { linkedIds } from "../entity-field-schemas/field-schema";
 import {
   charactersOfSpecies,
@@ -116,6 +118,7 @@ const sceneRef = {
   sequenceNumber: true,
   chapter: {
     select: {
+      id: true,
       title: true,
       sequenceNumber: true,
       work: { select: { title: true, slug: true, format: true } },
@@ -320,6 +323,24 @@ function shownPlotPoints<P extends { id: string; sequenceNumber: number }>(
   return points
     .filter((point) => !hides(cutoff, "plotPoints", point.id))
     .map((point, index) => ({ ...point, sequenceNumber: index + 1 }));
+}
+
+/**
+ * A work's chapters and scenes that readers see. What is left is numbered
+ * without gaps when the page is redacted (see StoryCutoff.numberOf).
+ */
+function shownChapters<C extends { id: string; scenes: { id: string }[] }>(
+  chapters: C[],
+  cutoff: StoryCutoff | null,
+): (Omit<C, "scenes"> & { scenes: C["scenes"] })[] {
+  return chapters
+    .filter((chapter) => !hides(cutoff, "chapters", chapter.id))
+    .map((chapter) => ({
+      ...chapter,
+      scenes: chapter.scenes.filter(
+        (scene) => !hides(cutoff, "scenes", scene.id),
+      ),
+    }));
 }
 
 @Injectable()
@@ -653,11 +674,11 @@ export class PublicWikiService {
         : null,
       sourceRelationships: sourceRelationships.map((row) => ({
         ...relationshipCore(row, calendar, lives),
-        targetEntity: row.targetEntity,
+        targetEntity: withShortSummaries(row.targetEntity),
       })),
       targetRelationships: targetRelationships.map((row) => ({
         ...relationshipCore(row, calendar, lives),
-        sourceEntity: row.sourceEntity,
+        sourceEntity: withShortSummaries(row.sourceEntity),
       })),
       names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
@@ -809,11 +830,13 @@ export class PublicWikiService {
       hiddenStatuses: cutoff?.statuses,
     });
     return this.imageUrls.resolve(
-      shownRelationships(rows, cutoff).map((row) => ({
-        ...relationshipCore(row, calendar, lives),
-        sourceEntity: row.sourceEntity,
-        targetEntity: row.targetEntity,
-      })),
+      withShortSummaries(
+        shownRelationships(rows, cutoff).map((row) => ({
+          ...relationshipCore(row, calendar, lives),
+          sourceEntity: row.sourceEntity,
+          targetEntity: row.targetEntity,
+        })),
+      ),
     );
   }
 
@@ -1045,28 +1068,28 @@ export class PublicWikiService {
       projectId,
       PUBLIC_READER,
     );
-    return this.imageUrls.resolve({
-      plotlines: plotlines.map((plotline) => ({
-        ...plotline,
-        plotPoints: shownPlotPoints(plotline.plotPoints, cutoff),
-      })),
-      // Every location of each scene, main first, as `locations`.
-      works: works.map((work) => ({
-        ...work,
-        chapters: work.chapters.map((chapter) => ({
-          ...chapter,
-          scenes: chapter.scenes
-            .filter((sc) => !hides(cutoff, "scenes", sc.id))
-            .map(({ settings, ...scene }) => ({
+    return this.imageUrls.resolve(
+      withShortSummaries({
+        plotlines: plotlines.map((plotline) => ({
+          ...plotline,
+          plotPoints: shownPlotPoints(plotline.plotPoints, cutoff),
+        })),
+        // Every location of each scene, main first, as `locations`.
+        works: works.map((work) => ({
+          ...work,
+          chapters: shownChapters(work.chapters, cutoff).map((chapter) => ({
+            ...chapter,
+            scenes: chapter.scenes.map(({ settings, ...scene }) => ({
               ...scene,
               locations: [
                 ...(scene.location ? [scene.location] : []),
                 ...settings.map((setting) => setting.entity),
               ],
             })),
+          })),
         })),
-      })),
-    });
+      }),
+    );
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
@@ -1113,13 +1136,15 @@ export class PublicWikiService {
       projectId,
       PUBLIC_READER,
     );
-    return this.imageUrls.resolve({
-      ...plotline,
-      plotPoints: shownPlotPoints(plotline.plotPoints, cutoff).map((p) => ({
-        ...p,
-        timelineEvent: p.timelineEvent && eventReference(p.timelineEvent),
-      })),
-    });
+    return this.imageUrls.resolve(
+      withShortSummaries({
+        ...plotline,
+        plotPoints: shownPlotPoints(plotline.plotPoints, cutoff).map((p) => ({
+          ...p,
+          timelineEvent: p.timelineEvent && eventReference(p.timelineEvent),
+        })),
+      }),
+    );
   }
 
   async workArticle(slug: string, workSlug: string) {
@@ -1199,15 +1224,13 @@ export class PublicWikiService {
       projectId,
       PUBLIC_READER,
     );
-    const chapters = work.chapters.map((chapter) => ({
+    const chapters = shownChapters(work.chapters, cutoff).map((chapter) => ({
       ...chapter,
-      scenes: chapter.scenes
-        .filter((scene) => !hides(cutoff, "scenes", scene.id))
-        .map((scene) => ({
-          ...scene,
-          timelineEvent:
-            scene.timelineEvent && openEventEnd(scene.timelineEvent, cutoff),
-        })),
+      scenes: chapter.scenes.map((scene) => ({
+        ...scene,
+        timelineEvent:
+          scene.timelineEvent && openEventEnd(scene.timelineEvent, cutoff),
+      })),
     }));
     // Each cast member's name and age at the scene's event, from public
     // names and status changes only, and none the cutoff hides.
@@ -1239,7 +1262,8 @@ export class PublicWikiService {
         }),
       })),
     };
-    if (!work.publishManuscript) return this.imageUrls.resolve(listed);
+    if (!work.publishManuscript)
+      return this.imageUrls.resolve(withShortSummaries(listed));
 
     const prose = new Map(
       (
@@ -1252,16 +1276,18 @@ export class PublicWikiService {
         })
       ).map(({ id, ...text }) => [id, text]),
     );
-    return this.imageUrls.resolve({
-      ...listed,
-      chapters: listed.chapters.map((chapter) => ({
-        ...chapter,
-        scenes: chapter.scenes.map((scene) => ({
-          ...scene,
-          ...prose.get(scene.id),
+    return this.imageUrls.resolve(
+      withShortSummaries({
+        ...listed,
+        chapters: listed.chapters.map((chapter) => ({
+          ...chapter,
+          scenes: chapter.scenes.map((scene) => ({
+            ...scene,
+            ...prose.get(scene.id),
+          })),
         })),
-      })),
-    });
+      }),
+    );
   }
 
   /**
@@ -1332,6 +1358,7 @@ export class PublicWikiService {
             description: true,
             chapter: {
               select: {
+                id: true,
                 sequenceNumber: true,
                 work: { select: { title: true, slug: true, format: true } },
               },
@@ -1403,9 +1430,9 @@ export class PublicWikiService {
         .map((scene) => ({
           kind: "scene" as const,
           id: scene.id,
-          title: scene.title ?? `Scene ${scene.sequenceNumber}`,
+          title: scene.title ?? `Scene ${shownNumber(cutoff, scene)}`,
           workSlug: scene.chapter.work.slug,
-          label: `${scene.chapter.work.title}, ${partNouns(scene.chapter.work.format).one} ${scene.chapter.sequenceNumber}`,
+          label: `${scene.chapter.work.title}, ${partNouns(scene.chapter.work.format).one} ${shownNumber(cutoff, scene.chapter)}`,
           summary: excerpt(scene.description, 160),
         })),
     ]);

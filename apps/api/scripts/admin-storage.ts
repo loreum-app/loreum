@@ -1,6 +1,7 @@
 /**
- * Sets or clears an account's image storage override, which replaces the
- * plan's allowance on any plan and whether billing is on or off. Admin only;
+ * Sets or clears an account's own image storage limit, which applies where it
+ * is larger than what the account's plan gives, whether billing is on or off.
+ * Admin only;
  * there is no UI for it. Writes to the database in DATABASE_URL.
  *
  *   pnpm --filter api admin:storage <email|username> <size>   e.g. 5GB, 750MB

@@ -42,6 +42,9 @@ export const COLLAB_MODELS = [
   "TimelineEvent",
   "Relationship",
   "StyleGuide",
+  "Quest",
+  "Conversation",
+  "Map",
 ] as const;
 
 export type CollabModel = (typeof COLLAB_MODELS)[number];

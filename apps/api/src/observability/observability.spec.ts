@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from "crypto";
-import { INestApplication } from "@nestjs/common";
+import { randomUUID } from "crypto";
+import { INestApplication, Logger } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
 import nodemailer from "nodemailer";
 import request from "supertest";
 import {
@@ -12,7 +13,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { createTestApp } from "../test/helpers";
+import { PrismaService } from "../prisma/prisma.service";
+import { createAuthenticatedUser, createTestApp } from "../test/helpers";
 import { AbuseMonitor } from "./abuse-monitor";
 import { METRICS_HOST, MetricsServer } from "./metrics-server";
 
@@ -29,6 +31,8 @@ const ENV_KEYS = [
 
 describe("Observability (integration)", () => {
   let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
   const savedEnv = Object.fromEntries(
     ENV_KEYS.map((key) => [key, process.env[key]]),
   );
@@ -38,7 +42,7 @@ describe("Observability (integration)", () => {
   beforeAll(async () => {
     // Any free port; the tests ask the server which one it took.
     process.env.METRICS_PORT = "0";
-    ({ app } = await createTestApp());
+    ({ app, prisma, module } = await createTestApp());
   });
 
   afterAll(async () => {
@@ -181,6 +185,45 @@ describe("Observability (integration)", () => {
     });
   });
 
+  describe("refused requests", () => {
+    it("logs 401 and 403 answers with the route and the person, and nothing the request held", async () => {
+      const lines: string[] = [];
+      const spy = vi
+        .spyOn(Logger.prototype, "log")
+        .mockImplementation((message) => {
+          lines.push(String(message));
+        });
+      try {
+        const { user, cookie } = await createAuthenticatedUser(prisma, module, {
+          email: `refused-${randomUUID()}@example.com`,
+          name: "Refused Person",
+        });
+        await request(app.getHttpServer())
+          .get("/v1/projects/hidden-world/tags?q=private-words")
+          .set("Authorization", "Bearer lrm_made-up")
+          .expect(401);
+        await request(app.getHttpServer())
+          .get("/v1/admin/metrics?q=private-words")
+          .set("Cookie", cookie)
+          .expect(403);
+
+        const refusals = lines.filter((line) => line.startsWith("refused "));
+        expect(refusals).toEqual([
+          expect.stringMatching(
+            /^refused GET \/v1\/projects\/:projectSlug\/tags -> 401 user=- client=\S+ ip=\S+$/,
+          ),
+          expect.stringMatching(
+            new RegExp(
+              `^refused GET /v1/admin/metrics -> 403 user=${user.id} client=\\S+ ip=\\S+$`,
+            ),
+          ),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   describe("abuse alerts", () => {
     it("answers 429 at once and emails the alert through the queue, however slowly the mail service answers", async () => {
       const throttleSetting = process.env.THROTTLE_DISABLED;
@@ -241,11 +284,11 @@ describe("Observability (integration)", () => {
         .mockResolvedValue(new Response("ok", { status: 200 }));
     }
 
-    it("posts one alert when a client first reaches the refusal limit, naming the client without revealing its credential", async () => {
+    it("posts one alert when a client first reaches the refusal limit, naming the client", async () => {
       process.env.ABUSE_THROTTLED_PER_5_MIN = "3";
       process.env.ALERT_WEBHOOK_URL = "https://alerts.example.test/hook";
       const webhook = stubWebhook();
-      const tracker = `bearer:${randomBytes(16).toString("hex")}`;
+      const tracker = `user:${randomUUID()}`;
       const monitor = app.get(AbuseMonitor);
 
       for (let i = 0; i < 6; i++) await monitor.record("throttled", tracker);
@@ -253,7 +296,7 @@ describe("Observability (integration)", () => {
       expect(webhook).toHaveBeenCalledTimes(1);
       const [url, init] = webhook.mock.calls[0] ?? [];
       expect(url).toBe("https://alerts.example.test/hook");
-      const message = `Possible abuse: ${tracker.slice(0, 15)} was refused by the rate limiter repeatedly (3 against a limit of 3 per 5 min)`;
+      const message = `Possible abuse: ${tracker} was refused by the rate limiter repeatedly (3 against a limit of 3 per 5 min)`;
       expect(JSON.parse(String(init?.body))).toEqual({
         text: message,
         content: message,

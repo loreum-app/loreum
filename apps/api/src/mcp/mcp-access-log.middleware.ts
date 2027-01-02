@@ -1,6 +1,7 @@
 import { Injectable, Logger, NestMiddleware } from "@nestjs/common";
 import { NextFunction, Request, Response } from "express";
 import { extractBearerToken } from "../common/utils/bearer";
+import { logValue, quotedLogValue } from "../common/utils/log-value";
 
 /**
  * One log line per MCP HTTP exchange, written when the response finishes.
@@ -25,21 +26,23 @@ export class McpAccessLogMiddleware implements NestMiddleware {
             ? "api-key"
             : "unknown-prefix";
     const body = req.body as
-      { method?: string; id?: unknown; params?: { name?: string } } | undefined;
+      | { method?: unknown; id?: unknown; params?: { name?: unknown } }
+      | undefined;
     const rpc =
       body && typeof body === "object" && typeof body.method === "string"
-        ? `${body.method}${body.params?.name ? `(${body.params.name})` : ""}`
+        ? `${logValue(body.method)}${body.params?.name ? `(${logValue(body.params.name)})` : ""}`
         : "-";
 
     let logged = false;
     const log = (outcome: string) => {
       if (logged) return;
       logged = true;
-      const h = (name: string) => req.headers[name] ?? "-";
+      const h = (name: string) => logValue(req.headers[name]);
+      const quoted = (name: string) => quotedLogValue(req.headers[name] ?? "-");
       this.logger.log(
-        `${req.method} ${req.originalUrl} rpc=${rpc} cred=${cred} -> ${outcome} ${Date.now() - started}ms ` +
-          `proto=${h("mcp-protocol-version")} mcp-method=${h("mcp-method")} accept="${h("accept")}" ` +
-          `ct=${h("content-type")} ua="${h("user-agent")}" ip=${req.ip}`,
+        `${req.method} ${logValue(req.originalUrl)} rpc=${rpc} cred=${cred} -> ${outcome} ${Date.now() - started}ms ` +
+          `proto=${h("mcp-protocol-version")} mcp-method=${h("mcp-method")} accept=${quoted("accept")} ` +
+          `ct=${h("content-type")} ua=${quoted("user-agent")} ip=${req.ip}`,
       );
     };
     res.on("finish", () => log(String(res.statusCode)));

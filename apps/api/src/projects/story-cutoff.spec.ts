@@ -455,7 +455,7 @@ describe("Public wiki story cutoff (integration)", () => {
       periodStart: "Early days",
       periodEnd: null,
       significance: "moderate",
-      sortOrder: 1,
+      sortOrder: 0,
       era: null,
       entities: [
         {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { Project } from "@loreum/types";
+import type { Project, SharedWorld } from "@loreum/types";
 import { ApiError } from "@/lib/api";
 import ProjectsPage from "./page";
 
@@ -15,6 +15,9 @@ const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
+
+/** Null while collaboration is off. */
+const shared = vi.hoisted(() => ({ worlds: null as unknown[] | null }));
 
 /** Whether the server has importing turned on. */
 const imports = vi.hoisted(() => ({ on: true }));
@@ -61,6 +64,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
       ];
     }
     // As the API answers while collaboration is off.
+    if (path === "/memberships" && shared.worlds) return shared.worlds;
     if (path === "/memberships") throw new ApiError(404, "", "Not found");
     throw new Error(`unexpected ${path}`);
   },
@@ -68,6 +72,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 
 beforeEach(() => {
   imports.on = true;
+  shared.worlds = null;
   worldsFailure.current = null;
   refresh.mockClear();
 });
@@ -118,5 +123,39 @@ describe("ProjectsPage", () => {
     const saltmarsh = screen.getByRole("link", { name: /Saltmarsh/ });
     expect(northwind.textContent).toBe("NorthwindRead-only");
     expect(saltmarsh.textContent).toBe("Saltmarsh");
+  });
+
+  it("says whose each shared world is and which can't be edited", async () => {
+    const world: SharedWorld = {
+      id: "ember",
+      slug: "ember",
+      name: "Ember",
+      description: null,
+      kind: "STORY",
+      theme: "loreum",
+      ownerName: "Robin Vale",
+      role: "AUTHOR",
+      isAdmin: false,
+      status: "ACTIVE",
+      worldReadOnly: false,
+    };
+    shared.worlds = [
+      world,
+      { ...world, id: "dusk", slug: "dusk", name: "Dusk", worldReadOnly: true },
+      { ...world, id: "tarn", slug: "tarn", name: "Tarn", status: "READ_ONLY" },
+    ] satisfies SharedWorld[];
+    render(<ProjectsPage />);
+
+    await screen.findByRole("link", { name: /Ember/ });
+    expect(
+      ["Ember", "Dusk", "Tarn"].map(
+        (name) =>
+          screen.getByRole("link", { name: new RegExp(name) }).textContent,
+      ),
+    ).toEqual([
+      "EmberAuthorRobin Vale's world",
+      "DuskRead-onlyAuthorRobin Vale's world",
+      "TarnRead-onlyAuthorRobin Vale's world",
+    ]);
   });
 });

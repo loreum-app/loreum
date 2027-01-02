@@ -438,7 +438,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_notes",
         access: "read",
         summary:
-          "The notes you can read: your private notes, notes to the GM, party notes, and session notes about timeline events.",
+          "The notes you can read: your private notes, notes to the GM, party notes, and session notes about timeline events. Ask for one note to read its text.",
       },
       {
         name: "write_note",

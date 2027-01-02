@@ -37,6 +37,11 @@ export function showPeople(people: CollabPerson[]): void {
   open.forEach(({ listener }) => listener.people(people));
 }
 
+/** Tells every open page that the person's access may have changed. */
+export function tellAccessChanged(): void {
+  open.forEach(({ listener }) => listener.accessChanged());
+}
+
 /** The rooms that open pages and forms have joined. */
 export function joinedRooms(): LiveRooms[] {
   return [...open].map(({ rooms }) => rooms);

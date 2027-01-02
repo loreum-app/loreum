@@ -46,8 +46,8 @@ export default function WritingTogetherDocsPage() {
         when you reconnect, together with what others wrote in the meantime. If
         you close the tab first, open the same text again in the same browser to
         have them saved. If a change can&apos;t be saved, for example because
-        you lost access to the world, the page shows your words so that you can
-        copy them.
+        you were removed from the world, the page stays open and shows your
+        words so that you can copy them.
       </P>
 
       <H2 id="forms">Names, dates, and other fields</H2>
@@ -57,6 +57,10 @@ export default function WritingTogetherDocsPage() {
         too. A form closes when you choose <Ui>Edit</Ui> elsewhere on the page,
         unless it has changes that you haven&apos;t saved. The top of a
         record&apos;s page shows who else has it open and who is editing.
+      </P>
+      <P>
+        Quests, conversations, skill trees, and maps show what your co-authors
+        save on them while you have them open.
       </P>
       <P>
         When someone else saves the record while your form is open, Loreum keeps

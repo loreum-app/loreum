@@ -25,8 +25,11 @@ interface ConsentContext {
     name: string;
     uri: string | null;
     logoUri: string | null;
-    redirectHost: string;
+    /** Where the app is sent back to; the name and logo are its own choice. */
+    redirectOrigin: string;
     isLoopbackRedirect: boolean;
+    /** Whether redirectOrigin is an app Loreum's makers have checked. */
+    verified: boolean;
   };
   requestedScopes: ("read" | "write")[];
   project: { slug: string; name: string } | null;
@@ -190,6 +193,13 @@ function AuthorizeInner() {
           </div>
         </div>
 
+        {!ctx.client.verified && (
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+            Loreum hasn&apos;t checked this app, and any app can use this name.
+            Allow it only if you know where it came from.
+          </p>
+        )}
+
         {ctx.projectUnavailable && (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
             The app asked for a world you can&apos;t connect it to. Pick another
@@ -277,8 +287,8 @@ function AuthorizeInner() {
             )}
             <p>
               After you allow, you&apos;ll be sent to{" "}
-              <span className="font-mono text-foreground">
-                {ctx.client.redirectHost}
+              <span className="font-mono break-all text-foreground">
+                {ctx.client.redirectOrigin}
               </span>
               {ctx.client.isLoopbackRedirect
                 ? ", an app running on this computer. Only continue if you just started this from an app you trust."

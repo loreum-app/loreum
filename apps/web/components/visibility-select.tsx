@@ -37,6 +37,9 @@ export function isProjectVisibility(
   return VISIBILITY_OPTIONS.some((o) => o.value === value);
 }
 
+/** From the fewest readers to the most. */
+const BY_READERS: ProjectVisibility[] = ["PRIVATE", "UNLISTED", "PUBLIC"];
+
 /** A visibility's name as the app shows it, such as "Private". */
 export function visibilityLabel(value: ProjectVisibility): string {
   return VISIBILITY_OPTIONS.find((o) => o.value === value)?.label ?? value;
@@ -48,6 +51,8 @@ interface VisibilitySelectProps {
   onChange: (value: ProjectVisibility) => void;
   className?: string;
   disabled?: boolean;
+  /** Offers only this visibility and those that show the world to fewer people. */
+  atMost?: ProjectVisibility;
   /** Names the select where no label on the page does. */
   "aria-label"?: string;
 }
@@ -58,6 +63,7 @@ export function VisibilitySelect({
   onChange,
   className,
   disabled,
+  atMost = "PUBLIC",
   "aria-label": ariaLabel,
 }: VisibilitySelectProps) {
   return (
@@ -73,7 +79,9 @@ export function VisibilitySelect({
         <SelectValue>{visibilityLabel(value)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {VISIBILITY_OPTIONS.map((opt) => (
+        {VISIBILITY_OPTIONS.filter(
+          (opt) => BY_READERS.indexOf(opt.value) <= BY_READERS.indexOf(atMost),
+        ).map((opt) => (
           <SelectItem key={opt.value} value={opt.value}>
             {opt.label}
           </SelectItem>

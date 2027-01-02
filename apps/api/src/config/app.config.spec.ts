@@ -301,11 +301,41 @@ describe("AppConfig.stripe", () => {
       storageAddonYearlyPrice: "price_addon_year",
       team: null,
       livemode: false,
+      portalConfiguration: null,
     });
     expect(
       configWith({ ...stripeEnv, STRIPE_SECRET_KEY: "rk_live_abc" }).stripe
         ?.livemode,
     ).toBe(true);
+  });
+
+  it("refuses to start billing with a test-mode key, whatever NODE_ENV is", () => {
+    vi.stubEnv("BILLING_ALLOW_STRIPE_TEST_MODE", "");
+    for (const NODE_ENV of ["production", "development", ""]) {
+      expect(
+        () =>
+          configWith({ ...stripeEnv, BILLING_ENABLED: "true", NODE_ENV })
+            .stripe,
+      ).toThrow("BILLING_ENABLED=true needs a live STRIPE_SECRET_KEY");
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it("starts billing with a live key, or with a test key where test mode is allowed", () => {
+    expect(
+      configWith({
+        ...stripeEnv,
+        BILLING_ENABLED: "true",
+        STRIPE_SECRET_KEY: "rk_live_abc",
+      }).stripe?.livemode,
+    ).toBe(true);
+    expect(
+      configWith({
+        ...stripeEnv,
+        BILLING_ENABLED: "true",
+        BILLING_ALLOW_STRIPE_TEST_MODE: "true",
+      }).stripe?.livemode,
+    ).toBe(false);
   });
 
   it("refuses to enable billing without Stripe", () => {
@@ -356,5 +386,60 @@ describe("AppConfig.stripe", () => {
         configWith({ ...stripeEnv, STRIPE_PRICE_PRO_MONTHLY: "prod_123" })
           .stripe,
     ).toThrow("STRIPE_PRICE_PRO_MONTHLY must start with price_.");
+  });
+});
+
+describe("AppConfig.jwt", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const secretIn = (env: Record<string, string>) =>
+    new AppConfig(new ConfigService(env)).jwt.secret;
+  const strong = "v4Jt9xQmZ2sLr8Wd6KfYp3Hb7NcTg5Ra";
+
+  it.each([
+    ["missing", {}],
+    ["empty", { JWT_SECRET: "" }],
+    ["shorter than 32 characters", { JWT_SECRET: strong.slice(1) }],
+    [
+      "the example from .env.example",
+      { JWT_SECRET: "change-me-to-a-random-secret-at-least-32-chars" },
+    ],
+    ["one character repeated", { JWT_SECRET: "x".repeat(64) }],
+  ])("refuses a secret in production that is %s", (_case, env) => {
+    // ConfigService falls back to the environment of the test run.
+    vi.stubEnv("JWT_SECRET", undefined);
+    expect(() => secretIn({ NODE_ENV: "production", ...env })).toThrow(
+      /JWT_SECRET/,
+    );
+  });
+
+  it("never repeats the refused secret in its message", () => {
+    const secret = strong.slice(1);
+
+    expect(() =>
+      secretIn({ NODE_ENV: "production", JWT_SECRET: secret }),
+    ).not.toThrow(secret);
+  });
+
+  it("takes a long random secret in production, and any secret elsewhere", () => {
+    expect(secretIn({ NODE_ENV: "production", JWT_SECRET: strong })).toBe(
+      strong,
+    );
+    expect(secretIn({ JWT_SECRET: "dev" })).toBe("dev");
+  });
+});
+
+describe("AppConfig.api", () => {
+  const api = (env: Record<string, string>) =>
+    new AppConfig(new ConfigService(env)).api;
+
+  it("listens on this machine only, unless API_HOST names another address", () => {
+    expect(api({}).host).toBe("127.0.0.1");
+    expect(api({ API_HOST: "" }).host).toBe("127.0.0.1");
+    expect(api({ API_HOST: "0.0.0.0" }).host).toBe("0.0.0.0");
+  });
+
+  it("refuses an address that is not an IP address", () => {
+    expect(() => api({ API_HOST: "http://localhost" })).toThrow(/API_HOST/);
   });
 });

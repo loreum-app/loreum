@@ -7,7 +7,11 @@ import { BillingController } from "./billing.controller";
 import { BillingService } from "./billing.service";
 import { ComplimentaryPlansController } from "./complimentary-plans.controller";
 import { ComplimentaryPlansService } from "./complimentary-plans.service";
+import { FirstVatSales } from "./first-vat-sales";
+import { HistoryNotices } from "./history-notices";
 import { PlanLimitsService } from "./plan-limits.service";
+import { StripePrices } from "./stripe-prices";
+import { SubscriptionReconciler } from "./subscription-reconciler";
 import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
 
 /**
@@ -22,6 +26,10 @@ import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
     BillingService,
     PlanLimitsService,
     ComplimentaryPlansService,
+    StripePrices,
+    FirstVatSales,
+    HistoryNotices,
+    SubscriptionReconciler,
     Clock,
     {
       provide: STRIPE_CLIENT,
@@ -42,6 +50,7 @@ import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
     EntitlementsService,
     PlanLimitsService,
     ComplimentaryPlansService,
+    SubscriptionReconciler,
     Clock,
   ],
 })

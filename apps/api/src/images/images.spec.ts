@@ -870,6 +870,23 @@ describe("Image uploads and entity galleries (integration)", () => {
     });
   });
 
+  it("refuses an image past 20,000 in one world", async () => {
+    await uploaded();
+    const row = await prisma.image.findFirstOrThrow({ omit: { id: true } });
+    await prisma.image.createMany({
+      data: Array.from({ length: 19_999 }, (_, n) => ({
+        ...row,
+        storageKey: `${row.storageKey}-${n}`,
+      })),
+    });
+
+    const { body } = await upload(PNG).expect(400);
+
+    expect(body.message).toBe(
+      "This world has 20,000 images. Delete some before you add more.",
+    );
+  });
+
   describe("image sweep", () => {
     const later = () => new Date(Date.now() + SWEEP_GRACE_MS + 60_000);
 
@@ -909,6 +926,23 @@ describe("Image uploads and entity galleries (integration)", () => {
       );
       expect(storage.objects.has(unusedKey)).toBe(false);
       expect(storage.objects.size).toBe(4);
+    });
+
+    it("reads a world once for many unused images", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const ids: string[] = [];
+      for (let n = 0; n < 4; n += 1) ids.push(await uploaded());
+      await call("patch", `/entities/${slug}`, {
+        description: `![](image:${ids[1]}) ![](image:${ids[3]})`,
+      }).expect(200);
+      // Each transaction searches the whole world for the images it checks.
+      const transactions = vi.spyOn(prisma, "$transaction");
+
+      const deleted = await module.get(ImageSweepService).sweep(later());
+
+      expect(transactions).toHaveBeenCalledTimes(1);
+      transactions.mockRestore();
+      expect(deleted.sort()).toEqual([ids[0]!, ids[2]!].sort());
     });
 
     it("keeps unused images during the grace period", async () => {

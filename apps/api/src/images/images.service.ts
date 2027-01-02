@@ -18,9 +18,12 @@ import {
   detectImage,
   fileSha256,
   MAX_IMAGE_BYTES,
+  MAX_WORLD_IMAGES,
+  originalEtag,
   PLAYER_LOOSE_UPLOAD_BYTES,
   SWEEP_GRACE_MS,
 } from "./image-files";
+import { withoutMetadata } from "./image-metadata";
 import { looksLikeSvg, rasterizeSvg } from "./svg-raster";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 import {
@@ -117,7 +120,7 @@ export function fileFor(
     storageKey: image.storageKey,
     contentType: image.contentType,
     byteSize: image.byteSize,
-    etag: `"${image.id}"`,
+    etag: originalEtag(image),
   };
 }
 
@@ -176,6 +179,18 @@ async function assertPlayerLooseUploadRoom(
   }
 }
 
+/**
+ * Refuses an upload to a world that has as many images as it can, however
+ * small they are: the sweep searches the world's texts for each unused one.
+ */
+async function assertImageCount(tx: Tx, projectId: string): Promise<void> {
+  const count = await tx.image.count({ where: { projectId } });
+  if (count < MAX_WORLD_IMAGES) return;
+  throw new BadRequestException(
+    `This world has ${MAX_WORLD_IMAGES.toLocaleString("en-US")} images. Delete some before you add more.`,
+  );
+}
+
 @Injectable()
 export class ImagesService {
   private readonly logger = new Logger(ImagesService.name);
@@ -188,10 +203,10 @@ export class ImagesService {
   ) {}
 
   /**
-   * Stores an uploaded file as a new image of a project or an account. The type is
-   * detected from the bytes; the client's declared content type is ignored.
-   * Each upload gets a fresh, never-reused object key, so the bytes behind an
-   * image id never change. A player's upload to a world is refused once
+   * Stores an uploaded file, without its metadata (see withoutMetadata), as
+   * a new image of a project or an account. The type is detected from the
+   * bytes; the client's declared content type is ignored. Each upload gets a
+   * fresh, never-reused object key. A player's upload to a world is refused once
    * their recent uploads outside a gallery reach PLAYER_LOOSE_UPLOAD_BYTES.
    */
   async upload(
@@ -232,13 +247,15 @@ export class ImagesService {
 
     // Resized before the transaction so the owner's storage lock is not held
     // while the CPU works.
+    let original: Buffer;
     let variants: GeneratedVariant[];
     try {
-      variants = await generateVariants(file.buffer, detected.width);
+      original = await withoutMetadata(file.buffer, detected.contentType);
+      variants = await generateVariants(original, detected.width);
     } catch (err) {
       // The header parsed but the image data did not, e.g. a truncated file.
       this.logger.warn(
-        `Could not resize an uploaded image: ${(err as Error).message}`,
+        `Could not read an uploaded image: ${(err as Error).message}`,
       );
       throw new UnsupportedMediaTypeException(
         "This image could not be read. It may be damaged or incomplete.",
@@ -249,7 +266,7 @@ export class ImagesService {
       "projectId" in owner
         ? `${this.storage.keyPrefix}projects/${owner.projectId}/images/${randomUUID()}`
         : `${this.storage.keyPrefix}accounts/${owner.accountOwnerId}/images/${randomUUID()}`;
-    const byteSize = file.buffer.byteLength;
+    const byteSize = original.byteLength;
     const written: string[] = [];
 
     let image;
@@ -276,6 +293,7 @@ export class ImagesService {
             await this.entitlements.assertProjectWritable(tx, owner.projectId);
           }
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
+          if ("projectId" in owner) await assertImageCount(tx, owner.projectId);
           if ("projectId" in owner && options.byPlayer) {
             await assertPlayerLooseUploadRoom(
               tx,
@@ -285,7 +303,7 @@ export class ImagesService {
             );
           }
           written.push(storageKey);
-          await this.storage.put(storageKey, file.buffer, detected.contentType);
+          await this.storage.put(storageKey, original, detected.contentType);
           const variantRows = await storeVariants(
             this.storage,
             storageKey,
@@ -298,11 +316,12 @@ export class ImagesService {
               storageKey,
               contentType: detected.contentType,
               byteSize,
-              sha256: fileSha256(file.buffer),
+              sha256: fileSha256(original),
               width: detected.width,
               height: detected.height,
               uploadedById,
               variantsGeneratedAt: new Date(),
+              metadataRemovedAt: new Date(),
               variants: { create: variantRows },
             },
           });

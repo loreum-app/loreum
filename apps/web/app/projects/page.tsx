@@ -16,7 +16,10 @@ import { useImportsAvailable } from "@/lib/use-imports-available";
 import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { LostTexts } from "@/components/co-editing/kept-texts-notice";
-import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
+import {
+  HistoryCutBanner,
+  OverLimitBanner,
+} from "@/components/billing/plan-limit-banners";
 import { FileUp, Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
@@ -158,6 +161,7 @@ export default function ProjectsPage() {
       )}
 
       {billing?.overLimit && <OverLimitBanner notice={billing.overLimit} />}
+      {billing?.historyCut && <HistoryCutBanner cut={billing.historyCut} />}
 
       {projects.length === 0 ? (
         <EmptyList
@@ -180,12 +184,7 @@ export default function ProjectsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <CardTitle className="text-base">{project.name}</CardTitle>
                     {/* The API refuses writes to it; the workspace explains why. */}
-                    {project.readOnlySince && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                        <Lock aria-hidden className="size-3" />
-                        Read-only
-                      </span>
-                    )}
+                    {project.readOnlySince && <ReadOnlyBadge />}
                   </div>
                   {project.description && (
                     <CardDescription className="line-clamp-2">
@@ -212,10 +211,17 @@ export default function ProjectsPage() {
                   <CardHeader>
                     <div className="flex items-start justify-between gap-3">
                       <CardTitle className="text-base">{world.name}</CardTitle>
-                      <span className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                        {roleLabel(world.kind, world.role)}
-                      </span>
+                      <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                        {(world.worldReadOnly ||
+                          world.status === "READ_ONLY") && <ReadOnlyBadge />}
+                        <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                          {roleLabel(world.kind, world.role)}
+                        </span>
+                      </div>
                     </div>
+                    <p className="text-xs text-muted-foreground">
+                      {world.ownerName}&apos;s world
+                    </p>
                     {world.description && (
                       <CardDescription className="line-clamp-2">
                         {world.description}
@@ -229,5 +235,14 @@ export default function ProjectsPage() {
         </section>
       )}
     </PageContainer>
+  );
+}
+
+function ReadOnlyBadge() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
+      <Lock aria-hidden className="size-3" />
+      Read-only
+    </span>
   );
 }

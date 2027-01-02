@@ -11,7 +11,7 @@ import { inBatches } from "../prisma/batches";
  * reads anything not listed here, so the list can't fall behind the code.
  */
 export const HIDDEN_SET_READS = {
-  Chapter: ["id", "projectId", "work"],
+  Chapter: ["id", "projectId", "scenes", "sequenceNumber", "work"],
   Conversation: ["id", "projectId"],
   Entity: ["id", "projectId", "secret"],
   EntityName: [
@@ -55,10 +55,12 @@ export const HIDDEN_SET_READS = {
     "id",
     "projectId",
     "secret",
+    "sortOrder",
     "startDate",
     "startWritten",
   ],
   LoreArticle: ["eraId", "id", "projectId", "secret", "timelineEventId"],
+  LoreCategory: ["articles", "id", "projectId", "sortOrder"],
   PlotPoint: [
     "description",
     "entities",
@@ -114,7 +116,14 @@ export const HIDDEN_SET_READS = {
     "targetEntityId",
     "targetLabel",
   ],
-  Scene: ["chapter", "id", "projectId", "timelineEventId"],
+  Scene: [
+    "chapter",
+    "chapterId",
+    "id",
+    "projectId",
+    "sequenceNumber",
+    "timelineEventId",
+  ],
   ScriptTrack: ["id", "projectId"],
   StoryFact: ["id", "projectId"],
   TimelineEvent: [
@@ -128,8 +137,9 @@ export const HIDDEN_SET_READS = {
     "name",
     "projectId",
     "secret",
+    "sortOrder",
   ],
-  Work: ["id", "projectId"],
+  Work: ["chapters", "id", "projectId"],
 } as const satisfies Record<string, readonly string[]>;
 
 type ReadModel = keyof typeof HIDDEN_SET_READS;

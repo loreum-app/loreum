@@ -123,6 +123,8 @@ export interface ConversationEditor {
   dismissNotice: () => void;
   /** Saves the name or notes. Rejects when they aren't saved. */
   saveDetails: (details: UpdateConversationRequest) => Promise<void>;
+  /** Shows what others changed (see the queue's refresh). */
+  refresh: () => Promise<Conversation>;
   /** Deletes the conversation, once the changes before are saved. */
   removeConversation: (
     request: (slug: string) => Promise<void>,
@@ -443,6 +445,7 @@ export function createConversationEditor({
       leave();
       return queue.saveNow({ details });
     },
+    refresh: queue.refresh,
     removeConversation: queue.remove,
     idle: queue.idle,
   };

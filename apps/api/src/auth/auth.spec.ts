@@ -439,5 +439,79 @@ describe("Auth (integration)", () => {
 
       expect(res.body.message).toBe("Session expired");
     });
+
+    it("ends a session 180 days after its sign-in, however often it is used", async () => {
+      const DAY = 24 * 60 * 60 * 1000;
+      const iat = nowSeconds() - 10;
+      const { auth, cookie } = await sessionWithToken(iat, iat);
+      const signedInAt = (daysAgo: number) =>
+        prisma.session.update({
+          where: { id: auth.session.id },
+          data: { createdAt: new Date(Date.now() - daysAgo * DAY) },
+        });
+      await signedInAt(179);
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(200);
+      const used = await prisma.session.findUniqueOrThrow({
+        where: { id: auth.session.id },
+      });
+      await signedInAt(181);
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(401);
+
+      expect(used.expiresAt.getTime()).toBe(
+        used.createdAt.getTime() + 180 * DAY,
+      );
+      expect(
+        (
+          await prisma.session.findUniqueOrThrow({
+            where: { id: auth.session.id },
+          })
+        ).isValid,
+      ).toBe(false);
+    });
+
+    it("refuses a session token signed with the right secret and another algorithm", async () => {
+      const auth = await createAuthenticatedUser(prisma, module);
+      const token = module.get(JwtService).sign(
+        {
+          sub: auth.user.id,
+          email: auth.user.email,
+          roles: auth.user.roles,
+          sessionId: auth.session.id,
+          tokenFamily: auth.session.tokenFamily,
+        },
+        { algorithm: "HS512" },
+      );
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", `auth_token=${token}`)
+        .expect(401);
+    });
+  });
+
+  it("tells browsers not to keep what the API answers", async () => {
+    const auth = await createAuthenticatedUser(prisma, module);
+
+    const me = await request(app.getHttpServer())
+      .get("/v1/auth/me")
+      .set("Cookie", auth.cookie)
+      .expect(200);
+    const refused = await request(app.getHttpServer())
+      .get("/v1/auth/me")
+      .expect(401);
+    const discovery = await request(app.getHttpServer())
+      .get("/.well-known/oauth-authorization-server")
+      .expect(200);
+
+    expect(me.headers["cache-control"]).toBe("private, no-store");
+    expect(refused.headers["cache-control"]).toBe("private, no-store");
+    expect(discovery.headers["cache-control"]).toBe("public, max-age=300");
   });
 });

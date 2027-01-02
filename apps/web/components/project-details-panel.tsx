@@ -66,7 +66,15 @@ export function ProjectDetailsPanel() {
   // A read-only world shows its details in disabled fields, without Save,
   // and ignores a kept draft it couldn't save. Deleting the world stays: the
   // API allows it, and it is one way to get back under the plan's limit.
+  // A world that is read-only because of the plan can still be shown to fewer
+  // people.
   const readOnly = useWorldReadOnly();
+  const { isOwner, isAdmin, viewingAs } = useWorldAccess();
+  const canHide =
+    project.readOnlySince !== null &&
+    isAdmin &&
+    !viewingAs &&
+    project.visibility !== "PRIVATE";
   // Unsaved fields are kept as a draft, so they outlive a reload and the
   // navigation that follows renaming the project.
   const storageKey = draftKey(project.id, "project-details");
@@ -90,7 +98,6 @@ export function ProjectDetailsPanel() {
   // A plain setting, saved as soon as it is switched. Turning it off hides
   // pronouns and keeps the stored ones.
   const pronouns = usePlainProjectSetting("usePronouns");
-  const { isOwner } = useWorldAccess();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -120,11 +127,15 @@ export function ProjectDetailsPanel() {
     try {
       const updated = await api<Project>(`/projects/${project.slug}`, {
         method: "PATCH",
-        body: JSON.stringify({
-          name: name.trim(),
-          description: description.trim(),
-          visibility,
-        }),
+        body: JSON.stringify(
+          readOnly
+            ? { visibility }
+            : {
+                name: name.trim(),
+                description: description.trim(),
+                visibility,
+              },
+        ),
       });
       clearDraft(storageKey);
       setProject(updated);
@@ -205,7 +216,8 @@ export function ProjectDetailsPanel() {
               setSaved(false);
             }}
             className="w-48"
-            disabled={readOnly}
+            disabled={readOnly && !canHide}
+            atMost={readOnly ? project.visibility : undefined}
           />
           <p className="text-xs text-muted-foreground">
             {
@@ -229,7 +241,7 @@ export function ProjectDetailsPanel() {
         </div>
         {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
-        {!readOnly && (
+        {(!readOnly || canHide) && (
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={saving || !dirty || !name.trim()}>
               {saving ? "Saving..." : "Save changes"}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
-import { DISCORD_INVITE_URL } from "@/lib/community";
+import { SUPPORT_EMAIL } from "@/lib/community";
 
 export const metadata: Metadata = { title: "Privacy policy · Loreum" };
 
@@ -21,6 +21,14 @@ const sections = [
           We store the content you create: worlds, entities, relationships,
           timeline events, lore articles, and storyboard data. This is your
           world data and it belongs to you.
+        </p>
+        <p className="mt-3">
+          For each sign-in, we store your IP address and which browser you used,
+          so that you can see and end your sessions.
+        </p>
+        <p className="mt-3">
+          If you buy a plan, Stripe handles your card details, and we never see
+          them. We store which plan you have and your customer number at Stripe.
         </p>
         <p className="mt-3">
           We store when you last opened each world, so that Loreum doesn&apos;t
@@ -58,16 +66,14 @@ const sections = [
     body: (
       <>
         <p>
-          If you use in-app AI features (Pro/Team), your world data is sent to
-          third-party AI providers (e.g., Anthropic, OpenAI) to process your
-          requests. We do not use your data to train AI models. We do not share
-          your data with AI providers for any purpose other than fulfilling your
-          specific request.
+          We don&apos;t send your worlds to AI providers, and we don&apos;t use
+          them to train AI models.
         </p>
         <p className="mt-3">
-          If you use the MCP server with your own AI provider, your data goes
-          directly from the MCP server to your chosen provider. Loreum does not
-          intermediate or log those requests.
+          If you connect your own AI app, Loreum sends it the parts of your
+          world it asks for. We log the time of each request, which tool was
+          used, and the app&apos;s IP address. We don&apos;t log your
+          world&apos;s text.
         </p>
       </>
     ),
@@ -79,8 +85,8 @@ const sections = [
       <>
         <p>
           Your data is stored in PostgreSQL databases. File uploads are stored
-          on Cloudflare R2. Sessions are managed via Redis. All data is
-          encrypted in transit (HTTPS). Database backups are encrypted at rest.
+          on Cloudflare R2. All data is encrypted in transit (HTTPS). Database
+          backups are encrypted at rest.
         </p>
       </>
     ),
@@ -91,22 +97,27 @@ const sections = [
     body: (
       <>
         <p>
-          You can export your world data as JSON or markdown at any time. You
-          can delete your account and all associated data by contacting us.
-          Deletion is permanent and irreversible.
+          You can export your world data as JSON or markdown at any time. To
+          delete your account and everything in it, write to{" "}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. Deletion is
+          permanent and irreversible.
         </p>
       </>
     ),
   },
   {
     id: "cookies",
-    title: "Cookies",
+    title: "Cookies and visit counts",
     body: (
       <>
         <p>
           We use httpOnly session cookies for authentication and CSRF
-          protection. We do not use tracking cookies, analytics pixels, or
-          third-party advertising cookies.
+          protection. We do not use tracking or advertising cookies.
+        </p>
+        <p>
+          We use Cloudflare Web Analytics to count visits and see how fast pages
+          load. It gets the address of the page, your browser and system
+          version, and loading times. It sets no cookies.
         </p>
       </>
     ),
@@ -117,9 +128,10 @@ const sections = [
     body: (
       <>
         <p>
-          We use Google, Discord, and LinkedIn for sign-in, Cloudflare for CDN
-          and file storage, and Stripe for payment processing (Pro/Team). We do
-          not sell, share, or monetize your data in any other way.
+          We use Google, Discord, and LinkedIn for sign-in, Cloudflare for CDN,
+          file storage, and visit counts, and Stripe for payment processing
+          (Pro/Team). We do not sell, share, or monetize your data in any other
+          way.
         </p>
       </>
     ),
@@ -144,18 +156,8 @@ const sections = [
     body: (
       <>
         <p>
-          For privacy questions or data deletion requests, reach out via{" "}
-          <a href={DISCORD_INVITE_URL} className="text-foreground underline">
-            Discord
-          </a>{" "}
-          or open an issue on{" "}
-          <a
-            href="https://github.com/loreum-app/loreum"
-            className="text-foreground underline"
-          >
-            GitHub
-          </a>
-          .
+          For privacy questions, or to have your account deleted, write to{" "}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
         </p>
       </>
     ),
@@ -168,7 +170,7 @@ export default function PrivacyPage() {
       <PageHeader
         eyebrow="Legal"
         title="Privacy policy"
-        lede="Last updated: April 2026"
+        lede="Last updated: January 2027"
       />
 
       <div className="mt-14 grid gap-12 lg:grid-cols-12">

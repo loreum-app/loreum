@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { isIP } from "net";
 import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
@@ -32,6 +33,8 @@ export interface StripeSettings {
   team: TeamPrices | null;
   /** Whether the key is a live-mode key; webhook events must match it. */
   livemode: boolean;
+  /** The customer portal's settings in Stripe; null for the account's default. */
+  portalConfiguration: string | null;
 }
 
 @Injectable()
@@ -53,7 +56,16 @@ export class AppConfig {
   }
 
   get api() {
+    const host = this.configService.get<string>("API_HOST") || "127.0.0.1";
+    if (!isIP(host)) {
+      throw new Error(`API_HOST must be an IP address, got "${host}".`);
+    }
     return {
+      /**
+       * The address the API listens on. Only this machine reaches the
+       * default, which is where the proxy in front of it runs.
+       */
+      host,
       port: parseInt(this.configService.get("API_PORT") ?? "3021", 10),
       corsOrigin:
         this.configService.get("CORS_ORIGIN") ?? "http://localhost:3020",
@@ -305,6 +317,11 @@ export class AppConfig {
    * and BILLING_ENABLED=true requires them, since no one could pay otherwise.
    * Read at startup, so a missing or malformed value stops the API with the
    * variable's name instead of failing a checkout.
+   *
+   * With billing on, a key that isn't a live one is refused unless
+   * BILLING_ALLOW_STRIPE_TEST_MODE=true: a test card would buy a real plan,
+   * and the first start with billing on can't be taken back. The rule doesn't
+   * depend on NODE_ENV, so a server that forgot to set it is covered too.
    */
   get stripe(): StripeSettings | null {
     const get = (name: string) =>
@@ -356,11 +373,21 @@ export class AppConfig {
     expectPrefix("proYearlyPrice", ["price_"]);
     expectPrefix("storageAddonMonthlyPrice", ["price_"]);
     expectPrefix("storageAddonYearlyPrice", ["price_"]);
-    return {
-      ...settings,
-      team,
-      livemode: /^(sk|rk)_live_/.test(settings.secretKey),
-    };
+    const portalConfiguration = get("STRIPE_PORTAL_CONFIGURATION");
+    if (portalConfiguration && !portalConfiguration.startsWith("bpc_")) {
+      throw new Error("STRIPE_PORTAL_CONFIGURATION must start with bpc_.");
+    }
+    const livemode = /^(sk|rk)_live_/.test(settings.secretKey);
+    if (
+      this.billing.enabled &&
+      !livemode &&
+      this.configService.get("BILLING_ALLOW_STRIPE_TEST_MODE") !== "true"
+    ) {
+      throw new Error(
+        "BILLING_ENABLED=true needs a live STRIPE_SECRET_KEY: with a test key, anyone could get a paid plan with a test card. On a local or staging server, set BILLING_ALLOW_STRIPE_TEST_MODE=true to use test mode.",
+      );
+    }
+    return { ...settings, team, livemode, portalConfiguration };
   }
 
   /**
@@ -436,13 +463,33 @@ export class AppConfig {
 
   get jwt() {
     return {
-      secret: this.configService.getOrThrow<string>("JWT_SECRET"),
+      secret: this.jwtSecret,
       accessTTL: this.configService.get("JWT_ACCESS_TTL") ?? "2h",
       rotationMinutes: parseInt(
         this.configService.get("TOKEN_ROTATION_MINUTES") ?? "100",
         10,
       ),
     };
+  }
+
+  /**
+   * The key that signs sessions, emailed codes, and links. In production a
+   * missing or weak one stops startup: anyone who knew or guessed it could
+   * sign in as anybody.
+   */
+  private get jwtSecret(): string {
+    const secret = this.configService.getOrThrow<string>("JWT_SECRET");
+    if (
+      this.isProduction &&
+      (secret.length < 32 ||
+        secret.startsWith("change-me") ||
+        new Set(secret).size < 10)
+    ) {
+      throw new Error(
+        "JWT_SECRET must be a random value of at least 32 characters, such as the output of: openssl rand -hex 32",
+      );
+    }
+    return secret;
   }
 
   get session() {

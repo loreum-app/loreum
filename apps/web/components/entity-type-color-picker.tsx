@@ -1,4 +1,5 @@
 import { Input } from "@loreum/ui/input";
+import { hexColor } from "@/lib/hex-color";
 import { cn } from "@/lib/utils";
 
 /** The color the picker starts from for a type that has none yet. */
@@ -10,7 +11,7 @@ export const DEFAULT_TYPE_COLOR = "#3b82f6";
  * could hold, and which the API now refuses).
  */
 export function pickerColor(stored: string | null | undefined): string {
-  return stored && /^#[0-9a-f]{6}$/i.test(stored) ? stored : DEFAULT_TYPE_COLOR;
+  return hexColor(stored) ?? DEFAULT_TYPE_COLOR;
 }
 
 /**

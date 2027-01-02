@@ -129,6 +129,34 @@ describe("Maps (integration)", () => {
       expect(res.headers[HISTORY_HEADER]).toEqual(expect.any(String));
     });
 
+    it("saves nothing over a name or place that changed since it was read", async () => {
+      const map = (await call("post", "/maps", { name: "The Galaxy", imageId }))
+        .body;
+      await call("patch", "/maps/the-galaxy", {
+        locationSlug: "hoth",
+        expected: { location: null },
+      }).expect(200);
+
+      const refused = await call("patch", "/maps/the-galaxy", {
+        name: "The Core",
+        locationSlug: "coruscant",
+        expected: { name: "The Galaxy", location: null },
+      }).expect(409);
+
+      expect(refused.body).toMatchObject({
+        error: "changed_meanwhile",
+        fields: ["location"],
+      });
+      const saved = await prisma.map.findUniqueOrThrow({
+        where: { id: map.id },
+        include: { location: true },
+      });
+      expect([saved.name, saved.location?.name]).toEqual([
+        "The Galaxy",
+        "Hoth",
+      ]);
+    });
+
     it("refuses an image uploaded to another world", async () => {
       const otherSlug = await createProject(owner, "Other World");
       const otherImage = await upload(owner, otherSlug);

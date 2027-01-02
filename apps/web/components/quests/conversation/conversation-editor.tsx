@@ -95,6 +95,8 @@ import {
 } from "@/lib/quests/conversations-tree";
 import { conversationUser, withCurrentUses } from "@/lib/quests/story-facts";
 import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
+import { LiveRecordStatus } from "@/components/live/live-record";
+import { useLivePage } from "@/lib/live/live-page";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { PersonAvatar } from "../person-avatar";
@@ -222,6 +224,14 @@ export function ConversationEditor({
     editor.getSnapshot,
   );
   const { tree, lines, failed, notice } = snapshot;
+  const live = useLivePage<Conversation>({
+    record: { model: "Conversation", id: loaded.id },
+    shown: snapshot.conversation,
+    // The editor shows what it reads, in turn with its own saves.
+    load: editor.refresh,
+    show: () => undefined,
+    showsTexts: false,
+  });
 
   const [selection, setSelection] = useState<{
     id: string | null;
@@ -510,6 +520,7 @@ export function ConversationEditor({
             onEditDetails={() => setDialog("details")}
             onDelete={() => setDialog("delete")}
           />
+          <LiveRecordStatus live={live} className="m-4 mb-0" />
           <UnsavedChanges
             groups={failed}
             typedIn={typedInConversation}

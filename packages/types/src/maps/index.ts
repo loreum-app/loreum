@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import type { EntityType } from "../entity-types";
 import type { EntityNameBoundInput } from "../entities/request";
 import type { RelationshipBound } from "../relationships/types";
@@ -287,7 +288,7 @@ export interface CreateMapRequest {
   locationSlug?: string;
 }
 
-export interface UpdateMapRequest {
+export interface UpdateMapRequest extends ExpectsValues {
   name?: string;
   imageId?: string;
   /** Slug of the location entity the map shows; null clears it. */

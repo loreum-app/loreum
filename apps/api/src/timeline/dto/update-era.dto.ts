@@ -9,6 +9,7 @@ import {
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { ExpectedValues } from "../../audit/expected-values";
 import { MAX_WRITTEN_DATE } from "../requested-date";
+import { IsTypeColor } from "../../common/validation/type-color";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   RecordKnowledge,
@@ -31,9 +32,9 @@ export class UpdateEraDto {
   @IsString()
   description?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: "#3b82f6" })
   @IsOptional()
-  @IsString()
+  @IsTypeColor()
   color?: string;
 
   @ApiPropertyOptional()

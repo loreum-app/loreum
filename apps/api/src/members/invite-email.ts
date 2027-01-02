@@ -30,11 +30,11 @@ export interface InviteEmail {
 /**
  * The email that carries an invite link. Plain text. Only the inviter's
  * display name and the world's name come from users. Each is put on one
- * line and cut to a length, and a name a mail client would turn into a
- * link (a URL, a domain, an address) is replaced with neutral words, so
+ * line and cut to a length, and a name that holds a link, an address, or a
+ * phone number, however it is written, is replaced with neutral words, so
  * the email can't carry the inviter's own message or link. The subject is
- * recorded in outbound_emails, so it holds neither the address nor the
- * link.
+ * the same for every invite: it is what someone reads first, and
+ * outbound_emails records it.
  */
 export function inviteEmail(invite: InviteEmail): OutgoingMessage {
   const inviter =
@@ -53,7 +53,7 @@ export function inviteEmail(invite: InviteEmail): OutgoingMessage {
     // One email per link, however often the job is tried.
     periodKey: invite.sendKey,
     to: [invite.to],
-    subject: `${inviter} invited you to ${world} on Loreum`,
+    subject: "You have an invite on Loreum",
     text: [
       `${inviter} invited you to join ${world} on Loreum as ${withArticle(role)}.`,
       `Accept the invite: ${invite.url}`,
@@ -99,7 +99,7 @@ export function inviteCodeEmail(message: {
     subject: "Your Loreum invite code",
     text: [
       `Your code to join ${world} on Loreum is ${message.code}.`,
-      "Enter it on the invite page to join with the account you're signed in to. It works for 15 minutes.",
+      "Enter it on the invite page to join with the account you're signed in to. It works for 10 minutes.",
       "If you didn't ask for this code, don't share it. Someone else may have your invite link, and they can't join without the code.",
     ].join("\n\n"),
   };
@@ -178,11 +178,22 @@ const LINKABLE = [
   /[\p{L}\p{N}-][.\u3002\uff0e\uff61]\p{L}{2,}/u,
 ];
 
+/** Links written so that a person, and no mail client, puts them together. */
+const DISGUISED_LINK = [/\bhxxps?\b/i, /[[({]\s*(?:\.|dot)\s*[\])}]/i];
+
+/**
+ * Seven digits or more in any script, with what people write between the
+ * digits of a phone number. A comma is left out, so 1,000,000 stays.
+ */
+const PHONE_NUMBER = /\p{Nd}(?:[\s().+/\u2010-\u2015-]*\p{Nd}){6,}/u;
+
+const UNSAFE = [...LINKABLE, ...DISGUISED_LINK, PHONE_NUMBER];
+
 /**
  * `value` as one line for an email: control and invisible characters
  * removed, line breaks and runs of spaces made one space, and cut to `max`
- * characters. Null when it is empty or holds anything a mail client would
- * make a link of; the caller then uses neutral words.
+ * characters. Null when it is empty or holds a link, an address, or a phone
+ * number; the caller then uses neutral words.
  */
 export function safeName(value: string, max: number): string | null {
   const flat = value
@@ -191,7 +202,7 @@ export function safeName(value: string, max: number): string | null {
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (flat === "" || LINKABLE.some((pattern) => pattern.test(flat))) {
+  if (flat === "" || UNSAFE.some((pattern) => pattern.test(flat))) {
     return null;
   }
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;

@@ -21,9 +21,35 @@ type Filter = "all" | "session" | "mine";
 
 const FILTER_QUERY: Record<Filter, string> = {
   all: "",
-  session: "?session=true",
-  mine: "?mine=true",
+  session: "&session=true",
+  mine: "&mine=true",
 };
+
+/** How many notes the list shows at first, and how many more each time. */
+const PAGE = 50;
+
+/** The first `count` notes of the list, or as many as there are. */
+async function firstNotes(
+  projectSlug: string,
+  filter: Filter,
+  count: number,
+): Promise<MemberNotesResponse> {
+  const page = (offset: number) =>
+    api<MemberNotesResponse>(
+      `/projects/${projectSlug}/notes?limit=${PAGE}&offset=${offset}${FILTER_QUERY[filter]}`,
+    );
+  const first = await page(0);
+  const notes = new Map(first.notes.map((note) => [note.id, note]));
+  for (
+    let offset = PAGE;
+    offset < Math.min(count, first.total);
+    offset += PAGE
+  ) {
+    // A note saved meanwhile moves the others, so one can come twice.
+    for (const note of (await page(offset)).notes) notes.set(note.id, note);
+  }
+  return { ...first, notes: [...notes.values()] };
+}
 
 /**
  * The notes page: the notes the viewer can read, and the open note. The
@@ -46,6 +72,7 @@ export function NotesWorkspace({
   const creating = params.get("new") === "1";
 
   const [filter, setFilter] = useState<Filter>("all");
+  const [count, setCount] = useState(PAGE);
   const [data, setData] = useState<MemberNotesResponse | null>(null);
   const [open, setOpen] = useState<MemberNoteView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,16 +83,14 @@ export function NotesWorkspace({
 
   useEffect(() => {
     let current = true;
-    api<MemberNotesResponse>(
-      `/projects/${projectSlug}/notes${FILTER_QUERY[filter]}`,
-    ).then(
+    firstNotes(projectSlug, filter, count).then(
       (loaded) => current && setData(loaded),
       () => current && setError("The notes couldn't be loaded."),
     );
     return () => {
       current = false;
     };
-  }, [projectSlug, filter, version]);
+  }, [projectSlug, filter, count, version]);
 
   // The open note is read on its own, so a link to a note outside the
   // current filter still opens it.
@@ -124,6 +149,7 @@ export function NotesWorkspace({
               const next = value[0];
               if (next === "all" || next === "session" || next === "mine") {
                 setFilter(next);
+                setCount(PAGE);
               }
             }}
           >
@@ -168,6 +194,16 @@ export function NotesWorkspace({
                 </li>
               ))}
             </ul>
+          )}
+          {data && data.total > data.notes.length && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => setCount((shown) => shown + PAGE)}
+            >
+              Show more
+            </Button>
           )}
           {viewingAs && filter !== "session" && (
             <PrivateNotesHidden playerName={viewingAs.name} />

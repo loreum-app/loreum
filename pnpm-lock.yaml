@@ -334,8 +334,8 @@ importers:
         specifier: 13.6.33
         version: 13.6.33
       zod:
-        specifier: ^4.5.4
-        version: 4.5.4
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       "@hocuspocus/provider":
         specifier: 4.11.0
@@ -11171,6 +11171,12 @@ packages:
         integrity: sha512-sC95tT5iHHH9gtpj6A81kh+NEaRAUFN+qlUPDUbRfOMvNf5QCBqsb3WgvnpVtK5Y+4UfA6KqufotuTvMGiTlsA==,
       }
 
+  zod@4.6.6:
+    resolution:
+      {
+        integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==,
+      }
+
   zustand@4.5.7:
     resolution:
       {
@@ -12239,11 +12245,11 @@ snapshots:
       eventsource-parser: 3.1.1
       jose: 6.2.11
       pkce-challenge: 5.0.1
-      zod: 4.5.4
+      zod: 4.6.6
 
   "@modelcontextprotocol/core@2.5.0":
     dependencies:
-      zod: 4.5.4
+      zod: 4.6.6
 
   "@modelcontextprotocol/node@2.1.2(@modelcontextprotocol/server@2.5.0)":
     dependencies:
@@ -12277,7 +12283,7 @@ snapshots:
     dependencies:
       "@modelcontextprotocol/core": 2.5.0
       "@opentelemetry/api": 1.9.1
-      zod: 4.5.4
+      zod: 4.6.6
 
   "@monogrid/gainmap-js@3.7.4(three@0.187.0)":
     dependencies:
@@ -17552,6 +17558,8 @@ snapshots:
   zod@3.25.76: {}
 
   zod@4.5.4: {}
+
+  zod@4.6.6: {}
 
   zustand@4.5.7(@types/react@19.2.18)(react@19.2.8):
     dependencies:

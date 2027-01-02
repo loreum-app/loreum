@@ -146,7 +146,7 @@ describe("Notes", () => {
 
       const res = await as(mira, "get", notes("/export")).expect(200);
       expect(res.headers["content-disposition"]).toBe(
-        `attachment; filename="${slug}-notes.json"`,
+        `attachment; filename="${slug}-notes.json"; filename*=UTF-8''${slug}-notes.json`,
       );
       expect(
         (res.body.notes as { title: string; audience: string }[]).map((n) => [
@@ -687,6 +687,115 @@ describe("Notes", () => {
       name: "Former member",
       avatarUrl: null,
       role: null,
+    });
+  });
+
+  describe("how many notes there can be", () => {
+    const store = (by: Session, count: number, body = "") =>
+      prisma.project
+        .findUniqueOrThrow({ where: { slug } })
+        .then(({ id: projectId }) =>
+          prisma.memberNote.createMany({
+            data: Array.from({ length: count }, (_, n) => ({
+              projectId,
+              authorUserId: by.userId,
+              audience: "PARTY" as const,
+              title: `Note ${n}`,
+              body,
+              updatedAt: new Date(Date.UTC(2027, 0, 1, 0, 0, n)),
+            })),
+          }),
+        );
+
+    it("lists notes a page at a time, without their texts", async () => {
+      await store(mira, 3, "A long tale.");
+      const page = async (query: string) => {
+        const { body } = await as(tom, "get", notes(query)).expect(200);
+        for (const note of body.notes) expect(note).not.toHaveProperty("body");
+        return [body.total, body.notes.map((n: MemberNoteView) => n.title)];
+      };
+
+      expect(await page("?limit=2")).toEqual([3, ["Note 2", "Note 1"]]);
+      expect(await page("?limit=2&offset=2")).toEqual([3, ["Note 0"]]);
+      await as(tom, "get", notes("?limit=101")).expect(400);
+      await as(tom, "get", notes("?offset=-1")).expect(400);
+    });
+
+    it("lists 50 notes unless it is asked for another number", async () => {
+      await store(mira, 51);
+      const { body } = await as(tom, "get", notes()).expect(200);
+      expect(body.notes).toHaveLength(50);
+      expect(body.total).toBe(51);
+    });
+
+    it("refuses a member's note past 1,000 in one world, and nobody else's", async () => {
+      await store(mira, 1_000);
+      const { body } = await as(mira, "post", notes())
+        .send({ title: "One more", body: "" })
+        .expect(400);
+      expect(body.message).toBe(
+        "You have 1,000 notes in this world. Delete one before you add more.",
+      );
+      await write(tom, "Tom's first");
+
+      const last = await prisma.memberNote.findFirstOrThrow({
+        where: { title: "Note 0" },
+      });
+      await as(mira, "delete", notes(`/${last.id}`)).expect(204);
+      await write(mira, "One more");
+    });
+
+    it("exports every one of a member's notes with its text", async () => {
+      await store(mira, 120, "A tale.");
+      const { body } = await as(mira, "get", notes("/export")).expect(200);
+      expect(body).toMatchObject({ format: "loreum-notes", version: 1 });
+      expect(body.notes).toHaveLength(120);
+      expect(new Set(body.notes.map((n: MemberNoteView) => n.title)).size).toBe(
+        120,
+      );
+      expect(body.notes[119].body).toBe("A tale.");
+    });
+
+    it("exports an empty list for a member without notes", async () => {
+      const { body } = await as(mira, "get", notes("/export")).expect(200);
+      expect(body.notes).toEqual([]);
+    });
+
+    it("exports the notes of a world whose address isn't in Latin letters", async () => {
+      await write(mira, "Mira private");
+      await prisma.project.update({
+        where: { slug },
+        data: { slug: "塩の海" },
+      });
+      const res = await as(
+        mira,
+        "get",
+        `/v1/projects/${encodeURIComponent("塩の海")}/notes/export`,
+      ).expect(200);
+      expect(res.headers["content-disposition"]).toBe(
+        `attachment; filename="___-notes.json"; filename*=UTF-8''${encodeURIComponent("塩の海-notes.json")}`,
+      );
+      expect(res.body.notes).toHaveLength(1);
+    });
+  });
+
+  it("gives an AI app the list of notes, and one note with its text", async () => {
+    const note = await write(gm, "Prep", { audience: "GM" });
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(
+        (await prisma.project.findUniqueOrThrow({ where: { slug } })).id,
+        gm.userId,
+        { name: "ravi", permissions: "READ_ONLY" },
+      );
+    const mcp = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+
+    const listed = await mcp.run("list_notes", {});
+    expect(listed.data).toMatchObject({ total: 1, notes: [{ id: note.id }] });
+    expect(JSON.stringify(listed.data)).not.toContain("Prep body");
+    const one = await mcp.run("list_notes", { noteId: note.id });
+    expect(one.data).toMatchObject({
+      notes: [{ id: note.id, body: "Prep body" }],
     });
   });
 

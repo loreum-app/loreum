@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
-import { DISCORD_INVITE_URL } from "@/lib/community";
+import { DISCORD_INVITE_URL, SUPPORT_EMAIL } from "@/lib/community";
 
 export const metadata: Metadata = { title: "Terms of service · Loreum" };
 
@@ -80,9 +80,20 @@ const sections = [
     body: (
       <>
         <p>
-          Pro and Team plans are billed monthly via Stripe. You can cancel at
-          any time. Your plan remains active until the end of the billing
-          period. We don&apos;t offer refunds for partial months.
+          Pro and Team plans are billed monthly or yearly through Stripe and
+          renew by themselves. You can cancel at any time on your account page,
+          and your plan stays active until the end of the period you paid for.
+          Prices are in US dollars, and sales tax or VAT is added where it
+          applies.
+        </p>
+        <p className="mt-3">
+          You can get a full refund within 14 days of your first payment or of a
+          yearly renewal, and within 3 days of a monthly renewal. We don&apos;t
+          give other refunds, except where the law requires it. To ask for one,
+          write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+        </p>
+        <p className="mt-3">
+          If you dispute a payment with your bank, your plan ends right away.
         </p>
         <p className="mt-3">
           We may change pricing with 30 days notice. Existing subscribers keep
@@ -97,14 +108,9 @@ const sections = [
     body: (
       <>
         <p>
-          AI-generated content (text, images) is provided as-is. AI can produce
-          inaccurate, inappropriate, or unexpected outputs. You&apos;re
-          responsible for reviewing and editing AI-generated content before
-          using it in your work.
-        </p>
-        <p className="mt-3">
-          AI request limits are per billing cycle. Unused requests do not roll
-          over.
+          You can connect your own AI app to your worlds. AI can produce
+          inaccurate, inappropriate, or unexpected results, and it can change
+          your world. You&apos;re responsible for checking what it writes.
         </p>
       </>
     ),
@@ -169,7 +175,9 @@ const sections = [
     body: (
       <>
         <p>
-          Questions about these terms? Reach out via{" "}
+          Questions about these terms, a payment, or your account? Write to{" "}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. You can also
+          find us on{" "}
           <a href={DISCORD_INVITE_URL} className="text-foreground underline">
             Discord
           </a>{" "}
@@ -193,7 +201,7 @@ export default function TermsPage() {
       <PageHeader
         eyebrow="Legal"
         title="Terms of service"
-        lede="Last updated: April 2026"
+        lede="Last updated: January 2027"
       />
 
       <div className="mt-14 grid gap-12 lg:grid-cols-12">

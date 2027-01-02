@@ -16,6 +16,7 @@ import { ProjectsService } from "../projects/projects.service";
 import { isCimdClientId, isPrivateAddress } from "./cimd.service";
 import { OAuthService } from "./oauth.service";
 import { OAuthClientsService } from "./oauth-clients.service";
+import { hashSecret } from "./tokens";
 
 const ISSUER = "http://localhost:3021";
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -356,7 +357,7 @@ describe("MCP OAuth authorization server (integration)", () => {
         })
         .expect(302);
 
-      await module.get(OAuthClientsService).pruneUnusedDynamicClients();
+      await module.get(OAuthClientsService).pruneUnusedClients();
 
       expect(
         await prisma.oAuthClient.count({
@@ -365,7 +366,7 @@ describe("MCP OAuth authorization server (integration)", () => {
       ).toBe(1);
     });
 
-    it("deletes grant-less dynamic clients unused for a day or over a week old, and keeps the rest", async () => {
+    it("deletes grant-less clients unused for a day or over a week old, and keeps the rest", async () => {
       const dayAndAMinuteAgo = new Date(
         Date.now() - 24 * 60 * 60 * 1000 - 60_000,
       );
@@ -385,6 +386,10 @@ describe("MCP OAuth authorization server (integration)", () => {
       await client("prune-old-unused", "dynamic", dayAndAMinuteAgo);
       await client("prune-new-unused", "dynamic", new Date());
       await client("prune-old-cimd", "cimd", dayAndAMinuteAgo);
+      await client("prune-new-cimd", "cimd", new Date());
+      await prisma.$executeRaw`
+        UPDATE "oauth_clients" SET "updatedAt" = "createdAt"
+        WHERE "clientId" LIKE 'prune-%-cimd'`;
       await prisma.oAuthClient.create({
         data: {
           clientId: "prune-week-old-tried-today",
@@ -423,19 +428,17 @@ describe("MCP OAuth authorization server (integration)", () => {
         },
       });
 
-      const pruned = await module
-        .get(OAuthClientsService)
-        .pruneUnusedDynamicClients();
+      const pruned = await module.get(OAuthClientsService).pruneUnusedClients();
 
-      expect(pruned).toBe(3);
+      expect(pruned).toBe(4);
       const left = await prisma.oAuthClient.findMany({
         where: { clientId: { startsWith: "prune-" } },
         select: { clientId: true },
         orderBy: { clientId: "asc" },
       });
       expect(left.map((c) => c.clientId)).toEqual([
+        "prune-new-cimd",
         "prune-new-unused",
-        "prune-old-cimd",
         "prune-old-granted",
       ]);
     });
@@ -554,13 +557,105 @@ describe("MCP OAuth authorization server (integration)", () => {
       expect(res.body.client).toMatchObject({
         name: "Claude",
         redirectHost: "claude.ai",
+        redirectOrigin: "https://claude.ai",
         isLoopbackRedirect: false,
+        verified: true,
       });
       expect(res.body.project).toMatchObject({ slug: projectSlug });
       expect(res.body.requestedScopes).toEqual(["read", "write"]);
       expect(res.body.projects.map((p: { slug: string }) => p.slug)).toContain(
         otherProjectSlug,
       );
+    });
+
+    it.each([
+      ["another site", "https://claude.ai.evil.example/cb"],
+      ["an app on this computer", "http://localhost:4567/cb"],
+      ["an app's own link", "cursor://claude.ai/cb"],
+      ["another port", "https://claude.ai:8443/cb"],
+    ])(
+      "calls an app unverified that is sent back to %s, whatever it is named",
+      async (_case, redirect) => {
+        const reg = await http()
+          .post("/v1/oauth/register")
+          .send({
+            client_name: "Claude",
+            redirect_uris: [redirect],
+            token_endpoint_auth_method: "none",
+          })
+          .expect(201);
+
+        const res = await http()
+          .get("/v1/oauth/consent")
+          .set("Cookie", cookie)
+          .query({
+            response_type: "code",
+            client_id: reg.body.client_id,
+            redirect_uri: redirect,
+            code_challenge: pkce().challenge,
+            code_challenge_method: "S256",
+          })
+          .expect(200);
+
+        expect(res.body.client.verified).toBe(false);
+      },
+    );
+
+    it.each([
+      ["nothing", undefined, ["read"]],
+      ["both scopes", "read write", ["read"]],
+      ["a scope it didn't register", "write", "invalid_scope"],
+    ])(
+      "holds a client to the scope it registered when it asks for %s",
+      async (_case, scope, expected) => {
+        const reg = await http()
+          .post("/v1/oauth/register")
+          .send({
+            redirect_uris: [CALLBACK],
+            token_endpoint_auth_method: "none",
+            scope: "read",
+          })
+          .expect(201);
+
+        const res = await http()
+          .get("/v1/oauth/consent")
+          .set("Cookie", cookie)
+          .query({
+            response_type: "code",
+            client_id: reg.body.client_id,
+            redirect_uri: CALLBACK,
+            code_challenge: pkce().challenge,
+            code_challenge_method: "S256",
+            ...(scope && { scope }),
+          });
+
+        expect(res.body.requestedScopes ?? res.body.error).toEqual(expected);
+      },
+    );
+
+    it("lets a client whose registered scopes are all unknown ask for everything", async () => {
+      const reg = await http()
+        .post("/v1/oauth/register")
+        .send({
+          redirect_uris: [CALLBACK],
+          token_endpoint_auth_method: "none",
+          scope: "openid profile",
+        })
+        .expect(201);
+
+      const res = await http()
+        .get("/v1/oauth/consent")
+        .set("Cookie", cookie)
+        .query({
+          response_type: "code",
+          client_id: reg.body.client_id,
+          redirect_uri: CALLBACK,
+          code_challenge: pkce().challenge,
+          code_challenge_method: "S256",
+        })
+        .expect(200);
+
+      expect(res.body.requestedScopes).toEqual(["read", "write"]);
     });
 
     it("requires a signed-in user", async () => {
@@ -762,6 +857,10 @@ describe("MCP OAuth authorization server (integration)", () => {
       );
       expect((await mcp.rpc("tools/list")).status).toBe(200);
 
+      await prisma.oAuthRefreshToken.updateMany({
+        where: { consumedAt: { not: null } },
+        data: { consumedAt: new Date(Date.now() - 31_000) },
+      });
       const reuse = await http().post("/v1/oauth/token").type("form").send({
         grant_type: "refresh_token",
         client_id: clientId,
@@ -772,6 +871,154 @@ describe("MCP OAuth authorization server (integration)", () => {
 
       // Theft detected: everything on the connection is dead, including the new access token.
       expect((await mcp.rpc("tools/list")).status).toBe(401);
+    });
+
+    const refresh = (token: string) =>
+      http().post("/v1/oauth/token").type("form").send({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: token,
+      });
+    const mcpStatus = async (token: string) =>
+      (
+        await new TestMcpClient(app, `/v1/mcp/${projectSlug}`, token).rpc(
+          "tools/list",
+        )
+      ).status;
+    const resource = () => ({ resource: `${ISSUER}/v1/mcp/${projectSlug}` });
+
+    it("keeps a client connected that refreshes twice at once, whichever answer it keeps", async () => {
+      const first = await fullFlow(resource());
+
+      const answers = await Promise.all([
+        refresh(first.refresh_token),
+        refresh(first.refresh_token),
+      ]);
+      const late = await refresh(first.refresh_token);
+
+      for (const answer of [...answers, late]) {
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        expect(await mcpStatus(answer.body.access_token)).toBe(200);
+      }
+      for (const answer of answers) {
+        await refresh(answer.body.refresh_token).expect(200);
+      }
+    });
+
+    it("ends the access tokens a refresh replaces a minute later", async () => {
+      const first = await fullFlow(resource());
+      const second = await refresh(first.refresh_token).expect(200);
+      expect(await mcpStatus(first.access_token)).toBe(200);
+
+      const left = await prisma.oAuthAccessToken.findUniqueOrThrow({
+        where: { tokenHash: hashSecret(first.access_token) },
+      });
+      const current = await prisma.oAuthAccessToken.findUniqueOrThrow({
+        where: { tokenHash: hashSecret(second.body.access_token) },
+      });
+
+      expect(left.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 60_000);
+      expect(current.expiresAt.getTime()).toBeGreaterThan(
+        Date.now() + 50 * 60_000,
+      );
+    });
+
+    it("ends a connection a year after it was allowed, however often it is refreshed", async () => {
+      const DAY = 24 * 60 * 60 * 1000;
+      const first = await fullFlow(resource());
+      const { connectionId } = await prisma.oAuthRefreshToken.findUniqueOrThrow(
+        { where: { tokenHash: hashSecret(first.refresh_token) } },
+      );
+      const allowed = (daysAgo: number) =>
+        prisma.mcpConnection.update({
+          where: { id: connectionId },
+          data: { createdAt: new Date(Date.now() - daysAgo * DAY) },
+        });
+      const { createdAt } = await allowed(364);
+      const second = await refresh(first.refresh_token).expect(200);
+      const issued = await prisma.oAuthRefreshToken.findUniqueOrThrow({
+        where: { tokenHash: hashSecret(second.body.refresh_token) },
+      });
+      await allowed(366);
+      const third = await refresh(second.body.refresh_token).expect(400);
+
+      expect(issued.expiresAt.getTime()).toBe(createdAt.getTime() + 365 * DAY);
+      expect(third.body.error).toBe("invalid_grant");
+      expect(await mcpStatus(second.body.access_token)).toBe(401);
+    });
+
+    it.each([
+      ["token", { client_id: { a: 1 }, grant_type: "refresh_token" }],
+      ["token", { client_id: ["x"], grant_type: "refresh_token" }],
+      ["revoke", { client_id: "x", token: { a: 1 } }],
+    ])(
+      "answers 400 to %s with a value that isn't text",
+      async (endpoint, body) => {
+        const res = await http().post(`/v1/oauth/${endpoint}`).send(body);
+
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("invalid_request");
+      },
+    );
+
+    it.each(["token", "revoke"])(
+      "refuses Basic credentials it can't decode at %s",
+      async (endpoint) => {
+        const res = await http()
+          .post(`/v1/oauth/${endpoint}`)
+          .set(
+            "Authorization",
+            `Basic ${Buffer.from("%E0%A4%A:x").toString("base64")}`,
+          )
+          .type("form")
+          .send({ grant_type: "refresh_token" });
+
+        expect(res.status).toBe(401);
+        expect(res.body.error).toBe("invalid_client");
+      },
+    );
+
+    it("keeps request values from starting a log line of their own", async () => {
+      const lines: string[] = [];
+      const spies = (["log", "warn", "error"] as const).map((level) =>
+        vi.spyOn(Logger.prototype, level).mockImplementation((message) => {
+          lines.push(String(message));
+        }),
+      );
+      const forged = "x\n[Nest] 1 - LOG forged\u2028line";
+      try {
+        await http()
+          .post("/v1/oauth/token")
+          .send({ client_id: clientId, grant_type: forged });
+        await http()
+          .post("/v1/oauth/token")
+          .send({ client_id: forged, grant_type: "refresh_token" });
+        await http()
+          .get("/v1/oauth/authorize")
+          .query({ client_id: forged, response_type: "code" });
+        await http().get("/v1/oauth/authorize").query({
+          client_id: clientId,
+          redirect_uri: CALLBACK,
+          response_type: "code",
+          code_challenge: "c",
+          code_challenge_method: "S256",
+          scope: forged,
+        });
+        await http()
+          .post(`/v1/mcp/${encodeURIComponent(forged)}`)
+          .set("Authorization", "Bearer lrm_x")
+          .send({
+            jsonrpc: "2.0",
+            id: 1,
+            method: forged,
+            params: { name: forged },
+          });
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
+      }
+
+      expect(lines.filter((line) => line.includes("forged"))).not.toEqual([]);
+      expect(lines.filter((line) => /[\n\u2028]/.test(line))).toEqual([]);
     });
 
     it("returns invalid_grant for an unknown refresh token", async () => {
@@ -971,6 +1218,47 @@ describe("MCP OAuth authorization server (integration)", () => {
       expect(res.status).toBe(400);
       expect(res.body.error).toBe("invalid_client");
       expect(res.body.error_description).toContain("does not match");
+    });
+
+    it("reads no document at the token and revocation endpoints for a client nobody authorized", async () => {
+      const before = docHits;
+      const unknown = docUrl.replace("client.json", "client.json?new");
+
+      for (const endpoint of ["token", "revoke"]) {
+        const res = await http_()
+          .post(`/v1/oauth/${endpoint}`)
+          .type("form")
+          .send({ grant_type: "refresh_token", client_id: unknown });
+        expect(res.status).toBe(401);
+        expect(res.body.error).toBe("invalid_client");
+      }
+
+      expect(docHits).toBe(before);
+    });
+
+    it("limits how often one address may authorize clients named by a URL, and leaves others at the default", async () => {
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      const { challenge } = pkce();
+      const allowed = async (ip: string, client: string) => {
+        const statuses = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            http_()
+              .get("/v1/oauth/authorize")
+              .set("X-Forwarded-For", ip)
+              .query({ ...authorizeParams(client, challenge), resource: "" })
+              .then((res) => res.status),
+          ),
+        );
+        return statuses.filter((status) => status !== 429).length;
+      };
+      try {
+        // 2 a second; a window boundary during the burst can allow 2 more.
+        expect(await allowed("198.51.100.201", docUrl)).toBeLessThanOrEqual(4);
+        expect(await allowed("198.51.100.202", clientId)).toBe(8);
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
     });
 
     it("rejects an unreachable document", async () => {

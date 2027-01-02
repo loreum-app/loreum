@@ -79,6 +79,8 @@ const CHARACTER = {
 };
 /** The label of a relationship between Saltby and Ardent. */
 const PACT = "zqpact";
+/** A lore article that every place's and character's summary links to. */
+const LEDGER = "Ledger";
 const WORDS = [...PLACES, CHARACTER].flatMap(({ main, names }) => [
   main,
   ...names.map(({ name }) => name),
@@ -95,6 +97,7 @@ describe("Names at the story cutoff (integration)", () => {
   let untold: Session;
   let told: Session;
   let projectId: string;
+  let ledgerId: string;
   const slug = "saltmere";
   const before = process.env.COLLABORATION_ENABLED;
 
@@ -151,10 +154,13 @@ describe("Names at the story cutoff (integration)", () => {
     const create = async (
       type: "LOCATION" | "CHARACTER",
       { main, names }: { main: string; names: OtherName[] },
+      character?: object,
     ) => {
       const entity = await write("post", `${root}/entities`, {
         type,
         name: main,
+        summary: `Listed in the [[${LEDGER}]].`,
+        character,
         names: names.map(({ name, from, until, secret }) => ({
           name,
           secret,
@@ -164,8 +170,31 @@ describe("Names at the story cutoff (integration)", () => {
       }).expect(201);
       return entity.body.id as string;
     };
+    const ledger = await write("post", `${root}/lore`, {
+      title: LEDGER,
+      content: "Every place pays its dues.",
+    }).expect(201);
+    ledgerId = ledger.body.id;
     for (const place of PLACES) await create("LOCATION", place);
-    const characterId = await create("CHARACTER", CHARACTER);
+    await write("put", `${root}/entity-schemas/CHARACTER`, {
+      fieldSchema: MAIN_NAMES.map((name, n) => ({
+        key: `place_${n}`,
+        label: `Place ${n}`,
+        type: "entity_ref",
+      })),
+    }).expect(200);
+    const characterId = await create("CHARACTER", CHARACTER, {
+      customFields: Object.fromEntries(
+        MAIN_NAMES.map((name, n) => [`place_${n}`, name.toLowerCase()]),
+      ),
+    });
+    await write("post", `${root}/timeline`, {
+      name: "Market",
+      date: "1400-01-01",
+      sortOrder: 2,
+      locationSlug: "saltby",
+      entitySlugs: ["umber"],
+    }).expect(201);
     await write("post", `${root}/relationships`, {
       sourceEntitySlug: "saltby",
       targetEntitySlug: "ardent",
@@ -251,6 +280,14 @@ describe("Names at the story cutoff (integration)", () => {
       links: WORDS.filter((word) => links.body[word].status === "resolved"),
       map: wordsIn((await get(session, "/maps/realms").expect(200)).body.pins),
       galaxy: wordsIn((await get(session, "/galaxy").expect(200)).body),
+      linkedFrom: wordsIn(
+        (
+          await get(
+            session,
+            `/references/backlinks?targetModel=LoreArticle&targetId=${ledgerId}`,
+          ).expect(200)
+        ).body,
+      ),
     };
   }
 
@@ -286,6 +323,19 @@ describe("Names at the story cutoff (integration)", () => {
           wordsIn((await call("search_project", { query: word })).content)
             .length > 0,
       ),
+      map: wordsIn((await call("get_map", { mapSlug: "realms" })).content),
+      travels: await eachWord(
+        async (word) =>
+          !(
+            await call("get_map", {
+              mapSlug: "realms",
+              entitySlug: word.toLowerCase(),
+            })
+          ).isError,
+      ),
+      linkedFrom: wordsIn(
+        (await call("get_lore_article", { articleSlug: "ledger" })).content,
+      ),
     };
   }
 
@@ -314,6 +364,7 @@ describe("Names at the story cutoff (integration)", () => {
       links: SHOWN,
       map: SHOWN,
       galaxy: SHOWN,
+      linkedFrom: SHOWN,
     });
   }, 60_000);
 
@@ -328,12 +379,16 @@ describe("Names at the story cutoff (integration)", () => {
       links: withOwn,
       map: SHOWN,
       galaxy: withOwn,
+      linkedFrom: withOwn,
     });
     expect(await mcpReads(untold)).toEqual({
       list: withOwn,
       addresses: withOwn,
       pages: withOwn,
       search: withOwn,
+      map: SHOWN,
+      travels: ["Umber"],
+      linkedFrom: withOwn,
     });
   }, 60_000);
 
@@ -349,12 +404,16 @@ describe("Names at the story cutoff (integration)", () => {
       links: names,
       map: TOLD,
       galaxy: [...names, PACT],
+      linkedFrom: displayed,
     });
     expect(await mcpReads(told)).toEqual({
       list: names,
       addresses: displayed,
       pages: [...names, PACT],
       search: names,
+      map: TOLD,
+      travels: ["Vexley"],
+      linkedFrom: displayed,
     });
   }, 60_000);
 
@@ -367,12 +426,16 @@ describe("Names at the story cutoff (integration)", () => {
       links: WORDS,
       map: MAIN_NAMES,
       galaxy: [...WORDS, PACT],
+      linkedFrom: [...MAIN_NAMES, "Umber"],
     });
     expect(await mcpReads(owner)).toEqual({
       list: WORDS,
       addresses: WORDS,
       pages: [...WORDS, PACT],
       search: WORDS,
+      map: MAIN_NAMES,
+      travels: ["Umber"],
+      linkedFrom: [...MAIN_NAMES, "Umber"],
     });
   }, 60_000);
 

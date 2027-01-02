@@ -1,9 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { API_URL } from "@/lib/api";
 import { EntityPortrait, EntityThumb } from "./entity-image";
 
 describe("EntityThumb", () => {
+  it("draws a type's icon in its color, and ignores a stored color that isn't a hex color", () => {
+    const icons = (color: string) =>
+      renderToStaticMarkup(
+        <>
+          <EntityThumb
+            imageUrl={null}
+            imageCrop={null}
+            type="LOCATION"
+            builtInColor={color}
+          />
+          <EntityThumb
+            imageUrl={null}
+            imageCrop={null}
+            type="ITEM"
+            itemType={{ icon: null, color }}
+          />
+        </>,
+      );
+
+    expect(icons("#3366cc").match(/color:#3366cc/g)).toHaveLength(2);
+    expect(icons("red;position:fixed")).not.toContain("position:fixed");
+  });
+
   it("loads the 160-pixel copy of an uploaded image, sized for its slot", () => {
     const { container } = render(
       <EntityThumb

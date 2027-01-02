@@ -28,6 +28,10 @@ module.exports = {
       // shutdown.ts. A job still running at the kill is retried.
       kill_timeout: 60_000,
       env: {
+        NODE_ENV: "production",
+        // Loopback only: the API trusts forwarding headers from the proxy on
+        // this machine.
+        API_HOST: "127.0.0.1",
         API_PORT: apiPort,
         // Both slots run at once, so each needs its own metrics port.
         METRICS_PORT: metricsPort,
@@ -51,6 +55,7 @@ module.exports = {
       // and runs again.
       kill_timeout: 300_000,
       env: {
+        NODE_ENV: "production",
         // It takes jobs only while this slot is live, like the API's workers.
         LOREUM_SLOT: slot,
         LOREUM_LIVE_SLOT_FILE: liveSlotFile,

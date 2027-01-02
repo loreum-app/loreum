@@ -442,6 +442,30 @@ describe("Checking a world for mistakes (integration)", () => {
     });
   });
 
+  it("refuses to hide or show a problem in a read-only world", async () => {
+    const [hidden, kept] = ["a".repeat(40), "b".repeat(40)];
+    await call(author, "post", "/dismissals", { key: hidden }).expect(204);
+    process.env.BILLING_ENABLED = "true";
+    try {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+      });
+
+      await call(author, "post", "/dismissals", { key: kept }).expect(403);
+      await call(author, "delete", `/dismissals/${hidden}`).expect(403);
+
+      expect(
+        await prisma.dismissedProblem.findMany({
+          where: { projectId },
+          select: { key: true },
+        }),
+      ).toEqual([{ key: hidden }]);
+    } finally {
+      process.env.BILLING_ENABLED = "false";
+    }
+  });
+
   it("is closed to players, and to an author viewing the world as one", async () => {
     await call(player, "get").expect(403);
     await call(owner, "get").set("Loreum-View-As", memberId).expect(403);

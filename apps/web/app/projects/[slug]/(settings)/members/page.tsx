@@ -7,16 +7,26 @@ import { useMembership } from "@/lib/members";
 
 export default function MembersPage() {
   const membership = useMembership();
-  // The Dashboard's Invite button opens the page with its form.
-  const inviting = useSearchParams().get("invite") === "1";
+  // The Dashboard's Invite button opens the page with its form, and Stripe
+  // comes back to what needed the Team plan.
+  const params = useSearchParams();
+  const inviting = params.get("invite") === "1";
+  const promoting = params.get("promote");
+  const checkoutDone = params.get("checkout") === "success";
   const router = useRouter();
   const pathname = usePathname();
-  // The form is open by now, and a reload shouldn't open it again.
+  // What they ask for is open by now, and a reload shouldn't open it again.
+  // After a checkout it waits for the plan, also over a reload.
   useEffect(() => {
-    if (inviting) router.replace(pathname);
-  }, [inviting, router, pathname]);
+    if ((inviting || promoting !== null) && !checkoutDone)
+      router.replace(pathname);
+  }, [inviting, promoting, checkoutDone, router, pathname]);
   return membership ? (
-    <MembersPanel startInviting={inviting} />
+    <MembersPanel
+      startInviting={inviting}
+      startPromoting={promoting}
+      checkoutDone={checkoutDone}
+    />
   ) : (
     // The API hides the members routes while collaboration is off.
     <p className="text-sm text-muted-foreground">

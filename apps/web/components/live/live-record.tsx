@@ -16,6 +16,7 @@ import {
   useTellEditing,
   type LivePage,
 } from "@/lib/live/live-page";
+import { cn } from "@/lib/utils";
 
 /** Where the workspace's header shows who else is on the page. */
 const HeaderSlotContext = createContext<HTMLElement | null>(null);
@@ -39,9 +40,40 @@ export function HeaderSlotProvider({
 }
 
 /**
- * The page of one record: shows who else has it open in the workspace's
- * header, and says when it was deleted.
+ * Shows who else has a record's page open in the workspace's header, and says
+ * here when the record was deleted.
  */
+export function LiveRecordStatus({
+  live,
+  className,
+}: {
+  live: Pick<LivePage, "people" | "deleted">;
+  className?: string;
+}) {
+  const slot = useContext(HeaderSlotContext);
+  return (
+    <>
+      {slot &&
+        live.people.length > 0 &&
+        createPortal(<OthersHere people={live.people} compact />, slot)}
+      {live.deleted && (
+        <p
+          role="alert"
+          className={cn(
+            "rounded-lg border border-signal/60 bg-signal/10 p-3 text-sm",
+            className,
+          )}
+        >
+          Someone deleted this while you had it open. You see its last version,
+          and it can&apos;t be saved any more. An author can restore it from the
+          world&apos;s history.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The page of one record, with its status and its forms. */
 export function LiveRecordPage({
   live,
   model,
@@ -53,7 +85,6 @@ export function LiveRecordPage({
   id: string;
   children: React.ReactNode;
 }) {
-  const slot = useContext(HeaderSlotContext);
   return (
     <LiveParts
       live={live.live}
@@ -61,19 +92,7 @@ export function LiveRecordPage({
       id={id}
       beginEditing={live.beginEditing}
     >
-      {slot &&
-        live.people.length > 0 &&
-        createPortal(<OthersHere people={live.people} compact />, slot)}
-      {live.deleted && (
-        <p
-          role="alert"
-          className="mb-6 rounded-lg border border-signal/60 bg-signal/10 p-3 text-sm"
-        >
-          Someone deleted this while you had it open. You see its last version,
-          and it can&apos;t be saved any more. An author can restore it from the
-          world&apos;s history.
-        </p>
-      )}
+      <LiveRecordStatus live={live} className="mb-6" />
       {children}
     </LiveParts>
   );

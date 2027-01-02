@@ -548,12 +548,6 @@ const phases: RoadmapPhase[] = [
     description: "Co-authors who build one world side by side.",
     items: [
       {
-        title: "Team plan",
-        description:
-          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
-        status: "planned",
-      },
-      {
         title: "Real-time co-editing",
         description:
           "Co-authors write in one text at the same time and see each other's cursors. Texts save by themselves, also after the connection was lost. Pages show what others save without a reload.",
@@ -707,16 +701,10 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "Later",
-    name: "No release chosen yet",
-    description: "Planned, without a place in the order above.",
+    version: "v0.21",
+    name: "Going back in time",
+    description: "Undo for a whole world, and a clearer relationship map.",
     items: [
-      {
-        title: "Scripts for voice actors",
-        description:
-          "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
-        status: "planned",
-      },
       {
         title: "Point-in-time restore",
         description:
@@ -728,6 +716,38 @@ const phases: RoadmapPhase[] = [
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "done",
+      },
+    ],
+  },
+  {
+    version: "v0.22",
+    name: "Teams and plans",
+    description: "Plans for people who write together.",
+    items: [
+      {
+        title: "Team plan",
+        description:
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
+        status: "done",
+      },
+      {
+        title: "Changing your plan",
+        description:
+          "Move between Pro and Team, add seats and storage, or pay by the year, and see the price with tax first",
+        status: "done",
+      },
+    ],
+  },
+  {
+    version: "Later",
+    name: "No release chosen yet",
+    description: "Planned, without a place in the order above.",
+    items: [
+      {
+        title: "Scripts for voice actors",
+        description:
+          "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
+        status: "planned",
       },
       {
         title: "Optional in-app AI",

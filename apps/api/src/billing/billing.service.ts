@@ -9,24 +9,47 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import type { PaidPlan, PlanChange } from "@loreum/types";
 import Stripe from "stripe";
+import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { AppConfig, StripeSettings } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
-import { EntitlementsService, PLAN_LIMITS } from "./entitlements.service";
+import { ADDON_BLOCK_BYTES, EntitlementsService } from "./entitlements.service";
 import { lockAccount, PlanLimitsService } from "./plan-limits.service";
-import { grantedPlan, paysForPlan, readAccountPlan } from "./account-plan";
+import { paysForPlan, PLAN_RANK, readAccountPlan } from "./account-plan";
+import { HistoryNotices } from "./history-notices";
+import {
+  type AgreedQuote,
+  type ChangeQuote,
+  earliestProration,
+  isOutdated,
+  paidPlanOf,
+  planChangedError,
+  type PlannedUpdate,
+  planUpdate,
+  quoteOf,
+  quoteOutdated,
+  TEAM_NOT_SOLD,
+} from "./plan-changes";
+import { WebhookRefusals } from "./webhook-refusals";
 import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
-  type PlanItem,
+  idOf,
+  type PendingChange,
   pricesFor,
   STRIPE_CLIENT,
   subscriptionIdOf,
   subscriptionItems,
   subscriptionState,
+  subscriptionStatus,
 } from "./stripe-subscription";
+import { FirstVatSales } from "./first-vat-sales";
+import { dollars, isMissing } from "./stripe-prices";
+import { StripeTransactions } from "./stripe-transactions";
+import { OperatorAlerts } from "../observability/operator-alerts";
 
 /** The most storage add-on blocks one account can buy (1 TB). */
 export const MAX_STORAGE_ADDON_BLOCKS = 100;
@@ -36,26 +59,12 @@ export const MAX_TEAM_SEATS = 100;
 /** The plan a checkout buys. Only Team has a number of seats to choose. */
 export type CheckoutPlan = { plan: "PRO" } | { plan: "TEAM"; seats: number };
 
-/**
- * The plan and billing period the owner was looking at when they chose a
- * change. They decide its price, so once the subscription has others the
- * change is refused (see planChanged).
- */
-export type ShownPlan = Pick<PlanItem, "plan" | "interval">;
+const NEEDS_PAID_PLAN = "This needs a paid plan.";
 
-const TEAM_NOT_SOLD = "The Team plan isn't on sale here.";
-/**
- * For a change that costs more: it is invoiced at once, waits for the
- * payment, and is dropped if that fails, so nothing unpaid is granted.
- */
-const ONCE_PAID = {
-  proration_behavior: "always_invoice",
-  payment_behavior: "pending_if_incomplete",
-} as const;
-const ADDON_BLOCK_BYTES = PLAN_LIMITS.PRO.addonBlockBytes!;
-// Each webhook transaction reads the subscription from Stripe while it holds
-// the subscription's lock; the SDK's own timeout and retries fit inside.
-const STRIPE_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+/** The storage that `blocks` add-on blocks give. */
+function addonBytes(blocks: number): bigint {
+  return BigInt(blocks) * BigInt(ADDON_BLOCK_BYTES);
+}
 
 /**
  * Stripe billing: Checkout for Pro and Team, Team seats, the customer portal,
@@ -68,10 +77,16 @@ const STRIPE_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
  * subscription's lock. Applying any event twice, or an old event after a
  * newer one, therefore writes the same state. Event ids are recorded as
  * well, in the same transaction, so a redelivered event does no work.
+ * SubscriptionReconciler reads subscriptions the same way on a schedule, for
+ * events that never arrived.
+ *
+ * Locks are always taken in one order: a subscription's, then its account's.
  */
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
+  private readonly transactions: StripeTransactions;
+  private readonly webhookRefusals: WebhookRefusals;
 
   constructor(
     private prisma: PrismaService,
@@ -79,8 +94,14 @@ export class BillingService {
     private entitlements: EntitlementsService,
     private planLimits: PlanLimitsService,
     private clock: Clock,
+    private alerts: OperatorAlerts,
+    private vatSales: FirstVatSales,
+    private history: HistoryNotices,
     @Inject(STRIPE_CLIENT) private stripe: Stripe | null,
-  ) {}
+  ) {
+    this.transactions = new StripeTransactions(prisma);
+    this.webhookRefusals = new WebhookRefusals(clock, alerts);
+  }
 
   /** Whether accounts can buy a plan here. */
   private get checkoutAvailable(): boolean {
@@ -100,12 +121,14 @@ export class BillingService {
       subscription,
       overLimit,
       membersOverLimit,
+      historyCut,
       worldAllowance,
     ] = await Promise.all([
       this.entitlements.summary(userId),
       this.prisma.subscription.findUnique({ where: { userId } }),
       this.planLimits.notice(userId),
       this.planLimits.membersNotice(userId),
+      this.history.upcomingCut(userId),
       this.planLimits.worldAllowance(userId),
     ]);
     const paid = subscription !== null && paysForPlan(subscription);
@@ -114,6 +137,7 @@ export class BillingService {
       subscription: paid
         ? {
             plan: subscription.plan,
+            seats: subscription.seats,
             status: subscription.status,
             billingInterval: subscription.billingInterval,
             currentPeriodEnd: subscription.currentPeriodEnd,
@@ -121,6 +145,13 @@ export class BillingService {
             addonBlocks: Number(
               subscription.addonStorageBytes / BigInt(ADDON_BLOCK_BYTES),
             ),
+            changePayBy:
+              subscription.changePayBy &&
+              subscription.changePayBy > this.clock.now()
+                ? subscription.changePayBy
+                : null,
+            pendingChange:
+              subscription.pendingChange as unknown as PendingChange | null,
           }
         : null,
       // The portal also shows past invoices, so it stays open after a
@@ -129,6 +160,7 @@ export class BillingService {
         this.config.billing.enabled && subscription?.externalCustomerId != null,
       overLimit,
       membersOverLimit,
+      historyCut,
       worldAllowance,
     };
   }
@@ -137,9 +169,11 @@ export class BillingService {
    * Starts a hosted Checkout for Pro or Team; resolves to the URL to send the user
    * to. The account's other open checkouts are expired first, under the
    * account's lock, so the account has one open checkout at a time and
-   * cannot pay for a plan twice from two tabs. A checkout completed in the
-   * moment before it could be expired still makes a second subscription,
-   * which the webhook cancels and refunds (see applySubscription).
+   * cannot pay for a plan twice from two tabs. A plan already bought whose
+   * event hasn't arrived is saved first, and the checkout is then refused. A
+   * checkout completed in the moment before it could be expired still makes a
+   * second subscription, which the webhook cancels and refunds (see
+   * applySubscription).
    */
   async startCheckout(
     userId: string,
@@ -153,9 +187,10 @@ export class BillingService {
     if (price === null) throw new ConflictException(TEAM_NOT_SOLD);
     const quantity = chosen.plan === "TEAM" ? chosen.seats : 1;
     const returnUrls = checkoutReturnUrls(this.config.webUrl, returnTo);
-    const session = await this.prisma.$transaction(async (tx) => {
+    await this.saveUnreportedPlan(stripe, settings, userId);
+    const session = await this.transactions.run(userId, async (tx) => {
       await lockAccount(tx, userId);
-      const customer = await this.customerFor(tx, userId, stripe);
+      const customer = await this.customerFor(tx, userId, stripe, chosen.plan);
       await this.expireOpenCheckouts(stripe, customer);
       return this.call("start a checkout", () =>
         stripe.checkout.sessions.create({
@@ -168,12 +203,24 @@ export class BillingService {
           automatic_tax: { enabled: true },
           billing_address_collection: "required",
           customer_update: { address: "auto", name: "auto" },
-          subscription_data: { metadata: { userId } },
+          // Of the payment methods turned on in Stripe, only cards (with
+          // Apple Pay and Google Pay) and Link. Stripe can't hold a later
+          // change until it is paid with a bank debit, and a bank debit would
+          // grant the plan days before its money arrives.
+          allowed_payment_method_types: ["card", "link"],
+          // Charged in USD, as the site and the account page say.
+          adaptive_pricing: { enabled: false },
+          // In flexible billing mode, which changePlan relies on, a switch
+          // between monthly and yearly keeps the day the period started.
+          subscription_data: {
+            metadata: { userId },
+            billing_mode: { type: "flexible" },
+          },
           success_url: returnUrls.success,
           cancel_url: returnUrls.cancel,
         }),
       );
-    }, STRIPE_TRANSACTION_OPTIONS);
+    });
     if (!session.url) {
       throw new BadGatewayException("Stripe did not return a checkout page.");
     }
@@ -187,7 +234,7 @@ export class BillingService {
    * yearly is changeInterval's, not the portal's.
    */
   async openPortal(userId: string): Promise<{ url: string }> {
-    const { stripe } = this.client();
+    const { stripe, settings } = this.client();
     const subscription = await this.prisma.subscription.findUnique({
       where: { userId },
       select: { externalCustomerId: true },
@@ -202,243 +249,316 @@ export class BillingService {
       stripe.billingPortal.sessions.create({
         customer,
         return_url: `${this.config.webUrl}/account#plan`,
+        ...(settings.portalConfiguration && {
+          configuration: settings.portalConfiguration,
+        }),
       }),
     );
     return { url: session.url };
   }
 
   /**
-   * Sets how many storage add-on blocks a paid subscription has, at the
-   * add-on price of the plan's interval. An outdated `shown` is refused
-   * and a repeated request changes nothing, as in setSeats. More blocks are
-   * invoiced at once, prorated, and take effect only once paid; fewer are
-   * credited against the next invoice.
+   * Stripe's page for the payment the account still owes: the one a plan
+   * change waits for, or a failed renewal. There the owner confirms it with
+   * their bank or pays with another card. The webhook then saves the result.
+   * Without an open invoice, a past-due account goes to the billing portal;
+   * any other has nothing to pay, and its row takes Stripe's state.
    */
-  async setStorageAddon(
-    userId: string,
-    blocks: number,
-    shown: ShownPlan & { blocks: number },
-  ) {
-    if (
-      !Number.isInteger(blocks) ||
-      blocks < 0 ||
-      blocks > MAX_STORAGE_ADDON_BLOCKS
-    ) {
-      throw new BadRequestException(
-        `Choose from 0 to ${MAX_STORAGE_ADDON_BLOCKS} storage blocks.`,
-      );
-    }
-    return this.changeSubscription(
-      userId,
-      "change your storage",
-      ({ planItem, addonItem }, settings) => {
-        const have = addonItem?.quantity ?? 0;
-        if (!isShown(planItem, shown)) return planChanged(planItem, have);
-        if (blocks === have) return null;
-        if (shown.blocks !== have) return planChanged(planItem, have);
-        const price = pricesFor(planItem.interval, settings).addon;
-        const items: Stripe.SubscriptionUpdateParams.Item[] =
-          blocks === 0
-            ? [{ id: addonItem!.id, deleted: true }]
-            : addonItem
-              ? [{ id: addonItem.id, price, quantity: blocks }]
-              : [{ price, quantity: blocks }];
-        return blocks > have
-          ? {
-              items,
-              ...ONCE_PAID,
-            }
-          : { items, proration_behavior: "create_prorations" };
-      },
-    );
-  }
-
-  /**
-   * Sets how many seats a Team subscription has, the owner's included.
-   * `shown` is what the owner was looking at when they chose: once the
-   * subscription differs, the change is refused, since adding to an old
-   * number could remove seats, removing from it could buy them, and another
-   * billing period has another price. A subscription that already has
-   * `seats` on the plan and period shown is left as it is, so a repeated
-   * request succeeds without a second charge. More seats are invoiced at
-   * once, prorated, and can be used once paid; fewer are credited against
-   * the next invoice, and can't go below the seats people are using.
-   */
-  async setSeats(
-    userId: string,
-    seats: number,
-    shown: ShownPlan & { seats: number },
-  ) {
-    return this.changeSubscription(
-      userId,
-      "change your seats",
-      async ({ planItem, addonItem }, _settings, tx) => {
-        const blocks = addonItem?.quantity ?? 0;
-        if (!isShown(planItem, shown)) return planChanged(planItem, blocks);
-        if (planItem.plan !== "TEAM") {
-          throw new ConflictException("Seats need the Team plan.");
-        }
-        if (seats === planItem.quantity) return null;
-        if (shown.seats !== planItem.quantity) {
-          return planChanged(planItem, blocks);
-        }
-        const items = [{ id: planItem.id, quantity: seats }];
-        if (seats > planItem.quantity) return { items, ...ONCE_PAID };
-        // Held until the new number is saved, so nobody joins in a seat
-        // that is being removed.
-        await lockAccount(tx, userId);
-        const used = 1 + (await this.entitlements.authorsInSeats(tx, userId));
-        if (seats < used) {
-          throw new ConflictException(
-            `${used} seats are in use, counting yours. Remove someone from your worlds before you remove a seat.`,
-          );
-        }
-        return { items, proration_behavior: "create_prorations" };
-      },
-    );
-  }
-
-  /**
-   * Moves a Pro subscription to Team with `seats` seats, at Team's price for
-   * the interval it is billed at. The difference is invoiced at once, and
-   * the account is on Team once it is paid. An outdated `shown` is refused,
-   * unless the subscription is what the request asked for already: then it
-   * is a repeat, and succeeds without a second charge.
-   */
-  async upgradeToTeam(userId: string, seats: number, shown: ShownPlan) {
-    return this.changeSubscription(
-      userId,
-      "move you to Team",
-      ({ planItem, addonItem }, settings) => {
-        const moved =
-          planItem.plan === "TEAM" &&
-          planItem.quantity === seats &&
-          planItem.interval === shown.interval;
-        if (moved) return null;
-        if (!isShown(planItem, shown)) {
-          return planChanged(planItem, addonItem?.quantity ?? 0);
-        }
-        if (planItem.plan === "TEAM") {
-          throw new ConflictException(
-            "You're already on the Team plan. Change its number of seats instead.",
-          );
-        }
-        const price = pricesFor(planItem.interval, settings).TEAM;
-        if (price === null) throw new ConflictException(TEAM_NOT_SOLD);
-        return {
-          items: [{ id: planItem.id, price, quantity: seats }],
-          ...ONCE_PAID,
-        };
-      },
-    );
-  }
-
-  /**
-   * Switches a paid plan between monthly and yearly billing. Team keeps its
-   * seats. The storage add-on moves to the new interval's price in the same update, keeping its
-   * blocks: a subscription's items must share one interval, so Stripe
-   * would refuse the plan's price changing alone. For that reason the
-   * customer portal does not offer the switch (see docs/DEPLOYMENT.md).
-   * Stripe starts a new billing period at the switch and invoices it at
-   * once, crediting the unused time; the switch waits for that payment.
-   */
-  async changeInterval(userId: string, interval: BillingInterval) {
-    return this.changeSubscription(
-      userId,
-      "change your billing period",
-      ({ planItem, addonItem }, settings) => {
-        if (planItem.interval === interval) return null;
-        const prices = pricesFor(interval, settings);
-        return {
-          items: [
-            {
-              id: planItem.id,
-              // A subscription on Team was read by its price, so it is set.
-              price: prices[planItem.plan]!,
-              quantity: planItem.quantity,
-            },
-            ...(addonItem
-              ? [
-                  {
-                    id: addonItem.id,
-                    price: prices.addon,
-                    quantity: addonItem.quantity ?? 0,
-                  },
-                ]
-              : []),
-          ],
-          ...ONCE_PAID,
-        };
-      },
-    );
-  }
-
-  /**
-   * Changes the account's paid subscription in Stripe and applies the
-   * result. `plan` reads the subscription as Stripe has it now, under the
-   * subscription's lock, and returns the update, null when there is nothing
-   * to change, or the refusal of a request made from outdated numbers. In
-   * the last two cases Stripe is left alone and the account's row still
-   * takes Stripe's state, so the next summary shows the numbers the request
-   * was compared with. Members and worlds the plan limits then follow the
-   * plan at once, without waiting for Stripe's event. Resolves to the
-   * account's billing summary.
-   */
-  private async changeSubscription(
-    userId: string,
-    action: string,
-    plan: (
-      items: {
-        planItem: PlanItem;
-        addonItem: Stripe.SubscriptionItem | undefined;
-      },
-      settings: StripeSettings,
-      tx: Tx,
-    ) =>
-      | Stripe.SubscriptionUpdateParams
-      | ConflictException
-      | null
-      | Promise<Stripe.SubscriptionUpdateParams | ConflictException | null>,
-  ) {
-    const { stripe, settings } = this.client();
+  async openPayment(userId: string): Promise<{ url: string }> {
+    this.client();
     const row = await this.prisma.subscription.findUnique({
       where: { userId },
+      select: { externalSubscriptionId: true },
     });
-    if (!row?.externalSubscriptionId || grantedPlan(row) === "FREE") {
-      throw new ConflictException("This needs a paid plan.");
+    const subscriptionId = row?.externalSubscriptionId;
+    if (!subscriptionId) throw new ConflictException(NEEDS_PAID_PLAN);
+    const subscription = await this.orEnded(subscriptionId, () =>
+      this.readSubscription(subscriptionId),
+    );
+    const invoice = subscription.latest_invoice;
+    if (
+      invoice &&
+      typeof invoice !== "string" &&
+      invoice.status === "open" &&
+      invoice.hosted_invoice_url
+    ) {
+      return { url: invoice.hosted_invoice_url };
     }
-    const subscriptionId = row.externalSubscriptionId;
+    if (subscriptionStatus(subscription.status) === "PAST_DUE") {
+      return this.openPortal(userId);
+    }
+    await this.syncSubscription(subscriptionId);
+    throw planChangedError("There's nothing left to pay.");
+  }
 
-    const refusal = await this.prisma.$transaction(async (tx) => {
+  /**
+   * What `change` would cost the account now. It reads Stripe without a lock
+   * or a transaction and changes nothing. A change that the account can't
+   * make is refused here already, so the owner sees why before they agree.
+   */
+  async previewChange(
+    userId: string,
+    change: PlanChange,
+    shown: PaidPlan,
+  ): Promise<ChangeQuote> {
+    const { stripe, settings } = this.client();
+    const subscriptionId = await this.paidSubscriptionOf(userId);
+    const current = await this.orEnded(subscriptionId, () =>
+      this.readSubscription(subscriptionId),
+    );
+    const planned = await this.plannedUpdate(
+      this.prisma,
+      userId,
+      change,
+      shown,
+      current,
+      settings,
+    );
+    if (planned === null) {
+      await this.syncSubscription(subscriptionId);
+      throw planChangedError("Your plan already has this change.");
+    }
+    if (planned instanceof ConflictException) {
+      await this.syncSubscription(subscriptionId);
+      throw planned;
+    }
+    return this.quote(
+      stripe,
+      current,
+      settings,
+      planned,
+      Math.max(
+        Math.floor(this.clock.now().getTime() / 1000),
+        earliestProration(current),
+      ),
+    );
+  }
+
+  /**
+   * Makes `change` to the account's paid plan, at the price in `agreed`. The
+   * subscription is read and changed under its lock, and a refused or
+   * repeated change still saves what Stripe has, so the next summary shows
+   * the numbers the request was compared with. Members and worlds the plan
+   * limits then follow the plan at once, without waiting for Stripe's event.
+   *
+   * Stripe works the price out again before the lock is taken, so that no
+   * connection waits for it: a price other than the agreed one is refused.
+   * Under the lock the subscription must still have the same latest invoice,
+   * which every paid change and renewal replaces.
+   *
+   * Seats, storage, the move to Team, and the billing period are charged at
+   * once and apply once paid: this then throws a 402 with the error code
+   * `payment_unfinished`. Stripe keeps the day the period started when the
+   * billing period changes, as subscriptions in its flexible billing mode do.
+   * A change that takes seats or storage away applies now, and can't go below
+   * the seats people are using or the storage their images use. Co-authors of
+   * an account that moves to Pro get the usual member notice.
+   *
+   * A past-due plan can't change: Stripe decides whether a subscription is
+   * paid by its latest invoice, so paying for a small change would make the
+   * plan active again with the failed renewal still unpaid.
+   */
+  async changePlan(
+    userId: string,
+    change: PlanChange,
+    shown: PaidPlan,
+    agreed: AgreedQuote,
+  ) {
+    const { stripe, settings } = this.client();
+    const subscriptionId = await this.paidSubscriptionOf(userId);
+    const pricedAt = await this.orEnded(subscriptionId, () =>
+      this.confirmPrice(userId, subscriptionId, change, shown, agreed),
+    );
+
+    // Returned rather than thrown inside the transaction, which would
+    // otherwise undo the state it saved.
+    const refusal = await this.transactions.run(userId, async (tx) => {
       await lockSubscription(tx, subscriptionId);
-      const current = await this.call("read your subscription", () =>
-        stripe.subscriptions.retrieve(subscriptionId),
+      // Held until the new number is saved, so nobody joins in a seat that
+      // is being removed.
+      if (change.change === "seats") await lockAccount(tx, userId);
+      const current = await this.readSubscription(subscriptionId);
+      const planned = await this.plannedUpdate(
+        tx,
+        userId,
+        change,
+        shown,
+        current,
+        settings,
       );
-      const { planItem, addonItem } = subscriptionItems(current, settings);
-      if (!planItem) {
-        throw new ConflictException("This needs a paid plan.");
-      }
-      const params = await plan({ planItem, addonItem }, settings, tx);
-      if (params === null || params instanceof ConflictException) {
+      if (planned === null || planned instanceof ConflictException) {
         await this.applySubscription(tx, stripe, current, settings, userId);
-        // Thrown after the transaction, which would otherwise be undone.
-        return params;
+        return planned;
       }
-      const updated = await this.call(action, () =>
-        stripe.subscriptions.update(subscriptionId, params),
+      if (pricedAt !== latestInvoiceId(current)) return quoteOutdated();
+      const updated = await this.call("change your plan", () =>
+        stripe.subscriptions.update(subscriptionId, {
+          items: planned.items,
+          ...planned.behavior,
+          ...(planned.behavior.proration_behavior !== "none" && {
+            proration_date: agreed.prorationDate,
+          }),
+          expand: ["latest_invoice"],
+        }),
       );
-      if (updated.pending_update) {
-        throw new HttpException(
-          `Your payment didn't go through, so nothing changed. Update your payment method under Manage billing and try again.`,
-          HttpStatus.PAYMENT_REQUIRED,
-        );
-      }
       await this.applySubscription(tx, stripe, updated, settings, userId);
-      return null;
-    }, STRIPE_TRANSACTION_OPTIONS);
+      return updated.pending_update ? paymentUnfinished() : null;
+    });
     await this.planLimits.reconcile(userId);
     if (refusal) throw refusal;
     return this.summary(userId);
+  }
+
+  /**
+   * Throws unless the change still costs what the owner agreed to. Resolves
+   * to the latest invoice that price was worked out after; null too when
+   * there is nothing to charge, which changePlan finds again under the lock.
+   */
+  private async confirmPrice(
+    userId: string,
+    subscriptionId: string,
+    change: PlanChange,
+    shown: PaidPlan,
+    agreed: AgreedQuote,
+  ): Promise<string | null> {
+    const { stripe, settings } = this.client();
+    const current = await this.readSubscription(subscriptionId);
+    const planned = await this.plannedUpdate(
+      this.prisma,
+      userId,
+      change,
+      shown,
+      current,
+      settings,
+    );
+    if (planned === null || planned instanceof ConflictException) return null;
+    if (isOutdated(agreed, current, this.clock.now())) throw quoteOutdated();
+    const price = await this.quote(
+      stripe,
+      current,
+      settings,
+      planned,
+      agreed.prorationDate,
+    );
+    if (price.dueNow !== agreed.dueNow || price.credit !== agreed.credit) {
+      throw quoteOutdated();
+    }
+    return latestInvoiceId(current);
+  }
+
+  /** The Stripe subscription the account pays for its plan with. */
+  private async paidSubscriptionOf(userId: string): Promise<string> {
+    const row = await this.prisma.subscription.findUnique({
+      where: { userId },
+    });
+    if (!row?.externalSubscriptionId || !paysForPlan(row)) {
+      throw new ConflictException(NEEDS_PAID_PLAN);
+    }
+    return row.externalSubscriptionId;
+  }
+
+  /**
+   * Runs work on the account's subscription. When Stripe doesn't have the
+   * subscription, the plan ends and the request is refused.
+   */
+  private async orEnded<T>(
+    subscriptionId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof SubscriptionMissing)) throw error;
+      if (!(await this.endMissingSubscription(subscriptionId))) throw error;
+      throw planChangedError("Your plan has ended.");
+    }
+  }
+
+  /** planUpdate, with the refusals that depend on the account's state. */
+  private async plannedUpdate(
+    db: Tx,
+    userId: string,
+    change: PlanChange,
+    shown: PaidPlan,
+    current: Stripe.Subscription,
+    settings: StripeSettings,
+  ): Promise<PlannedUpdate | ConflictException | null> {
+    const status = subscriptionStatus(current.status);
+    if (status === "CANCELED" || !paidPlanOf(current, settings)) {
+      return new ConflictException(NEEDS_PAID_PLAN);
+    }
+    const planned = planUpdate(change, shown, current, settings);
+    if (planned === null || planned instanceof ConflictException) {
+      return planned;
+    }
+    if (status === "PAST_DUE") {
+      return new ConflictException(
+        "Your last payment didn't go through. Pay it before you change your plan.",
+      );
+    }
+    if (planned.takesAway) {
+      await this.assertNotInUse(db, userId, change, planned.target);
+    }
+    return planned;
+  }
+
+  private async assertNotInUse(
+    db: Tx,
+    userId: string,
+    change: PlanChange,
+    target: PaidPlan,
+  ): Promise<void> {
+    if (change.change === "seats") {
+      const used = 1 + (await this.entitlements.authorsInSeats(db, userId));
+      const { complimentary } = await this.entitlements.accountPlan(userId, db);
+      const given = complimentary?.plan === "TEAM" ? complimentary.seats : 0;
+      if (Math.max(target.seats, given) < used) {
+        throw new ConflictException(
+          `${used} seats are in use, counting yours. Remove someone on a world's Members page first.`,
+        );
+      }
+    }
+    await this.entitlements.assertImagesFit(db, userId, {
+      plan: target.plan,
+      seats: target.seats,
+      addonStorageBytes: addonBytes(target.blocks),
+    });
+  }
+
+  /** What Stripe would charge or credit for the update now. */
+  private async quote(
+    stripe: Stripe,
+    subscription: Stripe.Subscription,
+    settings: StripeSettings,
+    { items, behavior }: PlannedUpdate,
+    prorationDate: number,
+  ): Promise<ChangeQuote> {
+    const { currentPeriodEnd, cancelAtPeriodEnd } = subscriptionState(
+      subscription,
+      settings,
+    );
+    const renewsAt = cancelAtPeriodEnd ? null : currentPeriodEnd;
+    if (behavior.proration_behavior === "none") {
+      return {
+        prorationDate,
+        dueNow: 0,
+        tax: 0,
+        creditUsed: 0,
+        credit: 0,
+        renewsAt,
+      };
+    }
+    const invoice = await this.call("work out the price", () =>
+      stripe.invoices.createPreview({
+        subscription: subscription.id,
+        subscription_details: {
+          items,
+          proration_behavior: behavior.proration_behavior,
+          proration_date: prorationDate,
+        },
+      }),
+    );
+    return quoteOf(invoice, prorationDate, renewsAt);
   }
 
   /**
@@ -462,37 +582,348 @@ export class BillingService {
         settings.webhookSecret,
       );
     } catch {
+      this.webhookRefusals.refused();
       throw new BadRequestException("The webhook signature does not match.");
     }
     // A test-mode event can't carry a live signature, but an endpoint set
     // up in the wrong mode would; refuse it before it changes any account.
     if (event.livemode !== settings.livemode) {
+      this.webhookRefusals.refused();
       throw new BadRequestException(
         `This API uses a ${settings.livemode ? "live" : "test"} Stripe key and refuses ${event.livemode ? "live" : "test"} events.`,
       );
     }
+    this.webhookRefusals.accepted();
+    if (event.type === "charge.dispute.created") {
+      await this.endDisputedPlan(stripe, settings, event, event.data.object);
+      return;
+    }
+    if (event.type === "invoice.finalization_failed") {
+      this.alertUnfinishedInvoice(event.data.object);
+    }
     const subscriptionId = subscriptionIdOf(event);
-    if (subscriptionId === null) return;
+    if (subscriptionId !== null) {
+      await this.syncSubscription(subscriptionId, event);
+    }
+  }
 
-    const userId = await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.stripeEvent.createMany({
-        data: [{ id: event.id, type: event.type }],
-        skipDuplicates: true,
-      });
-      if (count === 0) return null;
-      await lockSubscription(tx, subscriptionId);
-      const subscription = await this.call("read a subscription", () =>
-        stripe.subscriptions.retrieve(subscriptionId),
-      );
-      return this.applySubscription(
-        tx,
-        stripe,
-        subscription,
-        settings,
-        checkoutUserIdOf(event),
-      );
-    }, STRIPE_TRANSACTION_OPTIONS);
+  /**
+   * Reads a subscription from Stripe as it is now and saves it to its
+   * account. With an event, does nothing when that event was handled before.
+   * Throws SubscriptionMissing when Stripe doesn't have it; see
+   * endMissingSubscription.
+   */
+  async syncSubscription(
+    subscriptionId: string,
+    event?: Stripe.Event,
+  ): Promise<void> {
+    const { stripe, settings } = this.client();
+    let firstVatSale = false;
+    let unpaidInvoice: string | null = null;
+    const userId = await this.transactions.run(
+      subscriptionId,
+      async (tx) => {
+        if (event && !(await isNewEvent(tx, event))) return null;
+        await lockSubscription(tx, subscriptionId);
+        const subscription = await this.readSubscription(subscriptionId);
+        const invoice = subscription.latest_invoice;
+        if (invoice && typeof invoice !== "string") {
+          firstVatSale = await this.vatSales.record(tx, invoice);
+          if (subscription.status === "canceled" && invoice.status === "open") {
+            unpaidInvoice = invoice.id;
+          }
+        }
+        return this.applySubscription(
+          tx,
+          stripe,
+          subscription,
+          settings,
+          event ? checkoutUserIdOf(event) : null,
+        );
+      },
+      { fromStripe: event !== undefined },
+    );
+    if (firstVatSale) await this.vatSales.notify();
+    if (userId && unpaidInvoice) {
+      await this.voidInvoice(stripe, unpaidInvoice, subscriptionId);
+    }
     if (userId) await this.planLimits.reconcile(userId);
+  }
+
+  /** The subscription as Stripe has it now, with its latest invoice. */
+  private async readSubscription(
+    subscriptionId: string,
+  ): Promise<Stripe.Subscription> {
+    const { stripe } = this.client();
+    return this.call("read your subscription", async () => {
+      try {
+        return await stripe.subscriptions.retrieve(subscriptionId, {
+          expand: ["latest_invoice"],
+        });
+      } catch (error) {
+        if (isMissing(error)) throw new SubscriptionMissing();
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Ends the plan of an account whose subscription Stripe doesn't have,
+   * which no event would ever end. A key for another Stripe account or mode
+   * finds no subscription either, so the account's customer must be there,
+   * even if only as a deleted one. Resolves to whether the plan ended; either
+   * way the operators are told.
+   */
+  async endMissingSubscription(subscriptionId: string): Promise<boolean> {
+    const { stripe } = this.client();
+    const row = await this.prisma.subscription.findFirst({
+      where: {
+        externalSubscriptionId: subscriptionId,
+        status: { not: "CANCELED" },
+      },
+      select: { userId: true, externalCustomerId: true },
+    });
+    if (!row) return false;
+    const { userId, externalCustomerId: customer } = row;
+    const sameStripeAccount =
+      customer !== null &&
+      (await this.call("read a customer", async () => {
+        try {
+          await stripe.customers.retrieve(customer);
+          return true;
+        } catch (error) {
+          if (isMissing(error)) return false;
+          throw error;
+        }
+      }));
+    if (!sameStripeAccount) {
+      await this.prisma.subscription.updateMany({
+        where: { userId, externalSubscriptionId: subscriptionId },
+        data: { stripeCheckedAt: this.clock.now() },
+      });
+      await this.alerts.raiseOnce(
+        `missing customer ${subscriptionId}`,
+        `Stripe has neither the subscription ${subscriptionId} of account ${userId} nor its customer, so Loreum left the plan as it was. Check that STRIPE_SECRET_KEY is for the right Stripe account and mode.`,
+      );
+      return false;
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await lockSubscription(tx, subscriptionId);
+      await lockAccount(tx, userId);
+      await tx.subscription.updateMany({
+        where: { userId, externalSubscriptionId: subscriptionId },
+        data: {
+          status: "CANCELED",
+          cancelAtPeriodEnd: false,
+          changePayBy: null,
+          pendingChange: Prisma.DbNull,
+          pastDueSince: null,
+          stripeCheckedAt: this.clock.now(),
+        },
+      });
+    });
+    await this.alerts.raiseOnce(
+      `missing subscription ${subscriptionId}`,
+      `Stripe doesn't have the subscription ${subscriptionId} of account ${userId}, so Loreum ended the plan. If the customer still pays, find their subscription in Stripe.`,
+    );
+    await this.planLimits.reconcile(userId);
+    return true;
+  }
+
+  /**
+   * Voids the invoice left unpaid by a subscription that ended. Stripe
+   * leaves it open, so the link in its emails would still take a payment
+   * and give no plan. Runs after the plan's end is saved, and a failure is
+   * left to the operators, so it can't keep the plan running.
+   */
+  private async voidInvoice(
+    stripe: Stripe,
+    invoiceId: string,
+    subscriptionId: string,
+  ): Promise<void> {
+    try {
+      await this.call("void an unpaid invoice", () =>
+        stripe.invoices.voidInvoice(invoiceId),
+      );
+    } catch {
+      this.alerts.raise(
+        `unpaid invoice ${invoiceId}`,
+        `Stripe subscription ${subscriptionId} ended with its invoice ${invoiceId} unpaid, and Loreum couldn't void it. Void it in Stripe, so the customer can't pay for a plan that ended.`,
+      );
+    }
+  }
+
+  /**
+   * Ends the subscription whose payment was disputed, since the customer's
+   * bank takes the money back, and tells the operators, who have until a
+   * deadline to answer in Stripe. The account then gets the same notices as
+   * when any plan ends. A dispute of a payment that no subscription's invoice
+   * was paid with ends nothing. The event is recorded with the change, so one
+   * that arrives twice does nothing the second time, and one that failed is
+   * done again.
+   */
+  private async endDisputedPlan(
+    stripe: Stripe,
+    settings: StripeSettings,
+    event: Stripe.Event,
+    dispute: Stripe.Dispute,
+  ): Promise<void> {
+    const handled = await this.prisma.stripeEvent.count({
+      where: { id: event.id },
+    });
+    if (handled > 0) return;
+    let outcome = "It isn't for a subscription Loreum knows.";
+    let userId: string | null = null;
+    try {
+      const id = await this.disputedSubscription(stripe, dispute);
+      if (id === null) {
+        if (!(await isNewEvent(this.prisma, event))) return;
+      } else {
+        const ended = await this.transactions.run(
+          id,
+          async (tx) => {
+            if (!(await isNewEvent(tx, event))) return null;
+            await lockSubscription(tx, id);
+            let current = await this.readSubscription(id);
+            const live = current.status !== "canceled";
+            if (live) {
+              current = await this.call("end a disputed plan", () =>
+                stripe.subscriptions.cancel(id, { prorate: false }),
+              );
+            }
+            return {
+              live,
+              userId: await this.applySubscription(
+                tx,
+                stripe,
+                current,
+                settings,
+                null,
+              ),
+            };
+          },
+          { fromStripe: true },
+        );
+        if (!ended) return;
+        userId = ended.userId;
+        outcome = ended.live
+          ? `Loreum ended subscription ${id}.`
+          : `Subscription ${id} had already ended.`;
+      }
+    } catch (error) {
+      this.alertDispute(
+        dispute,
+        "Loreum couldn't end the plan yet. Check in Stripe that its subscription is canceled.",
+      );
+      throw error;
+    }
+    this.alertDispute(dispute, outcome);
+    if (userId) await this.planLimits.reconcile(userId);
+  }
+
+  /** The subscription whose invoice the disputed payment paid. */
+  private async disputedSubscription(
+    stripe: Stripe,
+    dispute: Stripe.Dispute,
+  ): Promise<string | null> {
+    if (!dispute.payment_intent) return null;
+    const paymentIntent = idOf(dispute.payment_intent);
+    const payments = await this.call("read a disputed payment", () =>
+      stripe.invoicePayments.list({
+        payment: { type: "payment_intent", payment_intent: paymentIntent },
+        limit: 1,
+        expand: ["data.invoice"],
+      }),
+    );
+    const invoice = payments.data[0]?.invoice;
+    if (!invoice || typeof invoice === "string" || invoice.deleted) return null;
+    const subscription = invoice.parent?.subscription_details?.subscription;
+    return subscription ? idOf(subscription) : null;
+  }
+
+  private alertDispute(dispute: Stripe.Dispute, outcome: string): void {
+    const amount =
+      dispute.currency === "usd"
+        ? dollars(dispute.amount)
+        : `${dispute.amount} ${dispute.currency.toUpperCase()} (in its smallest unit)`;
+    const due = dispute.evidence_details.due_by;
+    this.alerts.raise(
+      `payment dispute ${dispute.id}`,
+      `A customer disputed a payment of ${amount}. Reason: ${dispute.reason}. ` +
+        (due
+          ? `Answer it in Stripe by ${new Date(due * 1000).toISOString().slice(0, 10)}. `
+          : "") +
+        outcome,
+    );
+  }
+
+  /**
+   * Stripe couldn't finish an invoice, such as when it can't work out the
+   * tax. It doesn't charge the customer until someone fixes the cause, and
+   * leaves the subscription active meanwhile. Stripe's message can repeat
+   * customer details, so only its code is passed on.
+   */
+  private alertUnfinishedInvoice(invoice: Stripe.Invoice): void {
+    const reason = invoice.last_finalization_error?.code ?? "unknown";
+    this.alerts.raise(
+      `invoice Stripe can't finish ${invoice.id}`,
+      `Stripe couldn't finish invoice ${invoice.id} (reason: ${reason}), so the customer isn't charged and the plan goes on unpaid. Open the invoice in Stripe, fix the cause, and finalize it.`,
+    );
+  }
+
+  /**
+   * Before a checkout, finds out whether the account already bought a plan
+   * that Loreum hasn't heard about, or its plan ended, and saves it. A
+   * customer deleted in Stripe is forgotten, so the checkout makes a new one.
+   */
+  private async saveUnreportedPlan(
+    stripe: Stripe,
+    settings: StripeSettings,
+    userId: string,
+  ): Promise<void> {
+    const row = await this.prisma.subscription.findUnique({
+      where: { userId },
+    });
+    const customer = row?.externalCustomerId;
+    if (row && paysForPlan(row)) {
+      await this.syncOrEnd(row.externalSubscriptionId!);
+      return;
+    }
+    if (!customer) return;
+    const exists = await this.call("start a checkout", async () => {
+      try {
+        return !(await stripe.customers.retrieve(customer)).deleted;
+      } catch (error) {
+        if (isMissing(error)) return false;
+        throw error;
+      }
+    });
+    if (!exists) {
+      await this.prisma.subscription.updateMany({
+        where: { userId, externalCustomerId: customer },
+        data: { externalCustomerId: null },
+      });
+      return;
+    }
+    // Without a status, Stripe lists every subscription that isn't canceled.
+    const { data } = await this.call("start a checkout", () =>
+      stripe.subscriptions.list({ customer, limit: 100 }),
+    );
+    for (const subscription of data) {
+      if (subscriptionState(subscription, settings).status !== "CANCELED") {
+        await this.syncSubscription(subscription.id);
+      }
+    }
+  }
+
+  /** Saves a subscription as Stripe has it, or ends one it doesn't have. */
+  private async syncOrEnd(subscriptionId: string): Promise<void> {
+    try {
+      await this.syncSubscription(subscriptionId);
+    } catch (error) {
+      if (!(error instanceof SubscriptionMissing)) throw error;
+      if (!(await this.endMissingSubscription(subscriptionId))) throw error;
+    }
   }
 
   /**
@@ -535,17 +966,42 @@ export class BillingService {
             where: { id: candidate },
             select: { id: true },
           });
+    const state = subscriptionState(subscription, settings);
     if (!user) {
-      this.logger.warn(
-        `Stripe subscription ${subscription.id} belongs to no Loreum account; ignored`,
-      );
+      if (state.status === "CANCELED") {
+        this.logger.warn(
+          `Stripe subscription ${subscription.id} belongs to no Loreum account; ignored`,
+        );
+      } else {
+        this.alerts.raise(
+          `subscription without an account ${subscription.id}`,
+          `Stripe subscription ${subscription.id} is charged for a Loreum plan and belongs to no Loreum account. Cancel and refund it in Stripe, or find out whose it is.`,
+        );
+      }
       return null;
     }
     const userId = user.id;
     await lockAccount(tx, userId);
 
-    const state = subscriptionState(subscription, settings);
+    const stripeCheckedAt = this.clock.now();
     const existing = await tx.subscription.findUnique({ where: { userId } });
+    if (
+      subscriptionStatus(subscription.status) !== "CANCELED" &&
+      !subscriptionItems(subscription, settings).planItem
+    ) {
+      // The customer is still charged, at a price this server isn't set up
+      // with, such as one replaced in the settings. Taking the plan away
+      // would be wrong, so it stays as it was until an operator looks.
+      this.alerts.raise(
+        `subscription with an unknown price ${subscription.id}`,
+        `Stripe subscription ${subscription.id} of account ${userId} is charged at a price that isn't in the STRIPE_PRICE_* settings, so Loreum can't tell its plan and left the account as it was.`,
+      );
+      await tx.subscription.updateMany({
+        where: { userId, externalSubscriptionId: subscription.id },
+        data: { stripeCheckedAt },
+      });
+      return userId;
+    }
     if (
       existing?.externalSubscriptionId &&
       existing.externalSubscriptionId !== subscription.id
@@ -555,10 +1011,15 @@ export class BillingService {
         // The row can trail Stripe: when its subscription has ended and
         // that event is still on its way, this one replaces it.
         const keptId = existing.externalSubscriptionId;
-        const kept = await this.call("read a subscription", () =>
-          stripe.subscriptions.retrieve(keptId),
-        );
-        if (subscriptionState(kept, settings).status !== "CANCELED") {
+        const kept = await this.call("read a subscription", async () => {
+          try {
+            return await stripe.subscriptions.retrieve(keptId);
+          } catch (error) {
+            if (isMissing(error)) return null;
+            throw error;
+          }
+        });
+        if (kept && subscriptionStatus(kept.status) !== "CANCELED") {
           await this.cancelDuplicate(stripe, subscription, userId, keptId);
           return userId;
         }
@@ -575,7 +1036,18 @@ export class BillingService {
       currentPeriodEnd: state.currentPeriodEnd,
       cancelAtPeriodEnd: state.cancelAtPeriodEnd,
       billingInterval: state.billingInterval,
-      addonStorageBytes: BigInt(state.addonBlocks) * BigInt(ADDON_BLOCK_BYTES),
+      changePayBy: state.changePayBy,
+      pendingChange: state.pendingChange
+        ? { ...state.pendingChange }
+        : Prisma.DbNull,
+      pastDueSince:
+        state.status === "PAST_DUE"
+          ? ((existing?.externalSubscriptionId === subscription.id
+              ? existing.pastDueSince
+              : null) ?? stripeCheckedAt)
+          : null,
+      stripeCheckedAt,
+      addonStorageBytes: addonBytes(state.addonBlocks),
     };
     await tx.subscription.upsert({
       where: { userId },
@@ -638,8 +1110,9 @@ export class BillingService {
     if (!target) {
       // A payment recorded outside Stripe's own processing (a payment
       // record) has nothing Stripe can refund.
-      this.logger.error(
-        `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand`,
+      this.alerts.raise(
+        `refund by hand ${subscriptionId}`,
+        `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand.`,
       );
       return;
     }
@@ -670,24 +1143,26 @@ export class BillingService {
 
   /**
    * The account's Stripe customer, created on its first checkout and kept
-   * on its Subscription row. Refuses an account on a complimentary plan,
-   * which has nothing to pay for, and one that already pays, which changes
-   * its plan on the account page instead. Call holding the account's lock.
+   * on its Subscription row. Refuses an account whose complimentary plan
+   * covers `plan`, which has nothing to pay for, and one that already pays,
+   * which changes its plan on the account page instead. Call holding the
+   * account's lock.
    */
   private async customerFor(
     tx: Tx,
     userId: string,
     stripe: Stripe,
+    plan: CheckoutPlan["plan"],
   ): Promise<string> {
     const { complimentary, subscription: row } = await readAccountPlan(
       tx,
       userId,
       this.clock.now(),
     );
-    if (complimentary) {
+    if (complimentary && PLAN_RANK[complimentary.plan] >= PLAN_RANK[plan]) {
       throw new ConflictException(complimentaryCheckoutMessage(complimentary));
     }
-    if (row && row.externalSubscriptionId && grantedPlan(row) !== "FREE") {
+    if (paysForPlan(row)) {
       throw new ConflictException(
         "You already have a paid plan. Change it on your account page.",
       );
@@ -697,16 +1172,15 @@ export class BillingService {
       where: { id: userId },
       select: { email: true, name: true },
     });
+    // No idempotency key of our own: Stripe refuses a reused key for 24 hours
+    // once the email or name differs. A customer whose id isn't saved because
+    // the transaction failed has no subscription, and costs nothing.
     const customer = await this.call("set up your billing account", () =>
-      stripe.customers.create(
-        {
-          email: user.email,
-          ...(user.name && { name: user.name }),
-          metadata: { userId },
-        },
-        // A retry within Stripe's 24 hours returns the same customer.
-        { idempotencyKey: `loreum-customer-${userId}` },
-      ),
+      stripe.customers.create({
+        email: user.email,
+        ...(user.name && { name: user.name }),
+        metadata: { userId },
+      }),
     );
     await tx.subscription.upsert({
       where: { userId },
@@ -815,32 +1289,43 @@ function complimentaryCheckoutMessage(complimentary: {
   return `You're on a complimentary ${plan} plan${until}, so there's nothing to pay for. You can subscribe once it ends.`;
 }
 
-function isShown(planItem: PlanItem, shown: ShownPlan): boolean {
-  return planItem.plan === shown.plan && planItem.interval === shown.interval;
+/**
+ * Stripe answered that it has no such subscription. To a client this is the
+ * same failure as any other answer from Stripe.
+ */
+export class SubscriptionMissing extends BadGatewayException {
+  constructor() {
+    super("Stripe couldn't read your subscription just now.");
+  }
+}
+
+function latestInvoiceId(subscription: Stripe.Subscription): string | null {
+  return subscription.latest_invoice ? idOf(subscription.latest_invoice) : null;
 }
 
 /**
- * Refuses a change chosen from an outdated page. The web app knows it by its
- * `error` code, and loads the plan again before it shows the message.
+ * The answer to a change that waits for the owner to pay. The web app loads
+ * the plan again, and the account page then offers Stripe's payment page.
  */
-function planChanged(planItem: PlanItem, blocks: number): ConflictException {
-  const seats =
-    planItem.plan === "TEAM"
-      ? `${planItem.quantity} ${planItem.quantity === 1 ? "seat" : "seats"} and `
-      : "";
-  const storage =
-    blocks === 0
-      ? "no extra storage"
-      : `${blocks} ${blocks === 1 ? "block" : "blocks"} of extra storage`;
-  return new ConflictException({
-    statusCode: HttpStatus.CONFLICT,
-    error: "plan_changed",
-    message: `Your plan changed since this page loaded, so nothing was changed now. It's ${planItem.plan === "TEAM" ? "Team" : "Pro"}, billed ${planItem.interval === "year" ? "yearly" : "monthly"}, with ${seats}${storage}. Check the price, then try again.`,
-  });
+function paymentUnfinished(): HttpException {
+  return new HttpException(
+    {
+      statusCode: HttpStatus.PAYMENT_REQUIRED,
+      error: "payment_unfinished",
+      message:
+        "Your plan changes once the payment goes through. Finish it on your account page.",
+    },
+    HttpStatus.PAYMENT_REQUIRED,
+  );
 }
 
-function idOf(value: string | { id: string }): string {
-  return typeof value === "string" ? value : value.id;
+/** Records a webhook event; false when it was recorded before. */
+async function isNewEvent(db: Tx, event: Stripe.Event): Promise<boolean> {
+  const { count } = await db.stripeEvent.createMany({
+    data: [{ id: event.id, type: event.type }],
+    skipDuplicates: true,
+  });
+  return count > 0;
 }
 
 /**

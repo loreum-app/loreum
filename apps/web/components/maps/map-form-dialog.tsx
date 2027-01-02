@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import type { MapPlace, MapSummary } from "@loreum/types";
+import type { MapPlace, MapSummary, UpdateMapRequest } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import {
@@ -16,13 +16,15 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { api, ApiError } from "@/lib/api";
 import { ACCEPTED_IMAGE_TYPES, uploadImage } from "@/lib/images";
+import { changedMeanwhile, isChangedMeanwhile } from "@/lib/live/live-page";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 
 /**
  * Creates a map, or edits one when `map` is given: its name, its image, and
  * the place it shows. A new image is uploaded when the form is saved. The
  * form starts from `map` on mount, so give the dialog a new `key` for each
- * open.
+ * open. Only what was changed in it is saved, and not over a value that
+ * someone else changed while it was open.
  */
 export function MapFormDialog({
   open,
@@ -31,6 +33,7 @@ export function MapFormDialog({
   locations,
   map,
   onSaved,
+  onOutdated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -39,17 +42,20 @@ export function MapFormDialog({
   locations: MapPlace[];
   map?: MapSummary;
   onSaved: (map: MapSummary) => void;
+  /** Reads `map` again, after a save was refused because it changed. */
+  onOutdated?: () => Promise<MapSummary>;
 }) {
   const id = useId();
+  const [opened, setOpened] = useState(map);
   const [name, setName] = useState(map?.name ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [locationSlug, setLocationSlug] = useState(map?.location?.slug ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty =
-    name !== (map?.name ?? "") ||
+    name !== (opened?.name ?? "") ||
     file !== null ||
-    locationSlug !== (map?.location?.slug ?? "");
+    locationSlug !== (opened?.location?.slug ?? "");
   const guardedOpenChange = useDialogCloseGuard(open, dirty, onOpenChange);
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -74,16 +80,32 @@ export function MapFormDialog({
           : `/projects/${projectSlug}/maps`,
         {
           method: map ? "PATCH" : "POST",
-          body: JSON.stringify({
-            name: name.trim(),
-            ...(imageId && { imageId }),
-            locationSlug: locationSlug || (map ? null : undefined),
-          }),
+          body: JSON.stringify(
+            opened
+              ? changesOf(opened, name.trim(), locationSlug, imageId)
+              : {
+                  name: name.trim(),
+                  imageId,
+                  locationSlug: locationSlug || undefined,
+                },
+          ),
         },
       );
       onSaved(saved);
       onOpenChange(false);
     } catch (err) {
+      if (opened && onOutdated && isChangedMeanwhile(err)) {
+        // What they typed stays, and saving again replaces the newer value.
+        const now = await onOutdated().catch(() => null);
+        if (now) {
+          if (name.trim() === opened.name) setName(now.name);
+          if (locationSlug === (opened.location?.slug ?? ""))
+            setLocationSlug(now.location?.slug ?? "");
+          setOpened(now);
+          setError(changedMeanwhile().message);
+          return;
+        }
+      }
       setError(
         err instanceof ApiError
           ? `Couldn't save the map: ${err.message}`
@@ -169,4 +191,28 @@ export function MapFormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The fields of a map that its form changed, and the values they replace. */
+function changesOf(
+  opened: MapSummary,
+  name: string,
+  locationSlug: string,
+  imageId: string | undefined,
+): UpdateMapRequest {
+  const changes: UpdateMapRequest = {};
+  const expected: Record<string, unknown> = {};
+  if (name !== opened.name) {
+    changes.name = name;
+    expected.name = opened.name;
+  }
+  if (imageId) {
+    changes.imageId = imageId;
+    expected.imageId = opened.imageId;
+  }
+  if (locationSlug !== (opened.location?.slug ?? "")) {
+    changes.locationSlug = locationSlug || null;
+    expected.location = opened.location && { id: opened.location.id };
+  }
+  return { ...changes, expected };
 }

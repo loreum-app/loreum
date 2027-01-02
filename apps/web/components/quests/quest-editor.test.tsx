@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -6,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Quest } from "@loreum/types";
+import type { Quest, QuestFlowChange } from "@loreum/types";
 import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
 import { WorldProvider } from "@/components/quests/test-world";
 import { applyChange } from "@/lib/quests/changes";
@@ -17,7 +18,13 @@ import {
   quietRelay,
   yesNo,
 } from "@/lib/quests/test-fixtures";
+import { tellChanged } from "@/lib/testing/live-connection";
 import { QuestEditor } from "./quest-editor";
+
+vi.mock(
+  "@/lib/live/live-connection",
+  () => import("@/lib/testing/live-connection"),
+);
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
@@ -99,9 +106,9 @@ beforeEach(() => {
   });
 });
 
-async function renderEditor({ readOnly = false } = {}) {
+async function renderEditor({ readOnly = false, liveUpdates = false } = {}) {
   render(
-    <WorldProvider readOnly={readOnly}>
+    <WorldProvider readOnly={readOnly} liveUpdates={liveUpdates}>
       <QuestEditor initial={stored} followAddress={() => undefined} />
     </WorldProvider>,
   );
@@ -111,6 +118,53 @@ async function renderEditor({ readOnly = false } = {}) {
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+describe("a quest that two authors have open", () => {
+  const theirs = (flow: QuestFlowChange) => {
+    stored = applyChange(stored, { kind: "flow", flow }, nothing);
+  };
+
+  it("shows a card that the other author renamed, without a reload", async () => {
+    await renderEditor({ liveUpdates: true });
+    theirs({ nodes: [{ id: "fly", title: "Row to Relay Nine" }] });
+
+    await act(async () => tellChanged());
+
+    expect(
+      await screen.findByRole("button", { name: /Step\s?Row to Relay Nine/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("doesn't put back a title that was saved here and then changed by the other author", async () => {
+    await renderEditor({ liveUpdates: true });
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Mine" } });
+    fireEvent(window, new Event("pagehide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    theirs({ nodes: [{ id: "fly", title: "Theirs" }] });
+    await act(async () => tellChanged());
+
+    fireEvent.blur(title);
+
+    expect(title).toHaveValue("Theirs");
+    expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Mine" }] }]);
+  });
+
+  it("says that the other author deleted it", async () => {
+    await renderEditor({ liveUpdates: true });
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.endsWith("/quests")) return [] as never;
+      throw new ApiError(404, null, "Quest not found");
+    });
+
+    await act(async () => tellChanged());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Someone deleted this while you had it open.",
+    );
+  });
+});
 
 describe("a quest on a phone", () => {
   it("lists every card in reading order with where its paths lead", async () => {

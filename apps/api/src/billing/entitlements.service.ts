@@ -1,9 +1,15 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   PayloadTooLargeException,
 } from "@nestjs/common";
-import { Plan, type Prisma } from "../../generated/prisma/client";
+import type { PaidPlan } from "@loreum/types";
+import {
+  Plan,
+  type Prisma,
+  type Subscription,
+} from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { assertNotPaused } from "../audit/world-pause";
 import { Clock } from "../common/clock";
@@ -16,8 +22,9 @@ import {
   paysForPlan,
   PlanSource,
   readAccountPlan,
+  resolveAccountPlan,
 } from "./account-plan";
-import type { BillingInterval } from "./stripe-subscription";
+import { readHistoryPlan } from "./history-retention";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
 
@@ -26,8 +33,11 @@ export interface MemberAllowance {
   billingEnabled: boolean;
   plan: Plan;
   planSource: PlanSource;
-  /** How often a plan bought through Stripe is billed; null for any other. */
-  billingInterval: BillingInterval | null;
+  /**
+   * The plan the owner pays for through Stripe, which a complimentary plan
+   * can hide; null without one.
+   */
+  paidPlan: PaidPlan | null;
   /** Whether the owner has the Team plan or could buy it here. */
   teamPlanAvailable: boolean;
   /** Whether the owner's plan has seats for Authors/GMs besides themselves. */
@@ -116,7 +126,7 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
 export interface ImageStorageUsage {
   usedBytes: number;
   limitBytes: number;
-  /** "override": set by an admin; "plan": the plan, seats, and add-ons. */
+  /** "override": set by an admin, above what "plan" gives: the plan, seats, and add-ons. */
   source: "override" | "plan";
 }
 
@@ -132,8 +142,39 @@ export function formatBytes(bytes: number): string {
   return `${Math.ceil(bytes / 1024)} KB`;
 }
 
+/**
+ * Ends a message about full storage: deleting an image frees nothing until
+ * the world's history can no longer bring it back.
+ */
+const REMOVED_IMAGES_COUNT =
+  "Images you remove keep counting while your history can restore them.";
+
+/** Shown to everyone who can open the world, its owner included. */
 export const WORLD_READ_ONLY_MESSAGE =
-  "This world is read-only because your plan includes fewer worlds than you have. Upgrade to Pro, or choose this world as the one you keep editing on your account page.";
+  "This world is read-only because its owner's plan covers fewer worlds than they have. The owner can upgrade or choose this world on their account page.";
+
+/** The size of the storage add-on's blocks, the same on every paid plan. */
+export const ADDON_BLOCK_BYTES = PLAN_LIMITS.PRO.addonBlockBytes!;
+
+/** The plan that a subscription row pays for; null when it pays for none. */
+function paidPlanIn(subscription: Subscription | null): PaidPlan | null {
+  if (!subscription || !paysForPlan(subscription)) return null;
+  const { plan, seats, billingInterval, addonStorageBytes } = subscription;
+  if (plan === "FREE") return null;
+  return {
+    plan,
+    interval: billingInterval === "year" ? "year" : "month",
+    seats,
+    blocks: Number(addonStorageBytes / BigInt(ADDON_BLOCK_BYTES)),
+  };
+}
+
+/** Like formatBytes, but never less than `bytes`, for an amount to free. */
+function formatBytesUp(bytes: number): string {
+  return formatBytes(
+    bytes >= GB ? (Math.ceil((bytes / GB) * 10) / 10) * GB : bytes,
+  );
+}
 
 /** The plan everyone is treated as while billing is disabled. */
 const UNGATED_PLAN: Plan = "TEAM";
@@ -249,8 +290,23 @@ export class EntitlementsService {
     }
   }
 
+  /**
+   * The limits that apply right now. Change history is kept by the account's
+   * earlier plan for a while after the plan drops (see HistoryNotices).
+   */
   async limits(userId: string): Promise<PlanLimits> {
-    return PLAN_LIMITS[await this.getEffectivePlan(userId)];
+    const plan = await this.getEffectivePlan(userId);
+    if (!this.enabled) return PLAN_LIMITS[plan];
+    const history =
+      PLAN_LIMITS[
+        await readHistoryPlan(this.prisma, userId, plan, this.clock.now())
+      ];
+    return {
+      ...PLAN_LIMITS[plan],
+      historyRetentionDays: history.historyRetentionDays,
+      minHistoryEntries: history.minHistoryEntries,
+      maxHistoryEntries: history.maxHistoryEntries,
+    };
   }
 
   /**
@@ -259,14 +315,20 @@ export class EntitlementsService {
    * world-pause.ts). Every write path calls it inside its transaction: the
    * audit ledger for each record it captures or records, undo, plain project
    * settings, and image uploads. Nothing is read-only while billing is off.
+   * With `evenReadOnly` only a restore refuses it, for the one change a
+   * read-only world takes (see LedgerWriter.allowReadOnly).
    */
-  async assertProjectWritable(db: Tx, projectId: string): Promise<void> {
+  async assertProjectWritable(
+    db: Tx,
+    projectId: string,
+    { evenReadOnly = false }: { evenReadOnly?: boolean } = {},
+  ): Promise<void> {
     const project = await db.project.findUnique({
       where: { id: projectId },
       select: { readOnlySince: true, restoringUntil: true },
     });
     if (!project) return;
-    this.assertNotReadOnly(project);
+    if (!evenReadOnly) this.assertNotReadOnly(project);
     assertNotPaused(project);
   }
 
@@ -285,42 +347,65 @@ export class EntitlementsService {
   }
 
   /**
-   * The account's image storage limit. Unlike other limits this one applies
-   * while billing is off: storage costs money whatever the plan, so with
-   * billing off an account gets the FREE allowance unless an admin gave it
-   * a complimentary plan, which gives that plan's allowance either way. An
-   * admin override replaces the allowance on any plan, complimentary ones
-   * included: it is the narrower, deliberate setting for one account. TEAM
-   * storage is per seat. Add-on storage counts while billing is on and the
+   * Refuses a change to a paid plan that would leave the account with less
+   * storage than its images use. It takes no lock on the account's uploads, which
+   * would wait as long as Stripe does: one that finishes meanwhile can leave
+   * the account over its limit, as when a plan ends.
+   */
+  async assertImagesFit(
+    tx: Tx,
+    userId: string,
+    change: Pick<Subscription, "plan" | "seats" | "addonStorageBytes">,
+  ): Promise<void> {
+    const usedBytes = await this.imageStorageUsed(userId, tx);
+    const { limitBytes } = await this.imageStorageLimit(userId, tx, change);
+    if (usedBytes <= limitBytes) return;
+    throw new ConflictException(
+      `Free up ${formatBytesUp(usedBytes - limitBytes)} of image storage first. ${REMOVED_IMAGES_COUNT}`,
+    );
+  }
+
+  /**
+   * The account's image storage limit, or what it would be with `change` to
+   * its subscription. Unlike other limits this one applies while billing is
+   * off: storage costs money whatever the plan, so with billing off an
+   * account gets the FREE allowance unless an admin gave it a complimentary
+   * plan, which gives that plan's allowance either way. A limit an admin set
+   * for the account applies while it is the larger one, so it never takes
+   * away storage the account pays for. TEAM storage is per seat. Add-on storage counts while billing is on and the
    * account pays for a plan, including while a comp applies.
    */
   async imageStorageLimit(
     userId: string,
     db: Tx = this.prisma,
+    change?: Pick<Subscription, "plan" | "seats" | "addonStorageBytes">,
   ): Promise<Pick<ImageStorageUsage, "limitBytes" | "source">> {
     const user = await db.user.findUniqueOrThrow({
       where: { id: userId },
       select: { imageStorageOverrideBytes: true },
     });
-    if (user.imageStorageOverrideBytes !== null) {
-      return {
-        limitBytes: Number(user.imageStorageOverrideBytes),
-        source: "override",
-      };
-    }
-    const account = await this.accountPlan(userId, db);
+    const held = await this.accountPlan(userId, db);
+    const account =
+      change && held.subscription
+        ? resolveAccountPlan(
+            { ...held.subscription, ...change },
+            held.complimentary,
+            this.clock.now(),
+          )
+        : held;
     const counts = this.enabled || account.source === "complimentary";
     const plan: Plan = counts ? account.plan : "FREE";
     const seats = counts ? account.seats : 1;
     const sub = account.subscription;
     const addons =
-      this.enabled && sub && grantedPlan(sub) !== "FREE"
+      this.enabled && sub && grantedPlan(sub, this.clock.now()) !== "FREE"
         ? Number(sub.addonStorageBytes)
         : 0;
-    return {
-      limitBytes: PLAN_LIMITS[plan].maxImageStorageBytes * seats + addons,
-      source: "plan",
-    };
+    const planBytes = PLAN_LIMITS[plan].maxImageStorageBytes * seats + addons;
+    const overrideBytes = Number(user.imageStorageOverrideBytes ?? 0);
+    return overrideBytes > planBytes
+      ? { limitBytes: overrideBytes, source: "override" }
+      : { limitBytes: planBytes, source: "plan" };
   }
 
   /**
@@ -370,7 +455,7 @@ export class EntitlementsService {
     throw new PayloadTooLargeException(
       `Image storage is full: ${formatBytes(usedBytes)} of ${formatBytes(limitBytes)} used, and this image is ${formatBytes(bytes)}. ` +
         (await this.moreStorageHint(ownerId, source)) +
-        " Images you remove keep counting while your history can restore them.",
+        ` ${REMOVED_IMAGES_COUNT}`,
     );
   }
 
@@ -444,10 +529,7 @@ export class EntitlementsService {
       billingEnabled: this.enabled,
       plan,
       planSource: account.source,
-      billingInterval:
-        account.source === "paid" && paysForPlan(account.subscription)
-          ? (account.subscription!.billingInterval as BillingInterval | null)
-          : null,
+      paidPlan: paidPlanIn(account.subscription),
       teamPlanAvailable: includesAuthors || this.teamOnSale,
       includesAuthors,
       authorSeats: {

@@ -239,10 +239,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "PUT admin/operator-alerts": "Account-level: an admin's alert email setting.",
   "POST billing/checkout": "Account-level: buying a plan.",
   "POST billing/portal": "Account-level: managing billing in Stripe.",
-  "PUT billing/storage-addon": "Account-level: the plan's storage add-ons.",
-  "PUT billing/seats": "Account-level: the Team plan's seats.",
-  "PUT billing/team": "Account-level: moving from Pro to Team.",
-  "PUT billing/interval": "Account-level: the plan's billing interval.",
+  "POST billing/payment": "Account-level: paying an open invoice in Stripe.",
+  "POST billing/change/preview": "Account-level: what a plan change costs.",
+  "PUT billing/change":
+    "Account-level: the plan, its seats, storage, and billing interval.",
   "PUT billing/kept-world":
     "Account-level: which world stays editable after a plan ends; the owner chooses in the web app.",
   "POST billing/webhook": "Stripe's events, not a world write.",
@@ -274,6 +274,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: a player's abilities.",
   "PUT projects/:projectSlug/members/:memberId/characters":
     "Membership, session-only: who plays which character.",
+  "DELETE projects/:projectSlug/members/me":
+    "Account-level: a member leaves a world; the member does it in the web app.",
   "DELETE projects/:projectSlug/members/:memberId":
     "Membership, session-only: removing a member.",
   "POST projects/:projectSlug/consistency/dismissals":

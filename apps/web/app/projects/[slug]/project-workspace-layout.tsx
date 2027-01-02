@@ -31,8 +31,11 @@ import {
   ReadOnlyMemberBanner,
   ReadOnlyWorldBanner,
 } from "@/components/billing/plan-limit-banners";
+import { AccessChangedBanner } from "@/components/members/access-changed-banner";
+import { ReadOnlySharedWorldBanner } from "@/components/members/read-only-shared-world-banner";
 import { KeptTextsNotice } from "@/components/co-editing/kept-texts-notice";
 import { HeaderSlotProvider } from "@/components/live/live-record";
+import { AccessWatchProvider, useAccessWatch } from "@/lib/access-watch";
 import { MembershipProvider } from "@/lib/members";
 import { ViewAsBar } from "@/components/members/view-as-bar";
 import { viewAsAtEventId, viewAsMemberId, viewWorldAt } from "@/lib/view-as";
@@ -147,6 +150,11 @@ export function ProjectWorkspaceLayout({
     });
   }, [params.slug, user, authLoading, router, refresh, attempt]);
 
+  const access = useAccessWatch(project && { project, membership }, (now) => {
+    setMembership(now.membership);
+    setLoadedProject(now.project);
+  });
+
   // Rendered first in a fragment in both branches, so React keeps the same
   // scope from the loading state to the loaded workspace. A world that doesn't
   // exist redirects away, which unmounts it and clears the theme.
@@ -183,85 +191,99 @@ export function ProjectWorkspaceLayout({
   return (
     <>
       {themeScope}
-      <MembershipProvider value={membership}>
-        <ProjectProvider
-          value={{
-            project,
-            setProject,
-            viewerReadOnly: membership?.status === "READ_ONLY",
-          }}
-        >
-          <CustomTypesProvider projectSlug={project.slug}>
-            <BuiltInTypeColorsProvider projectSlug={project.slug}>
-              <BreadcrumbLabelsProvider>
-                {/* Every editor and renderer in the project uploads and shows
+      <AccessWatchProvider value={access}>
+        <MembershipProvider value={membership}>
+          <ProjectProvider
+            value={{
+              project,
+              setProject,
+              viewerReadOnly: membership?.status === "READ_ONLY",
+            }}
+          >
+            <CustomTypesProvider projectSlug={project.slug}>
+              <BuiltInTypeColorsProvider projectSlug={project.slug}>
+                <BreadcrumbLabelsProvider>
+                  {/* Every editor and renderer in the project uploads and shows
                   inline images, written as ![caption](image:<id>), through these. */}
-                <RichTextImagesProvider
-                  onUploadImage={(file) => uploadImage(project.slug, file)}
-                  resolveImageSrc={imageSrc}
-                >
-                  <SectionKnowledge>
-                    <TooltipProvider>
-                      <SidebarProvider>
-                        <ProjectSidebar
-                          projectSlug={project.slug}
-                          projectName={project.name}
-                        />
-                        {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
-                        <HeaderSlotProvider>
-                          {(headerSlot) => (
-                            <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
-                              {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
-                              <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
-                                <SidebarTrigger className="-ml-1" />
-                                <Separator
-                                  orientation="vertical"
-                                  className="mx-1 h-4"
-                                />
-                                <ProjectBreadcrumbs
-                                  projectName={project.name}
-                                  projectSlug={project.slug}
-                                />
-                                {headerSlot}
-                                <WorkspaceSearch />
-                              </header>
-                              {membership && (
-                                <ViewAsBar
-                                  projectSlug={project.slug}
-                                  membership={membership}
-                                />
-                              )}
-                              {/* The API refuses every write to a read-only world. */}
-                              {project.readOnlySince ? (
-                                <ReadOnlyWorldBanner />
-                              ) : (
-                                membership?.status === "READ_ONLY" && (
-                                  <ReadOnlyMemberBanner
-                                    ownerName={membership.world.ownerName}
+                  <RichTextImagesProvider
+                    onUploadImage={(file) => uploadImage(project.slug, file)}
+                    resolveImageSrc={imageSrc}
+                  >
+                    <SectionKnowledge>
+                      <TooltipProvider>
+                        <SidebarProvider>
+                          <ProjectSidebar
+                            projectSlug={project.slug}
+                            projectName={project.name}
+                          />
+                          {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
+                          <HeaderSlotProvider>
+                            {(headerSlot) => (
+                              <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
+                                {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
+                                <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
+                                  <SidebarTrigger className="-ml-1" />
+                                  <Separator
+                                    orientation="vertical"
+                                    className="mx-1 h-4"
                                   />
-                                )
-                              )}
-                              {user && <KeptTextsNotice userId={user.id} />}
-                              {/* The workspace owns its own scroll area rather than the page. */}
-                              <div
-                                data-page-scroller
-                                className="flex-1 overflow-y-auto pb-16 md:pb-0"
-                              >
-                                {children}
-                              </div>
-                            </SidebarInset>
-                          )}
-                        </HeaderSlotProvider>
-                        <BottomNav projectSlug={project.slug} />
-                      </SidebarProvider>
-                    </TooltipProvider>
-                  </SectionKnowledge>
-                </RichTextImagesProvider>
-              </BreadcrumbLabelsProvider>
-            </BuiltInTypeColorsProvider>
-          </CustomTypesProvider>
-        </ProjectProvider>
-      </MembershipProvider>
+                                  <ProjectBreadcrumbs
+                                    projectName={project.name}
+                                    projectSlug={project.slug}
+                                  />
+                                  {headerSlot}
+                                  <WorkspaceSearch />
+                                </header>
+                                {membership && (
+                                  <ViewAsBar
+                                    projectSlug={project.slug}
+                                    membership={membership}
+                                  />
+                                )}
+                                {access.change && (
+                                  <AccessChangedBanner
+                                    change={access.change}
+                                    projectSlug={project.slug}
+                                  />
+                                )}
+                                {/* The API refuses every write to a read-only world. */}
+                                {project.readOnlySince ? (
+                                  membership && membership.role !== "OWNER" ? (
+                                    <ReadOnlySharedWorldBanner
+                                      ownerName={membership.world.ownerName}
+                                    />
+                                  ) : (
+                                    <ReadOnlyWorldBanner />
+                                  )
+                                ) : (
+                                  membership?.status === "READ_ONLY" && (
+                                    <ReadOnlyMemberBanner
+                                      ownerName={membership.world.ownerName}
+                                    />
+                                  )
+                                )}
+                                {user && <KeptTextsNotice userId={user.id} />}
+                                {/* The workspace owns its own scroll area rather than the page. */}
+                                <div
+                                  data-page-scroller
+                                  className="flex-1 overflow-y-auto pb-16 md:pb-0"
+                                >
+                                  {children}
+                                </div>
+                              </SidebarInset>
+                            )}
+                          </HeaderSlotProvider>
+                          <BottomNav projectSlug={project.slug} />
+                        </SidebarProvider>
+                      </TooltipProvider>
+                    </SectionKnowledge>
+                  </RichTextImagesProvider>
+                </BreadcrumbLabelsProvider>
+              </BuiltInTypeColorsProvider>
+            </CustomTypesProvider>
+          </ProjectProvider>
+        </MembershipProvider>
+      </AccessWatchProvider>
     </>
   );
 }

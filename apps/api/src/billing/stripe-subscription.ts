@@ -26,13 +26,31 @@ export interface SubscriptionState {
   cancelAtPeriodEnd: boolean;
   /** Storage add-on blocks on the subscription. */
   addonBlocks: number;
+  /**
+   * Set while a change waits for its payment: when Stripe drops the change
+   * if it is still unpaid. The fields above are the plan without the change.
+   */
+  changePayBy: Date | null;
+  /** That change, and its cost. */
+  pendingChange: PendingChange | null;
+}
+
+/** A change that waits for its payment: what the plan becomes once paid. */
+export interface PendingChange {
+  plan: "PRO" | "TEAM";
+  billingInterval: BillingInterval;
+  seats: number;
+  addonBlocks: number;
+  /** In cents, tax included; null when the invoice wasn't read with it. */
+  amountDue: number | null;
 }
 
 /**
  * Stripe's subscription status as Loreum's. past_due keeps the plan while
  * Stripe retries the payment; once its retries run out Stripe moves the
  * subscription to canceled or unpaid (as its settings say), and both end
- * the paid plan. incomplete has not been paid yet, and paused is not being
+ * the paid plan. A plan past due for longer than that ends without Stripe
+ * (see PAST_DUE_DAYS). incomplete has not been paid yet, and paused is not being
  * paid for, so neither grants it either.
  */
 export function subscriptionStatus(
@@ -68,6 +86,8 @@ export function subscriptionState(
       currentPeriodEnd: null,
       cancelAtPeriodEnd: false,
       addonBlocks: 0,
+      changePayBy: null,
+      pendingChange: null,
     };
   }
   return {
@@ -81,6 +101,33 @@ export function subscriptionState(
     cancelAtPeriodEnd:
       subscription.cancel_at_period_end || subscription.cancel_at !== null,
     addonBlocks: addonItem?.quantity ?? 0,
+    changePayBy: subscription.pending_update
+      ? new Date(subscription.pending_update.expires_at * 1000)
+      : null,
+    pendingChange: pendingChange(subscription, prices),
+  };
+}
+
+function pendingChange(
+  subscription: Stripe.Subscription,
+  prices: SellingPrices,
+): PendingChange | null {
+  const changed = subscription.pending_update?.subscription_items;
+  if (!changed) return null;
+  const ids = new Set(changed.map(({ id }) => id));
+  const { planItem, addonItem } = itemsFor(
+    [...changed, ...subscription.items.data.filter(({ id }) => !ids.has(id))],
+    prices,
+  );
+  if (!planItem) return null;
+  const invoice = subscription.latest_invoice;
+  return {
+    plan: planItem.plan,
+    billingInterval: planItem.interval,
+    seats: planItem.plan === "TEAM" ? Math.max(1, planItem.quantity) : 1,
+    addonBlocks: addonItem?.quantity ?? 0,
+    amountDue:
+      invoice && typeof invoice !== "string" ? invoice.amount_remaining : null,
   };
 }
 
@@ -112,7 +159,16 @@ export function subscriptionItems(
   planItem: PlanItem | undefined;
   addonItem: Stripe.SubscriptionItem | undefined;
 } {
-  const items = subscription.items.data;
+  return itemsFor(subscription.items.data, prices);
+}
+
+function itemsFor(
+  items: Stripe.SubscriptionItem[],
+  prices: SellingPrices,
+): {
+  planItem: PlanItem | undefined;
+  addonItem: Stripe.SubscriptionItem | undefined;
+} {
   return {
     planItem: items.flatMap((item) => planItemOf(item, prices) ?? [])[0],
     addonItem: items.find(
@@ -165,6 +221,26 @@ export function pricesFor(
 }
 
 /**
+ * Every event the webhook acts on. The endpoint in Stripe must send these;
+ * `stripe:setup` checks that it does.
+ */
+export const WEBHOOK_EVENTS = [
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.paused",
+  "customer.subscription.resumed",
+  "customer.subscription.pending_update_applied",
+  "customer.subscription.pending_update_expired",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "invoice.payment_action_required",
+  "invoice.finalization_failed",
+  "charge.dispute.created",
+] as const;
+
+/**
  * The subscription a webhook event is about, or null for an event Loreum
  * does not act on. Every handled event leads to the subscription, whose
  * current state is then read from Stripe, so the order events arrive in
@@ -182,9 +258,15 @@ export function subscriptionIdOf(event: Stripe.Event): string | null {
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
+    case "customer.subscription.paused":
+    case "customer.subscription.resumed":
+    case "customer.subscription.pending_update_applied":
+    case "customer.subscription.pending_update_expired":
       return event.data.object.id;
     case "invoice.paid":
-    case "invoice.payment_failed": {
+    case "invoice.payment_failed":
+    case "invoice.payment_action_required":
+    case "invoice.finalization_failed": {
       const subscription =
         event.data.object.parent?.subscription_details?.subscription;
       return subscription ? idOf(subscription) : null;
@@ -201,6 +283,7 @@ export function checkoutUserIdOf(event: Stripe.Event): string | null {
     : null;
 }
 
-function idOf(value: string | { id: string }): string {
+/** The id of a Stripe object that may have been expanded. */
+export function idOf(value: string | { id: string }): string {
   return typeof value === "string" ? value : value.id;
 }

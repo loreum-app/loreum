@@ -36,6 +36,8 @@ export interface LiveListener {
   changed: (texts?: string[]) => void;
   /** Who has the record open, this tab included; nobody without a connection. */
   people: (people: CollabPerson[]) => void;
+  /** What the person may do in the world may have changed. */
+  accessChanged: () => void;
 }
 
 type RoomKind = "page" | "record";
@@ -157,6 +159,8 @@ export class LiveConnection {
         onAuthenticationFailed: () => lost(true),
         onClose: ({ event }) => {
           if (!isCurrent()) return;
+          if (event.code === COLLAB_CLOSE.accessChanged)
+            this.listener.accessChanged();
           if (
             event.code === COLLAB_CLOSE.accessChanged &&
             this.failures === 0

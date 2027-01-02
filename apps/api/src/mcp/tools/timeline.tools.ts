@@ -1,6 +1,10 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { CALENDAR_LIMITS } from "@loreum/references";
 import { z } from "zod";
+import {
+  TYPE_COLOR_MESSAGE,
+  TYPE_COLOR_PATTERN,
+} from "../../common/validation/type-color";
 import { TimelineService } from "../../timeline/timeline.service";
 import { ErasService } from "../../timeline/eras.service";
 import { CreateTimelineEventDto } from "../../timeline/dto/create-timeline-event.dto";
@@ -291,7 +295,7 @@ export function registerTimelineTools(
         description: z.string().optional(),
         color: z
           .string()
-          .max(20)
+          .regex(TYPE_COLOR_PATTERN, TYPE_COLOR_MESSAGE)
           .optional()
           .describe("Hex color for the timeline, e.g. #7c3aed"),
         startDate: z
@@ -330,7 +334,7 @@ export function registerTimelineTools(
         description: z.string().optional(),
         color: z
           .string()
-          .max(20)
+          .regex(TYPE_COLOR_PATTERN, TYPE_COLOR_MESSAGE)
           .optional()
           .describe("Hex color for the timeline, e.g. #7c3aed"),
         startDate: z

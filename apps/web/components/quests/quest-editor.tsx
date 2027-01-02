@@ -38,9 +38,11 @@ import {
   type QuestEditing,
 } from "@/components/quests/use-quest-editor";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
+import { LiveRecordStatus } from "@/components/live/live-record";
 import { createKnowledgeStore } from "@/lib/knowledge-store";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
+import { useLivePage } from "@/lib/live/live-page";
 import { audienceLabel } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
@@ -183,6 +185,14 @@ export function QuestEditor({
     lookups: choices.lookups,
   });
   const { quest, change, undo, redo } = editor;
+  const live = useLivePage<Quest>({
+    record: { model: "Quest", id: initial.id },
+    shown: editor.saved,
+    // The editor shows what it reads, in turn with its own saves.
+    load: editor.refresh,
+    show: () => undefined,
+    showsTexts: false,
+  });
   const [knowledge] = useState(() =>
     createKnowledgeStore(projectSlug, "quest", initial.id),
   );
@@ -524,6 +534,7 @@ export function QuestEditor({
             </Button>
           </div>
         </div>
+        <LiveRecordStatus live={live} className="m-4 mb-0" />
         <UnsavedChanges
           groups={editor.failed}
           typedIn={typedIn}

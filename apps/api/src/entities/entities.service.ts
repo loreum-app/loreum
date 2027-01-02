@@ -132,7 +132,12 @@ const listInclude = {
   character: true,
   location: true,
   organization: true,
-  item: { include: { itemType: true } },
+  // A type's description and fields would be repeated for each of its records.
+  item: {
+    include: {
+      itemType: { omit: { description: true, fieldSchema: true } },
+    },
+  },
   entityTags: { include: { tag: true } },
   names: entityNamesInclude,
   statuses: entityStatusesInclude,
@@ -331,7 +336,8 @@ interface EntityWithSheet {
   organization: { customFields: Prisma.JsonValue } | null;
   item: {
     fields: Prisma.JsonValue;
-    itemType: { fieldSchema: Prisma.JsonValue } | null;
+    /** Without its fields in a list. */
+    itemType: { id: string; fieldSchema?: Prisma.JsonValue } | null;
   } | null;
 }
 
@@ -815,7 +821,14 @@ export class EntitiesService {
     projectId: string,
     ref: string,
   ): Promise<string> {
-    const id = (await resolveEntityRefs(db, projectId, [ref])).get(ref) ?? ref;
+    // Only authors set it.
+    const refs = await resolveEntityRefs(
+      db,
+      projectId,
+      [ref],
+      Visibility.all(),
+    );
+    const id = refs.get(ref) ?? ref;
     await assertOrganizationInProject(db, projectId, id);
     return id;
   }
@@ -838,14 +851,17 @@ export class EntitiesService {
     kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
     const written = linkedIds(schema, changes);
-    const entities = await resolveEntityRefs(db, projectId, written.entities);
-    const quests = await resolveQuestRefs(db, projectId, written.quests);
     // A link to a record the writer may not see reads as a link to nothing:
     // it is refused like an unknown slug, with the same message, before any
     // check that could tell the two apart (such as a link cell's type).
-    for (const refs of [entities, quests]) {
-      for (const [ref, id] of refs) if (writer.hides(id)) refs.delete(ref);
-    }
+    const entities = await resolveEntityRefs(
+      db,
+      projectId,
+      written.entities,
+      writer,
+    );
+    const quests = await resolveQuestRefs(db, projectId, written.quests);
+    for (const [ref, id] of quests) if (writer.hides(id)) quests.delete(ref);
     const resolved = mapLinkValues(
       schema,
       changes,
@@ -1117,51 +1133,73 @@ export class EntitiesService {
       where.OR = visibility.where.entityNameMatches(contains);
     }
 
-    const [rows, undescribed, calendar, usePronouns, builtInSchemas] =
-      await Promise.all([
-        this.prisma.entity.findMany({
-          where,
-          orderBy: { name: "asc" },
-          include: listInclude,
-          omit: longTexts,
-        }),
-        // For a restricted reader it could tell of a text hidden from them.
-        visibility.restricted
-          ? null
-          : this.prisma.entity.findMany({
-              where: {
-                AND: [
-                  where,
-                  { OR: [{ description: null }, { description: "" }] },
-                ],
-              },
-              select: { id: true },
-            }),
-        loadStatusCalendar(this.prisma, projectId),
-        this.usesPronouns(projectId),
-        // Authors see every sheet whole, so only restricted readers need them.
-        visibility.restricted
-          ? this.prisma.entityFieldSchema.findMany({
-              where: { projectId },
-              select: {
-                entityType: true,
-                fieldSchema: true,
-                showSheetOnWiki: true,
-              },
-            })
-          : [],
-      ]);
+    const [
+      rows,
+      undescribed,
+      calendar,
+      usePronouns,
+      builtInSchemas,
+      itemTypes,
+    ] = await Promise.all([
+      this.prisma.entity.findMany({
+        where,
+        orderBy: { name: "asc" },
+        include: listInclude,
+        omit: longTexts,
+      }),
+      // For a restricted reader it could tell of a text hidden from them.
+      visibility.restricted
+        ? null
+        : this.prisma.entity.findMany({
+            where: {
+              AND: [
+                where,
+                { OR: [{ description: null }, { description: "" }] },
+              ],
+            },
+            select: { id: true },
+          }),
+      loadStatusCalendar(this.prisma, projectId),
+      this.usesPronouns(projectId),
+      // Authors see every sheet whole, so only restricted readers need them.
+      visibility.restricted
+        ? this.prisma.entityFieldSchema.findMany({
+            where: { projectId },
+            select: {
+              entityType: true,
+              fieldSchema: true,
+              showSheetOnWiki: true,
+            },
+          })
+        : [],
+      visibility.restricted
+        ? this.prisma.itemType.findMany({
+            where: { projectId },
+            select: { id: true, fieldSchema: true, showSheetOnWiki: true },
+          })
+        : [],
+    ]);
     const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
+    const typeOf = new Map(itemTypes.map((type) => [type.id, type]));
+    const sheetOf = (row: (typeof rows)[number]) =>
+      entitySheetSeenBy(
+        {
+          ...row,
+          item: row.item && {
+            ...row.item,
+            itemType: typeOf.get(row.item.itemTypeId ?? "") ?? null,
+          },
+        },
+        builtIn.get(row.type) ?? null,
+        visibility,
+      );
     const shown = inShownNameOrder(visibility.hidden, rows);
     const withoutText = undescribed && new Set(undescribed.map(({ id }) => id));
     const withSpecies = await withSpeciesNames(
       this.prisma,
       projectId,
       shown.map((row) => ({
-        ...withSheetSeen(
-          row,
-          entitySheetSeenBy(row, builtIn.get(row.type) ?? null, visibility),
-        ),
+        ...(visibility.restricted ? withSheetSeen(row, sheetOf(row)) : row),
         ...(withoutText && { hasDescription: !withoutText.has(row.id) }),
       })),
       visibility,

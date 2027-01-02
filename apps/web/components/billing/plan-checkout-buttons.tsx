@@ -2,10 +2,16 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import type { BillingSummary } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { ApiError } from "@/lib/api";
+import { useBusyUntilBack } from "@/lib/use-busy-until-back";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { startCheckout, type BillingInterval } from "@/lib/billing";
+import {
+  startCheckout,
+  suggestedTeamSeats,
+  type BillingInterval,
+} from "@/lib/billing";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
 import { useCheckoutAvailability } from "./checkout-availability";
@@ -66,12 +72,30 @@ function CheckoutButtons({
   const { user, loading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [seatsText, setSeatsText] = useState("2");
-  const [starting, setStarting] = useState<BillingInterval | null>(null);
+  /** What the visitor typed; until then, the suggested number. */
+  const [typedSeats, setTypedSeats] = useState<string | null>(null);
+  const [suggestedSeats, setSuggestedSeats] = useState(2);
+  const [starting, setStarting] = useBusyUntilBack<BillingInterval>();
   const [error, setError] = useState<string | null>(null);
   const resumed = useRef(false);
   const isTeam = plan === "Team";
+  const seatsText = typedSeats ?? String(suggestedSeats);
   const seats = seatCount(seatsText);
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!isTeam || !userId) return;
+    let current = true;
+    api<BillingSummary>("/billing/me")
+      .then((billing) => {
+        if (current) setSuggestedSeats(suggestedTeamSeats(billing));
+      })
+      // Without an answer the visitor types the number themselves.
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [isTeam, userId]);
 
   const checkout = useCallback(
     async (interval: BillingInterval, teamSeats: number) => {
@@ -89,7 +113,7 @@ function CheckoutButtons({
         setStarting(null);
       }
     },
-    [isTeam, returnTo],
+    [isTeam, returnTo, setStarting],
   );
 
   const choose = (interval: BillingInterval) => {
@@ -125,8 +149,8 @@ function CheckoutButtons({
             min={1}
             max={MAX_TEAM_SEATS}
             value={seatsText}
-            onChange={(event) => setSeatsText(event.target.value)}
-            onBlur={() => setSeatsText(String(seats))}
+            onChange={(event) => setTypedSeats(event.target.value)}
+            onBlur={() => setTypedSeats(String(seats))}
             className="h-9 w-20 rounded-md border bg-background px-2 text-right"
           />
         </label>

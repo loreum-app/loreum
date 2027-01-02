@@ -18,8 +18,9 @@ import {
 } from "../oauth/oauth.types";
 import { WorldAccessService } from "../world-access/world-access.service";
 import { canConnectMcp, grantAllows } from "../world-access/world-viewer";
-import { isApiKey } from "../oauth/tokens";
+import { ACCESS_TOKEN_PREFIX, isApiKey } from "../oauth/tokens";
 import { extractBearerToken } from "../common/utils/bearer";
+import { logValue } from "../common/utils/log-value";
 
 /** Where the guard leaves the resolved context for the MCP handler factory. */
 export const MCP_AUTH_EXTRA_KEY = "loreum";
@@ -132,7 +133,7 @@ export class McpCredentials {
         (credential.kind === "oauth" && credential.resource !== expected)
       ) {
         this.logger.warn(
-          `Audience mismatch: ${credential.kind} ${credential.credentialId} (project ${credential.projectSlug}) presented to /v1/mcp/${slug}`,
+          `Audience mismatch: ${credential.kind} ${credential.credentialId} (project ${credential.projectSlug}) presented to /v1/mcp/${logValue(slug)}`,
         );
         return {
           ok: false,
@@ -229,6 +230,14 @@ export class McpAuthGuard implements CanActivate {
     private credentials: McpCredentials,
   ) {}
 
+  /** The API key or access token that signs a request in; see CredentialGuard. */
+  static credentialOf(this: void, req: Request): string | null {
+    const token = extractBearerToken(req.headers.authorization);
+    return token && (isApiKey(token) || token.startsWith(ACCESS_TOKEN_PREFIX))
+      ? token
+      : null;
+  }
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<McpRequest>();
     const res = context.switchToHttp().getResponse<Response>();
@@ -264,7 +273,7 @@ export class McpAuthGuard implements CanActivate {
     description: string,
   ): never {
     this.logger.warn(
-      `deny ${slug ? `/v1/mcp/${slug}` : "/v1/mcp"}: ${error} — ${description}`,
+      `deny ${slug ? `/v1/mcp/${logValue(slug)}` : "/v1/mcp"}: ${error} — ${description}`,
     );
     const parts = [
       'Bearer realm="loreum"',

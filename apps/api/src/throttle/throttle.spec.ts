@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { ConfigService } from "@nestjs/config";
-import { INestApplication } from "@nestjs/common";
+import { ExecutionContext, INestApplication, UseGuards } from "@nestjs/common";
+import { McpAuthGuard } from "../mcp/mcp-auth.guard";
 import request from "supertest";
 import { TestingModule } from "@nestjs/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
@@ -136,6 +137,14 @@ describe("RedisThrottlerStorage", () => {
     const identity = new ClientIdentity(
       new LiveCredentials({} as PrismaService, redis),
     );
+    class Routes {
+      handler() {}
+    }
+    UseGuards(McpAuthGuard)(Routes);
+    const route = {
+      getClass: () => Routes,
+      getHandler: () => Routes.prototype.handler,
+    } as unknown as ExecutionContext;
     try {
       const started = performance.now();
       for (let i = 0; i < 20; i++) {
@@ -143,7 +152,7 @@ describe("RedisThrottlerStorage", () => {
           ip: "203.0.113.1",
           headers: { authorization: `Bearer lrm_${randomUUID()}` },
         } as unknown as Request;
-        const tracker = await identity.trackerOf(req);
+        const tracker = await identity.trackerOf(req, route);
         for (const name of ["short", "medium", "long"]) {
           await storage.increment(tracker, 1000, 10, 1000, name);
         }
@@ -165,6 +174,8 @@ describe("Rate limiting (integration)", () => {
   let projectId: string;
   let userId: string;
   const throttleSetting = process.env.THROTTLE_DISABLED;
+  // Counters in Redis outlive a run, so each run has its own network.
+  const run = randomUUID().slice(0, 4);
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -185,22 +196,44 @@ describe("Rate limiting (integration)", () => {
     await app.close();
   });
 
-  async function apiKey(): Promise<{ authorization: string; tracker: string }> {
+  // A person can have a limited number of keys in one world.
+  afterEach(() => prisma.apiKey.deleteMany());
+
+  /** A route that an API key signs in to. */
+  const KEY_ROUTE = "/v1/projects/limit-world/tags";
+
+  /** A new key of `owner` for their world, by default the first user's. */
+  async function apiKey(
+    owner = { userId, projectId },
+  ): Promise<{ authorization: string; tracker: string }> {
     const { key: raw } = await app
       .get(ApiKeysService)
-      .create(projectId, userId, { name: "Key", permissions: "READ_ONLY" });
-    const hash = createHash("sha256").update(raw).digest("hex");
+      .create(owner.projectId, owner.userId, {
+        name: "Key",
+        permissions: "READ_ONLY",
+      });
     return {
       authorization: `Bearer ${raw}`,
-      tracker: `bearer:${hash.slice(0, 32)}`,
+      tracker: `user:${owner.userId}`,
     };
   }
 
-  function burst(count: number, authorization: () => string) {
+  /** Someone who has sent nothing yet, and their world. */
+  async function ownerOfNewWorld(slug: string) {
+    const { user } = await createAuthenticatedUser(prisma, module, {
+      email: `${slug}@example.com`,
+    });
+    const world = await prisma.project.create({
+      data: { name: slug, slug, ownerId: user.id },
+    });
+    return { userId: user.id, projectId: world.id };
+  }
+
+  function burst(count: number, authorization: () => string, path = KEY_ROUTE) {
     return Promise.all(
       Array.from({ length: count }, () =>
         request(app.getHttpServer())
-          .get("/v1/health")
+          .get(path)
           .set("Authorization", authorization())
           .then((res) => ({
             status: res.status,
@@ -234,7 +267,10 @@ describe("Rate limiting (integration)", () => {
     const throttled = await app.get(MetricsService).throttled.get();
     const counted = throttled.values.find((v) => {
       const labels: Record<string, unknown> = v.labels;
-      return labels.route === "/v1/health" && labels.client === "credential";
+      return (
+        labels.route === "/v1/projects/:projectSlug/tags" &&
+        labels.client === "credential"
+      );
     });
     expect(counted?.value).toBeGreaterThanOrEqual(refused.length);
 
@@ -276,23 +312,81 @@ describe("Rate limiting (integration)", () => {
     expect(other.ok).toBe(true);
   });
 
-  it("limits each credential separately", async () => {
+  it("limits each person's credentials separately from other people's", async () => {
     const noisy = await apiKey();
-    const quiet = await apiKey();
+    const quiet = await apiKey(await ownerOfNewWorld("quiet-world"));
     await burst(30, () => noisy.authorization);
 
     const res = await request(app.getHttpServer())
-      .get("/v1/health")
+      .get("/v1/projects/quiet-world/tags")
       .set("Authorization", quiet.authorization);
 
     expect(res.status).toBe(200);
+  });
+
+  it("gives one person's keys one allowance between them", async () => {
+    const keys = await Promise.all(Array.from({ length: 30 }, () => apiKey()));
+    let at = 0;
+
+    const results = await burst(30, () => keys[at++]!.authorization);
+
+    // 10 a second; a window boundary during the burst can allow 10 more.
+    expect(results.filter((r) => r.status === 200).length).toBeLessThanOrEqual(
+      20,
+    );
+  });
+
+  it.each([
+    ["a route that takes no key", "/v1/health", false],
+    ["a request that its session signs in", KEY_ROUTE, true],
+  ])(
+    "counts %s against the sender's address, whatever keys it sends",
+    async (_case, path, withSession) => {
+      const ip = `198.51.100.${withSession ? 91 : 92}`;
+      const { cookie } = await createAuthenticatedUser(prisma, module, {
+        email: `${randomUUID()}@example.com`,
+      });
+      const keys = await Promise.all(
+        Array.from({ length: 30 }, () => apiKey()),
+      );
+
+      const statuses = await Promise.all(
+        keys.map(({ authorization }) =>
+          request(app.getHttpServer())
+            .get(path)
+            .set("X-Forwarded-For", ip)
+            .set("Authorization", authorization)
+            .set(withSession ? { Cookie: cookie } : {})
+            .then((res) => res.status),
+        ),
+      );
+
+      expect(statuses.filter((s) => s === 429).length).toBeGreaterThanOrEqual(
+        10,
+      );
+      const redis = app.get(SharedRedis);
+      expect(await redis.keys(`abuse:throttled:${ip}:*`)).not.toEqual([]);
+    },
+  );
+
+  it("counts addresses of one IPv6 network together", async () => {
+    const statuses = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        request(app.getHttpServer())
+          .get("/v1/health")
+          .set("X-Forwarded-For", `2001:db8:7:${run}::${i + 1}`)
+          .then((res) => res.status),
+      ),
+    );
+
+    expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
   });
 
   it("throttles one IP that sends a different invalid bearer token with every request", async () => {
     const results = await burst(30, () => `Bearer lrm_${randomUUID()}`);
 
     // 10 a second from the one IP; a window boundary can allow 10 more.
-    expect(results.filter((r) => r.status === 200).length).toBeLessThanOrEqual(
+    expect(results.filter((r) => r.status === 401).length).toBeLessThanOrEqual(
       20,
     );
     expect(
@@ -304,16 +398,18 @@ describe("Rate limiting (integration)", () => {
     const ip = "198.51.100.77";
     const send = (authorization: string) =>
       request(app.getHttpServer())
-        .get("/v1/health")
+        .get("/v1/projects/late-key-world/tags")
         .set("X-Forwarded-For", ip)
         .set("Authorization", authorization);
+    // The keys of one person share an allowance, which other tests here use up.
+    const owner = await ownerOfNewWorld("late-key-world");
     // The test client connects from loopback, a trusted proxy by default,
     // so X-Forwarded-For names the client.
     {
       await Promise.all(
         Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
       );
-      const valid = await apiKey();
+      const valid = await apiKey(owner);
 
       const invalid = await send(`Bearer lrm_${randomUUID()}`);
       const real = await send(valid.authorization);

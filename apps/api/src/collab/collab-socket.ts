@@ -101,12 +101,13 @@ export class CollabSocket {
   private readonly messages: Budget;
   private readonly bytes: Budget;
   private refusedTickets = 0;
+  private bytesBeforeJoining = 0;
   private closing = false;
   private answered = true;
 
   constructor(
     private readonly ws: WebSocket,
-    /** The client's IP address. */
+    /** The client's IP address, or its IPv6 network. */
     readonly address: string,
     private readonly limits: CollabLimits,
     private readonly events: SocketEvents,
@@ -207,6 +208,13 @@ export class CollabSocket {
       return;
     }
     if (!this.spend(message.byteLength)) return;
+    if (!this.session) {
+      this.bytesBeforeJoining += message.byteLength;
+      if (this.bytesBeforeJoining > this.limits.unauthenticatedBytes) {
+        this.overLimit("messages before joining");
+        return;
+      }
+    }
     // Hocuspocus would read a pong as a message for a room and hang up.
     if (message.byteLength === 1 && message[0] === PONG) {
       this.alive();

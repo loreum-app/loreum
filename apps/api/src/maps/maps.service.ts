@@ -13,6 +13,7 @@ import {
   AuditLedgerService,
   LedgerWriter,
 } from "../audit/audit-ledger.service";
+import { assertAsExpected } from "../audit/expected-values";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
@@ -219,6 +220,9 @@ export class MapsService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const map = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Map", map.id, "update");
+      await assertAsExpected(dto.expected, async () =>
+        mapSummary(await this.findBySlug(projectId, slug, tx)),
+      );
 
       const data: Prisma.MapUncheckedUpdateInput = {};
       let newSlug = map.slug;

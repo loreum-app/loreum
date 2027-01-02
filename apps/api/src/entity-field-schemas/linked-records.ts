@@ -1,5 +1,6 @@
 import { formulaLinkReads, type LinkedRecord } from "@loreum/references";
 import { QUEST_REF_TARGET } from "@loreum/types";
+import { showAsOf } from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
 import type { Prisma } from "../../generated/prisma/client";
 import {
@@ -57,13 +58,11 @@ export async function loadLinkedRecords(
   const toEntities = (rows: FieldEntityRef[]) =>
     new Map([
       ...quests,
-      ...rows.map(
-        (row) =>
-          [
-            row.id,
-            { id: row.id, name: row.name, slug: row.slug, type: row.type },
-          ] as const,
-      ),
+      // Link fields show a record by the name its reader knows.
+      ...rows.map(({ id, name, slug, type }) => {
+        const shown = showAsOf(reader.hidden, { id, name, slug, type });
+        return [id, shown] as const;
+      }),
     ]);
   if (formulaLinkReads(schema).length === 0) {
     const rows = await db.entity.findMany({ where, select: entityRefSelect });

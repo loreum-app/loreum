@@ -14,7 +14,8 @@ import {
 } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
-import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
+import { THROTTLE_TIERS, tierByRequest } from "../throttle/throttle-tiers";
+import { logText, logValue, quotedLogValue } from "../common/utils/log-value";
 import { Request, Response } from "express";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
@@ -24,6 +25,7 @@ import { OAuthClientsService } from "./oauth-clients.service";
 import { OAuthError } from "./oauth.errors";
 import { AuthorizeRequestInput } from "./oauth.types";
 import { ConsentDto } from "./dto/consent.dto";
+import { isCimdClientId } from "./cimd.service";
 
 type Params = Record<string, string | undefined>;
 
@@ -47,6 +49,47 @@ function pickAuthorizeInput(src: Params): AuthorizeRequestInput {
   return out;
 }
 
+const TOKEN_KEYS = [
+  "grant_type",
+  "client_id",
+  "client_secret",
+  "code",
+  "code_verifier",
+  "redirect_uri",
+  "resource",
+  "refresh_token",
+  "scope",
+  "token",
+] as const;
+
+/**
+ * The parameters of a token or revocation request. The body may be JSON as
+ * well as a form, so a parameter can arrive as an object or a list.
+ */
+function pickTokenParams(body: unknown): Params {
+  const src = (body ?? {}) as Record<string, unknown>;
+  const out: Params = {};
+  for (const k of TOKEN_KEYS) {
+    const v = src[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "string") {
+      throw new OAuthError("invalid_request", `${k} must be text, sent once`);
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * The limit for an authorization request: a client named by a URL can make
+ * the API fetch the document there, so it gets less than the default.
+ */
+const authorizeTier = tierByRequest((req) =>
+  isCimdClientId(String(req.query.client_id))
+    ? THROTTLE_TIERS.oauthClientDocument
+    : THROTTLE_TIERS.standard,
+);
+
 /** RFC 6749 §2.3.1: client credentials via HTTP Basic or the request body. */
 function extractClientCredentials(
   req: Request,
@@ -56,14 +99,17 @@ function extractClientCredentials(
   if (header?.startsWith("Basic ")) {
     const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
     const idx = decoded.indexOf(":");
-    if (idx === -1)
+    try {
+      if (idx === -1) throw new URIError("no colon");
+      return {
+        clientId: decodeURIComponent(decoded.slice(0, idx)),
+        clientSecret: decodeURIComponent(decoded.slice(idx + 1)),
+      };
+    } catch {
       throw new OAuthError("invalid_client", "Malformed Basic credentials", {
         status: 401,
       });
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, idx)),
-      clientSecret: decodeURIComponent(decoded.slice(idx + 1)),
-    };
+    }
   }
   return { clientId: body.client_id, clientSecret: body.client_secret };
 }
@@ -83,7 +129,7 @@ function sendOAuthError(
 ) {
   if (err instanceof OAuthError) {
     logger.warn(
-      `${where} client=${clientId ?? "?"} -> ${err.status} ${err.code}: ${err.message}`,
+      `${where} client=${logValue(clientId)} -> ${err.status} ${err.code}: ${logText(err.message)}`,
     );
     // Only the token/revocation endpoints authenticate clients with HTTP
     // Basic. Sending this challenge from a browser-facing endpoint makes the
@@ -100,12 +146,12 @@ function sendOAuthError(
   // expected answer: Nest sends it, and the log says why.
   if (err instanceof HttpException && err.getStatus() < 500) {
     logger.warn(
-      `${where} client=${clientId ?? "?"} -> ${err.getStatus()} refused: ${err.message}`,
+      `${where} client=${logValue(clientId)} -> ${err.getStatus()} refused: ${logText(err.message)}`,
     );
     throw err;
   }
   logger.error(
-    `${where} client=${clientId ?? "?"} unexpected error`,
+    `${where} client=${logValue(clientId)} unexpected error`,
     err instanceof Error ? err.stack : String(err),
   );
   throw err;
@@ -130,6 +176,7 @@ export class OAuthController {
   ) {}
 
   @Get("authorize")
+  @Throttle(authorizeTier)
   @Header("Cache-Control", "no-store")
   async authorize(@Query() query: Params, @Res() res: Response) {
     const input = pickAuthorizeInput(query);
@@ -140,7 +187,7 @@ export class OAuthController {
     } catch (err) {
       if (err instanceof OAuthError && err.redirectUri) {
         logger.warn(
-          `authorize client=${input.client_id ?? "?"} -> redirect error ${err.code}: ${err.message}`,
+          `authorize client=${logValue(input.client_id)} -> redirect error ${err.code}: ${logText(err.message)}`,
         );
         res.redirect(302, err.toRedirectUrl());
         return;
@@ -149,7 +196,7 @@ export class OAuthController {
     }
     await this.clients.recordAuthorizeAttempt(clientId);
     logger.log(
-      `authorize client=${input.client_id} resource=${input.resource ?? "-"} scope=${input.scope ?? "-"} -> consent`,
+      `authorize client=${logValue(input.client_id)} resource=${logValue(input.resource)} scope=${logValue(input.scope)} -> consent`,
     );
     res.redirect(302, this.oauth.consentPageUrl(input));
   }
@@ -158,37 +205,48 @@ export class OAuthController {
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   @Header("Pragma", "no-cache")
-  async token(@Req() req: Request, @Body() body: Params, @Res() res: Response) {
+  async token(
+    @Req() req: Request,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
     let clientId: string | undefined;
+    let grant: string | undefined;
     try {
-      const creds = extractClientCredentials(req, body ?? {});
+      const params = pickTokenParams(body);
+      grant = params.grant_type;
+      const creds = extractClientCredentials(req, params);
       clientId = creds.clientId;
       const client = await this.clients.authenticate(
         clientId,
         creds.clientSecret,
       );
-      switch (body?.grant_type) {
+      switch (grant) {
         case "authorization_code":
-          res.json(await this.oauth.exchangeAuthorizationCode(client, body));
-          logger.log(`token client=${clientId} grant=authorization_code ok`);
+          res.json(await this.oauth.exchangeAuthorizationCode(client, params));
+          logger.log(
+            `token client=${logValue(clientId)} grant=authorization_code ok`,
+          );
           return;
         case "refresh_token":
-          res.json(await this.oauth.refresh(client, body));
-          logger.log(`token client=${clientId} grant=refresh_token ok`);
+          res.json(await this.oauth.refresh(client, params));
+          logger.log(
+            `token client=${logValue(clientId)} grant=refresh_token ok`,
+          );
           return;
         case undefined:
           throw new OAuthError("invalid_request", "grant_type is required");
         default:
           throw new OAuthError(
             "unsupported_grant_type",
-            `Unsupported grant_type: ${body.grant_type}`,
+            `Unsupported grant_type: ${grant}`,
           );
       }
     } catch (err) {
       return sendOAuthError(
         res,
         err,
-        `token grant=${body?.grant_type}`,
+        `token grant=${logValue(grant)}`,
         clientId,
         { clientAuthChallenge: true },
       );
@@ -202,10 +260,9 @@ export class OAuthController {
   async register(@Body() body: unknown, @Res() res: Response) {
     try {
       const info = await this.clients.register(body);
-      // The name is quoted by JSON.stringify so a newline in it cannot forge
-      // a log line, and redirect URIs are counted rather than written out.
+      // Redirect URIs are counted rather than written out.
       logger.log(
-        `register client=${info.client_id} name=${JSON.stringify(info.client_name ?? null)} auth=${info.token_endpoint_auth_method} redirects=${info.redirect_uris.length}`,
+        `register client=${info.client_id} name=${info.client_name === undefined ? null : quotedLogValue(info.client_name)} auth=${info.token_endpoint_auth_method} redirects=${info.redirect_uris.length}`,
       );
       res.status(201).json(info);
     } catch (err) {
@@ -218,19 +275,22 @@ export class OAuthController {
   @Header("Cache-Control", "no-store")
   async revoke(
     @Req() req: Request,
-    @Body() body: Params,
+    @Body() body: unknown,
     @Res() res: Response,
   ) {
+    let clientId: string | undefined;
     try {
-      const { clientId, clientSecret } = extractClientCredentials(
-        req,
-        body ?? {},
+      const params = pickTokenParams(body);
+      const creds = extractClientCredentials(req, params);
+      clientId = creds.clientId;
+      const client = await this.clients.authenticate(
+        clientId,
+        creds.clientSecret,
       );
-      const client = await this.clients.authenticate(clientId, clientSecret);
-      await this.oauth.revoke(client, body?.token);
+      await this.oauth.revoke(client, params.token);
       res.status(200).json({});
     } catch (err) {
-      return sendOAuthError(res, err, "revoke", body?.client_id, {
+      return sendOAuthError(res, err, "revoke", clientId, {
         clientAuthChallenge: true,
       });
     }
@@ -241,6 +301,7 @@ export class OAuthController {
   // ---------------------------------------------------------------------------
 
   @Get("consent")
+  @Throttle(authorizeTier)
   @UseGuards(JwtAuthGuard)
   @Header("Cache-Control", "no-store")
   async consentContext(
@@ -281,7 +342,7 @@ export class OAuthController {
         }),
       );
       logger.log(
-        `consent user=${user.id} client=${dto.client_id} decision=${dto.decision} project=${dto.projectSlug ?? "-"} permissions=${dto.permissions ?? "-"}`,
+        `consent user=${user.id} client=${logValue(dto.client_id)} decision=${dto.decision} project=${logValue(dto.projectSlug)} permissions=${dto.permissions ?? "-"}`,
       );
     } catch (err) {
       return sendOAuthError(

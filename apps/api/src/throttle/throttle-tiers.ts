@@ -21,7 +21,8 @@ function tier(short: number, medium: number, long: number) {
 
 /**
  * Limits for routes with a different cost or traffic shape than the default.
- * Pass one to `@Throttle()`. Each applies per credential or per IP.
+ * Pass one to `@Throttle()`. Each applies per person, for requests
+ * their credentials sign in, or per IP.
  */
 export const THROTTLE_TIERS = {
   /** MCP: one agent turn bursts a handshake, tools/list, and parallel calls. */
@@ -64,12 +65,26 @@ export const THROTTLE_TIERS = {
   /** Uploading files to import: up to 50 MB, and a job that reads them. */
   importUpload: tier(1, 3, 10),
   /**
+   * Checkout, the billing portal, and changes to a plan: each calls Stripe
+   * several times, most while they hold a database connection.
+   */
+  billing: tier(2, 5, 15),
+  /** Asking what a plan change costs: each asks Stripe, without a lock. */
+  billingPreview: tier(2, 10, 40),
+  /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register
    * from shared addresses, so it stays high enough for several people
    * connecting at once; the daily prune of unused clients bounds the rows.
    */
   oauthRegister: tier(2, 10, 30),
+  /**
+   * Authorizing a client named by the URL of its metadata document: the API
+   * may fetch the document, and stores a row for it.
+   */
+  oauthClientDocument: tier(2, 10, 30),
+  /** The default limits, for a route that only sometimes needs less. */
+  standard: tier(10, 50, 200),
 } as const;
 
 type Tier = ReturnType<typeof tier>;

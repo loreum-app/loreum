@@ -10,6 +10,7 @@ import { Request } from "express";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuthUser } from "../auth/types/jwt.types";
 import { extractBearerToken } from "../common/utils/bearer";
+import { isApiKey } from "../oauth/tokens";
 import { WorldAccessService } from "../world-access/world-access.service";
 import {
   principalFromUser,
@@ -62,6 +63,12 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     private prisma: PrismaService,
   ) {
     super();
+  }
+
+  /** The API key that signs a request in; see CredentialGuard. */
+  static credentialOf(this: void, req: Request): string | null {
+    const token = extractBearerToken(req.headers.authorization);
+    return token && isApiKey(token) ? token : null;
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {

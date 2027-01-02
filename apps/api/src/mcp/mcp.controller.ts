@@ -23,6 +23,9 @@ import { WorldAccess } from "../world-access/world-access.decorator";
  * (405 in stateless mode for 2025-era clients), and the 2026-07-28 request
  * envelope. Auth failures are decided here, before the SDK sees the request.
  *
+ * The body is read from the request, past the pipes: each tool checks its own
+ * arguments, and one that takes a file takes more text than a record's field.
+ *
  * Rate limits are per credential (see AppThrottlerGuard) and higher than the
  * API default: one agent turn legitimately bursts a handshake, tools/list, and
  * several parallel tool calls within a second.
@@ -36,8 +39,6 @@ export class McpController {
 
   @WorldAccess("mcp")
   @All(":projectSlug")
-  // The body is read here without @Body(), whose text limit would refuse
-  // images; ToolRegistrar applies the limit to each tool instead.
   handleProject(@Req() req: Request, @Res() res: Response) {
     return this.mcpService.handle(req, res, req.body);
   }

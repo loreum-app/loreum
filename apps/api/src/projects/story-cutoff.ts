@@ -67,6 +67,12 @@ export interface StoryCutoff {
   eras: Set<string>;
   lore: Set<string>;
   scenes: Set<string>;
+  /**
+   * While the world has a cutoff, chapters with no scene the reader gets: the
+   * title of one could tell what happens in the scenes it hides. See
+   * hiddenFor in visibility.ts.
+   */
+  chapters: Set<string>;
   plotPoints: Set<string>;
   names: Set<string>;
   statuses: Set<string>;
@@ -100,6 +106,12 @@ export interface StoryCutoff {
    * because of when it ends. The reader still finds the entity by it.
    */
   asOfNames: Set<string>;
+  /**
+   * The number the reader sees as the `sequenceNumber` or `sortOrder` of a
+   * record, or undefined when they see the stored one. Stored numbers would
+   * have a gap for each record left out.
+   */
+  numberOf: (id: string) => number | undefined;
 }
 
 /** An other name with a period, as namesAsOf needs it. */
@@ -115,7 +127,10 @@ interface DatedName {
  * The cutoff before a reader is known: which name an entity goes by depends
  * on the events the reader may see.
  */
-export interface WorldCutoff extends Omit<StoryCutoff, "asOf" | "asOfNames"> {
+export interface WorldCutoff extends Omit<
+  StoryCutoff,
+  "asOf" | "asOfNames" | "chapters" | "numberOf"
+> {
   /** Names not marked secret that start by the cutoff, by entity id. */
   datedNames: ReadonlyMap<string, readonly DatedName[]>;
   /** Entities that go by their main name at some time after the cutoff. */
@@ -577,6 +592,7 @@ export function hides(
     | "eras"
     | "lore"
     | "scenes"
+    | "chapters"
     | "plotPoints"
     | "names"
     | "statuses"
@@ -593,6 +609,14 @@ export function shownName(
   entity: { id: string; name: string },
 ): string {
   return cutoff?.asOf.get(entity.id)?.name ?? entity.name;
+}
+
+/** The number a reader sees on a chapter or scene (see numberOf). */
+export function shownNumber(
+  cutoff: StoryCutoff | null,
+  part: { id: string; sequenceNumber: number },
+): number {
+  return cutoff?.numberOf(part.id) ?? part.sequenceNumber;
 }
 
 /**

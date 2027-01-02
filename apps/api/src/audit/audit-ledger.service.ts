@@ -221,6 +221,7 @@ import { lockFactNames } from "../story-facts/fact-writes";
 import { nameFields } from "../projects/export/field-export-names";
 import { LINK } from "./view-text";
 import { canonical } from "./world-rows";
+import { assertWorldFits, worldLimits } from "./world-size";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
@@ -307,6 +308,12 @@ export interface LedgerWriter {
    * written the same rows, and would otherwise be waited for in the database.
    */
   shareWorld(projectId: string): Promise<void>;
+  /**
+   * Lets this transaction change a world that its owner's plan made
+   * read-only. Only for showing the world to fewer people, which an owner
+   * can always do; the caller checks that it is that.
+   */
+  allowReadOnly(projectId: string): Promise<void>;
   /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
@@ -502,6 +509,7 @@ export class AuditLedgerService {
           );
           madePrivate = await projectsMadePrivate(tx, changedProjects);
           written = await entriesWrittenIn(tx, touchedProjects);
+          await this.assertWorldsFit(tx, written);
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
@@ -620,6 +628,7 @@ export class AuditLedgerService {
       await this.assertFitsHistory(tx, projectId, operation.entries);
       madePrivate = await projectsMadePrivate(tx, changedProjects);
       written = await entriesWrittenIn(tx, touchedProjects);
+      await this.assertWorldsFit(tx, written);
       hiding = await this.picturesItHides(tx, written);
       reveals = await this.recordsItReveals(tx, written, hiding, audit);
       return done;
@@ -675,6 +684,17 @@ export class AuditLedgerService {
     }
   }
 
+  /** Refuses a transaction that grows a world past what one may hold. */
+  private async assertWorldsFit(
+    tx: Tx,
+    written: readonly WrittenEntry[],
+  ): Promise<void> {
+    const grown = written.filter(({ operation }) => operation !== "DELETE");
+    for (const id of new Set(grown.map(({ projectId }) => projectId))) {
+      await assertWorldFits(tx, this.committed, id);
+    }
+  }
+
   /** Refuses a batch that records more entries than the plan's history keeps. */
   private async assertFitsHistory(tx: Tx, projectId: string, entries: number) {
     const { ownerId } = await tx.project.findUniqueOrThrow({
@@ -714,10 +734,12 @@ export class AuditLedgerService {
     const writableProjects = new Set<string>();
     // Every write captures or records, so checking both refuses any write
     // to a read-only world before it commits.
-    const assertWritable = async (projectId: string) => {
+    const assertWritable = async (projectId: string, evenReadOnly = false) => {
       if (writableProjects.has(projectId)) return;
       await lockCalendar(tx, projectId, "shared");
-      await this.entitlements.assertProjectWritable(tx, projectId);
+      await this.entitlements.assertProjectWritable(tx, projectId, {
+        evenReadOnly,
+      });
       writableProjects.add(projectId);
     };
     // Worlds this transaction shares or holds (see lockRecords).
@@ -742,6 +764,7 @@ export class AuditLedgerService {
         await assertWritable(projectId);
         await assertWorldShared(projectId);
       },
+      allowReadOnly: (projectId) => assertWritable(projectId, true),
       capture: async (projectId, model, targetId, purpose, options) => {
         await assertWritable(projectId);
         const ref = { projectId, model, targetId };
@@ -1167,7 +1190,13 @@ export class AuditLedgerService {
     const [found, total, reach] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
         where,
-        omit: { ...ENTRY_OMIT, restoreId: false, sequence: false },
+        omit: {
+          ...ENTRY_OMIT,
+          restoreId: false,
+          sequence: false,
+          beforeData: true,
+          afterData: true,
+        },
         orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
@@ -1181,7 +1210,11 @@ export class AuditLedgerService {
 
     const restorable = new Set<string>();
     const standing = new Map<string, FoldedImport>();
-    const entries = found.map(({ sequence, ...entry }) => {
+    const listed = await withValues(this.prisma, found, {
+      // What is left of an entry doesn't say which names a player may read.
+      named: !options?.player,
+    });
+    const entries = listed.map(({ sequence, ...entry }) => {
       const folded = imports.get(sequence);
       if (folded) standing.set(entry.id, folded);
       const isMember = entry.restoreId !== null && !entry.batch;
@@ -2772,6 +2805,70 @@ const ENTRY_OMIT = {
   restoreId: true,
   importId: true,
 } as const;
+
+/**
+ * Adds the earlier and later values to a page of entries, the newest first,
+ * until the page holds worldLimits.historyPageBytes of them. An entry that
+ * doesn't fit gets only its record's name and type, or with `named` false
+ * nothing; findById has all of it.
+ */
+async function withValues<T extends { id: string }>(
+  db: Tx,
+  entries: readonly T[],
+  { named }: { named: boolean },
+): Promise<
+  Array<
+    T & {
+      beforeData: Prisma.JsonValue | null;
+      afterData: Prisma.JsonValue | null;
+    }
+  >
+> {
+  if (!entries.length) return [];
+  const brief = (column: string) =>
+    Prisma.raw(`CASE WHEN jsonb_typeof("${column}") = 'object' THEN
+      jsonb_strip_nulls(jsonb_build_object(
+        'name', left("${column}"->>'name', 500),
+        'title', left("${column}"->>'title', 500),
+        'type', left("${column}"->>'type', 500))) END AS "${column}"`);
+  const rows = await db.$queryRaw<
+    {
+      id: string;
+      bytes: number;
+      beforeData: Prisma.JsonValue | null;
+      afterData: Prisma.JsonValue | null;
+    }[]
+  >`
+    SELECT "id", ${brief("beforeData")}, ${brief("afterData")},
+      coalesce(octet_length("beforeData"::text), 0)
+        + coalesce(octet_length("afterData"::text), 0) AS "bytes"
+    FROM "ledger_entries" WHERE "id" = ANY(${entries.map(({ id }) => id)})`;
+  const briefly = new Map(rows.map((row) => [row.id, row]));
+  let room = worldLimits.historyPageBytes;
+  const fitting = entries.flatMap(({ id }) => {
+    const bytes = briefly.get(id)?.bytes ?? 0;
+    if (bytes > room) return [];
+    room -= bytes;
+    return [id];
+  });
+  const whole = new Map(
+    (
+      await db.ledgerEntry.findMany({
+        where: { id: { in: fitting } },
+        select: { id: true, beforeData: true, afterData: true },
+      })
+    ).map((row) => [row.id, row]),
+  );
+  return entries.map((entry) => {
+    const values =
+      whole.get(entry.id) ?? (named ? briefly.get(entry.id) : undefined);
+    return {
+      ...entry,
+      beforeData: values?.beforeData ?? null,
+      afterData: values?.afterData ?? null,
+    };
+  });
+}
 
 /** What describe reads of an entry besides what describeEntry does. */
 interface ListedEntry {

@@ -1,20 +1,28 @@
 import { createHash } from "crypto";
-import { Injectable } from "@nestjs/common";
+import { type ExecutionContext, Injectable, type Type } from "@nestjs/common";
+import { GUARDS_METADATA } from "@nestjs/common/constants";
 import type { Request } from "express";
-import { extractBearerToken } from "../common/utils/bearer";
 import { type RequestWithTracker, ipTracker } from "../common/utils/tracker";
 import { LiveCredentials } from "./live-credentials";
 
-const API_KEY_PREFIX = "lrm_";
-const OAUTH_ACCESS_PREFIX = "lrma_";
+/**
+ * A guard that accepts bearer credentials. `credentialOf` gives the API key
+ * or access token the guard would sign a request in with, or null when it
+ * would use something else, such as a session cookie.
+ */
+export interface CredentialGuard {
+  credentialOf(req: Request): string | null;
+}
 
 /**
  * Who a request counts against for rate limiting and abuse counting.
  *
- * A bearer token gets its own bucket when its hash is in the set of live
- * credentials, so hosted assistants that share an egress IP do not throttle
- * each other. Everything else, including a token that is unknown, malformed,
- * expired, or revoked, counts against the client's IP: a client cannot get a
+ * A request that a bearer credential signs in counts against the person the
+ * credential acts as, so hosted assistants that share an egress IP do not
+ * throttle each other, and one person's keys and connections share one
+ * allowance. Everything else counts against the client's IP: a request its
+ * session signs in, a credential on a route that doesn't take it, and a token
+ * that is unknown, malformed, expired, or revoked. A client cannot get a
  * fresh bucket by changing the token it sends, and made-up tokens cost no
  * database query.
  *
@@ -26,32 +34,39 @@ export class ClientIdentity {
   constructor(private readonly credentials: LiveCredentials) {}
 
   /**
-   * The tracker for a request, remembered on it: the rate limiter asks once
-   * per limit window, and later readers such as logs ask again.
+   * The tracker for a request to the route in `context`, remembered on the
+   * request: the rate limiter asks once per limit window, and later readers
+   * such as logs ask again.
    */
-  async trackerOf(req: Request): Promise<string> {
+  async trackerOf(req: Request, context: ExecutionContext): Promise<string> {
     const known = (req as RequestWithTracker).clientTracker;
     if (known) return known;
-    const tracker = await this.resolve(req);
+    const tracker = await this.resolve(req, context);
     (req as RequestWithTracker).clientTracker = tracker;
     return tracker;
   }
 
-  private async resolve(req: Request): Promise<string> {
-    const fallback = ipTracker(req);
-    const token = extractBearerToken(req.headers.authorization);
-    if (
-      !token ||
-      !(
-        token.startsWith(OAUTH_ACCESS_PREFIX) ||
-        token.startsWith(API_KEY_PREFIX)
-      )
-    ) {
-      return fallback;
-    }
-    const hash = createHash("sha256").update(token).digest("hex");
-    return (await this.credentials.has(hash))
-      ? `bearer:${hash.slice(0, 32)}`
-      : fallback;
+  private async resolve(
+    req: Request,
+    context: ExecutionContext,
+  ): Promise<string> {
+    const credential = credentialGuardOf(context)?.credentialOf(req);
+    if (!credential) return ipTracker(req);
+    const hash = createHash("sha256").update(credential).digest("hex");
+    const userId = await this.credentials.userOf(hash);
+    return userId ? `user:${userId}` : ipTracker(req);
   }
+}
+
+/** The guard on a route that accepts bearer credentials, if it has one. */
+function credentialGuardOf(context: ExecutionContext): CredentialGuard | null {
+  const guards = [context.getHandler(), context.getClass()].flatMap(
+    (target) =>
+      (Reflect.getMetadata(GUARDS_METADATA, target) ?? []) as (Type &
+        Partial<CredentialGuard>)[],
+  );
+  return (
+    (guards.find((guard) => typeof guard.credentialOf === "function") as
+      CredentialGuard | undefined) ?? null
+  );
 }

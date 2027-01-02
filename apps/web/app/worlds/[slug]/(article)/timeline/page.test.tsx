@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import TimelinePage from "./page";
@@ -87,5 +88,29 @@ describe("Wiki timeline", () => {
       "/worlds/star-wars/lore/the-rebellion",
       "/worlds/star-wars/lore/the-death-star-run",
     ]);
+  });
+
+  it("marks an era in its color, and ignores a stored color that isn't a hex color", async () => {
+    const pageWith = async (color: string) => {
+      vi.mocked(wikiGet).mockImplementation((async (path: string) => {
+        if (path === "/worlds/star-wars") return world;
+        if (path === "/worlds/star-wars/timeline") return [event];
+        return [{ ...era, color }];
+      }) as typeof wikiGet);
+      return renderToStaticMarkup(
+        <SearchIndexProvider worldSlug="star-wars">
+          {await TimelinePage({
+            params: Promise.resolve({ slug: "star-wars" }),
+          })}
+        </SearchIndexProvider>,
+      );
+    };
+
+    expect(await pageWith("#3366cc")).toContain(
+      "color-mix(in oklch, #3366cc 55%, transparent)",
+    );
+    const ignored = await pageWith("red;position:fixed");
+    expect(ignored).toContain(era.name);
+    expect(ignored).not.toContain("position:fixed");
   });
 });

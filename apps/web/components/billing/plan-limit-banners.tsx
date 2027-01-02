@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Lock, TriangleAlert } from "lucide-react";
-import type { OverLimitNotice } from "@loreum/types";
+import type { HistoryCut, OverLimitNotice } from "@loreum/types";
 import { formatBillingDate } from "@/lib/billing";
 
 const link =
@@ -27,6 +27,33 @@ export function OverLimitBanner({ notice }: { notice: OverLimitNotice }) {
   );
 }
 
+/** What the account is about to lose of its change history, and when. */
+export function historyCutText({
+  deleteAfter,
+  keepsDays,
+  keepsChanges,
+}: HistoryCut): string {
+  return `On ${formatBillingDate(deleteAfter)}, we delete change history older than ${keepsDays} days. Each world keeps its last ${keepsChanges.toLocaleString("en-US")} changes.`;
+}
+
+/** On the projects list while older change history waits to be deleted. */
+export function HistoryCutBanner({ cut }: { cut: HistoryCut }) {
+  return (
+    <div
+      role="status"
+      className="mb-6 flex gap-3 rounded-lg border border-warning/40 bg-warning/5 p-4 text-sm"
+    >
+      <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+      <p>
+        {historyCutText(cut)}{" "}
+        <Link href="/account#plan" className={link}>
+          See your plan
+        </Link>
+      </p>
+    </div>
+  );
+}
+
 /** At the top of a read-only world's workspace. */
 export function ReadOnlyWorldBanner() {
   return (
@@ -37,7 +64,7 @@ export function ReadOnlyWorldBanner() {
       <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <p>
         This world is read-only because your plan covers fewer worlds than you
-        have. You can read and export it, and nothing in it is deleted.{" "}
+        have. You can still read and export it.{" "}
         <Link href="/account#plan" className={link}>
           Upgrade or choose the world you keep editing
         </Link>
@@ -48,7 +75,8 @@ export function ReadOnlyWorldBanner() {
 
 /**
  * At the top of the workspace for a member the owner's plan made
- * read-only. The owner can choose who stays active or change the plan.
+ * read-only. What the owner can do about it depends on their plan, and only
+ * their own pages name it.
  */
 export function ReadOnlyMemberBanner({ ownerName }: { ownerName: string }) {
   return (
@@ -59,8 +87,7 @@ export function ReadOnlyMemberBanner({ ownerName }: { ownerName: string }) {
       <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <p>
         You can read this world but not change it, because {ownerName}&apos;s
-        plan covers fewer members than the world has. {ownerName} can keep you
-        active from the Members page or change their plan.
+        plan doesn&apos;t cover you. Only {ownerName} can change that.
       </p>
     </div>
   );

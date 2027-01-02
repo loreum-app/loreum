@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -25,9 +25,13 @@
     "db:backfill-space-codes": "tsx prisma/backfill-space-codes.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
+    "admin:end-sessions": "tsx scripts/admin-end-sessions.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",
     "images:backfill-sha256": "tsx scripts/backfill-image-sha256.ts",
-    "search:rebuild": "tsx scripts/rebuild-search-index.ts"
+    "images:remove-metadata": "tsx scripts/remove-image-metadata.ts",
+    "search:rebuild": "tsx scripts/rebuild-search-index.ts",
+    "stripe:setup": "tsx scripts/stripe-setup.ts",
+    "stripe:forward-events": "tsx scripts/stripe-forward-events.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
@@ -87,7 +91,7 @@
     "yjs": "13.6.33",
     "yaml": "2.9.0",
     "yauzl": "3.4.0",
-    "zod": "^4.5.4"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@hocuspocus/provider": "4.11.0",

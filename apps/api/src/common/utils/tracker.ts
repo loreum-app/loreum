@@ -1,24 +1,21 @@
 import type { Request } from "express";
+import { clientNetwork } from "../client-ip";
 
 export type RequestWithTracker = Request & { clientTracker?: string };
 
-/** The client's address as a tracker. */
+/** The client's address, or its IPv6 network, as a tracker. */
 export function ipTracker(req: Pick<Request, "ip">): string {
-  return req.ip ?? "unknown";
+  return req.ip ? clientNetwork(req.ip) : "unknown";
 }
 
 /**
  * Who a request counts against, as decided by the rate limiter (see
- * ClientIdentity): a verified credential, or the client's IP. Requests the
+ * ClientIdentity): `user:<id>` for the person whose credential signs the
+ * request in, or the client's address. Requests the
  * limiter did not see count against the IP.
  */
 export function trackerOf(
   req: Pick<RequestWithTracker, "ip" | "clientTracker">,
 ): string {
   return req.clientTracker ?? ipTracker(req);
-}
-
-/** A tracker short enough to log and alert on; never reveals a credential. */
-export function describeTracker(tracker: string): string {
-  return tracker.startsWith("bearer:") ? tracker.slice(0, 15) : tracker;
 }

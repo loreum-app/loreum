@@ -82,6 +82,35 @@ describe("Comments", () => {
     }));
   }
 
+  it("refuses a comment past 1,000 on one record, and not on another", async () => {
+    const { id: projectId } = await prisma.project.findUniqueOrThrow({
+      where: { slug },
+    });
+    await prisma.comment.createMany({
+      data: Array.from({ length: 1_000 }, () => ({
+        projectId,
+        authorUserId: mira.userId,
+        targetModel: "Entity",
+        targetId: kaelId,
+        body: "Who is he?",
+      })),
+    });
+
+    const { body } = await as(tom, "post", comments())
+      .send({ targetModel: "Entity", targetId: kaelId, body: "One more" })
+      .expect(400);
+
+    expect(body.message).toBe(
+      "This record has 1,000 comments. Delete some before you add more.",
+    );
+    const vela = await as(owner, "post", `/v1/projects/${slug}/entities`)
+      .send({ type: "CHARACTER", name: "Vela" })
+      .expect(201);
+    await as(tom, "post", comments())
+      .send({ targetModel: "Entity", targetId: vela.body.id, body: "Hi" })
+      .expect(201);
+  });
+
   describe("To the GM only", () => {
     it("shows the comment and the GM's answer to its writer and the world's authors, and not to other players", async () => {
       const question = await comment(mira, "Does Kael know the duke?", {

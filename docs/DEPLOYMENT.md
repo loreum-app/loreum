@@ -25,6 +25,8 @@ How to deploy Loreum to production.
 POSTGRES_USER=
 POSTGRES_PASSWORD=
 POSTGRES_DB=loreum
+# Optional. Redis asks for this password when it is set. The API then needs
+# it in REDIS_URL; see "Redis password" below before you set or change it.
 REDIS_PASSWORD=
 # Required while OpenSearch's security plugin is on (the default; see
 # OPENSEARCH_DISABLE_SECURITY). It becomes the initial password of the
@@ -48,11 +50,42 @@ Compose publishes Postgres, Redis, and OpenSearch on `127.0.0.1` only. The
 API runs on the same host and connects through localhost; use an SSH
 tunnel to reach them from another machine.
 
+#### Redis password
+
+The API signs in with the password in `REDIS_URL`, and Redis accepts a
+connection that sends a password it doesn't ask for. Set the password in this
+order, so the API never loses Redis for longer than the container's restart:
+
+1. Make one with `openssl rand -hex 32`. It has no characters that a URL has
+   to escape.
+2. Put it in the API's settings as
+   `REDIS_URL=redis://default:<password>@localhost:<REDIS_PORT>`, and deploy.
+3. Wait until the previous slot has stopped. Its processes still connect
+   without the password.
+4. Set `REDIS_PASSWORD` in the compose settings and run
+   `docker compose up -d loreum-redis`. The data is kept. Jobs wait and rate
+   limits are off for the few seconds Redis takes to restart.
+5. Check that `docker compose ps` shows Redis as healthy, and that the API's
+   `/v1/ready` answers 200.
+
+A slot whose settings lack the password can't use Redis afterwards, so clear
+`REDIS_PASSWORD` and recreate the container before you go back to such
+settings. Other programs that read this Redis, such as a metrics exporter,
+need the password too.
+
 ### API (`apps/api/.env`)
 
 ```env
 DATABASE_URL=postgresql://...
 REDIS_URL=redis://...
+# Optional. The IP address the API listens on; 127.0.0.1 when unset, which a
+# proxy on the same host reaches. In a container, or for a proxy on another
+# host, set the address it connects to, or 0.0.0.0 for all of them.
+API_HOST=127.0.0.1
+# Required. Signs sessions, emailed codes, and links. In production the API
+# refuses to start unless it is a random value of 32 or more characters, such
+# as the output of: openssl rand -hex 32. Changing it signs everyone out and
+# breaks the invite and unsubscribe links in emails already sent.
 JWT_SECRET=
 CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
@@ -62,6 +95,9 @@ WEB_URL=https://loreum.app
 # settings are all or nothing, and BILLING_ENABLED=true needs them. The two
 # STRIPE_PRICE_TEAM_* prices are optional, and put Team on sale.
 BILLING_ENABLED=false
+# Local and staging servers only. "true" lets billing run with a test-mode
+# key, with which anyone can get a paid plan with a test card.
+# BILLING_ALLOW_STRIPE_TEST_MODE=true
 # World members, invite links, secrets, comments, and notes. Turn on only
 # after the previous deploy color is drained; see the 0.13.0 upgrade note.
 COLLABORATION_ENABLED=false
@@ -91,6 +127,9 @@ STRIPE_PRICE_STORAGE_ADDON=
 STRIPE_PRICE_STORAGE_ADDON_YEARLY=
 STRIPE_PRICE_TEAM_MONTHLY=
 STRIPE_PRICE_TEAM_YEARLY=
+# Optional. The customer portal's settings in Stripe (bpc_...); the account's
+# default ones when unset.
+STRIPE_PORTAL_CONFIGURATION=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
@@ -249,13 +288,20 @@ and LinkedIn accounts, and Google accounts whose address Google did not
 verify, are emailed a 6-digit code. Until the account enters it, the API
 refuses it everything except reading itself, the verification routes, and
 signing out, including API keys, the MCP endpoint, and OAuth consent. A code
-expires after 15 minutes or 5 wrong tries; an account can have one code sent
-a minute to the same address and 5 an hour. `outbound_emails` records each
-code email's subject, which does not contain the code.
+expires after 10 minutes or 5 wrong tries; an account can have one code sent
+a minute to the same address and 5 an hour. In a day, an account can have 10
+codes sent, 5 of them to one address, and an address gets at most 10.
+`outbound_emails` records each code email's subject, which does not contain
+the code.
 
 The admin storage script (`admin:storage`) takes an email or a username.
 When several accounts give the email, it lists their usernames and changes
 nothing.
+
+To sign an account out of every browser, run
+`pnpm --filter api admin:end-sessions <email|username>` in the live slot. The
+account's API keys and connected AI apps keep working; its owner revokes those
+in each world's settings.
 
 ### Discord
 
@@ -305,6 +351,7 @@ pnpm --filter api db:backfill-event-locations
 pnpm --filter api db:backfill-actor-users
 pnpm --filter api db:backfill-sheet-options --apply
 pnpm --filter api images:backfill-sha256
+pnpm --filter api images:remove-metadata
 
 # Start production
 pnpm --filter api start
@@ -336,6 +383,7 @@ fresh database, is harmless.
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
 | Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
 | Codes for spaces (0.17.0)         | `pnpm --filter api db:backfill-space-codes --apply`   | Removes the codes `&#x20;` that earlier releases wrote for spaces at the start and end of lines, from texts and their history. Run it only after 0.16 has stopped serving. Without `--apply` it prints how many it would clean and writes nothing. Exits non-zero and names any record it could not clean; run it again to retry them.                                                                                                                                                                                                                                                                                                   |
+| Picture metadata (0.22.0)         | `pnpm --filter api images:remove-metadata`            | Removes metadata, such as where a photo was taken, from the original files of pictures uploaded before 0.22.0. Reads and writes R2 and purges Cloudflare, so it needs the variables of both. Run it only after 0.21 has stopped serving; see the 0.22.0 upgrade note.                                                                                                                                                                                                                                                                                                                                                                    |
 | Story facts (`story_facts`)       | `CALL story_facts_backfill();` in `psql`              | Makes a story fact of each condition and result that quests and conversations have in words, as the `20270302000100_story_facts_backfill` migration does. It works in batches of 500, skips what already has its facts, and is safe while people write.                                                                                                                                                                                                                                                                                                                                                                                  |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
@@ -354,6 +402,60 @@ A release can't undo a change that a newer release recorded in a table the
 newer one added a column to. While the older release is live after a rollback,
 such an undo fails and changes nothing. It works again once the newer release
 is live.
+
+- **0.22.0, sign-in and server settings:** Expand only, and no maintenance
+  window. `20270425000000_email_code_limits` adds a table.
+
+  Before deploying, check `api.env`. The API now refuses to start in
+  production with a `JWT_SECRET` that is missing, shorter than 32 characters,
+  or the example from `.env.example`. It also listens on `127.0.0.1` only. The
+  deploy script's PM2 config sets that address; a server where the proxy is in
+  a container or on another host sets `API_HOST`. Before you run
+  `docker compose up` again, check whether the compose settings already have a
+  `REDIS_PASSWORD`. Redis ignored it until this release and now asks for it,
+  so follow "Redis password" above first.
+
+  People who signed in more than 180 days ago sign in once more, and AI
+  connections approved more than a year ago need approval again. Codes sent
+  before the deploy work for as long as their email says.
+
+  The web app now sends a Content-Security-Policy and other security headers,
+  and renders every page for the request. The policy allows Cloudflare Web
+  Analytics. Turn off any other script that a proxy or CDN adds to pages,
+  because the browser blocks it. `Strict-Transport-Security` keeps browsers
+  on HTTPS for a year after a visit, so the site has to stay on HTTPS.
+
+  Once you don't expect to roll back, delete the Redis key `credentials:live`,
+  which only earlier releases read.
+
+- **0.22.0, billing:** Expand only, and no maintenance window.
+  `20270422000000_subscription_checks` adds two nullable columns to
+  `subscriptions`, `20270422000100_first_vat_sales` adds a table,
+  `20270422000300_history_retention` adds another, and
+  `20270422000400_subscription_payment_state` adds two more nullable columns
+  to `subscriptions`. An image storage limit set with `admin:storage` now only
+  raises an account's storage: where the plan gives more, the plan's applies. A
+  server that runs billing with a test-mode key refuses to start until it
+  sets `BILLING_ALLOW_STRIPE_TEST_MODE=true`. Before billing is turned on,
+  add the webhook events and key permissions that "Billing with Stripe"
+  lists, and run `pnpm --filter api stripe:setup`.
+- **0.22.0, pictures:** Expand only, and no maintenance window.
+  `20270426000000_image_metadata_removed` adds a nullable column to `images`.
+  Uploads have their metadata removed from this release on. For the pictures
+  already stored, once the previous release has stopped serving, run:
+
+  ```bash
+  pnpm --filter api images:remove-metadata
+  ```
+
+  It needs the database, R2, and Cloudflare cache variables. It stores each
+  clean file under a new key that ends in `-clean`, moves the picture to it,
+  deletes the first file, and purges the picture from Cloudflare's cache. The
+  API can keep serving while it runs. A picture that fails is listed and the
+  command exits with an error; run it again until it reports no failures. Don't
+  run it while a backup is downloading pictures, because links to the replaced
+  files stop working. The next backup downloads the clean files, and older
+  backups still hold the first ones, with their metadata.
 
 - **0.21.0, restoring a world:** Expand-only, with no backfills or
   maintenance window. `20270421000000_world_restores` adds the `world_restores`
@@ -2090,8 +2192,8 @@ that, the deploy script writes only inside those directories.
    ln -s /opt/loreum-shared/env/web.env /opt/loreum/apps/web/.env
    ```
 
-   `api.env` must keep `NODE_ENV=production`; the PM2 config does not set
-   it.
+   The PM2 config sets `NODE_ENV=production` and the address the API
+   listens on.
 
 3. Clone both slots, and check out v0.12.0 in green so its copy of the
    script can deploy blue:
@@ -2305,6 +2407,26 @@ Team plan has, and Free's image storage (or its complimentary plan's), and
 no billing endpoint works. Set up Stripe in test mode first, then repeat in
 live mode with live keys.
 
+`stripe:setup` compares a Stripe account with the steps below and lists what
+is wrong. It changes nothing unless you pass `--apply`, which makes the
+missing products, prices, webhook endpoint, and portal settings, keeps what
+already fits, and prints the settings to copy. Running it again is safe. It
+reads the other settings from the API's environment. Give it a key of its
+own in `STRIPE_SETUP_KEY`, with write access to Products, Prices, Webhook
+Endpoints, and Customer portal, and read access to Tax, to Payment Method
+Configurations, and to the account, and delete that key afterwards. Without one it uses `STRIPE_SECRET_KEY`.
+
+```bash
+pnpm --filter api stripe:setup                 # lists problems only
+pnpm --filter api stripe:setup --apply --webhook-secret-file ./stripe-webhook-secret
+```
+
+A live key also needs `--live`. Stripe shows a webhook endpoint's signing
+secret only once, so the script writes it to the file you name, which must
+not exist yet. Only its owner can read it on Linux and macOS; on Windows it
+gets the folder's permissions. Copy the secret to `STRIPE_WEBHOOK_SECRET` and
+delete the file.
+
 1. **Products and prices.** Create a product "Loreum Pro" with two recurring
    prices in USD, $8 a month and $80 a year, and a product "Extra storage"
    with two recurring prices billed per unit (one unit is one 10 GB block),
@@ -2327,49 +2449,155 @@ live mode with live keys.
    products' tax code (software as a service), and add a registration for
    each place Loreum must collect tax. Checkout collects a billing address
    and adds tax where a registration applies.
-3. **Customer portal** (Settings > Billing > Customer portal). Allow
+3. **Payment methods** (Settings > Payments > Payment methods). Turn off
+   everything but cards and Link; Apple Pay and Google Pay are cards too.
+   Other methods, such as bank debits, can fail days after the plan has
+   started. Checkout offers only cards and Link whatever this says, but the
+   customer portal offers what is turned on here. `stripe:setup` lists what
+   to turn off.
+4. **Customer portal** (Settings > Billing > Customer portal). Allow
    updating payment methods and viewing invoices. Allow cancelling
    subscriptions **at the end of the billing period**. Leave **switching
    plans off**, and set the default return URL to
    `https://loreum.app/account`. Leave **changing quantities off** too.
    Owners switch between monthly and yearly, change storage blocks and Team
-   seats, and move from Pro to Team on the account page: Loreum refuses to
+   seats, and move between Pro and Team on the account page: Loreum refuses to
    remove a seat someone is using, and moves the add-on
    to the new interval's price in the same update, which the portal can't
    do, and the portal can't add an item to a subscription.
-4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
-   on Stripe's emails for failed payments, set the retry schedule, and
-   choose to cancel the subscription when retries run out. A past-due
-   account keeps its plan during the retries.
-5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
+5. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
+   on Stripe's emails for failed payments and for payments the customer must
+   confirm, set the retry schedule, and choose to cancel the subscription
+   when retries run out. A past-due account keeps its plan during the
+   retries, and can't change it until the payment is made. When the plan
+   ends, the API voids the invoice that was left unpaid. Stripe's longest
+   retry schedule is two months, so an account that is past due for 65 days
+   loses its plan even if Stripe hasn't cancelled it, and the operators get
+   an alert to cancel it in Stripe.
+
+   Under Settings > Billing > Automatic, set disputed payments to cancel the
+   subscription immediately without prorating. The API does the same when it
+   gets the event. Turn
+   [Adaptive Pricing](https://dashboard.stripe.com/settings/adaptive-pricing)
+   off, so invoices are charged at the prices the site shows; the API already
+   turns it off for checkout.
+
+6. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
    on API version `2026-11-18.endive` (the version the API's SDK uses; see
    `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
    `customer.subscription.created`, `customer.subscription.updated`,
-   `customer.subscription.deleted`, `invoice.paid`, and
-   `invoice.payment_failed`. Put its signing secret in
+   `customer.subscription.deleted`, `customer.subscription.paused`,
+   `customer.subscription.resumed`,
+   `customer.subscription.pending_update_applied`,
+   `customer.subscription.pending_update_expired`, `invoice.paid`,
+   `invoice.payment_failed`, `invoice.payment_action_required`,
+   `invoice.finalization_failed`, and `charge.dispute.created`. Put its signing secret in
    `STRIPE_WEBHOOK_SECRET`.
-6. **Keys.** Put the secret key (or a restricted key with write access to
-   Customers, Checkout Sessions, Customer portal, Subscriptions, and
-   Refunds, and read access to Invoices) in `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
-   from the key's.
-7. Set `BILLING_ENABLED=true` and restart the live slot's API
+7. **Keys.** Put the secret key (or a restricted key with write access to
+   Customers, Checkout Sessions, Customer portal, Subscriptions, Invoices,
+   and Refunds, and read access to Prices and Invoice Payments) in
+   `STRIPE_SECRET_KEY`. The API
+   refuses webhook events whose mode differs from the key's. With billing on
+   it refuses to start with a test-mode key, unless
+   `BILLING_ALLOW_STRIPE_TEST_MODE=true`.
+8. Run `pnpm --filter api stripe:setup --live` until it finds no problems.
+9. Set `BILLING_ENABLED=true` and restart the live slot's API
    (`pm2 restart loreum-api-<slot> --update-env`). On its first start with
    billing on, the API records the moment in `billing_start` and marks
    every world and player that exists then as grandfathered, so those worlds
    stay editable on every plan and those players never count toward a limit.
    Authors/GMs who joined on a complimentary Team plan keep counting toward
-   its seats. Later starts leave worlds and members as they are.
+   its seats. Later starts leave worlds and members as they are. That first
+   start can't be taken back, so the API reads the configured prices from
+   Stripe before it and refuses to start when one has another amount,
+   currency, interval, or tax behavior than the site shows. It also refuses
+   while an account has a paid plan without a Stripe subscription, and names
+   those accounts: set their `plan` in `subscriptions` to `FREE`, and give a
+   complimentary plan to those who should keep one. Later starts
+   compare the prices too, and alert the operators instead.
 
-To test locally, install the Stripe CLI and forward events to the API; the
-command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
+   While billing is off, every account has Team's change history: 60 days,
+   and each world's newest 5,000 changes. On Free it is 7 days and 100
+   changes, on Pro 30 days and 1,000. After the first start, accounts on
+   Free and Pro keep the longer history for 30 more days. An owner who would
+   lose history then is emailed the date within an hour, and sees it on their
+   worlds and account pages. An account that moves to a higher plan before
+   the date keeps that plan's history.
+
+To test locally, set `BILLING_ALLOW_STRIPE_TEST_MODE=true` and any `whsec_`
+value of your own as `STRIPE_WEBHOOK_SECRET`, start the API, and run this next
+to it. It sends the test account's events to the API on your machine, signed
+with that secret:
 
 ```bash
-stripe listen --forward-to localhost:3021/v1/billing/webhook
-stripe trigger customer.subscription.updated
+pnpm --filter api stripe:forward-events
 ```
 
 Checkout in test mode takes the card `4242 4242 4242 4242`; the card
 `4000 0000 0000 0341` attaches and then fails, which tests past-due accounts.
+
+The card `4000 0027 6000 3184` asks for 3-D Secure on every payment. Use
+Stripe's test clocks to test renewals.
+
+A new seat, more storage, a move to Team, and a switch to yearly take effect
+once paid. When the customer's bank asks them to confirm the payment, or the
+card is declined, the change waits for 23 hours, and the account page links
+to Stripe's page for that invoice. The webhook applies the change once it is
+paid. Stripe drops an unpaid change and voids its invoice, and a second
+change does the same to the first.
+
+The hourly `stripe-subscriptions` maintenance job reads subscriptions from
+Stripe again, for events that never arrived: every one once a day, hourly
+those that are past due, past their period's end, or waiting for a payment,
+and any bought in the last three days that no account has.
+
+**Refunds and disputes.** A plan follows its subscription, so a refund in the
+Stripe dashboard doesn't end it. To refund someone and end their plan, refund
+the payment and cancel the subscription immediately. When a customer disputes
+a payment of a subscription, the API cancels that subscription immediately,
+without credit, and sends an operator alert with the date to answer the dispute
+by. The account gets the usual 30 days of notice. If the dispute ends in your
+favor and the customer wants to stay, they buy the plan again.
+
+**Invoices Stripe can't finish.** When Stripe can't finalize an invoice, for
+example because it can't work out the tax for an address, it doesn't collect
+it, and the plan stays active. The operators get an alert that names the
+invoice. Correct the customer's address in Stripe, then finalize the invoice
+there.
+
+**Subscriptions Stripe doesn't have.** When Stripe answers that a subscription
+doesn't exist while it does have the account's customer, the plan ends and the
+operators get an alert. When the customer is missing too, or more than three
+subscriptions are missing in one run, the job changes nothing and alerts: the
+API may have the key of another Stripe account.
+
+**Deleting an account that pays.** Deleting a user from the database doesn't
+tell Stripe, which would go on charging the card. First open the customer in
+Stripe (`externalCustomerId` in `subscriptions`), cancel the subscription
+immediately, refund what the refund rule or the customer asks for, and wait
+until the row in `subscriptions` says `CANCELED`. Then delete the account, and
+delete the customer in Stripe, unless its invoices are needed for the books.
+
+**Turning billing off after launch.** `BILLING_ENABLED=false` only stops Loreum
+from looking at plans: Stripe goes on renewing every subscription, and the API
+no longer reads its events. To stop charging people:
+
+1. In Stripe, set every subscription to cancel at the end of its period, or
+   cancel it immediately and refund the unused time.
+2. Keep billing on until the last one has ended, so each plan ends here too.
+3. Then set `BILLING_ENABLED=false` and restart the API.
+
+With billing off, every account has Team's features and change history again.
+When billing is turned on a second time, `billing_start` already has its row,
+and the 30 days of longer history are not given again: the nightly cleanup
+deletes history by each account's plan at once.
+
+**VAT.** The first paid sale to a customer in the EU, and the first in the
+UK, each send the operators one email with the customer's country and the
+last day to register for VAT there: the 10th of the next month in the EU,
+and 30 days after the sale in the UK. Monaco counts as the EU, and Northern
+Ireland and the Isle of Man as the UK. After registering, add the
+registration in Stripe Tax. The sales are recorded in `first_vat_sales`.
 
 Starting a checkout expires the account's other open checkouts. If two
 checkouts still both complete, the webhook keeps the subscription the
@@ -2379,8 +2607,19 @@ a warning naming both.
 When an account drops to a plan with fewer worlds than it has made since
 billing started, its owner is emailed and has 30 days to choose the world
 that stays editable. The hourly `plan-limits` maintenance job then makes the
-others read-only; nothing is deleted, and upgrading or deleting worlds makes
-them editable again.
+others read-only. Those worlds stay in the database, and upgrading or deleting
+worlds makes them editable again. The owner can still make a read-only world
+private. After that the owner can change which world stays
+editable once in 30 days.
+
+An account gets the whole 30 days again only after its plan covered it for 90
+days in a row. When a plan ends sooner than that, the owner gets the days that
+were left of the last notice, and the limits apply at once when none were. The
+same holds for the notices about members and about change history, which is
+kept as the earlier plan kept it for 30 days after a plan ends.
+
+An email that was never queued, because the API stopped right after it saved
+the notice, is sent by a later `plan-limits` run.
 
 ### Complimentary plans
 
@@ -2399,15 +2638,16 @@ Team). With billing off, the plan raises the account's image storage to the
 plan's allowance, and a Team plan lets the owner invite Authors/GMs up to its
 seats, the owner's own being the first. When it ends while billing is off,
 those who joined keep editing and the owner can't invite more. A storage
-override set with `pnpm --filter api admin:storage` still replaces the
-allowance, since it is set for one account on purpose.
+limit set with `pnpm --filter api admin:storage` applies where it is larger
+than the allowance.
 
-The account page shows the plan as complimentary with its end date, and
-the API refuses a checkout while it is active. Stripe's webhook never
-changes or removes it. When the account also pays for a plan, the
-complimentary plan applies unless the paid plan is higher, the admin page
-says the account also pays, and the Stripe subscription keeps running until
-someone cancels or refunds it in the Stripe dashboard.
+The account page shows the plan as complimentary with its end date. While it
+is active, the account can only buy a higher plan: Team, for one with
+complimentary Pro. Stripe's webhook never changes or removes it. When the
+account also pays for a plan, the higher of the two applies, and with Team in
+both the larger number of seats. The Stripe subscription keeps running: the
+account page shows when it renews and how to cancel it, and the admin page
+says the account also pays.
 
 The hourly `plan-limits` maintenance job ends a complimentary plan once its
 end date passes. The account then falls back to its paid plan or to Free,
@@ -2524,10 +2764,10 @@ directly is counted by its own address, which is correct, but it skips
 Cloudflare's own protections; restrict the origin's firewall to Cloudflare's
 ranges or use Cloudflare Tunnel. Failed and slow requests are logged with
 `ip=`; check that it shows client addresses, not the proxy's. Requests with a
-valid credential are counted per credential and are not affected. To decide which
-bucket a bearer token belongs in, the API checks its hash against a set of
-live API key and OAuth access token hashes kept in Redis
-(`credentials:live`), so made-up tokens cost no database query and count
+valid API key or access token are counted for the person it acts as, and are
+not affected. To find that person, the API looks the token's hash up in a list
+of live API key and OAuth access token hashes kept in Redis
+(`credentials:users`), so made-up tokens cost no database query and count
 against the sender's IP. Issuing and revoking a credential updates the set
 immediately. Every five minutes, one API process
 rebuilds the set from the database, which picks up changes the set missed,
@@ -2588,17 +2828,22 @@ Which client is responsible appears in the alerts and logs, not in labels.
 Counters belong to one API process: give each process its own
 `METRICS_PORT` and scrape each one.
 
-**Alerts.** The API counts, per credential or IP and across processes,
+**Refused requests and sign-ins.** The API logs each request it answers 403,
+and each request it answers 401 although it carried a credential, with its
+route and client address. It also logs sign-ins, refused sign-ins, sign-outs,
+and sessions that were ended. These lines name accounts and sessions by id and
+hold no tokens, codes, names, or email addresses.
+
+**Alerts.** The API counts, per person or IP and across processes,
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
 Markdown and game data exports count only once their project's daily limit
 refuses them.
 The first time a client reaches a limit in a window, a message such as
-"Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
+"Possible abuse: user:<account id> was refused by the rate limiter
 repeatedly" is logged, emailed to the operator alert recipients (see
 "Operator alerts" below and "Email"), and posted
 to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
-`content` (Discord). The credential is shortened so the message cannot be
-used to look it up, and messages never contain tokens or passwords. When an
+`content` (Discord). Messages never contain tokens or passwords. When an
 API process loses Redis for 30 seconds it sends one alert that rate limits
 are off, and another when Redis is back; each process alerts for itself.
 
@@ -2720,7 +2965,8 @@ DELETE FROM "images" WHERE "id" = '<id>';
 COMMIT;
 ```
 
-Then delete every object in the bucket whose key starts with the `storageKey`,
+Then delete every object in the bucket whose key starts with the `storageKey`
+(without `-clean` at its end, if it has that: the resized copies don't),
 and purge the image's URLs from Cloudflare. The history has no entry for this.
 Until an author saves the character or map again that showed the picture, the
 world can't be restored to a moment before that record's last change; the

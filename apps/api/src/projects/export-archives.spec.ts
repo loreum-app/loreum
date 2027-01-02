@@ -69,6 +69,30 @@ describe("Markdown and game data exports (integration)", () => {
       });
   }
 
+  it.each(["export", "export/markdown", "export/game-data"])(
+    "refuses %s to a link on another site, and leaves the world's allowance as it is",
+    async (path) => {
+      const from = (site: string) =>
+        request(app.getHttpServer())
+          .get(`/v1/projects/saltmere/${path}`)
+          .set("Cookie", owner.cookie)
+          .set("Sec-Fetch-Site", site);
+      const used = async () =>
+        (
+          await request(app.getHttpServer())
+            .get("/v1/projects/saltmere/export/allowance")
+            .set("Cookie", owner.cookie)
+            .expect(200)
+        ).body;
+      const before = await used();
+
+      const { body } = await from("cross-site").expect(403);
+      expect(body.message).toBe("Start this download from Loreum.");
+      expect(await used()).toEqual(before);
+      await from("same-site").expect(200);
+    },
+  );
+
   async function files(path: string): Promise<Record<string, string>> {
     const res = await get(path).expect(200);
     return Object.fromEntries(

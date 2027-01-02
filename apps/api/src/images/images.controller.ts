@@ -42,7 +42,7 @@ import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
 
-// An image's bytes never change, but who may read it can: a public project
+// An image's picture never changes, but who may read it can: a public project
 // can be made private. Browsers therefore keep an image only briefly and then
 // revalidate with its ETag. ImageReadGuard checks access before the ETag is
 // compared, so a revalidation of an image that is no longer readable gets a
@@ -54,6 +54,19 @@ const PUBLIC_CACHE = "public, max-age=300, s-maxage=86400, must-revalidate";
 // Private images are kept out of shared caches. The answer depends on who
 // asks, so caches that do store it must key it by the credentials.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
+
+/**
+ * Refuses a request at any other spelling of an image's address than the one
+ * EdgeCachePurger purges, such as one with a slash at the end, other letter
+ * case, or an encoded letter: an edge cache keeps each spelling by itself.
+ */
+function assertCanonicalPath(url: string, imageId: string, res: Response) {
+  if (url.split("?", 1)[0] === `/v1/images/${imageId}`) return;
+  res.setHeader("Cache-Control", "no-store");
+  throw new BadRequestException(
+    "Write the image's address exactly as Loreum gives it.",
+  );
+}
 
 /**
  * The width a request asks for, read from its raw query string, which must
@@ -173,6 +186,7 @@ export class ImagesController {
   })
   async serve(@Req() request: ImageRequest, @Res() res: Response) {
     const image = request.image!;
+    assertCanonicalPath(request.originalUrl, image.id, res);
     const file = fileFor(image, canonicalWidth(request.originalUrl, res));
     const etag = file.etag;
     res.setHeader(

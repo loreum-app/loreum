@@ -39,9 +39,15 @@ jobs:
       - run: pnpm --filter @loreum/ui test
       - run: pnpm --filter @loreum/rich-text test
 
-  integration-tests:
-    name: Integration Tests
+  # The test files share one database, so they run one after another. Each
+  # part has a database of its own.
+  integration-test-parts:
+    name: Integration Tests (${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18-alpine
@@ -83,7 +89,18 @@ jobs:
         run: npx prisma db push --accept-data-loss
         working-directory: apps/api
       - name: Run tests
-        run: pnpm --filter api test
+        run: pnpm --filter api test --shard=${{ matrix.part }}/4
+
+  # The check that main requires. It runs even when a part failed, because
+  # GitHub counts a skipped check as passed.
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: integration-test-parts
+    if: always()
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.integration-test-parts.result }}" = success
 
   build:
     name: Build

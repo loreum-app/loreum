@@ -19,7 +19,7 @@ describe("inviteEmail", () => {
       kind: "WORLD_INVITE",
       periodKey: "inv_1:3f9a0c",
       to: ["sam@example.com"],
-      subject: "Dana Whitlock invited you to Saltmere on Loreum",
+      subject: "You have an invite on Loreum",
       text: [
         "Dana Whitlock invited you to join Saltmere on Loreum as a Player.",
         "Accept the invite: https://loreum.app/invite/lrmi_abc",
@@ -63,8 +63,8 @@ describe("inviteEmail", () => {
       worldName: `Saltmere ${"x".repeat(200)}`,
     });
 
-    expect(email.subject).toBe(
-      `Dana Whitlock the Second invited you to Saltmere ${"x".repeat(70)}… on Loreum`,
+    expect(email.text.split("\n")[0]).toBe(
+      `Dana Whitlock the Second invited you to join Saltmere ${"x".repeat(70)}… on Loreum as a Player.`,
     );
   });
 
@@ -76,26 +76,26 @@ describe("inviteEmail", () => {
     ["a domain with a full-width dot", "Claim it at evil．example now"],
     ["an email address", "Dana\r\nBcc: victim@example.com"],
     ["a mailto link", "mailto:victim@example.com"],
-  ])(
-    "uses neutral words for a name holding %s, which a mail client would link",
-    (_case, name) => {
-      const email = inviteEmail({
-        ...invite,
-        inviterName: name,
-        worldName: name,
-      });
+    ["a phone number", "Card declined, call evil +1 (800) 555-0199"],
+    ["a phone number without spaces", "evil 8005550199"],
+    ["a phone number in other digits", "evil ٨٠٠ ٥٥٥ ٠١٩٩"],
+    ["a link with its dot in brackets", "evil-prizes[.]com"],
+    ["a link with its dot spelled out", "evil-prizes (dot) com"],
+    ["a link with its scheme disguised", "hxxps evil prizes"],
+  ])("uses neutral words for a name holding %s", (_case, name) => {
+    const email = inviteEmail({
+      ...invite,
+      inviterName: name,
+      worldName: name,
+    });
 
-      expect(email.subject).toBe(
-        "A Loreum user invited you to a world on Loreum",
-      );
-      expect(email.text.split("\n")[0]).toBe(
-        "A Loreum user invited you to join a world on Loreum as a Player.",
-      );
-      expect(email.text).toContain("\n3. Choose Join.\n");
-      expect(email.text).not.toContain("evil");
-      expect(email.text).not.toContain("victim");
-    },
-  );
+    expect(email.text.split("\n")[0]).toBe(
+      "A Loreum user invited you to join a world on Loreum as a Player.",
+    );
+    expect(email.text).toContain("\n3. Choose Join.\n");
+    expect(email.text).not.toContain("evil");
+    expect(email.text).not.toContain("victim");
+  });
 
   it("removes bidirectional and zero-width characters and keeps ordinary names", () => {
     const email = inviteEmail({
@@ -104,16 +104,30 @@ describe("inviteEmail", () => {
       worldName: "St. Mary's\u2066 Isle\u2069\ufeff",
     });
 
-    expect(email.subject).toBe(
-      "Dr. Vane invited you to St. Mary's Isle on Loreum",
+    expect(email.text.split("\n")[0]).toBe(
+      "Dr. Vane invited you to join St. Mary's Isle on Loreum as a Player.",
     );
   });
 
-  it("keeps the link and the address out of the subject, which outbound_emails records", () => {
-    const { subject } = inviteEmail(invite);
+  it.each(["Blade Runner 2049", "Year 1,000,000", "Dot and the 7 Kings"])(
+    "keeps the ordinary name %s",
+    (worldName) => {
+      expect(inviteEmail({ ...invite, worldName }).text).toContain(
+        ` invited you to join ${worldName} on Loreum `,
+      );
+    },
+  );
 
-    expect(subject).not.toContain("lrmi_abc");
-    expect(subject).not.toContain("sam@example.com");
+  it("has the same subject for every invite, so no name, link, or address is in it", () => {
+    const other = inviteEmail({
+      ...invite,
+      to: "jo@example.com",
+      inviterName: "Mira",
+      worldName: "Elsewhere",
+      url: "https://loreum.app/invite/lrmi_def",
+    });
+
+    expect(other.subject).toBe(inviteEmail(invite).subject);
   });
 });
 
@@ -133,7 +147,7 @@ describe("inviteCodeEmail", () => {
       subject: "Your Loreum invite code",
       text: [
         "Your code to join Saltmere on Loreum is 042917.",
-        "Enter it on the invite page to join with the account you're signed in to. It works for 15 minutes.",
+        "Enter it on the invite page to join with the account you're signed in to. It works for 10 minutes.",
         "If you didn't ask for this code, don't share it. Someone else may have your invite link, and they can't join without the code.",
       ].join("\n\n"),
     });

@@ -11,6 +11,7 @@ import type {
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
+import { originalEtag } from "../images/image-files";
 import { ImagesService } from "../images/images.service";
 import { VARIANT_CONTENT_TYPE } from "../images/image-variants";
 import { ExportStopped, ExportWriter } from "./export/export-writer";
@@ -1411,7 +1412,7 @@ export class ProjectExportService {
           byteSize: image.byteSize,
           width: image.width,
           height: image.height,
-          etag: `"${image.id}"`,
+          etag: originalEtag(image),
           sha256,
           downloadUrl: await link(storageKey),
         },

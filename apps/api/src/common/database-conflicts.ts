@@ -104,6 +104,17 @@ export function isLockTimeout(err: unknown): boolean {
   return err instanceof WorldBusy || originalSqlState(err) === "55P03";
 }
 
+/** What a client is told when its text has a character Postgres can't store. */
+export const UNSTORABLE_TEXT_MESSAGE =
+  "A text has a character that can't be saved (U+0000).";
+
+/** Whether Postgres refused a text for a null character, which it can't store. */
+export function isUnstorableText(err: unknown): boolean {
+  const code = originalSqlState(err);
+  // 22021 is for text, and 22P05 for a text inside JSON.
+  return code === "22021" || code === "22P05";
+}
+
 /** Postgres's own SQLSTATE for a failed query, or null for another error. */
 export function originalSqlState(err: unknown): string | null {
   if (!(err instanceof PrismaClientKnownRequestError)) return null;

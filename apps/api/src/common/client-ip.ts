@@ -179,6 +179,26 @@ export function installClientIp(
   });
 }
 
+/**
+ * What a limit per client counts an address as: an IPv4 address itself, and
+ * the /64 network of an IPv6 address, which is the least a provider gives one
+ * customer, who may send from any address in it.
+ */
+export function clientNetwork(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const [head = "", tail] = address.replace(/%.*$/, "").split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const after = tail ? tail.split(":") : [];
+    // An IPv4 tail such as ::192.0.2.1 is written in place of two groups.
+    const written =
+      groups.length + after.length + (address.includes(".") ? 1 : 0);
+    groups.push(...Array<string>(8 - written).fill("0"), ...after);
+  }
+  const network = groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16));
+  return `${network.join(":")}::/64`;
+}
+
 function addRange(list: BlockList, range: string) {
   const [address = "", prefix] = range.split("/");
   const type = isIP(address) === 6 ? "ipv6" : "ipv4";

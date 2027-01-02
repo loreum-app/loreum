@@ -370,6 +370,7 @@ describe("Limits on the co-editing socket", () => {
 
   it.each([
     ["people in a room", { connectionsPerRoom: 1 }],
+    ["places of one person in a room", { connectionsPerRoomPerUser: 1 }],
     ["rooms of one person", { roomsPerUser: 1 }],
     ["sockets of one person", { socketsPerUser: 1 }],
   ])("refuses a join past the limit on %s", async (_what, limit) => {
@@ -381,6 +382,15 @@ describe("Limits on the co-editing socket", () => {
       .join(await tabs.ticket(owner, slug, article));
 
     expect(second.refusal).toBe("full");
+  });
+
+  it("leaves room for others in a text that one person opened as often as they can", async () => {
+    Object.assign(limits, { connectionsPerRoomPerUser: 1 });
+    await tabs.join(owner, slug, article);
+
+    await tabs.join(owner, slug, await newArticle("waves"));
+    const ravi = await fixture.join(owner, slug, "AUTHOR", "Ravi");
+    await tabs.join(ravi, slug, article);
   });
 
   it("refuses a join past the limit on rooms of one socket", async () => {
@@ -399,6 +409,53 @@ describe("Limits on the co-editing socket", () => {
     await tabs.join(owner, slug, article);
 
     expect(await upgradeStatus(openSocket(app))).toBe(503);
+  });
+
+  it("closes the oldest socket that hasn't signed in to let a new one connect", async () => {
+    Object.assign(limits, { unauthenticatedSockets: 2 });
+    const dana = await tabs.join(owner, slug, article);
+    let danaClosed = false;
+    void dana.tab.closed.then(() => (danaClosed = true));
+    const idle = [openSocket(app), openSocket(app)];
+    const closed: number[] = [];
+    idle.forEach((socket, at) => socket.on("close", () => closed.push(at)));
+    for (const socket of idle) await upgradeStatus(socket);
+
+    const late = await tabs.join(owner, slug, article);
+
+    expect(late.refusal).toBeNull();
+    await eventually(async () => expect(closed).toEqual([0]));
+    expect(danaClosed).toBe(false);
+    idle.forEach((socket) => socket.terminate());
+  });
+
+  it("closes a socket that hasn't signed in and sends more than a sign-in takes", async () => {
+    Object.assign(limits, { messageBytes: 200_000, joinMs: 10_000 });
+    const socket = openSocket(app);
+    const closed = new Promise<number>((resolve) =>
+      socket.on("close", (code) => resolve(code)),
+    );
+    await upgradeStatus(socket);
+
+    for (let i = 0; i < 5; i += 1) socket.send(new Uint8Array(20_000).fill(1));
+
+    expect(await closed).toBe(4429);
+  });
+
+  it("counts the addresses of one IPv6 network together", async () => {
+    Object.assign(limits, { socketsPerAddress: 1 });
+    const from = (address: string) =>
+      openSocket(app, undefined, { "X-Forwarded-For": address });
+    const first = from("2001:db8:5:5::1");
+    const sameNetwork = from("2001:db8:5:5:9::2");
+    const other = from("2001:db8:5:6::1");
+    try {
+      expect(await upgradeStatus(first)).toBe(101);
+      expect(await upgradeStatus(sameNetwork)).toBe(503);
+      expect(await upgradeStatus(other)).toBe(101);
+    } finally {
+      [first, other].forEach((socket) => socket.terminate());
+    }
   });
 
   it("refuses connections from one address past the limit for a minute", async () => {

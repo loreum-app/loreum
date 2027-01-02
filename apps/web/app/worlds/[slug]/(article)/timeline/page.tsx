@@ -9,6 +9,7 @@ import type {
   WikiTimelineEvent,
   WikiTimelineLore,
 } from "@loreum/types";
+import { hexColor } from "@/lib/hex-color";
 import { cn } from "@/lib/utils";
 import { wikiEraRange, wikiEventDates } from "@/lib/wiki-dates";
 import { wikiGet, worldPath } from "@/lib/wiki-api";
@@ -55,7 +56,7 @@ export default async function TimelinePage({ params }: Props) {
       range: wikiEraRange(world.calendar, era),
       description: era.description,
       loreArticles: era.loreArticles,
-      color: era.color,
+      color: hexColor(era.color),
       events: events.filter((event) => event.era?.id === era.id),
     })),
     {
