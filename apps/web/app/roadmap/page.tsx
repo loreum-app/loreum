@@ -701,6 +701,25 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
+    version: "v0.21",
+    name: "Going back in time",
+    description: "Undo for a whole world, and a clearer relationship map.",
+    items: [
+      {
+        title: "Point-in-time restore",
+        description:
+          "Roll the whole world back to a moment in its history, with a preview first.",
+        status: "done",
+      },
+      {
+        title: "Relationship map refinements",
+        description:
+          "A design pass on the 3D relationship map to make it easier to read and navigate.",
+        status: "done",
+      },
+    ],
+  },
+  {
     version: "v0.22",
     name: "Teams and plans",
     description: "Plans for people who write together.",
@@ -729,18 +748,6 @@ const phases: RoadmapPhase[] = [
         description:
           "A Word document of one character's lines, easy to read aloud, with how to say each line and what it answers",
         status: "planned",
-      },
-      {
-        title: "Point-in-time restore",
-        description:
-          "Roll the whole world back to a moment in its history, with a preview first.",
-        status: "done",
-      },
-      {
-        title: "Relationship map refinements",
-        description:
-          "A design pass on the 3D relationship map to make it easier to read and navigate.",
-        status: "done",
       },
       {
         title: "Optional in-app AI",
