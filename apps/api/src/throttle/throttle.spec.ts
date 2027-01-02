@@ -218,6 +218,17 @@ describe("Rate limiting (integration)", () => {
     };
   }
 
+  /** Someone who has sent nothing yet, and their world. */
+  async function ownerOfNewWorld(slug: string) {
+    const { user } = await createAuthenticatedUser(prisma, module, {
+      email: `${slug}@example.com`,
+    });
+    const world = await prisma.project.create({
+      data: { name: slug, slug, ownerId: user.id },
+    });
+    return { userId: user.id, projectId: world.id };
+  }
+
   function burst(count: number, authorization: () => string, path = KEY_ROUTE) {
     return Promise.all(
       Array.from({ length: count }, () =>
@@ -303,13 +314,7 @@ describe("Rate limiting (integration)", () => {
 
   it("limits each person's credentials separately from other people's", async () => {
     const noisy = await apiKey();
-    const other = await createAuthenticatedUser(prisma, module, {
-      email: "quiet@example.com",
-    });
-    const world = await prisma.project.create({
-      data: { name: "Quiet", slug: "quiet-world", ownerId: other.user.id },
-    });
-    const quiet = await apiKey({ userId: other.user.id, projectId: world.id });
+    const quiet = await apiKey(await ownerOfNewWorld("quiet-world"));
     await burst(30, () => noisy.authorization);
 
     const res = await request(app.getHttpServer())
@@ -393,16 +398,18 @@ describe("Rate limiting (integration)", () => {
     const ip = "198.51.100.77";
     const send = (authorization: string) =>
       request(app.getHttpServer())
-        .get(KEY_ROUTE)
+        .get("/v1/projects/late-key-world/tags")
         .set("X-Forwarded-For", ip)
         .set("Authorization", authorization);
+    // The keys of one person share an allowance, which other tests here use up.
+    const owner = await ownerOfNewWorld("late-key-world");
     // The test client connects from loopback, a trusted proxy by default,
     // so X-Forwarded-For names the client.
     {
       await Promise.all(
         Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
       );
-      const valid = await apiKey();
+      const valid = await apiKey(owner);
 
       const invalid = await send(`Bearer lrm_${randomUUID()}`);
       const real = await send(valid.authorization);
