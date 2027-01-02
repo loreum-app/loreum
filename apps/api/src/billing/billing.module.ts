@@ -12,7 +12,8 @@ import { HistoryNotices } from "./history-notices";
 import { PlanLimitsService } from "./plan-limits.service";
 import { StripePrices } from "./stripe-prices";
 import { SubscriptionReconciler } from "./subscription-reconciler";
-import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
+import { STRIPE_CLIENT } from "./stripe-subscription";
+import { stripeClient } from "./stripe-transactions";
 
 /**
  * Plans, entitlements, Stripe billing, and complimentary plans. Global so any service can gate on
@@ -37,11 +38,7 @@ import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
       useFactory: (config: AppConfig): Stripe | null => {
         const settings = config.stripe;
         return settings
-          ? new Stripe(settings.secretKey, {
-              apiVersion: STRIPE_API_VERSION,
-              maxNetworkRetries: 2,
-              timeout: 20_000,
-            })
+          ? stripeClient(settings.secretKey, Stripe.createNodeHttpClient())
           : null;
       },
     },
