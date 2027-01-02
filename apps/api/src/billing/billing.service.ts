@@ -69,6 +69,8 @@ export const MAX_STORAGE_ADDON_BLOCKS = 100;
 /** The most Team seats one account can buy without contacting Loreum. */
 export const MAX_TEAM_SEATS = 100;
 
+/** The note in Stripe on a second subscription that was refunded and canceled. */
+const REFUNDED_DUPLICATE = "Refunded by Loreum as a second subscription";
 const UNKNOWN_PLAN =
   "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.";
 const NEEDS_PAID_PLAN = "This needs a paid plan.";
@@ -298,6 +300,9 @@ export class BillingService {
     );
     if (subscription && hasUnknownPrice(subscription, settings)) {
       return "pending";
+    }
+    if (subscription?.cancellation_details?.comment === REFUNDED_DUPLICATE) {
+      return "refunded";
     }
     return session.payment_status === "unpaid" ? "pending" : "ended";
   }
@@ -1168,6 +1173,7 @@ export class BillingService {
     const invoiceId = duplicate.latest_invoice
       ? idOf(duplicate.latest_invoice)
       : null;
+    const refunds: boolean[] = [];
     if (invoiceId) {
       const payments = await this.call("read a duplicate payment", () =>
         stripe.invoicePayments.list({
@@ -1177,22 +1183,32 @@ export class BillingService {
         }),
       );
       for (const { payment } of payments.data) {
-        await this.refundDuplicatePayment(stripe, payment, duplicate.id);
+        refunds.push(
+          await this.refundDuplicatePayment(stripe, payment, duplicate.id),
+        );
       }
     }
     await this.call("cancel a duplicate subscription", () =>
-      stripe.subscriptions.cancel(duplicate.id, { prorate: false }),
+      stripe.subscriptions.cancel(duplicate.id, {
+        prorate: false,
+        // confirmCheckout tells the customer about the refund by this note.
+        ...(refunds.length > 0 &&
+          refunds.every(Boolean) && {
+            cancellation_details: { comment: REFUNDED_DUPLICATE },
+          }),
+      }),
     );
     this.logger.warn(
       `Account ${userId} started a second subscription ${duplicate.id} while ${keptId} was live; refunded and canceled it`,
     );
   }
 
+  /** Resolves to whether the payment is refunded; if not, operators are told. */
   private async refundDuplicatePayment(
     stripe: Stripe,
     payment: Stripe.InvoicePayment.Payment,
     subscriptionId: string,
-  ) {
+  ): Promise<boolean> {
     const target =
       payment.type === "payment_intent" && payment.payment_intent
         ? { payment_intent: idOf(payment.payment_intent) }
@@ -1206,7 +1222,7 @@ export class BillingService {
         `refund by hand ${subscriptionId}`,
         `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand.`,
       );
-      return;
+      return false;
     }
     const paymentId = target.payment_intent ?? target.charge;
     await this.call("refund a duplicate payment", async () => {
@@ -1231,6 +1247,7 @@ export class BillingService {
         throw error;
       }
     });
+    return true;
   }
 
   /**

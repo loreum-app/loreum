@@ -321,6 +321,20 @@ describe("Pricing page", () => {
       );
     });
 
+    it("says that a second payment was refunded", async () => {
+      checkoutStatus = "refunded";
+      rememberCheckout("cs_test_1", choice);
+
+      await renderPage();
+
+      expect(
+        await screen.findByText(
+          "We refunded your second payment, and your plan stays the same.",
+        ),
+      ).toBeInTheDocument();
+      checkoutStatus = "open";
+    });
+
     it("says so once when the checkout has timed out", async () => {
       checkoutStatus = "expired";
       rememberCheckout("cs_test_1", choice);

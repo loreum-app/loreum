@@ -13,6 +13,7 @@
 - If you leave before paying, Loreum says nothing was charged and lets you continue.
 - If the payment form can't load, Loreum says so and offers Stripe's own page.
 - The pricing page tells search engines which plans you can buy.
+- If you pay for a second plan by mistake, Loreum refunds it and now says so.
 
 ## [0.22.0] - 2027-01-02
 

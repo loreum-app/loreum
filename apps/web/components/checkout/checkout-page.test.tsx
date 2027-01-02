@@ -372,6 +372,21 @@ describe("coming back with a session", () => {
     },
   );
 
+  it("says that a second payment was refunded and the plan stays", async () => {
+    serve({ "/billing/checkout/confirm": { ...PRO, status: "refunded" } });
+    render(<CheckoutPage />);
+    await settle();
+
+    expect(
+      screen.getByRole("heading", { name: "You're already on Pro" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "We refunded this second payment, and your plan stays the same.",
+      ),
+    ).toBeVisible();
+  });
+
   it("doesn't show another account's checkout", async () => {
     api.mockRejectedValue(new ApiError(404, null, "Not found"));
     render(<CheckoutPage />);

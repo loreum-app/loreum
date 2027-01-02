@@ -113,6 +113,18 @@ export function CheckoutResultView({
       </Note>
     );
   }
+  if (outcome !== "unknown" && outcome.status === "refunded") {
+    return (
+      <Note
+        title={`You're already on ${planName(outcome.plan)}`}
+        text="We refunded this second payment, and your plan stays the same."
+      >
+        <a href="/account#plan" className={buttonVariants()}>
+          See your plan
+        </a>
+      </Note>
+    );
+  }
   if (outcome === "unknown" || outcome.status === "ended") {
     return (
       <Note
