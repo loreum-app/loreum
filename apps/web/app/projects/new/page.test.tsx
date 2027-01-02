@@ -496,13 +496,9 @@ describe("NewWorldPage plan step", () => {
     serve({
       billing: [freeAccount({ worldAllowance: { limit: 1, used: 1 } })],
       checkout: true,
-      write: async (path) => {
-        if (path === "/billing/checkout") {
-          throw new ApiError(502, {}, "Stripe is unavailable.");
-        }
-        return CREATED;
-      },
     });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
     await renderPage();
     nameWorld();
 
@@ -515,13 +511,10 @@ describe("NewWorldPage plan step", () => {
       await screen.findByRole("button", { name: "Go Pro monthly" }),
     );
 
-    expect(await screen.findByText("Stripe is unavailable.")).toBeVisible();
-    expect(writes()).toEqual([
-      [
-        "/billing/checkout",
-        { interval: "month", returnTo: "/projects/new?template=5e-campaign" },
-      ],
-    ]);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      "/checkout?plan=pro&interval=month&return_to=%2Fprojects%2Fnew%3Ftemplate%3D5e-campaign",
+    );
+    vi.unstubAllGlobals();
   });
 
   // Runs on real time: the page reads the summary again after two seconds.

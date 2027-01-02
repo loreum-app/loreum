@@ -5,6 +5,11 @@
 ### Fixes
 
 - The email about deleting older change history now says why you got it and which worlds it's about.
+- You pay for a plan right in Loreum, and your new plan shows at once.
+- A badge by your picture shows your plan.
+- Clicking a plan again, or in another tab, keeps the checkout you already opened.
+- If you leave before paying, Loreum says nothing was charged and lets you continue.
+- If the payment form can't load, Loreum says so and offers Stripe's own page.
 
 ## [0.22.0] - 2027-01-02
 

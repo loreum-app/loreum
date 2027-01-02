@@ -6,31 +6,10 @@ import type {
   PlanChange,
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { announcePlan } from "@/lib/plan-news";
 import { MAX_TEAM_SEATS } from "@/lib/plans";
 
 export type BillingInterval = "month" | "year";
-
-/**
- * Starts a Stripe Checkout for Pro, or for Team when `team` is given, and
- * sends the browser to it. Stripe sends
- * the browser back to `returnTo`, a path on this site, with checkout=success
- * added after paying; without it, to the account page. Throws ApiError when
- * the API refuses, for example for an account that already pays.
- */
-export async function startCheckout(
-  interval: BillingInterval,
-  { team, returnTo }: { team?: { seats: number }; returnTo?: string } = {},
-): Promise<void> {
-  const { url } = await api<{ url: string }>("/billing/checkout", {
-    method: "POST",
-    body: JSON.stringify({
-      interval,
-      ...(team && { plan: "TEAM", seats: team.seats }),
-      returnTo,
-    }),
-  });
-  window.location.assign(url);
-}
 
 /** The plan a page shows, which every change to it names; null without one. */
 export function paidPlanOf(
@@ -107,17 +86,17 @@ export async function changePlan(
   onChange: ShowBilling,
 ): Promise<void> {
   try {
-    await onChange(
-      await api<BillingSummary>("/billing/change", {
-        method: "PUT",
-        body: JSON.stringify({
-          ...requestOf(change, shown),
-          prorationDate: quote.prorationDate,
-          dueNow: quote.dueNow,
-          credit: quote.credit,
-        }),
+    const billing = await api<BillingSummary>("/billing/change", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...requestOf(change, shown),
+        prorationDate: quote.prorationDate,
+        dueNow: quote.dueNow,
+        credit: quote.credit,
       }),
-    );
+    });
+    announcePlan();
+    await onChange(billing);
   } catch (error) {
     if (showsOldPlan(error)) await reload(onChange, error.message);
     throw error;

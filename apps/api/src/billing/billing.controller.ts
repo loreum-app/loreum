@@ -20,10 +20,12 @@ import { SkipThrottle, Throttle } from "@nestjs/throttler";
 import type { PaidPlan, PlanChange } from "@loreum/types";
 import type { Request } from "express";
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -34,10 +36,10 @@ import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import {
   BillingService,
-  type CheckoutPlan,
   MAX_STORAGE_ADDON_BLOCKS,
   MAX_TEAM_SEATS,
 } from "./billing.service";
+import type { CheckoutPlan } from "./checkout-sessions";
 import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
 import { normalizeReturnTo } from "../common/utils/return-to";
@@ -122,6 +124,25 @@ class CheckoutDto {
   @IsString()
   @MaxLength(2048)
   returnTo?: string;
+
+  /**
+   * The caller can show the payment form in its own page. Otherwise the
+   * answer is the address of Stripe's page.
+   */
+  @IsOptional()
+  @IsBoolean()
+  embedded?: boolean;
+
+  /** With `embedded`: ends the same purchase's checkout on Stripe's page. */
+  @IsOptional()
+  @IsBoolean()
+  replace?: boolean;
+}
+
+class ConfirmCheckoutDto {
+  @MaxLength(255)
+  @Matches(/^cs_(test|live)_[A-Za-z0-9]+$/)
+  sessionId!: string;
 }
 
 class KeptWorldDto {
@@ -171,10 +192,21 @@ export class BillingController {
     }
     return this.billing.startCheckout(
       user.id,
-      dto.interval,
-      checkoutPlan(dto),
-      returnTo,
+      { plan: checkoutPlan(dto), interval: dto.interval, returnTo },
+      { page: dto.embedded ? "embedded" : "hosted", replace: dto.replace },
     );
+  }
+
+  @Post("checkout/confirm")
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.checkoutConfirm)
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary: "What became of a checkout, whose plan is saved once it is paid",
+  })
+  confirmCheckout(@User() user: AuthUser, @Body() dto: ConfirmCheckoutDto) {
+    return this.billing.confirmCheckout(user.id, dto.sessionId);
   }
 
   @Post("portal")

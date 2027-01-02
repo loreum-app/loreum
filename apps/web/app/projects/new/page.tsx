@@ -80,7 +80,7 @@ const sectionNumber = "mr-3 text-signal-text";
  * Creates a world, blank or from a template (?template=<key> chooses one).
  * A signed-out visitor signs up first and returns here. The plan section
  * offers Pro, and when the account's plan has no room for another world,
- * creating waits for the upgrade; Stripe returns here with checkout=success.
+ * creating waits for the upgrade, and the checkout leads back here.
  * With a template that suggests first entities, their names are asked for on
  * the page and created one by one after the world; any that fail are listed
  * while the world stays.

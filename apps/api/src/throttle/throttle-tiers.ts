@@ -71,6 +71,8 @@ export const THROTTLE_TIERS = {
   billing: tier(2, 5, 15),
   /** Asking what a plan change costs: each asks Stripe, without a lock. */
   billingPreview: tier(2, 10, 40),
+  /** Asking what became of a checkout, again every few seconds. */
+  checkoutConfirm: tier(2, 10, 40),
   /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register

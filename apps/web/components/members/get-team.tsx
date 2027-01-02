@@ -15,14 +15,12 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { ApiError } from "@/lib/api";
-import {
-  type BillingInterval,
-  type ShowBilling,
-  startCheckout,
-} from "@/lib/billing";
+import type { BillingInterval, ShowBilling } from "@/lib/billing";
+import { openCheckout } from "@/lib/checkout";
 import { roleLabel } from "@/lib/members";
 import { useBusyUntilBack } from "@/lib/use-busy-until-back";
+import { StripeHints } from "@/components/checkout/stripe-hints";
+import { UnfinishedCheckout } from "@/components/checkout/unfinished-checkout";
 import { PlanChangeDialog } from "@/components/billing/plan-change-dialog";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 
@@ -44,7 +42,7 @@ export function seatsFor(
 
 /**
  * Buys Team for an owner whose plan has no seats, from where they needed one.
- * Without a paid plan that goes through Stripe's checkout, which comes back
+ * Without a paid plan that goes through the checkout page, which leads back
  * to `returnTo`; the owner of a paid Pro plan confirms the move to Team here.
  */
 export function GetTeam({
@@ -64,7 +62,6 @@ export function GetTeam({
 }) {
   const [seatsText, setSeatsText] = useState(String(minSeats));
   const [starting, setStarting] = useBusyUntilBack<BillingInterval>();
-  const [error, setError] = useState<string | null>(null);
   const author = roleLabel(kind, "AUTHOR");
   const typed = Math.floor(Number(seatsText));
   const seats = Math.min(MAX_TEAM_SEATS, Math.max(minSeats, typed || minSeats));
@@ -72,18 +69,9 @@ export function GetTeam({
     allowance.paidPlan?.plan === "PRO" ? allowance.paidPlan : null;
   const [moving, setMoving] = useState(false);
 
-  const buy = async (interval: BillingInterval) => {
+  const buy = (interval: BillingInterval) => {
     setStarting(interval);
-    setError(null);
-    try {
-      // The browser leaves for Stripe, so the buttons stay disabled.
-      await startCheckout(interval, { team: { seats }, returnTo });
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Couldn't get the Team plan.",
-      );
-      setStarting(null);
-    }
+    openCheckout({ plan: "TEAM", interval, seats, returnTo });
   };
 
   return (
@@ -128,6 +116,8 @@ export function GetTeam({
         </>
       ) : (
         <>
+          <StripeHints />
+          <UnfinishedCheckout />
           <p>
             {teamPrice(seats, "month")} or {teamPrice(seats, "year")}, plus tax
           </p>
@@ -135,7 +125,7 @@ export function GetTeam({
             <Button
               type="button"
               disabled={starting !== null}
-              onClick={() => void buy("month")}
+              onClick={() => buy("month")}
             >
               {starting === "month"
                 ? "Opening checkout..."
@@ -145,17 +135,12 @@ export function GetTeam({
               type="button"
               variant="outline"
               disabled={starting !== null}
-              onClick={() => void buy("year")}
+              onClick={() => buy("year")}
             >
               {starting === "year" ? "Opening checkout..." : "Get Team yearly"}
             </Button>
           </div>
         </>
-      )}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
       )}
     </div>
   );

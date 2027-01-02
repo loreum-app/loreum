@@ -9,6 +9,17 @@ export const NONCE_HEADER = "x-nonce";
 const VISIT_COUNTER_ORIGIN = "https://static.cloudflareinsights.com";
 
 /**
+ * What Stripe's payment form needs, on the checkout page only: its script,
+ * which shows the form in a frame of its own, and its frame for a bank's
+ * confirmation. Card numbers stay inside those frames.
+ */
+const PAYMENT = {
+  script: ["https://js.stripe.com"],
+  frame: ["https://js.stripe.com", "https://hooks.stripe.com"],
+  connect: ["https://api.stripe.com"],
+};
+
+/**
  * What a page may load and where it may send data. Scripts run only from this
  * site's own files, from the visit counter's host, or with the response's
  * nonce, so text that someone wrote into a world can't run as one.
@@ -18,12 +29,15 @@ export function contentSecurityPolicy({
   apiOrigin,
   errorReportingDsn,
   development,
+  payment = false,
 }: {
   nonce: string;
   apiOrigin: string;
   errorReportingDsn?: string;
   /** React's development build needs eval, and its server a socket. */
   development: boolean;
+  /** The page shows Stripe's payment form. */
+  payment?: boolean;
 }): string {
   const connect = [
     "'self'",
@@ -33,6 +47,7 @@ export function contentSecurityPolicy({
   ];
   if (errorReportingDsn) connect.push(new URL(errorReportingDsn).origin);
   if (development) connect.push("ws:");
+  if (payment) connect.push(...PAYMENT.connect);
 
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
@@ -40,6 +55,7 @@ export function contentSecurityPolicy({
       "'self'",
       `'nonce-${nonce}'`,
       VISIT_COUNTER_ORIGIN,
+      ...(payment ? PAYMENT.script : []),
       ...(development ? ["'unsafe-eval'"] : []),
     ],
     // Inline styles place and colour things all over the app, and the text
@@ -53,7 +69,7 @@ export function contentSecurityPolicy({
     // Places the worlds' relationship map.
     "worker-src": ["'self'", "blob:"],
     "object-src": ["'none'"],
-    "frame-src": ["'none'"],
+    "frame-src": payment ? PAYMENT.frame : ["'none'"],
     "base-uri": ["'self'"],
     "form-action": ["'self'"],
     "frame-ancestors": ["'none'"],

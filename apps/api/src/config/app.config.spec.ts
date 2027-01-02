@@ -294,6 +294,7 @@ describe("AppConfig.stripe", () => {
   it("reads every setting and tells test keys from live ones", () => {
     expect(configWith(stripeEnv).stripe).toEqual({
       secretKey: "sk_test_abc",
+      publishableKey: null,
       webhookSecret: "whsec_abc",
       proMonthlyPrice: "price_month",
       proYearlyPrice: "price_year",
@@ -307,6 +308,32 @@ describe("AppConfig.stripe", () => {
       configWith({ ...stripeEnv, STRIPE_SECRET_KEY: "rk_live_abc" }).stripe
         ?.livemode,
     ).toBe(true);
+  });
+
+  it("takes a publishable key of the secret key's mode only", () => {
+    const withKeys = (secret: string, publishable: string) =>
+      configWith({
+        ...stripeEnv,
+        STRIPE_SECRET_KEY: secret,
+        STRIPE_PUBLISHABLE_KEY: publishable,
+      }).stripe;
+
+    expect(withKeys("sk_test_a", "pk_test_a")?.publishableKey).toBe(
+      "pk_test_a",
+    );
+    expect(withKeys("rk_live_a", "pk_live_a")?.publishableKey).toBe(
+      "pk_live_a",
+    );
+    expect(() => withKeys("rk_live_a", "pk_test_a")).toThrow(
+      "STRIPE_PUBLISHABLE_KEY must start with pk_live_, as STRIPE_SECRET_KEY is a live-mode key.",
+    );
+    expect(() => withKeys("sk_test_a", "pk_live_a")).toThrow(
+      "STRIPE_PUBLISHABLE_KEY must start with pk_test_, as STRIPE_SECRET_KEY is a test-mode key.",
+    );
+    // A secret key in the wrong setting would be sent to every browser.
+    expect(() => withKeys("sk_test_a", "sk_test_a")).toThrow(
+      "STRIPE_PUBLISHABLE_KEY must start with pk_test_",
+    );
   });
 
   it("refuses to start billing with a test-mode key, whatever NODE_ENV is", () => {

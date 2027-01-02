@@ -12,7 +12,9 @@ import {
   ProCheckoutButtons,
   TeamCheckoutButtons,
 } from "@/components/billing/plan-checkout-buttons";
+import { UnfinishedCheckout } from "@/components/checkout/unfinished-checkout";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
+import { readBillingAvailability } from "@/lib/server-billing";
 import { PLANS, PRICES_TAX_NOTE, type PlanFacts } from "@/lib/plans";
 
 export const metadata: Metadata = { title: "Pricing · Loreum" };
@@ -177,7 +179,8 @@ function TierCard({ tier }: { tier: PlanFacts }) {
   );
 }
 
-export default function PricingPage() {
+export default async function PricingPage() {
+  const availability = await readBillingAvailability();
   return (
     <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
       <PageHeader
@@ -186,7 +189,8 @@ export default function PricingPage() {
         lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and players can join your worlds on every plan."
       />
 
-      <CheckoutAvailability>
+      <CheckoutAvailability initial={availability}>
+        <UnfinishedCheckout className="mt-10" />
         <div className="mt-14 grid gap-6 lg:grid-cols-3">
           {PLANS.map((tier) => (
             <TierCard key={tier.key} tier={tier} />
