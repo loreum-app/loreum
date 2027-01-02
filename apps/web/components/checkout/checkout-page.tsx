@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { CheckoutStart } from "@loreum/types";
 import { ArrowLeft } from "lucide-react";
 import { Button, buttonVariants } from "@loreum/ui/button";
@@ -34,7 +34,6 @@ import { PaymentForm, PaymentFormSkeleton } from "./payment-form";
  */
 export function CheckoutPage() {
   const { user, loading } = useAuth();
-  const router = useRouter();
   const params = useSearchParams();
   const [paid, setPaid] = useState<string | null>(null);
   const sessionId = paid ?? params.get("session_id");
@@ -45,9 +44,12 @@ export function CheckoutPage() {
   const signedOut = !loading && !user;
   const here = `${CHECKOUT_PATH}?${params}`;
   useEffect(() => {
+    // As a new document, so the sign-in page doesn't keep this page's policy.
     if (signedOut)
-      router.replace(`/auth/signin?return_to=${encodeURIComponent(here)}`);
-  }, [signedOut, here, router]);
+      window.location.replace(
+        `/auth/signin?return_to=${encodeURIComponent(here)}`,
+      );
+  }, [signedOut, here]);
 
   if (loading || !user || reloading) {
     return (

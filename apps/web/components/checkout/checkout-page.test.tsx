@@ -72,6 +72,8 @@ function frameHeight(value: number) {
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 const assign = vi.fn();
 const reload = vi.fn();
+/** location.replace: leaves for a new document. */
+const leave = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -85,7 +87,12 @@ beforeEach(() => {
       return { mount, destroy };
     },
   });
-  vi.stubGlobal("location", { ...window.location, assign, reload });
+  vi.stubGlobal("location", {
+    ...window.location,
+    assign,
+    reload,
+    replace: leave,
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -221,9 +228,11 @@ describe("the checkout page", () => {
     user = null;
     render(<CheckoutPage />);
 
-    expect(replace).toHaveBeenCalledWith(
+    // A new document, so the sign-in page doesn't run with Stripe allowed in.
+    expect(leave).toHaveBeenCalledExactlyOnceWith(
       `/auth/signin?return_to=${encodeURIComponent("/checkout?plan=pro&interval=month")}`,
     );
+    expect(replace).not.toHaveBeenCalled();
     expect(api).not.toHaveBeenCalled();
   });
 
