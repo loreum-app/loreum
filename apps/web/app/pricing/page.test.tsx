@@ -6,6 +6,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import type { BillingAvailability } from "@loreum/types";
 import { rememberCheckout, unfinishedCheckout } from "@/lib/checkout";
 import PricingPage from "./page";
 
@@ -47,7 +49,15 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
+/** The page as its server read which plans are on sale; null when it couldn't. */
+let serverAvailability: BillingAvailability | null = null;
+vi.mock("@/lib/server-billing", () => ({
+  readBillingAvailability: async () => serverAvailability,
+}));
+const renderPage = async () => render(await PricingPage());
+
 beforeEach(() => {
+  serverAvailability = null;
   push.mockReset();
   window.localStorage.clear();
   user = null;
@@ -71,9 +81,48 @@ function cardPrices(plan: string): string {
     .join(" | ");
 }
 
+/** The text of a plan's card in the HTML the server sends. */
+async function serverCard(plan: string): Promise<string> {
+  const html = document.createElement("div");
+  html.innerHTML = renderToString(await PricingPage());
+  const heading = [...html.querySelectorAll("h2")].find(
+    (h2) => h2.textContent === plan,
+  )!;
+  return heading.closest("div.flex.h-full")!.textContent!;
+}
+
+describe("the pricing page's HTML from the server", () => {
+  it("offers Pro and Team when both are on sale", async () => {
+    serverAvailability = { checkout: true, team: true };
+
+    const pro = await serverCard("Pro");
+    const team = await serverCard("Team");
+
+    expect(pro).toContain("Go Pro monthlyGo Pro yearly");
+    expect(team).toContain("Go Team monthlyGo Team yearly");
+    expect(pro + team).not.toMatch(/coming soon|not on sale/i);
+  });
+
+  it("gives only the prices when it can't read what is on sale", async () => {
+    const pro = await serverCard("Pro");
+    const team = await serverCard("Team");
+
+    expect(pro).toContain("Pro is $8 a month or $80 a year.");
+    expect(team).toContain("Team is $12 a month or $120 a year for each seat.");
+    expect(pro + team).not.toMatch(/coming soon|not on sale/i);
+  });
+
+  it("says that Team isn't on sale on a server that sells only Pro", async () => {
+    serverAvailability = { checkout: true, team: false };
+
+    expect(await serverCard("Pro")).toContain("Go Pro monthly");
+    expect(await serverCard("Team")).toContain("Not on sale yet");
+  });
+});
+
 describe("Pricing page", () => {
-  it("shows each plan's monthly price and, for paid plans, the yearly price", () => {
-    render(<PricingPage />);
+  it("shows each plan's monthly price and, for paid plans, the yearly price", async () => {
+    await renderPage();
 
     expect({
       Free: cardPrices("Free"),
@@ -86,9 +135,10 @@ describe("Pricing page", () => {
     });
   });
 
-  it("marks only the Team plan as coming soon", () => {
-    render(<PricingPage />);
+  it("marks only the Team plan as coming soon", async () => {
+    await renderPage();
 
+    await screen.findByText("Coming soon", { selector: "[aria-disabled]" });
     const badges = Object.fromEntries(
       ["Free", "Pro", "Team"].map((plan) => [
         plan,
@@ -99,8 +149,8 @@ describe("Pricing page", () => {
     expect(badges).toEqual({ Free: null, Pro: null, Team: "Coming soon" });
   });
 
-  it("says once that prices are in USD before sales tax or VAT", () => {
-    render(<PricingPage />);
+  it("says once that prices are in USD before sales tax or VAT", async () => {
+    await renderPage();
 
     expect(screen.getAllByText(/sales tax or VAT/i)).toHaveLength(1);
     expect(
@@ -110,8 +160,8 @@ describe("Pricing page", () => {
     ).toBeInTheDocument();
   });
 
-  it("prices storage add-ons for Pro and Team only", () => {
-    render(<PricingPage />);
+  it("prices storage add-ons for Pro and Team only", async () => {
+    await renderPage();
 
     const row = screen.getByRole("row", { name: /Storage add-ons/ });
     expect(
@@ -130,8 +180,8 @@ describe("Pricing page", () => {
     ]);
   });
 
-  it("lists players per world on Free and Pro and per seat on Team", () => {
-    render(<PricingPage />);
+  it("lists players per world on Free and Pro and per seat on Team", async () => {
+    await renderPage();
 
     const row = screen.getByRole("row", { name: /Players per world/ });
     expect(
@@ -148,8 +198,8 @@ describe("Pricing page", () => {
     expect(screen.getByText("10 players per seat")).toBeInTheDocument();
   });
 
-  it("works out the Team price for a team of five", () => {
-    render(<PricingPage />);
+  it("works out the Team price for a team of five", async () => {
+    await renderPage();
 
     expect(
       screen.getByText("How does Team pricing work?").nextElementSibling,
@@ -159,7 +209,7 @@ describe("Pricing page", () => {
   });
 
   it("shows Pro as coming soon while the server sells no plans, and Team as not on sale", async () => {
-    render(<PricingPage />);
+    await renderPage();
 
     await waitFor(() =>
       expect(apiCalls.map(([path]) => path)).toEqual(["/billing/availability"]),
@@ -175,7 +225,7 @@ describe("Pricing page", () => {
 
   it("sends a signed-out visitor to sign in, to come back to the chosen checkout", async () => {
     checkoutAvailable = true;
-    render(<PricingPage />);
+    await renderPage();
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Go Pro yearly" }),
@@ -190,7 +240,7 @@ describe("Pricing page", () => {
   it("sells Team by the seat once it is on sale", async () => {
     checkoutAvailable = true;
     teamAvailable = true;
-    render(<PricingPage />);
+    await renderPage();
 
     fireEvent.change(await screen.findByLabelText(/^Seats, counting yours/), {
       target: { value: "4" },
@@ -210,7 +260,7 @@ describe("Pricing page", () => {
     user = { id: "u1" };
     coAuthorsOverLimit = 3;
 
-    render(<PricingPage />);
+    await renderPage();
 
     await waitFor(() =>
       expect(screen.getByLabelText(/^Seats, counting yours/)).toHaveValue(4),
@@ -223,7 +273,7 @@ describe("Pricing page", () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
 
-    render(<PricingPage />);
+    await renderPage();
     fireEvent.click(
       await screen.findByRole("button", { name: "Go Pro monthly" }),
     );
@@ -239,7 +289,7 @@ describe("Pricing page", () => {
     checkoutAvailable = true;
     user = { id: "u1", plan: "PRO" };
 
-    render(<PricingPage />);
+    await renderPage();
 
     expect(
       await screen.findByRole("link", { name: "Your plan" }),
@@ -258,7 +308,7 @@ describe("Pricing page", () => {
     it("says that nothing was charged and leads back to the same checkout", async () => {
       rememberCheckout("cs_test_1", choice);
 
-      render(<PricingPage />);
+      await renderPage();
 
       expect(
         await screen.findByText(
@@ -275,7 +325,7 @@ describe("Pricing page", () => {
       checkoutStatus = "expired";
       rememberCheckout("cs_test_1", choice);
 
-      const { unmount } = render(<PricingPage />);
+      const { unmount } = await renderPage();
       await screen.findByText(
         "Your checkout timed out, and nothing was charged.",
       );

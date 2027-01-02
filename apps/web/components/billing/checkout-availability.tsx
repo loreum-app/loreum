@@ -4,34 +4,38 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type { BillingAvailability } from "@loreum/types";
 import { api } from "@/lib/api";
 
-const NOTHING_SOLD: BillingAvailability = { checkout: false, team: false };
-
-const Availability = createContext<BillingAvailability>(NOTHING_SOLD);
+const Availability = createContext<BillingAvailability | null>(null);
 
 /**
- * Asks the server once which plans it sells, for every checkout button and
- * plan label inside. Nothing is on sale until it answers, or if it can't.
+ * Asks the API once which plans it sells, for every checkout button and plan
+ * label inside. Until it answers, or if it can't, they go by `initial`, what
+ * the page's server read.
  */
 export function CheckoutAvailability({
+  initial = null,
   children,
 }: {
+  initial?: BillingAvailability | null;
   children: React.ReactNode;
 }) {
-  const [availability, setAvailability] = useState(NOTHING_SOLD);
+  const [availability, setAvailability] = useState(initial);
   useEffect(() => {
     api<BillingAvailability>("/billing/availability")
       .then(setAvailability)
-      .catch(() => setAvailability(NOTHING_SOLD));
+      .catch(() => {});
   }, []);
   return <Availability value={availability}>{children}</Availability>;
 }
 
-/** Which plans can be bought; use inside CheckoutAvailability. */
-export function useCheckoutAvailability(): BillingAvailability {
+/**
+ * Which plans can be bought, or null while that isn't known. Use inside
+ * CheckoutAvailability.
+ */
+export function useCheckoutAvailability(): BillingAvailability | null {
   return useContext(Availability);
 }
 
-/** Shows its children only while Team is not on sale. */
+/** Shows its children only when Team is known not to be on sale. */
 export function UntilTeamIsSold({ children }: { children: React.ReactNode }) {
-  return useCheckoutAvailability().team ? null : children;
+  return useCheckoutAvailability()?.team === false ? children : null;
 }

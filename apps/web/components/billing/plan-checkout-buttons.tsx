@@ -14,7 +14,7 @@ import {
   type BillingInterval,
 } from "@/lib/billing";
 import { checkoutPath, openCheckout } from "@/lib/checkout";
-import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
+import { MAX_TEAM_SEATS, planPrice, teamPrice } from "@/lib/plans";
 import { StripeHints } from "@/components/checkout/stripe-hints";
 import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
 import { useCheckoutAvailability } from "./checkout-availability";
@@ -30,6 +30,18 @@ function NotSold({ children }: { children: string }) {
   );
 }
 
+/** In place of the buttons while nobody knows whether the plan is on sale. */
+function PriceOnly({ plan }: { plan: "PRO" | "TEAM" }) {
+  const price = (interval: BillingInterval) =>
+    planPrice({ plan, interval, seats: 1, blocks: 0 });
+  return (
+    <p className="text-sm text-muted-foreground">
+      {planName(plan)} is {price("month")} or {price("year")}
+      {plan === "TEAM" && " for each seat"}.
+    </p>
+  );
+}
+
 /**
  * The Pro card's buttons, which lead to the checkout page; a signed-out
  * visitor signs in on the way. While the server sells no plans they read
@@ -37,15 +49,17 @@ function NotSold({ children }: { children: string }) {
  * there. Use inside CheckoutAvailability.
  */
 export function ProCheckoutButtons({ returnTo }: { returnTo?: string } = {}) {
-  if (!useCheckoutAvailability().checkout)
-    return <NotSold>Coming soon</NotSold>;
+  const available = useCheckoutAvailability();
+  if (!available) return <PriceOnly plan="PRO" />;
+  if (!available.checkout) return <NotSold>Coming soon</NotSold>;
   return <CheckoutButtons plan="PRO" returnTo={returnTo} />;
 }
 
 /** The Team card's seat count and buttons, which work like Pro's. */
 export function TeamCheckoutButtons() {
-  if (!useCheckoutAvailability().team)
-    return <NotSold>Not on sale yet</NotSold>;
+  const available = useCheckoutAvailability();
+  if (!available) return <PriceOnly plan="TEAM" />;
+  if (!available.team) return <NotSold>Not on sale yet</NotSold>;
   return <CheckoutButtons plan="TEAM" />;
 }
 
