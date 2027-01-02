@@ -2,15 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
-import { ApiKeysService } from "../../api-keys/api-keys.service";
-import { PrismaService } from "../../prisma/prisma.service";
-import { ProjectsService } from "../../projects/projects.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "../projects/projects.service";
 import {
   cleanDatabase,
   createAuthenticatedUser,
   createTestApp,
-} from "../../test/helpers";
-import { TestMcpClient } from "../../test/mcp-client";
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
 
 describe("Era and tag colors (integration)", () => {
   let app: INestApplication;
