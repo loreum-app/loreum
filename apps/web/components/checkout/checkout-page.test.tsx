@@ -245,6 +245,7 @@ describe("the checkout page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "You already have a paid plan.",
     );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByRole("link", { name: "See your plan" })).toHaveAttribute(
       "href",
       "/account#plan",

@@ -141,6 +141,13 @@ function useLinksLoadDocuments(): void {
   }, []);
 }
 
+/** What to say when the API didn't start a checkout. */
+function failure(error: unknown, unreachable: string) {
+  return error instanceof ApiError
+    ? { message: error.message, final: error.status === 409 }
+    : { message: unreachable, final: false };
+}
+
 function Checkout({
   choice,
   onPaid,
@@ -149,7 +156,11 @@ function Checkout({
   onPaid: (sessionId: string) => void;
 }) {
   const [checkout, setCheckout] = useState<CheckoutStart | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    /** Trying again gets the same answer, as for an account that pays. */
+    final: boolean;
+  } | null>(null);
   const [leaving, setLeaving] = useBusyUntilBack<"stripe" | "here">();
   // The choice is fixed: the page mounts this again for another one.
   const [chosen] = useState(choice);
@@ -164,9 +175,10 @@ function Checkout({
         },
         (err: unknown) =>
           setError(
-            err instanceof ApiError
-              ? err.message
-              : "Couldn't reach Loreum. Check your connection and try again.",
+            failure(
+              err,
+              "Couldn't reach Loreum. Check your connection and try again.",
+            ),
           ),
       ),
     [chosen],
@@ -191,9 +203,7 @@ function Checkout({
       rememberCheckout(started.sessionId, chosen);
       window.location.assign(started.url!);
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Couldn't open Stripe's page.",
-      );
+      setError(failure(err, "Couldn't open Stripe's page."));
       setLeaving(null);
     }
   };
@@ -225,9 +235,13 @@ function Checkout({
 
       {error ? (
         <div role="alert" className="space-y-4 rounded-xl border bg-card p-6">
-          <p>{error}</p>
+          <p>{error.message}</p>
           <div className="flex flex-wrap gap-3">
-            <Button onClick={() => window.location.reload()}>Try again</Button>
+            {!error.final && (
+              <Button onClick={() => window.location.reload()}>
+                Try again
+              </Button>
+            )}
             <a
               href="/account#plan"
               className={buttonVariants({ variant: "outline" })}
