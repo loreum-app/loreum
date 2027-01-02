@@ -9,8 +9,14 @@ import type { OutgoingMessage } from "../mail/outbound-mail";
 import { PrismaService } from "../prisma/prisma.service";
 import { readAccountPlan } from "./account-plan";
 import { PLAN_LIMITS } from "./entitlements.service";
-import { settleRetention } from "./history-retention";
+import { billingStartDeadline, settleRetention } from "./history-retention";
 import { DAY_MS, longDate, NOTICE_DAYS } from "./notice-period";
+
+const PLAN_NAMES: Record<Plan, string> = {
+  FREE: "Free",
+  PRO: "Pro",
+  TEAM: "Team",
+};
 
 /** History an account is about to lose, as the account page shows it. */
 export interface HistoryCut {
@@ -52,7 +58,8 @@ export class HistoryNotices {
     const state = await settleRetention(tx, userId, plan, now);
     if (!state?.until) return false;
     if (state.announcedUntil?.getTime() === state.until.getTime()) return false;
-    if (!(await losesHistory(tx, userId, plan, state.until))) return false;
+    const losing = await worldsLosingHistory(tx, userId, plan, state.until);
+    if (losing.length === 0) return false;
     await tx.historyRetention.update({
       where: { userId },
       data: { announcedUntil: state.until },
@@ -103,6 +110,14 @@ export class HistoryNotices {
     const { historyRetentionDays, minHistoryEntries } = PLAN_LIMITS[plan];
     const passed = row.until <= now;
     const day = longDate(row.until);
+    const deadline = await billingStartDeadline(this.prisma);
+    const planKeeps = `${PLAN_NAMES[plan]} plan, which keeps ${historyRetentionDays} days of change history`;
+    const worlds = await worldsLosingHistory(
+      this.prisma,
+      userId,
+      plan,
+      row.until,
+    );
     this.events.emit("email.send", {
       kind: "HISTORY_LIMIT_NOTICE",
       periodKey: key,
@@ -110,13 +125,19 @@ export class HistoryNotices {
       to: [row.user.email],
       subject: passed
         ? "Your Loreum plan keeps less change history"
-        : `Older change history will be deleted on ${day}`,
+        : `Your worlds are safe, but their older change history will be deleted on ${day}`,
       text: [
-        `Your Loreum plan keeps ${historyRetentionDays} days of change history, and always the newest ${minHistoryEntries.toLocaleString("en-US")} changes in each world.`,
-        passed
-          ? "Older history is deleted now."
-          : `Older history will be deleted on ${day}. Until then you can still see it and undo from it.`,
-        `Your worlds stay as they are. ${plan === "FREE" ? "A paid plan keeps more history" : "Your plan"}: ${this.config.webUrl}/account#plan`,
+        row.until.getTime() === deadline?.getTime()
+          ? `You're getting this email because Loreum now has paid plans. Until now, every account kept a longer change history for free. Your account is on the ${planKeeps}.`
+          : `You're getting this email because your Loreum plan changed. Your account is now on the ${planKeeps}.`,
+        "Change history is the list of past edits in a world. You use it to see what changed and to undo it. Everything in your worlds stays exactly as it is now.",
+        ...(worlds.length > 0
+          ? [`Worlds with older history:\n${worlds.join("\n")}`]
+          : []),
+        `${passed ? `Since ${day}, history` : `On ${day}, history`} older than ${historyRetentionDays} days is deleted. Each world always keeps at least its newest ${minHistoryEntries.toLocaleString("en-US")} changes.`,
+        plan === "TEAM"
+          ? `You don't need to do anything. Your plan: ${this.config.webUrl}/account#plan`
+          : `You don't need to do anything. If you want to keep more history, you can choose a bigger plan${passed ? "" : " before then"}: ${this.config.webUrl}/account#plan`,
       ].join("\n\n"),
     } satisfies OutgoingMessage);
   }
@@ -158,23 +179,25 @@ export class HistoryNotices {
 }
 
 /**
- * Whether one of the account's worlds has history now that `plan` won't keep
- * at `until`, by the rule of AuditLedgerService.retainedFilter.
+ * The names of the account's worlds that have history now that `plan` won't
+ * keep at `until`, by the rule of AuditLedgerService.retainedFilter.
  */
-async function losesHistory(
+async function worldsLosingHistory(
   tx: Tx,
   ownerId: string,
   plan: Plan,
   until: Date,
-): Promise<boolean> {
+): Promise<string[]> {
   const { historyRetentionDays, minHistoryEntries, maxHistoryEntries } =
     PLAN_LIMITS[plan];
   const projects = await tx.project.findMany({
     where: { ownerId },
-    select: { id: true },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
   });
+  const losing: string[] = [];
   const since = new Date(until.getTime() - historyRetentionDays * DAY_MS);
-  for (const { id: projectId } of projects) {
+  for (const { id: projectId, name } of projects) {
     const all = await tx.ledgerEntry.count({
       where: { projectId, ...COUNTED },
     });
@@ -186,7 +209,7 @@ async function losesHistory(
       maxHistoryEntries,
       Math.max(minHistoryEntries, inWindow),
     );
-    if (all > keeps) return true;
+    if (all > keeps) losing.push(name);
   }
-  return false;
+  return losing;
 }

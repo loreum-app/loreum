@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- The email about deleting older change history now says why you got it and which worlds it's about.
+
 ## [0.22.0] - 2027-01-02
 
 Plans for writers and teams, and a safer Loreum.

@@ -6,14 +6,13 @@ import { DAY_MS, NOTICE_DAYS, noticeLeftMs } from "./notice-period";
 /** The plan whose history everyone had while billing was off. */
 const PLAN_BEFORE_BILLING: Plan = "TEAM";
 
-/** When the history kept since before billing started can be deleted. */
-function billingStartDeadline(startedAt: Date | null): Date | null {
-  return startedAt && new Date(startedAt.getTime() + NOTICE_DAYS * DAY_MS);
-}
-
-async function billingStartedAt(db: Tx): Promise<Date | null> {
+/**
+ * When the history kept since before billing started can be deleted; null
+ * while billing hasn't started.
+ */
+export async function billingStartDeadline(db: Tx): Promise<Date | null> {
   const start = await db.billingStart.findUnique({ where: { id: 1 } });
-  return start?.startedAt ?? null;
+  return start && new Date(start.startedAt.getTime() + NOTICE_DAYS * DAY_MS);
 }
 
 /**
@@ -33,7 +32,7 @@ export async function readHistoryPlan(
     const held = row.until === null || now < row.until;
     return higherPlan(plan, held ? row.plan : (row.nextPlan ?? plan));
   }
-  const deadline = billingStartDeadline(await billingStartedAt(db));
+  const deadline = await billingStartDeadline(db);
   return deadline && now < deadline ? PLAN_BEFORE_BILLING : plan;
 }
 
@@ -56,7 +55,7 @@ async function firstState(
     lastUntil: null,
     endedAt: null,
   });
-  const deadline = billingStartDeadline(await billingStartedAt(tx));
+  const deadline = await billingStartDeadline(tx);
   if (deadline && now < deadline && plan !== PLAN_BEFORE_BILLING) {
     return { ...state(PLAN_BEFORE_BILLING), nextPlan: plan, until: deadline };
   }
