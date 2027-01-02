@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2027-01-02
+
+Pay for a plan inside Loreum, and a fix for timelines with very old eras.
+
 ### Fixes
 
 - The email about deleting older change history now says why you got it and which worlds it's about.
