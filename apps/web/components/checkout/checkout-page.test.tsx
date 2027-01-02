@@ -62,10 +62,10 @@ const bodies = (path: string) =>
     .filter(([called]) => called === path)
     .map(([, options]) => JSON.parse(String(options!.body)));
 
-/** Stripe's frame takes the form's height. */
-function formAppears() {
+/** Stripe's frame takes another height: first its grey outline's. */
+function frameHeight(value: number) {
   const box = mount.mock.calls[0]![0] as HTMLElement;
-  Object.defineProperty(box, "offsetHeight", { value: 900 });
+  Object.defineProperty(box, "offsetHeight", { value, configurable: true });
   act(() => resized());
 }
 
@@ -129,7 +129,10 @@ describe("the checkout page", () => {
     expect(loadStripe).toHaveBeenCalledWith("pk_test_1");
     expect(screen.getByText("Loading the payment form...")).toBeVisible();
 
-    formAppears();
+    frameHeight(620);
+    expect(screen.getByText("Loading the payment form...")).toBeVisible();
+
+    frameHeight(856);
 
     expect(screen.queryByText("Loading the payment form...")).toBeNull();
     expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute(
@@ -161,10 +164,11 @@ describe("the checkout page", () => {
     expect(assign).toHaveBeenCalledExactlyOnceWith(ON_STRIPE.url);
   });
 
-  it("says so when the form is still empty after 12 seconds, and shows it if it comes after all", async () => {
+  it("says so when Stripe's frame is still a grey outline after 12 seconds, and shows it if it comes after all", async () => {
     serve({ "/billing/checkout": EMBEDDED });
     render(<CheckoutPage />);
     await settle();
+    frameHeight(620);
 
     await act(() => vi.advanceTimersByTimeAsync(11_000));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -173,7 +177,7 @@ describe("the checkout page", () => {
       /^The payment form didn't load/,
     );
 
-    formAppears();
+    frameHeight(856);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

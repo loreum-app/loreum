@@ -6,19 +6,16 @@ import { useEffect, useRef, useState } from "react";
 import { loadStripe } from "@stripe/stripe-js";
 import { Button } from "@loreum/ui/button";
 import { Skeleton } from "@loreum/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 /** How long the form may take before the page says that something is wrong. */
 const PATIENCE_MS = 12_000;
 /**
- * Stripe gives its frame the form's height once it has the checkout's data.
- * A frame that is blocked, or can't reach Stripe, stays below this.
- */
-const FORM_MIN_HEIGHT = 200;
-
-/**
- * Stripe's payment form for an open checkout. It stays covered by a
- * placeholder until it has something to show. When that takes too long the
- * page says so, and still shows the form if it comes after all.
+ * Stripe's payment form for an open checkout, covered by a placeholder until
+ * it can be used. Stripe has no event for that: its frame first has the fixed
+ * height of a grey outline, and gets the form's own height once it has the
+ * checkout's data. When that takes too long the page says so, and shows the
+ * frame as it is, in case the form is there or still comes.
  */
 export function PaymentForm({
   clientSecret,
@@ -47,8 +44,11 @@ export function PaymentForm({
     const missing = () =>
       setForm((current) => (current === "ready" ? current : "missing"));
     const timer = window.setTimeout(missing, PATIENCE_MS);
+    let outlineHeight = 0;
     const observer = new ResizeObserver(() => {
-      if (frameBox.offsetHeight >= FORM_MIN_HEIGHT) setForm("ready");
+      const height = frameBox.offsetHeight;
+      if (outlineHeight === 0) outlineHeight = height;
+      else if (height !== 0 && height !== outlineHeight) setForm("ready");
     });
     observer.observe(frameBox);
 
@@ -103,11 +103,12 @@ export function PaymentForm({
         {form === "loading" && <PaymentFormSkeleton />}
         {/* Kept in place while it loads: Stripe measures it. */}
         <div
-          className={
-            form === "ready"
-              ? "self-start overflow-hidden rounded-xl border bg-white motion-safe:animate-in motion-safe:fade-in"
-              : "invisible self-start"
-          }
+          className={cn(
+            "self-start overflow-hidden rounded-xl bg-white",
+            form === "loading" && "invisible",
+            form === "ready" &&
+              "border motion-safe:animate-in motion-safe:fade-in",
+          )}
         >
           <div ref={box} />
         </div>

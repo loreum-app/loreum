@@ -178,11 +178,13 @@ function Welcome({
   useEffect(() => title.current?.focus(), []);
   return (
     <div className="mx-auto max-w-lg py-10 sm:py-16">
-      <SignalFrame className="overflow-hidden px-6 py-12 text-center sm:px-10">
+      <SignalFrame className="px-6 py-12 text-center sm:px-10">
         <div
           aria-hidden
-          className="pointer-events-none absolute left-1/2 top-0 size-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-signal opacity-20 blur-3xl"
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+        >
+          <div className="absolute left-1/2 top-0 size-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-signal opacity-20 blur-3xl" />
+        </div>
         <div aria-hidden className="relative mx-auto size-16">
           <span className="absolute inset-0 rounded-full border-2 border-signal opacity-0 motion-safe:animate-[ping_1.2s_cubic-bezier(0,0,0.2,1)_2]" />
           <span className="relative flex size-16 items-center justify-center rounded-full bg-signal text-background motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:duration-500">
