@@ -2616,9 +2616,9 @@ The payment form is part of Loreum's `/checkout` page, and Stripe's own page is
 the way out when the form doesn't load. Only `/checkout` has a
 Content-Security-Policy that allows Stripe's hosts.
 
-Starting a checkout for the same plan, interval, and seats opens the one the
-account already has, unless it closes within the hour. Starting one for another
-choice expires the others. When someone has paid, their browser asks the API to
+Starting a checkout for the same plan, interval, seats, and return page opens
+the one the account already has, unless it closes within the hour. Starting one
+that differs in any of these expires the others. When someone has paid, their browser asks the API to
 read the checkout from Stripe, so the plan starts even if the webhook is late.
 Both save it the same way, and either can come first. If two checkouts still
 both complete, the webhook keeps the subscription the
