@@ -669,6 +669,8 @@ List entities with optional filters.
 | `q`         | string | Case-insensitive text in the main name or any other name, secret ones included |
 | `kind`      | string | Only entities of this kind, ignoring case; `none` for entities without a kind  |
 
+An item's `item.itemType` has no `description` or `fieldSchema` here. The single entity and `GET /projects/:projectSlug/entity-types` return them.
+
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
 Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`. `formerSlugs` lists, in slug order, the slugs the entity had before a rename that still lead to it, each as `{ slug, name, public }`: `name` is the name the entity had then (null for slugs recorded before names were kept), and `public` is true when the public wiki follows the slug too (see [Entity addresses](#entity-addresses)). The workspace notes the public ones on the entity's secret names. `PATCH` returns the same shape. Public responses never include this field.

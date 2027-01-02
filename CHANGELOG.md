@@ -36,7 +36,7 @@ Plans for writers and teams, and a safer Loreum.
 - You sign in again after a long time, even if you use Loreum every day, and AI apps ask for your approval again once a year.
 - All your API keys and connected AI apps share one request limit, and there is a limit on keys per world.
 - Loreum is better protected against harmful scripts and very large requests.
-- API change: era and tag colors must be hex codes, notes come in pages, and a picture has one exact address.
+- API change: era and tag colors must be hex codes, notes come in pages, a picture has one exact address, and the entity list leaves out each type's fields.
 
 ## [0.21.0] - 2027-01-01
 

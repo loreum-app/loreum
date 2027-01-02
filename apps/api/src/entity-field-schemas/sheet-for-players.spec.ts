@@ -187,7 +187,7 @@ describe("Sheets a player reads (integration)", () => {
 
     expect(res.body).toHaveLength(1);
     expect(res.body[0].item.fields).toEqual(summaryValues);
-    expect(res.body[0].item.itemType.fieldSchema).toEqual(summaryFields);
+    expect(res.body[0].item.itemType).not.toHaveProperty("fieldSchema");
   });
 
   it("gives a player's AI connection only the summary field values", async () => {
