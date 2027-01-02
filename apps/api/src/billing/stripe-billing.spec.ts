@@ -27,6 +27,7 @@ import {
   withoutStripePrices,
 } from "../test/helpers";
 import { FirstVatSales } from "./first-vat-sales";
+import { PlanLimitsService } from "./plan-limits.service";
 import { STRIPE_CLIENT } from "./stripe-subscription";
 
 const GB = 1024 ** 3;
@@ -225,6 +226,31 @@ describe("Stripe billing (integration)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  /** One world more than Free allows. */
+  async function ownTwoWorlds() {
+    await prisma.project.createMany({
+      data: ["First", "Second"].map((name) => ({
+        name,
+        slug: name.toLowerCase(),
+        ownerId: userId,
+      })),
+    });
+  }
+
+  /** When the owner was told that they have too many worlds. */
+  async function overLimitSince(): Promise<Date | null> {
+    const row = await prisma.subscription.findUniqueOrThrow({
+      where: { userId },
+    });
+    return row.overLimitSince;
+  }
+
+  function failsToReconcileOnce() {
+    vi.spyOn(module.get(PlanLimitsService), "reconcile").mockRejectedValueOnce(
+      new Error("the process stopped"),
+    );
+  }
 
   /** Checkout sessions cs_test_1, cs_test_2, and so on, as Stripe has them. */
   function stripeKeepsCheckouts() {
@@ -1094,6 +1120,22 @@ describe("Stripe billing (integration)", () => {
       expect(
         await prisma.stripeEvent.count({ where: { id: "evt_same" } }),
       ).toBe(1);
+    });
+
+    it("gives the owner the notice about their worlds on the next delivery when the first failed after the plan's end was saved", async () => {
+      await completeCheckout();
+      await ownTwoWorlds();
+      stripeSide.get("sub_1")!.status = "canceled";
+      const ended = () =>
+        subscriptionEvent("customer.subscription.deleted", "sub_1", "evt_end");
+      failsToReconcileOnce();
+
+      await ended().expect(500);
+      expect((await billingSummary()).plan).toBe("FREE");
+      expect(await overLimitSince()).toBeNull();
+      await ended().expect(200);
+
+      expect(await overLimitSince()).toEqual(expect.any(Date));
     });
 
     it("ends with the subscription's current state when an older event arrives after a newer one", async () => {
@@ -2252,13 +2294,7 @@ describe("Stripe billing (integration)", () => {
 
     it("gives the owner the usual notice about their worlds when a dispute ends the plan", async () => {
       await completeCheckout();
-      await prisma.project.createMany({
-        data: ["First", "Second"].map((name) => ({
-          name,
-          slug: name.toLowerCase(),
-          ownerId: userId,
-        })),
-      });
+      await ownTwoWorlds();
       operatorAlerts();
       stripeCancels();
 
@@ -2271,6 +2307,22 @@ describe("Stripe billing (integration)", () => {
         where: { ownerId: userId, readOnlySince: { not: null } },
       });
       expect([row.overLimitSince, readOnly]).toEqual([expect.any(Date), 0]);
+    });
+
+    it("gives that notice on the next delivery when the first failed after the plan's end was saved, and reports the dispute once", async () => {
+      await completeCheckout();
+      await ownTwoWorlds();
+      const alerts = operatorAlerts();
+      const cancel = stripeCancels();
+      failsToReconcileOnce();
+
+      await deliver(dispute()).expect(500);
+      expect(await overLimitSince()).toBeNull();
+      await deliver(dispute()).expect(200);
+
+      expect(await overLimitSince()).toEqual(expect.any(Date));
+      expect(alerts()).toHaveLength(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
     });
 
     it("ends the plan on Stripe's next delivery when the first failed, after saying so", async () => {

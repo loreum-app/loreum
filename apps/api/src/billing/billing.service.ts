@@ -666,7 +666,8 @@ export class BillingService {
 
   /**
    * Reads a subscription from Stripe as it is now and saves it to its
-   * account. With an event, does nothing when that event was handled before.
+   * account. An event that was saved before only brings the account up to
+   * date with its plan again, in case that failed after the save.
    * Throws SubscriptionMissing when Stripe doesn't have it; see
    * endMissingSubscription.
    */
@@ -677,10 +678,14 @@ export class BillingService {
     const { stripe, settings } = this.client();
     let firstVatSale = false;
     let unpaidInvoice: string | null = null;
+    let savedBefore = false;
     const userId = await this.transactions.run(
       subscriptionId,
       async (tx) => {
-        if (event && !(await isNewEvent(tx, event))) return null;
+        if (event && !(await isNewEvent(tx, event))) {
+          savedBefore = true;
+          return null;
+        }
         await lockSubscription(tx, subscriptionId);
         const subscription = await this.readSubscription(subscriptionId);
         const invoice = subscription.latest_invoice;
@@ -700,11 +705,21 @@ export class BillingService {
       },
       { fromStripe: event !== undefined },
     );
+    if (savedBefore) return this.reconcileHolder(subscriptionId);
     if (firstVatSale) await this.vatSales.notify();
     if (userId && unpaidInvoice) {
       await this.voidInvoice(stripe, unpaidInvoice, subscriptionId);
     }
     if (userId) await this.planLimits.reconcile(userId);
+  }
+
+  /** Brings the account that has the subscription up to date with its plan. */
+  private async reconcileHolder(subscriptionId: string): Promise<void> {
+    const row = await this.prisma.subscription.findFirst({
+      where: { externalSubscriptionId: subscriptionId },
+      select: { userId: true },
+    });
+    if (row) await this.planLimits.reconcile(row.userId);
   }
 
   /** The subscription as Stripe has it now, with its latest invoice. */
@@ -816,8 +831,8 @@ export class BillingService {
    * deadline to answer in Stripe. The account then gets the same notices as
    * when any plan ends. A dispute of a payment that no subscription's invoice
    * was paid with ends nothing. The event is recorded with the change, so one
-   * that arrives twice does nothing the second time, and one that failed is
-   * done again.
+   * that arrives twice only brings the account up to date with its plan the
+   * second time, and one that failed is done again.
    */
   private async endDisputedPlan(
     stripe: Stripe,
@@ -828,7 +843,11 @@ export class BillingService {
     const handled = await this.prisma.stripeEvent.count({
       where: { id: event.id },
     });
-    if (handled > 0) return;
+    if (handled > 0) {
+      const id = await this.disputedSubscription(stripe, dispute);
+      if (id !== null) await this.reconcileHolder(id);
+      return;
+    }
     let outcome = "It isn't for a subscription Loreum knows.";
     let userId: string | null = null;
     try {
