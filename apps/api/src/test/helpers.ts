@@ -34,6 +34,7 @@ import { assertTestDatabase } from "./db-guard";
 import { checkHistoryCoverage, noteRequest } from "./history-coverage";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
+import { MaintenanceListener } from "../queue/listeners/maintenance.listener";
 
 /**
  * Boots a full NestJS app for integration tests.
@@ -57,7 +58,11 @@ export async function createTestApp(options?: {
     imports: [AppModule],
   })
     .overrideProvider(IMAGE_STORAGE)
-    .useValue(imageStorage);
+    .useValue(imageStorage)
+    // Registers the jobs that run by the clock. In a test they would change
+    // its records, or ask Stripe, whenever the hour came round.
+    .overrideProvider(MaintenanceListener)
+    .useValue({});
   const module = await (options?.override?.(builder) ?? builder).compile();
 
   const app = module.createNestApplication<NestExpressApplication>();
