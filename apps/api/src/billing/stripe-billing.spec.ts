@@ -698,6 +698,53 @@ describe("Stripe billing (integration)", () => {
       expect(checkoutStatuses()).toEqual({ cs_test_1: "open" });
     });
 
+    describe("when Stripe's list leaves out the open checkout's address", () => {
+      beforeEach(async () => {
+        await post("/checkout", { interval: "month", embedded: true }).expect(
+          201,
+        );
+        vi.mocked(stripe.checkout.sessions.list).mockImplementation(
+          (async () => ({
+            object: "list",
+            data: [...checkouts.values()]
+              .filter(({ status }) => status === "open")
+              .map((session) => ({ ...session, client_secret: undefined })),
+          })) as unknown as typeof stripe.checkout.sessions.list,
+        );
+      });
+
+      it("reads the checkout by itself and hands it out again", async () => {
+        const again = await post("/checkout", {
+          interval: "month",
+          embedded: true,
+        }).expect(201);
+
+        expect(again.body).toMatchObject({
+          sessionId: "cs_test_1",
+          clientSecret: "cs_test_1_secret",
+        });
+        expect(checkoutStatuses()).toEqual({ cs_test_1: "open" });
+      });
+
+      it("expires it and opens another when it has no address at all", async () => {
+        checkouts.get("cs_test_1")!.client_secret = null;
+
+        const again = await post("/checkout", {
+          interval: "month",
+          embedded: true,
+        }).expect(201);
+
+        expect(again.body).toMatchObject({
+          sessionId: "cs_test_2",
+          clientSecret: "cs_test_2_secret",
+        });
+        expect(checkoutStatuses()).toEqual({
+          cs_test_1: "expired",
+          cs_test_2: "open",
+        });
+      });
+    });
+
     it("gives two clicks at once the same checkout", async () => {
       const answers = await Promise.all(
         [1, 2].map(() =>

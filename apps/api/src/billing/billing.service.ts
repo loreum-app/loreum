@@ -214,12 +214,13 @@ export class BillingService {
         embeds && !replace ? [params, paramsFor("hosted")] : [params];
       const open = await this.openCheckouts(stripe, customer);
       const now = this.clock.now();
-      const reused = wanted
+      const found = wanted
         .map((each) => open.find((session) => isReusable(session, each, now)))
         .find((session) => session !== undefined);
+      const reused = found ? await this.withAddress(stripe, found) : null;
       await this.expireCheckouts(
         stripe,
-        open.filter((session) => session !== reused),
+        open.filter((session) => session.id !== reused?.id),
       );
       return (
         reused ??
@@ -228,7 +229,7 @@ export class BillingService {
         )
       );
     });
-    if (!session.url && !session.client_secret) {
+    if (!hasAddress(session)) {
       throw new BadGatewayException("Stripe did not return a checkout page.");
     }
     return {
@@ -1285,6 +1286,21 @@ export class BillingService {
   }
 
   /**
+   * A session from a list with what opens it, read by itself when the list
+   * left that out; null when Stripe doesn't give it there either.
+   */
+  private async withAddress(
+    stripe: Stripe,
+    session: Stripe.Checkout.Session,
+  ): Promise<Stripe.Checkout.Session | null> {
+    if (hasAddress(session)) return session;
+    const read = await this.call("start a checkout", () =>
+      stripe.checkout.sessions.retrieve(session.id),
+    );
+    return hasAddress(read) ? read : null;
+  }
+
+  /**
    * Expires open Checkout sessions. One the customer completes while this
    * runs can no longer be expired; Stripe refuses that with an
    * invalid-request error, which is left to the webhook's handling of a
@@ -1373,6 +1389,11 @@ async function orMissing<T>(answer: Promise<T>): Promise<T | null> {
     if (isMissing(error)) return null;
     throw error;
   }
+}
+
+/** Whether a session can be opened, on Stripe's page or in the web app. */
+function hasAddress(session: Stripe.Checkout.Session): boolean {
+  return Boolean(session.url ?? session.client_secret);
 }
 
 function latestInvoiceId(subscription: Stripe.Subscription): string | null {
