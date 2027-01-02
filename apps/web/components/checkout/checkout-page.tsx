@@ -173,6 +173,15 @@ function Checkout({
   );
   useEffect(() => {
     void start();
+    // Kept by the browser while its owner was on Stripe's page, which ended
+    // the checkout of the form here.
+    const back = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setCheckout(null);
+      void start();
+    };
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
   }, [start]);
 
   const payOnStripe = async () => {

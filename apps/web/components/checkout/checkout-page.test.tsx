@@ -208,6 +208,33 @@ describe("the checkout page", () => {
     expect(mount).toHaveBeenCalledTimes(1);
   });
 
+  it("starts again when the browser brings the page back as it was left", async () => {
+    const answers = [EMBEDDED, ON_STRIPE, ON_STRIPE];
+    serve({ "/billing/checkout": () => answers.shift() });
+    render(<CheckoutPage />);
+    await settle();
+    frameHeight(620);
+    frameHeight(856);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Pay on Stripe's page" }),
+    );
+    await settle();
+    expect(assign).toHaveBeenCalledWith(ON_STRIPE.url);
+
+    act(() => {
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+    });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    await settle();
+
+    expect(bodies("/billing/checkout")).toHaveLength(3);
+    expect(
+      screen.getByRole("button", { name: "Pay here instead" }),
+    ).toBeEnabled();
+  });
+
   it("shows why the API won't start a checkout", async () => {
     api.mockRejectedValue(
       new ApiError(409, null, "You already have a paid plan."),
