@@ -30,8 +30,9 @@ import { PaymentForm, PaymentFormSkeleton } from "./payment-form";
  * Buys a plan: the choice and the page to go back to are in the address (see
  * checkoutPath), and the payment form is Stripe's, in a frame. With
  * ?session_id, which the address gets once it is paid, the page shows the new
- * plan instead. Links away from here load a new document, so the next page
- * has the usual Content-Security-Policy again.
+ * plan instead. Links away from here load a new document (see
+ * useLinksLoadDocuments), so the next page has the usual
+ * Content-Security-Policy again.
  */
 export function CheckoutPage() {
   const { user, loading } = useAuth();
@@ -41,6 +42,7 @@ export function CheckoutPage() {
   const choice = choiceFrom(params);
   const returnTo = safeReturnTo(params.get("return_to"));
   const reloading = useOwnDocument();
+  useLinksLoadDocuments();
 
   const signedOut = !loading && !user;
   const here = `${CHECKOUT_PATH}?${params}`;
@@ -119,6 +121,24 @@ function useOwnDocument(): boolean {
     if (foreign) window.location.reload();
   }, [foreign]);
   return foreign;
+}
+
+/**
+ * While mounted, has the browser follow every link to this site, those in the
+ * header, footer, and account menu included: next/link would keep the document,
+ * and its policy, on the next page. The window gets a click before React does,
+ * so next/link never sees it. Links that open a tab are left alone.
+ */
+function useLinksLoadDocuments(): void {
+  useEffect(() => {
+    const follow = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a");
+      if (link && link.origin === window.location.origin && !link.target)
+        event.stopPropagation();
+    };
+    window.addEventListener("click", follow, { capture: true });
+    return () => window.removeEventListener("click", follow, { capture: true });
+  }, []);
 }
 
 function Checkout({

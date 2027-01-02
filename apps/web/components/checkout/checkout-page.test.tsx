@@ -236,6 +236,34 @@ describe("the checkout page", () => {
     expect(api).not.toHaveBeenCalled();
   });
 
+  it("has links on it load a new document, in the page and around it, until it is left", () => {
+    searchParams = new URLSearchParams();
+    /** Like next/link, which moves without loading a document. */
+    const moves = vi.fn((event: React.MouseEvent) => event.preventDefault());
+    const page = (checkout: boolean) => (
+      <>
+        <a href="/worlds" onClick={moves}>
+          <span>Worlds</span>
+        </a>
+        <a href="https://discord.example" target="_blank" onClick={moves}>
+          Discord
+        </a>
+        {checkout && <CheckoutPage />}
+      </>
+    );
+    const { rerender } = render(page(true));
+
+    // True when nothing stopped the browser from following the link itself.
+    expect(fireEvent.click(screen.getByText("Worlds"))).toBe(true);
+    expect(moves).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Discord"));
+    expect(moves).toHaveBeenCalledTimes(1);
+
+    rerender(page(false));
+    fireEvent.click(screen.getByText("Worlds"));
+    expect(moves).toHaveBeenCalledTimes(2);
+  });
+
   it("asks for a plan when the address names none", () => {
     searchParams = new URLSearchParams("plan=team&seats=500&interval=month");
     render(<CheckoutPage />);
