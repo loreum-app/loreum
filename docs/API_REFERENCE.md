@@ -256,11 +256,15 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 - `DELETE /admin/accounts/:userId/complimentary-plan` ends the plan now; 404 when the account has none.
 - `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
 
-`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan that is as high as the one it asks for. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
+`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan that is as high as the one it asks for.
 
 `GET /billing/availability` returns `{ checkout, team }`: whether Pro and Team can be bought on this server. `teamSeats: { used, total }` in `GET /billing/me` counts the owner's own seat, and is null on a plan without seats; `teamAvailable` says whether Team is on sale. These routes change what an account pays for, and answer 404 while billing is off:
 
-- `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. 409 when Team isn't on sale or the account already pays for a plan.
+- `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo?, embedded?, replace? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. `returnTo` is a path on this site that the web app's checkout page leads back to after paying (400 for any other value). 409 when Team isn't on sale or the account already pays for a plan.
+
+  It returns `{ sessionId, url, clientSecret, publishableKey }`. Without `embedded`, `url` is Stripe's own page. With `embedded: true`, `clientSecret` and `publishableKey` open Stripe's payment form in the web app, and `url` is null. An open checkout for the same plan, interval, seats, and `returnTo` is returned again; one for another choice is expired. When the same purchase is already open on Stripe's page, an embedded request returns that page's `url`, unless `replace: true` says to expire it. A server without `STRIPE_PUBLISHABLE_KEY` always returns a `url`.
+
+- `POST /billing/checkout/confirm` takes `{ sessionId }`, reads that checkout from Stripe, and saves its plan if it is paid, as the webhook does. It returns `{ status, plan, seats }` with the account's plan now. `status` is `open` (not paid), `expired` (not paid, and closed), `pending` (finished, but the payment isn't through), `active` (the plan has started), `ended` (the plan was paid for and is over), or `refunded` (it was a second payment; the account keeps the plan it had). 404 for a checkout another account started. Limited to 2 requests a second, 10 in 10 seconds, and 40 a minute.
 - `POST /billing/change/preview` takes a change and the plan the owner was shown, changes nothing, and returns what the change costs now, in cents: `{ prorationDate, dueNow, tax, creditUsed, credit, renewsAt }`. `dueNow` includes `tax`, `credit` is unused time that pays for coming invoices, and `renewsAt` is null on a plan set to end.
 - `PUT /billing/change` takes the same body with the preview's `prorationDate`, `dueNow`, and `credit`, and makes the change at that price. It answers 409 with `error: "quote_outdated"` and charges nothing when the price is another by now or the preview is older than 15 minutes.
 
@@ -321,7 +325,7 @@ Until an account verifies its address, every route answers it `403` with `error:
 
 #### `GET /auth/me` - Built
 
-The signed-in user: `id`, `email`, `emailVerified`, `signInProvider`, `username`, `displayName`, `avatarUrl`, and `roles`.
+The signed-in user: `id`, `email`, `emailVerified`, `signInProvider`, `username`, `displayName`, `avatarUrl`, `roles`, and `plan`, the plan to show beside the account's name. `plan` is `FREE` while billing is off, unless the account has a complimentary plan.
 
 #### `GET /auth/sessions` - Built
 
@@ -543,7 +547,7 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 `mapRange` is `{ start, end }`, the timeline positions the relationship map's time slider opens at, or null to open at the whole timeline. The start must come before the end, and both must be numbers, or the request is refused with 400. Leaving the field out keeps the stored range. The response gives it as `mapRangeStart` and `mapRangeEnd`, both null when none is set. A reader's own choice in their browser takes precedence over it.
 
-`timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409.
+`timelineCalendar` gives a custom calendar months, days outside months, leap rules, a week, seasons, and moons. Null, the default, means the world counts in plain numbers. Leaving the field out keeps the stored calendar, and sending `null` removes it: dates are then shown as numbers. While a calendar is set, changing `timelineMode` to `"standard"` answers 409. It also does while an era starts or ends too far from zero for the [standard calendar](#eras).
 
 To replace or remove a calendar, send the `calendarVersion` that was read with it; without one the request is refused with 400. When someone else has changed the calendar since, the save and its preview answer 409 with `error: "calendar_changed"`, and nothing is saved. A world's first calendar needs no version, but one that is sent is checked.
 
@@ -1664,6 +1668,8 @@ Entities, lore articles, timeline events, eras, and relationships take `{ set?, 
 | `sortOrder`    | number  | no       |                                                            |
 | `secret`       | boolean | no       | See [Secret records](#secret-records)                      |
 | `knowledge`    | object  | no       | See [Who knows what](#who-knows-what)                      |
+
+An era starts and ends between -200000 and 200000 in the standard calendar, and between -1000000000000 and 1000000000000 in a custom one. A bound outside that answers 400, in a move too, except when an edit leaves it as it was.
 
 #### `GET /projects/:projectSlug/timeline/eras` - Built
 

@@ -27,6 +27,7 @@ import {
   withoutStripePrices,
 } from "../test/helpers";
 import { FirstVatSales } from "./first-vat-sales";
+import { PlanLimitsService } from "./plan-limits.service";
 import { STRIPE_CLIENT } from "./stripe-subscription";
 
 const GB = 1024 ** 3;
@@ -34,6 +35,7 @@ const WEBHOOK_SECRET = "whsec_test_secret";
 const STRIPE_ENV = {
   BILLING_ENABLED: "true",
   STRIPE_SECRET_KEY: "sk_test_loreum",
+  STRIPE_PUBLISHABLE_KEY: "pk_test_loreum",
   STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   STRIPE_PRICE_PRO_MONTHLY: "price_pro_month",
   STRIPE_PRICE_PRO_YEARLY: "price_pro_year",
@@ -69,6 +71,8 @@ interface FakeSubscription {
   invoicedAt?: string;
   /** The id of the latest invoice, still unpaid. */
   unpaidInvoice?: string;
+  /** The note it was canceled with. */
+  cancellationComment?: string;
 }
 
 /** A subscription as Stripe's API returns it, with the fields Loreum reads. */
@@ -88,6 +92,7 @@ function stripeSubscription(fake: FakeSubscription): Stripe.Subscription {
     status: fake.status,
     cancel_at_period_end: fake.cancelAtPeriodEnd ?? false,
     cancel_at: null,
+    cancellation_details: { comment: fake.cancellationComment ?? null },
     metadata: fake.userId ? { userId: fake.userId } : {},
     pending_update: fake.pendingUpdate
       ? {
@@ -157,6 +162,8 @@ describe("Stripe billing (integration)", () => {
   let userId: string;
   /** Subscriptions as Stripe holds them now, by id. */
   let stripeSide: Map<string, FakeSubscription>;
+  /** Checkout sessions as Stripe holds them now, by id. */
+  let checkouts: Map<string, Stripe.Checkout.Session>;
   let eventCounter = 0;
 
   beforeAll(async () => {
@@ -187,10 +194,7 @@ describe("Stripe billing (integration)", () => {
     vi.spyOn(stripe.customers, "create").mockResolvedValue({
       id: "cus_writer",
     } as Stripe.Response<Stripe.Customer>);
-    vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
-      url: "https://checkout.stripe.com/c/pay/cs_test_1",
-    } as Stripe.Response<Stripe.Checkout.Session>);
-    openCheckouts([]);
+    stripeKeepsCheckouts();
     vi.spyOn(stripe.customers, "retrieve").mockImplementation((async (
       id: string,
     ) => ({
@@ -209,9 +213,6 @@ describe("Stripe billing (integration)", () => {
         { autoPagingToArray: async () => data },
       );
     }) as unknown as typeof stripe.subscriptions.list);
-    vi.spyOn(stripe.checkout.sessions, "expire").mockResolvedValue(
-      {} as Stripe.Response<Stripe.Checkout.Session>,
-    );
     vi.spyOn(stripe.billingPortal.sessions, "create").mockResolvedValue({
       url: "https://billing.stripe.com/p/session/test_1",
     } as Stripe.Response<Stripe.BillingPortal.Session>);
@@ -229,13 +230,109 @@ describe("Stripe billing (integration)", () => {
     vi.restoreAllMocks();
   });
 
-  /** The customer's open Checkout sessions, as Stripe lists them. */
-  function openCheckouts(ids: string[]) {
-    return vi.spyOn(stripe.checkout.sessions, "list").mockResolvedValue({
+  /** One world more than Free allows. */
+  async function ownTwoWorlds() {
+    await prisma.project.createMany({
+      data: ["First", "Second"].map((name) => ({
+        name,
+        slug: name.toLowerCase(),
+        ownerId: userId,
+      })),
+    });
+  }
+
+  /** When the owner was told that they have too many worlds. */
+  async function overLimitSince(): Promise<Date | null> {
+    const row = await prisma.subscription.findUniqueOrThrow({
+      where: { userId },
+    });
+    return row.overLimitSince;
+  }
+
+  function failsToReconcileOnce() {
+    vi.spyOn(module.get(PlanLimitsService), "reconcile").mockRejectedValueOnce(
+      new Error("the process stopped"),
+    );
+  }
+
+  /** Checkout sessions cs_test_1, cs_test_2, and so on, as Stripe has them. */
+  function stripeKeepsCheckouts() {
+    checkouts = new Map();
+    const sessions = stripe.checkout.sessions;
+    vi.spyOn(sessions, "create").mockImplementation((async (
+      params: Stripe.Checkout.SessionCreateParams,
+    ) => {
+      const id = `cs_test_${checkouts.size + 1}`;
+      const embedded = params.ui_mode === "embedded_page";
+      const session = {
+        id,
+        object: "checkout.session",
+        status: "open",
+        payment_status: "unpaid",
+        customer: params.customer,
+        client_reference_id: params.client_reference_id,
+        metadata: params.metadata,
+        expires_at: module.get(Clock).now().getTime() / 1000 + 24 * 60 * 60,
+        subscription: null,
+        url: embedded ? null : `https://checkout.stripe.com/c/pay/${id}`,
+        client_secret: embedded ? `${id}_secret` : null,
+      } as unknown as Stripe.Checkout.Session;
+      checkouts.set(id, session);
+      return session;
+    }) as unknown as typeof sessions.create);
+    vi.spyOn(sessions, "list").mockImplementation((async (
+      params: Stripe.Checkout.SessionListParams,
+    ) => ({
       object: "list",
-      data: ids.map((id) => ({ id, object: "checkout.session" })),
+      data: [...checkouts.values()].filter(
+        ({ customer, status }) =>
+          customer === params.customer && status === params.status,
+      ),
       has_more: false,
-    } as unknown as Stripe.Response<Stripe.ApiList<Stripe.Checkout.Session>>);
+    })) as unknown as typeof sessions.list);
+    vi.spyOn(sessions, "expire").mockImplementation((async (id: string) => {
+      checkouts.get(id)!.status = "expired";
+    }) as unknown as typeof sessions.expire);
+    vi.spyOn(sessions, "retrieve").mockImplementation((async (id: string) => {
+      const session = checkouts.get(id);
+      if (session) return session;
+      throw new Stripe.errors.StripeInvalidRequestError({
+        type: "invalid_request_error",
+        code: "resource_missing",
+        message: `No such checkout.session: '${id}'`,
+      });
+    }) as unknown as typeof sessions.retrieve);
+  }
+
+  /** Each checkout's status in Stripe. */
+  function checkoutStatuses() {
+    return Object.fromEntries(
+      [...checkouts.values()].map(({ id, status }) => [id, status]),
+    );
+  }
+
+  /** The customer pays `sessionId` for monthly Pro; no event is sent yet. */
+  function payCheckout(sessionId: string, subscriptionId = "sub_1") {
+    Object.assign(checkouts.get(sessionId)!, {
+      status: "complete",
+      payment_status: "paid",
+      subscription: subscriptionId,
+    });
+    stripeSide.set(subscriptionId, {
+      id: subscriptionId,
+      customer: "cus_writer",
+      status: "active",
+      price: "price_pro_month",
+      userId,
+    });
+  }
+
+  /** Stripe's event for a checkout that payCheckout paid. */
+  function checkoutEvent(sessionId: string) {
+    return deliver({
+      type: "checkout.session.completed",
+      object: { ...checkouts.get(sessionId)!, mode: "subscription" },
+    });
   }
 
   function post(path: string, body: object = {}) {
@@ -324,9 +421,12 @@ describe("Stripe billing (integration)", () => {
   function stripeCancels() {
     return vi.spyOn(stripe.subscriptions, "cancel").mockImplementation((async (
       id: string,
+      params: Stripe.SubscriptionCancelParams,
     ) => {
       const fake = stripeSide.get(id)!;
       fake.status = "canceled";
+      fake.cancellationComment =
+        params.cancellation_details?.comment || undefined;
       return stripeSubscription(fake);
     }) as unknown as typeof stripe.subscriptions.cancel);
   }
@@ -482,7 +582,10 @@ describe("Stripe billing (integration)", () => {
       const res = await post("/checkout", { interval: "year" }).expect(201);
 
       expect(res.body).toEqual({
+        sessionId: "cs_test_1",
         url: "https://checkout.stripe.com/c/pay/cs_test_1",
+        clientSecret: null,
+        publishableKey: "pk_test_loreum",
       });
       expect(stripe.customers.create).toHaveBeenCalledWith({
         email: "writer@example.test",
@@ -503,8 +606,55 @@ describe("Stripe billing (integration)", () => {
           metadata: { userId },
           billing_mode: { type: "flexible" },
         },
-        success_url: "http://localhost:3020/account?checkout=success#plan",
-        cancel_url: "http://localhost:3020/pricing",
+        success_url:
+          "http://localhost:3020/checkout?session_id={CHECKOUT_SESSION_ID}",
+        cancel_url: "http://localhost:3020/checkout?plan=pro&interval=year",
+        metadata: { loreumPurchase: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      });
+    });
+
+    it("gives the web app a payment form of its own, on the same terms", async () => {
+      await post("/checkout", { interval: "year" }).expect(201);
+      const res = await post("/checkout", {
+        interval: "year",
+        embedded: true,
+        replace: true,
+      }).expect(201);
+
+      expect(res.body).toEqual({
+        sessionId: "cs_test_2",
+        url: null,
+        clientSecret: "cs_test_2_secret",
+        publishableKey: "pk_test_loreum",
+      });
+      const [hosted, embedded] = vi
+        .mocked(stripe.checkout.sessions.create)
+        .mock.calls.map(([params]) => params!);
+      const { success_url, cancel_url, metadata, ...terms } = hosted!;
+      expect([success_url, cancel_url, metadata]).not.toContain(undefined);
+      expect(embedded).toEqual({
+        ...terms,
+        ui_mode: "embedded_page",
+        redirect_on_completion: "if_required",
+        return_url:
+          "http://localhost:3020/checkout?session_id={CHECKOUT_SESSION_ID}",
+        metadata: { loreumPurchase: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      });
+    });
+
+    it("opens Stripe's page on a server without a publishable key", async () => {
+      delete process.env.STRIPE_PUBLISHABLE_KEY;
+
+      const res = await post("/checkout", {
+        interval: "month",
+        embedded: true,
+      }).expect(201);
+
+      expect(res.body).toEqual({
+        sessionId: "cs_test_1",
+        url: "https://checkout.stripe.com/c/pay/cs_test_1",
+        clientSecret: null,
+        publishableKey: null,
       });
     });
 
@@ -517,8 +667,9 @@ describe("Stripe billing (integration)", () => {
       expect(stripe.checkout.sessions.create).toHaveBeenCalledWith(
         expect.objectContaining({
           success_url:
-            "http://localhost:3020/projects/new?template=5e-campaign&checkout=success",
-          cancel_url: "http://localhost:3020/projects/new?template=5e-campaign",
+            "http://localhost:3020/checkout?session_id={CHECKOUT_SESSION_ID}&return_to=%2Fprojects%2Fnew%3Ftemplate%3D5e-campaign",
+          cancel_url:
+            "http://localhost:3020/checkout?plan=pro&interval=month&return_to=%2Fprojects%2Fnew%3Ftemplate%3D5e-campaign",
         }),
       );
     });
@@ -537,29 +688,149 @@ describe("Stripe billing (integration)", () => {
       expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
     });
 
-    it("expires the customer's other open checkouts before opening a new one", async () => {
-      await post("/checkout", { interval: "month" }).expect(201);
-      const list = openCheckouts(["cs_earlier_tab"]);
+    it("hands out the open checkout again for the same purchase", async () => {
+      const purchase = {
+        interval: "month",
+        plan: "TEAM",
+        seats: 3,
+        returnTo: "/projects/saltmere/members",
+        embedded: true,
+      };
+      const first = await post("/checkout", purchase).expect(201);
 
-      await post("/checkout", { interval: "month" }).expect(201);
+      const again = await post("/checkout", purchase).expect(201);
 
-      expect(list).toHaveBeenLastCalledWith({
-        customer: "cus_writer",
-        status: "open",
-        limit: 100,
+      expect(again.body).toEqual(first.body);
+      expect(checkoutStatuses()).toEqual({ cs_test_1: "open" });
+    });
+
+    describe("when Stripe's list leaves out the open checkout's address", () => {
+      beforeEach(async () => {
+        await post("/checkout", { interval: "month", embedded: true }).expect(
+          201,
+        );
+        vi.mocked(stripe.checkout.sessions.list).mockImplementation(
+          (async () => ({
+            object: "list",
+            data: [...checkouts.values()]
+              .filter(({ status }) => status === "open")
+              .map((session) => ({ ...session, client_secret: undefined })),
+          })) as unknown as typeof stripe.checkout.sessions.list,
+        );
       });
-      expect(stripe.checkout.sessions.expire).toHaveBeenCalledExactlyOnceWith(
-        "cs_earlier_tab",
+
+      it("reads the checkout by itself and hands it out again", async () => {
+        const again = await post("/checkout", {
+          interval: "month",
+          embedded: true,
+        }).expect(201);
+
+        expect(again.body).toMatchObject({
+          sessionId: "cs_test_1",
+          clientSecret: "cs_test_1_secret",
+        });
+        expect(checkoutStatuses()).toEqual({ cs_test_1: "open" });
+      });
+
+      it("expires it and opens another when it has no address at all", async () => {
+        checkouts.get("cs_test_1")!.client_secret = null;
+
+        const again = await post("/checkout", {
+          interval: "month",
+          embedded: true,
+        }).expect(201);
+
+        expect(again.body).toMatchObject({
+          sessionId: "cs_test_2",
+          clientSecret: "cs_test_2_secret",
+        });
+        expect(checkoutStatuses()).toEqual({
+          cs_test_1: "expired",
+          cs_test_2: "open",
+        });
+      });
+    });
+
+    it("gives two clicks at once the same checkout", async () => {
+      const answers = await Promise.all(
+        [1, 2].map(() =>
+          post("/checkout", { interval: "month", embedded: true }).expect(201),
+        ),
       );
-      const [expired] = vi.mocked(stripe.checkout.sessions.expire).mock
-        .invocationCallOrder;
-      const [, created] = vi.mocked(stripe.checkout.sessions.create).mock
-        .invocationCallOrder;
-      expect(expired).toBeLessThan(created!);
+
+      expect(answers.map(({ body }) => body.sessionId)).toEqual([
+        "cs_test_1",
+        "cs_test_1",
+      ]);
+      expect(checkoutStatuses()).toEqual({ cs_test_1: "open" });
+    });
+
+    it.each([
+      ["the billing period", { interval: "year" }],
+      ["the plan", { plan: "PRO", seats: undefined }],
+      ["the number of seats", { seats: 4 }],
+      ["the page to return to", { returnTo: "/account" }],
+    ])(
+      "expires the open checkout before it opens one with a change to %s",
+      async (_what, changed) => {
+        const purchase = { interval: "month", plan: "TEAM", seats: 3 };
+        await post("/checkout", purchase).expect(201);
+
+        const res = await post("/checkout", { ...purchase, ...changed });
+
+        expect(res.body.sessionId).toBe("cs_test_2");
+        expect(checkoutStatuses()).toEqual({
+          cs_test_1: "expired",
+          cs_test_2: "open",
+        });
+        const [expired] = vi.mocked(stripe.checkout.sessions.expire).mock
+          .invocationCallOrder;
+        const [, created] = vi.mocked(stripe.checkout.sessions.create).mock
+          .invocationCallOrder;
+        expect(expired).toBeLessThan(created!);
+      },
+    );
+
+    it("replaces a checkout that expires within the hour", async () => {
+      await post("/checkout", { interval: "month" }).expect(201);
+      checkouts.get("cs_test_1")!.expires_at =
+        module.get(Clock).now().getTime() / 1000 + 59 * 60;
+
+      await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(checkoutStatuses()).toEqual({
+        cs_test_1: "expired",
+        cs_test_2: "open",
+      });
+    });
+
+    it("keeps someone's checkout on Stripe's page until they choose to pay in the web app", async () => {
+      await post("/checkout", { interval: "month" }).expect(201);
+
+      const again = await post("/checkout", {
+        interval: "month",
+        embedded: true,
+      }).expect(201);
+      expect(again.body).toMatchObject({
+        sessionId: "cs_test_1",
+        url: "https://checkout.stripe.com/c/pay/cs_test_1",
+        clientSecret: null,
+      });
+
+      const here = await post("/checkout", {
+        interval: "month",
+        embedded: true,
+        replace: true,
+      }).expect(201);
+      expect(here.body.clientSecret).toBe("cs_test_2_secret");
+      expect(checkoutStatuses()).toEqual({
+        cs_test_1: "expired",
+        cs_test_2: "open",
+      });
     });
 
     it("opens the new checkout when an earlier one was completed before it could be expired", async () => {
-      openCheckouts(["cs_just_paid"]);
+      await post("/checkout", { interval: "year" }).expect(201);
       vi.mocked(stripe.checkout.sessions.expire).mockRejectedValue(
         new Stripe.errors.StripeInvalidRequestError({
           type: "invalid_request_error",
@@ -570,9 +841,7 @@ describe("Stripe billing (integration)", () => {
 
       const res = await post("/checkout", { interval: "month" }).expect(201);
 
-      expect(res.body).toEqual({
-        url: "https://checkout.stripe.com/c/pay/cs_test_1",
-      });
+      expect(res.body.url).toBe("https://checkout.stripe.com/c/pay/cs_test_2");
     });
 
     it("reuses the account's Stripe customer on a later checkout", async () => {
@@ -600,6 +869,29 @@ describe("Stripe billing (integration)", () => {
       );
     });
 
+    it.each(["active", "trialing", "past_due"] as const)(
+      "refuses an account whose %s subscription has a price the settings don't name, and tells the operators",
+      async (status) => {
+        await post("/checkout", { interval: "month" }).expect(201);
+        payCheckout("cs_test_1");
+        Object.assign(stripeSide.get("sub_1")!, {
+          status,
+          price: "price_pro_2025",
+        });
+        const alerts = operatorAlerts();
+
+        const res = await post("/checkout", { interval: "month" }).expect(409);
+
+        expect(res.body.message).toBe(
+          "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.",
+        );
+        expect(alerts().map(([key]) => key)).toEqual([
+          "subscription with an unknown price sub_1",
+        ]);
+        expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it("refuses an interval other than month or year", async () => {
       await post("/checkout", { interval: "week" }).expect(400);
       expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
@@ -615,6 +907,205 @@ describe("Stripe billing (integration)", () => {
 
       expect(availability.body).toEqual({ checkout: false, team: false });
       expect(stripe.customers.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("coming back from a checkout", () => {
+    const confirm = (sessionId = "cs_test_1") =>
+      post("/checkout/confirm", { sessionId });
+
+    beforeEach(async () => {
+      await post("/checkout", { interval: "month", embedded: true }).expect(
+        201,
+      );
+    });
+
+    it("gives the account its plan before Stripe's event arrives, and the event changes nothing", async () => {
+      payCheckout("cs_test_1");
+
+      const res = await confirm().expect(200);
+
+      expect(res.body).toEqual({ status: "active", plan: "PRO", seats: 1 });
+      const saved = await prisma.subscription.findUniqueOrThrow({
+        where: { userId },
+      });
+      expect(saved).toMatchObject({
+        plan: "PRO",
+        status: "ACTIVE",
+        externalSubscriptionId: "sub_1",
+      });
+
+      const cancel = stripeCancels();
+      await checkoutEvent("cs_test_1").expect(200);
+      expect(cancel).not.toHaveBeenCalled();
+      expect(
+        await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+      ).toEqual({
+        ...saved,
+        stripeCheckedAt: expect.any(Date),
+        updatedAt: expect.any(Date),
+      });
+    });
+
+    it("doesn't read the subscription again when Stripe's event was first", async () => {
+      payCheckout("cs_test_1");
+      await checkoutEvent("cs_test_1").expect(200);
+      vi.mocked(stripe.subscriptions.retrieve).mockClear();
+
+      const res = await confirm().expect(200);
+
+      expect(res.body).toEqual({ status: "active", plan: "PRO", seats: 1 });
+      expect(stripe.subscriptions.retrieve).not.toHaveBeenCalled();
+    });
+
+    it("keeps one plan, without a refund, when the customer and Stripe's event come at once", async () => {
+      payCheckout("cs_test_1");
+      const cancel = stripeCancels();
+      const refund = vi.spyOn(stripe.refunds, "create");
+
+      const [event, ...answers] = await Promise.all([
+        checkoutEvent("cs_test_1"),
+        confirm(),
+        confirm(),
+      ]);
+
+      expect(event.status).toBe(200);
+      expect(answers.map(({ body }) => body)).toEqual([
+        { status: "active", plan: "PRO", seats: 1 },
+        { status: "active", plan: "PRO", seats: 1 },
+      ]);
+      expect(await prisma.subscription.count()).toBe(1);
+      expect(cancel).not.toHaveBeenCalled();
+      expect(refund).not.toHaveBeenCalled();
+    });
+
+    it.each(["open", "expired"] as const)(
+      "says that an %s checkout wasn't paid, and leaves the account on Free",
+      async (status) => {
+        checkouts.get("cs_test_1")!.status = status;
+
+        const res = await confirm().expect(200);
+
+        expect(res.body).toEqual({ status, plan: "FREE", seats: 1 });
+        expect((await billingSummary()).subscription).toBeNull();
+      },
+    );
+
+    it("says that a plan paid at a price the settings don't name is still on its way, and tells the operators", async () => {
+      payCheckout("cs_test_1");
+      stripeSide.get("sub_1")!.price = "price_pro_2025";
+      const alerts = operatorAlerts();
+
+      const res = await confirm().expect(200);
+
+      expect(res.body).toEqual({ status: "pending", plan: "FREE", seats: 1 });
+      expect(alerts().map(([key]) => key)).toEqual([
+        "subscription with an unknown price sub_1",
+      ]);
+    });
+
+    it("says that a plan bought earlier has ended", async () => {
+      payCheckout("cs_test_1");
+      stripeSide.get("sub_1")!.status = "canceled";
+
+      const res = await confirm().expect(200);
+
+      expect(res.body).toEqual({ status: "ended", plan: "FREE", seats: 1 });
+    });
+
+    it.each(["the customer comes back", "Stripe's event arrives"])(
+      "says that a second payment was refunded when %s first, and keeps the first plan",
+      async (first) => {
+        payCheckout("cs_test_1");
+        await checkoutEvent("cs_test_1").expect(200);
+        checkouts.set("cs_test_2", {
+          ...checkouts.get("cs_test_1")!,
+          id: "cs_test_2",
+        });
+        payCheckout("cs_test_2", "sub_2");
+        stripeSide.get("sub_2")!.latestInvoice = "in_second";
+        vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+          data: [
+            { payment: { type: "payment_intent", payment_intent: "pi_2" } },
+          ],
+        } as unknown as Stripe.Response<Stripe.ApiList<Stripe.InvoicePayment>>);
+        const refund = vi
+          .spyOn(stripe.refunds, "create")
+          .mockResolvedValue({} as Stripe.Response<Stripe.Refund>);
+        stripeCancels();
+        if (first === "Stripe's event arrives")
+          await checkoutEvent("cs_test_2").expect(200);
+
+        const res = await confirm("cs_test_2").expect(200);
+
+        expect(res.body).toEqual({ status: "refunded", plan: "PRO", seats: 1 });
+        expect(refund).toHaveBeenCalledTimes(1);
+        expect((await confirm("cs_test_1").expect(200)).body.status).toBe(
+          "active",
+        );
+      },
+    );
+
+    it("says that an earlier plan has ended to an account that has another one now", async () => {
+      payCheckout("cs_test_1");
+      await checkoutEvent("cs_test_1").expect(200);
+      stripeSide.get("sub_1")!.status = "canceled";
+      await subscriptionEvent("customer.subscription.deleted").expect(200);
+      await completeCheckout("sub_2");
+
+      const res = await confirm("cs_test_1").expect(200);
+
+      expect(res.body).toEqual({ status: "ended", plan: "PRO", seats: 1 });
+    });
+
+    it("refuses another account's checkout as if there were none, and saves nothing", async () => {
+      payCheckout("cs_test_1");
+      const other = await createAuthenticatedUser(prisma, module, {
+        email: "reader@example.test",
+        name: "Reader",
+      });
+
+      for (const sessionId of ["cs_test_1", "cs_test_none"]) {
+        const res = await request(app.getHttpServer())
+          .post("/v1/billing/checkout/confirm")
+          .set("Cookie", other.cookie)
+          .set("x-csrf-token", other.csrfToken)
+          .send({ sessionId })
+          .expect(404);
+        expect(res.body.message).toBe("We couldn't find this checkout.");
+      }
+
+      expect(
+        await prisma.subscription.findMany({ select: { plan: true } }),
+      ).toEqual([{ plan: "FREE" }]);
+    });
+
+    it("refuses anything but a session's id without asking Stripe", async () => {
+      for (const sessionId of ["sub_1", "cs_test_1/line_items", ""]) {
+        await confirm(sessionId).expect(400);
+      }
+      expect(stripe.checkout.sessions.retrieve).not.toHaveBeenCalled();
+    });
+
+    it("refuses a visitor who isn't signed in", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/billing/checkout/confirm")
+        .send({ sessionId: "cs_test_1" })
+        .expect((res) => expect([401, 403]).toContain(res.status));
+    });
+
+    it("shows the plan beside the signed-in account's name", async () => {
+      const me = () =>
+        request(app.getHttpServer())
+          .get("/v1/auth/me")
+          .set("Cookie", cookie)
+          .expect(200);
+      expect((await me()).body.plan).toBe("FREE");
+
+      payCheckout("cs_test_1");
+      await confirm().expect(200);
+
+      expect((await me()).body.plan).toBe("PRO");
     });
   });
 
@@ -765,6 +1256,22 @@ describe("Stripe billing (integration)", () => {
       ).toBe(1);
     });
 
+    it("gives the owner the notice about their worlds on the next delivery when the first failed after the plan's end was saved", async () => {
+      await completeCheckout();
+      await ownTwoWorlds();
+      stripeSide.get("sub_1")!.status = "canceled";
+      const ended = () =>
+        subscriptionEvent("customer.subscription.deleted", "sub_1", "evt_end");
+      failsToReconcileOnce();
+
+      await ended().expect(500);
+      expect((await billingSummary()).plan).toBe("FREE");
+      expect(await overLimitSince()).toBeNull();
+      await ended().expect(200);
+
+      expect(await overLimitSince()).toEqual(expect.any(Date));
+    });
+
     it("ends with the subscription's current state when an older event arrives after a newer one", async () => {
       await completeCheckout();
       stripeSide.get("sub_1")!.status = "canceled";
@@ -913,6 +1420,9 @@ describe("Stripe billing (integration)", () => {
         );
         expect(cancel).toHaveBeenCalledExactlyOnceWith("sub_2", {
           prorate: false,
+          cancellation_details: {
+            comment: "Refunded by Loreum as a second subscription",
+          },
         });
         expect(
           await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
@@ -1921,13 +2431,7 @@ describe("Stripe billing (integration)", () => {
 
     it("gives the owner the usual notice about their worlds when a dispute ends the plan", async () => {
       await completeCheckout();
-      await prisma.project.createMany({
-        data: ["First", "Second"].map((name) => ({
-          name,
-          slug: name.toLowerCase(),
-          ownerId: userId,
-        })),
-      });
+      await ownTwoWorlds();
       operatorAlerts();
       stripeCancels();
 
@@ -1940,6 +2444,22 @@ describe("Stripe billing (integration)", () => {
         where: { ownerId: userId, readOnlySince: { not: null } },
       });
       expect([row.overLimitSince, readOnly]).toEqual([expect.any(Date), 0]);
+    });
+
+    it("gives that notice on the next delivery when the first failed after the plan's end was saved, and reports the dispute once", async () => {
+      await completeCheckout();
+      await ownTwoWorlds();
+      const alerts = operatorAlerts();
+      const cancel = stripeCancels();
+      failsToReconcileOnce();
+
+      await deliver(dispute()).expect(500);
+      expect(await overLimitSince()).toBeNull();
+      await deliver(dispute()).expect(200);
+
+      expect(await overLimitSince()).toEqual(expect.any(Date));
+      expect(alerts()).toHaveLength(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
     });
 
     it("ends the plan on Stripe's next delivery when the first failed, after saying so", async () => {

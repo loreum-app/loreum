@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TimelineEvent } from "@loreum/types";
+import type { Era, TimelineEvent } from "@loreum/types";
 import { api } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
@@ -199,5 +199,39 @@ describe("TimelineChart with an event card in edit mode", () => {
     expect(
       screen.queryByRole("complementary", { name: "Event details" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("an era that starts before the first year the chart can draw", () => {
+  const era: Era = {
+    id: "era-1",
+    name: "Before Writing",
+    slug: "before-writing",
+    description: null,
+    color: null,
+    startDate: -300_000,
+    endDate: -3500,
+    sortOrder: 0,
+    secret: false,
+  };
+
+  it("is shown with its own years, and its name opens it", () => {
+    const onEraOpen = vi.fn();
+    render(
+      <TimelineChart
+        events={[]}
+        eras={[era]}
+        config={{ ...CONFIG, timelineMode: "standard" }}
+        projectSlug="saltmere"
+        editing={editingStub()}
+        onEraOpen={onEraOpen}
+      />,
+    );
+
+    expect(screen.getByText("-300000 to -3500 · 0 events")).toBeVisible();
+    fireEvent.click(
+      screen.getByText("Before Writing", { selector: "button, button *" }),
+    );
+    expect(onEraOpen).toHaveBeenCalledWith("era-1");
   });
 });

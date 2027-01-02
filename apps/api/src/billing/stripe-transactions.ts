@@ -1,6 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ServiceUnavailableException } from "@nestjs/common";
+import Stripe from "stripe";
 import type { Tx } from "../audit/record-snapshot";
 import type { PrismaService } from "../prisma/prisma.service";
+import { STRIPE_API_VERSION } from "./stripe-subscription";
 
 /**
  * Transactions that call Stripe while they hold a lock keep a database
@@ -21,6 +24,72 @@ const MAX_WAIT_MS = 15_000;
 // transaction that outlasts this is undone; the next event or check about the
 // subscription then saves what Stripe did.
 const OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+/**
+ * How long after its start a transaction may still be waiting for Stripe. It
+ * is well below the timeout, so the lock outlasts every request, and no
+ * checkout or charge can be made after another request got the lock.
+ */
+const STRIPE_TIME_MS = 45_000;
+
+/** When the transaction that runs now must be done with Stripe. */
+const stripeDeadline = new AsyncLocalStorage<number>();
+
+/** The API's Stripe client, which sends its requests with `http`. */
+export function stripeClient(
+  secretKey: string,
+  http: Stripe.HttpClient,
+): Stripe {
+  return new Stripe(secretKey, {
+    apiVersion: STRIPE_API_VERSION,
+    maxNetworkRetries: 2,
+    timeout: 20_000,
+    httpClient: withinTransactionTime(http),
+  });
+}
+
+/**
+ * Sends requests with `http`, and ends one made in a transaction at that
+ * transaction's deadline. A retry by Stripe's SDK is a request of its own
+ * here, so it can't start after the deadline either.
+ */
+function withinTransactionTime(http: Stripe.HttpClient): Stripe.HttpClient {
+  return {
+    getClientName: () => http.getClientName(),
+    makeRequest: async (...request) => {
+      const deadline = stripeDeadline.getStore();
+      if (deadline === undefined) return http.makeRequest(...request);
+      const left = Math.ceil(deadline - performance.now());
+      if (left <= 0) throw Stripe.HttpClient.makeTimeoutError();
+      const [host, port, path, method, headers, body, protocol, timeout] =
+        request;
+      let timer: NodeJS.Timeout | undefined;
+      // The client's own timeout starts again whenever some data arrives.
+      const tooLate = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(Stripe.HttpClient.makeTimeoutError()),
+          left,
+        );
+      });
+      try {
+        return await Promise.race([
+          http.makeRequest(
+            host,
+            port,
+            path,
+            method,
+            headers,
+            body,
+            protocol,
+            Math.min(timeout, left),
+          ),
+          tooLate,
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
 
 interface Turn {
   key: string;
@@ -57,7 +126,13 @@ export class StripeTransactions {
   ): Promise<T> {
     await this.takeTurn(key, fromStripe);
     try {
-      return await this.prisma.$transaction(work, OPTIONS);
+      return await this.prisma.$transaction(
+        (tx) =>
+          stripeDeadline.run(performance.now() + STRIPE_TIME_MS, () =>
+            work(tx),
+          ),
+        OPTIONS,
+      );
     } finally {
       this.running.delete(key);
       if (!fromStripe) this.others -= 1;

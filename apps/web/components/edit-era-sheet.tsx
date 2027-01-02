@@ -99,7 +99,7 @@ export function EditEraSheet({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const request = eraRequest(form.values, config, form.unreadable);
+    const request = eraRequest(form.values, config, form.unreadable, era);
     if ("error" in request) {
       setError(request.error);
       return;
@@ -108,7 +108,7 @@ export function EditEraSheet({
     setError(null);
     try {
       const saved = await edit.save(async ({ values, record, checked }) => {
-        const merged = eraRequest(values, config);
+        const merged = eraRequest(values, config, {}, record);
         if ("error" in merged) throw new InvalidEra(merged.error);
         const updated = await api<Era>(
           `/projects/${projectSlug}/timeline/eras/${record.slug}`,

@@ -91,7 +91,7 @@ CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
-# Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
+# Plans and Stripe; see "Billing with Stripe" below. Six STRIPE_*
 # settings are all or nothing, and BILLING_ENABLED=true needs them. The two
 # STRIPE_PRICE_TEAM_* prices are optional, and put Team on sale.
 BILLING_ENABLED=false
@@ -120,6 +120,9 @@ WORLD_RESTORE_ENABLED=false
 # default the API's process does. See "Restore worker" below.
 # WORLD_RESTORE_WORKER=in-process
 STRIPE_SECRET_KEY=
+# The publishable key (pk_...) of the same account and mode. Without it,
+# people pay on Stripe's own page.
+STRIPE_PUBLISHABLE_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
 STRIPE_PRICE_PRO_YEARLY=
@@ -224,7 +227,6 @@ keep it at 10 or more while `CO_EDITING_ENABLED` is on.
 
 ```env
 NEXT_PUBLIC_API_URL=
-NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
 # Optional; must equal the API's WIKI_REVALIDATE_SECRET
 WIKI_REVALIDATE_SECRET=
 # Optional. The API's address on this machine, used by server-side
@@ -403,6 +405,14 @@ newer one added a column to. While the older release is live after a rollback,
 such an undo fails and changes nothing. It works again once the newer release
 is live.
 
+- **0.22.1, checkout:** No migration and no maintenance window. Before the
+  deploy, add `STRIPE_PUBLISHABLE_KEY` to the API's environment: the
+  publishable key (`pk_live_...`) of the account and mode that
+  `STRIPE_SECRET_KEY` belongs to. Without it, checkout still works on Stripe's
+  own page. With a key of the other mode, the API refuses to start. Checkouts
+  opened before the deploy can still be paid. After a rollback to 0.22.0, a
+  checkout opened on 0.22.1 still starts its plan through the webhook, but
+  Stripe returns the buyer to `/checkout`, which 0.22.0 doesn't have.
 - **0.22.0, sign-in and server settings:** Expand only, and no maintenance
   window. `20270425000000_email_code_limits` adds a table.
 
@@ -2496,7 +2506,10 @@ delete the file.
 7. **Keys.** Put the secret key (or a restricted key with write access to
    Customers, Checkout Sessions, Customer portal, Subscriptions, Invoices,
    and Refunds, and read access to Prices and Invoice Payments) in
-   `STRIPE_SECRET_KEY`. The API
+   `STRIPE_SECRET_KEY`, and the publishable key in `STRIPE_PUBLISHABLE_KEY`.
+   The API gives the publishable key to the checkout page, which needs it to
+   show the payment form; without it, people pay on Stripe's own page. The API
+   refuses to start when the two keys are of different modes. The API
    refuses webhook events whose mode differs from the key's. With billing on
    it refuses to start with a test-mode key, unless
    `BILLING_ALLOW_STRIPE_TEST_MODE=true`.
@@ -2599,10 +2612,18 @@ and 30 days after the sale in the UK. Monaco counts as the EU, and Northern
 Ireland and the Isle of Man as the UK. After registering, add the
 registration in Stripe Tax. The sales are recorded in `first_vat_sales`.
 
-Starting a checkout expires the account's other open checkouts. If two
-checkouts still both complete, the webhook keeps the subscription the
-account already has, refunds the second one's payment, cancels it, and logs
-a warning naming both.
+The payment form is part of Loreum's `/checkout` page, and Stripe's own page is
+the way out when the form doesn't load. Only `/checkout` has a
+Content-Security-Policy that allows Stripe's hosts.
+
+Starting a checkout for the same plan, interval, seats, and return page opens
+the one the account already has, unless it closes within the hour. Starting one
+that differs in any of these expires the others. When someone has paid, their
+browser asks the API to read the checkout from Stripe, so the plan starts even
+if the webhook is late. Both save it the same way, and either can come first.
+If two checkouts still both complete, the webhook keeps the subscription the
+account already has, refunds the second one's payment, cancels it, and logs a
+warning naming both.
 
 When an account drops to a plan with fewer worlds than it has made since
 billing started, its owner is emailed and has 30 days to choose the world

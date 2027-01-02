@@ -9,7 +9,12 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import type { PaidPlan, PlanChange } from "@loreum/types";
+import type {
+  CheckoutResult,
+  CheckoutStart,
+  PaidPlan,
+  PlanChange,
+} from "@loreum/types";
 import Stripe from "stripe";
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
@@ -37,6 +42,7 @@ import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
+  hasUnknownPrice,
   idOf,
   type PendingChange,
   pricesFor,
@@ -46,6 +52,13 @@ import {
   subscriptionState,
   subscriptionStatus,
 } from "./stripe-subscription";
+import {
+  type CheckoutPage,
+  checkoutParams,
+  type CheckoutPlan,
+  isReusable,
+  type Purchase,
+} from "./checkout-sessions";
 import { FirstVatSales } from "./first-vat-sales";
 import { dollars, isMissing } from "./stripe-prices";
 import { StripeTransactions } from "./stripe-transactions";
@@ -56,9 +69,10 @@ export const MAX_STORAGE_ADDON_BLOCKS = 100;
 /** The most Team seats one account can buy without contacting Loreum. */
 export const MAX_TEAM_SEATS = 100;
 
-/** The plan a checkout buys. Only Team has a number of seats to choose. */
-export type CheckoutPlan = { plan: "PRO" } | { plan: "TEAM"; seats: number };
-
+/** The note in Stripe on a second subscription that was refunded and canceled. */
+const REFUNDED_DUPLICATE = "Refunded by Loreum as a second subscription";
+const UNKNOWN_PLAN =
+  "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.";
 const NEEDS_PAID_PLAN = "This needs a paid plan.";
 
 /** The storage that `blocks` add-on blocks give. */
@@ -166,65 +180,131 @@ export class BillingService {
   }
 
   /**
-   * Starts a hosted Checkout for Pro or Team; resolves to the URL to send the user
-   * to. The account's other open checkouts are expired first, under the
-   * account's lock, so the account has one open checkout at a time and
-   * cannot pay for a plan twice from two tabs. A plan already bought whose
-   * event hasn't arrived is saved first, and the checkout is then refused. A
-   * checkout completed in the moment before it could be expired still makes a
-   * second subscription, which the webhook cancels and refunds (see
-   * applySubscription).
+   * The Checkout session that sells `purchase`, in the web app's own page or
+   * on Stripe's. The account's open session for the same purchase is handed
+   * out again, so a second click or tab shows the checkout that is already
+   * there. Someone who went to Stripe's page for this purchase gets that
+   * session again, unless `replace` says to end it and pay in the web app.
+   *
+   * All other open checkouts are expired, under the account's lock, so the
+   * account has one open checkout at a time and cannot pay for a plan twice
+   * from two tabs. A plan already bought whose event hasn't arrived is saved
+   * first, and the checkout is then refused. A checkout completed in the
+   * moment before it could be expired still makes a second subscription,
+   * which the webhook cancels and refunds (see applySubscription).
    */
   async startCheckout(
     userId: string,
-    interval: BillingInterval,
-    chosen: CheckoutPlan,
-    /** A path on the web app to come back to, from normalizeReturnTo. */
-    returnTo?: string,
-  ): Promise<{ url: string }> {
+    purchase: Purchase,
+    { page, replace = false }: { page: CheckoutPage; replace?: boolean },
+  ): Promise<CheckoutStart> {
     const { stripe, settings } = this.client();
-    const price = pricesFor(interval, settings)[chosen.plan];
+    const { plan, interval } = purchase;
+    const price = pricesFor(interval, settings)[plan.plan];
     if (price === null) throw new ConflictException(TEAM_NOT_SOLD);
-    const quantity = chosen.plan === "TEAM" ? chosen.seats : 1;
-    const returnUrls = checkoutReturnUrls(this.config.webUrl, returnTo);
+    const embeds = page === "embedded" && settings.publishableKey !== null;
     await this.saveUnreportedPlan(stripe, settings, userId);
     const session = await this.transactions.run(userId, async (tx) => {
       await lockAccount(tx, userId);
-      const customer = await this.customerFor(tx, userId, stripe, chosen.plan);
-      await this.expireOpenCheckouts(stripe, customer);
-      return this.call("start a checkout", () =>
-        stripe.checkout.sessions.create({
-          mode: "subscription",
+      const customer = await this.customerFor(tx, userId, stripe, plan.plan);
+      const paramsFor = (which: CheckoutPage) =>
+        checkoutParams(which, purchase, {
+          userId,
           customer,
-          client_reference_id: userId,
-          line_items: [{ price, quantity }],
-          // Prices are tax exclusive; Stripe Tax adds tax for the address
-          // the customer gives, which Checkout saves to the customer.
-          automatic_tax: { enabled: true },
-          billing_address_collection: "required",
-          customer_update: { address: "auto", name: "auto" },
-          // Of the payment methods turned on in Stripe, only cards (with
-          // Apple Pay and Google Pay) and Link. Stripe can't hold a later
-          // change until it is paid with a bank debit, and a bank debit would
-          // grant the plan days before its money arrives.
-          allowed_payment_method_types: ["card", "link"],
-          // Charged in USD, as the site and the account page say.
-          adaptive_pricing: { enabled: false },
-          // In flexible billing mode, which changePlan relies on, a switch
-          // between monthly and yearly keeps the day the period started.
-          subscription_data: {
-            metadata: { userId },
-            billing_mode: { type: "flexible" },
-          },
-          success_url: returnUrls.success,
-          cancel_url: returnUrls.cancel,
-        }),
+          price,
+          webUrl: this.config.webUrl,
+        });
+      const params = paramsFor(embeds ? "embedded" : "hosted");
+      const wanted =
+        embeds && !replace ? [params, paramsFor("hosted")] : [params];
+      const open = await this.openCheckouts(stripe, customer);
+      const now = this.clock.now();
+      const found = wanted
+        .map((each) => open.find((session) => isReusable(session, each, now)))
+        .find((session) => session !== undefined);
+      const reused = found ? await this.withAddress(stripe, found) : null;
+      await this.expireCheckouts(
+        stripe,
+        open.filter((session) => session.id !== reused?.id),
+      );
+      return (
+        reused ??
+        this.call("start a checkout", () =>
+          stripe.checkout.sessions.create(params),
+        )
       );
     });
-    if (!session.url) {
+    if (!hasAddress(session)) {
       throw new BadGatewayException("Stripe did not return a checkout page.");
     }
-    return { url: session.url };
+    return {
+      sessionId: session.id,
+      url: session.url,
+      clientSecret: session.url ? null : session.client_secret,
+      publishableKey: settings.publishableKey,
+    };
+  }
+
+  /**
+   * What became of a checkout the account started. A paid one's plan is saved
+   * here, the way the webhook saves it, so the customer has it when they come
+   * back even if Stripe's event is late. Either may be first, or both at
+   * once: the subscription's lock puts them in order, and each writes what
+   * Stripe has by then. Another account's checkout is refused as if it
+   * didn't exist.
+   */
+  async confirmCheckout(
+    userId: string,
+    sessionId: string,
+  ): Promise<CheckoutResult> {
+    const { stripe, settings } = this.client();
+    const session = await this.call("check your payment", () =>
+      orMissing(stripe.checkout.sessions.retrieve(sessionId)),
+    );
+    if (session?.client_reference_id !== userId) {
+      throw new NotFoundException("We couldn't find this checkout.");
+    }
+    const status =
+      session.status === "complete"
+        ? await this.savePaidCheckout(stripe, settings, userId, session)
+        : session.status === "expired"
+          ? "expired"
+          : "open";
+    const { plan, seats } = await this.entitlements.accountPlan(userId);
+    return { status, plan, seats };
+  }
+
+  /**
+   * Saves the plan of a completed checkout, and tells what became of that
+   * plan, whichever other one the account may have.
+   */
+  private async savePaidCheckout(
+    stripe: Stripe,
+    settings: StripeSettings,
+    userId: string,
+    session: Stripe.Checkout.Session,
+  ): Promise<CheckoutResult["status"]> {
+    if (!session.subscription) return "pending";
+    const subscriptionId = idOf(session.subscription);
+    const accountHasIt = async () => {
+      const row = await this.prisma.subscription.findUnique({
+        where: { userId },
+      });
+      return paysForPlan(row) && row?.externalSubscriptionId === subscriptionId;
+    };
+    if (await accountHasIt()) return "active";
+    await this.syncOrEnd(subscriptionId);
+    if (await accountHasIt()) return "active";
+    const subscription = await this.call("check your payment", () =>
+      orMissing(stripe.subscriptions.retrieve(subscriptionId)),
+    );
+    if (subscription && hasUnknownPrice(subscription, settings)) {
+      return "pending";
+    }
+    if (subscription?.cancellation_details?.comment === REFUNDED_DUPLICATE) {
+      return "refunded";
+    }
+    return session.payment_status === "unpaid" ? "pending" : "ended";
   }
 
   /**
@@ -609,7 +689,8 @@ export class BillingService {
 
   /**
    * Reads a subscription from Stripe as it is now and saves it to its
-   * account. With an event, does nothing when that event was handled before.
+   * account. An event that was saved before only brings the account up to
+   * date with its plan again, in case that failed after the save.
    * Throws SubscriptionMissing when Stripe doesn't have it; see
    * endMissingSubscription.
    */
@@ -620,10 +701,14 @@ export class BillingService {
     const { stripe, settings } = this.client();
     let firstVatSale = false;
     let unpaidInvoice: string | null = null;
+    let savedBefore = false;
     const userId = await this.transactions.run(
       subscriptionId,
       async (tx) => {
-        if (event && !(await isNewEvent(tx, event))) return null;
+        if (event && !(await isNewEvent(tx, event))) {
+          savedBefore = true;
+          return null;
+        }
         await lockSubscription(tx, subscriptionId);
         const subscription = await this.readSubscription(subscriptionId);
         const invoice = subscription.latest_invoice;
@@ -643,11 +728,21 @@ export class BillingService {
       },
       { fromStripe: event !== undefined },
     );
+    if (savedBefore) return this.reconcileHolder(subscriptionId);
     if (firstVatSale) await this.vatSales.notify();
     if (userId && unpaidInvoice) {
       await this.voidInvoice(stripe, unpaidInvoice, subscriptionId);
     }
     if (userId) await this.planLimits.reconcile(userId);
+  }
+
+  /** Brings the account that has the subscription up to date with its plan. */
+  private async reconcileHolder(subscriptionId: string): Promise<void> {
+    const row = await this.prisma.subscription.findFirst({
+      where: { externalSubscriptionId: subscriptionId },
+      select: { userId: true },
+    });
+    if (row) await this.planLimits.reconcile(row.userId);
   }
 
   /** The subscription as Stripe has it now, with its latest invoice. */
@@ -759,8 +854,8 @@ export class BillingService {
    * deadline to answer in Stripe. The account then gets the same notices as
    * when any plan ends. A dispute of a payment that no subscription's invoice
    * was paid with ends nothing. The event is recorded with the change, so one
-   * that arrives twice does nothing the second time, and one that failed is
-   * done again.
+   * that arrives twice only brings the account up to date with its plan the
+   * second time, and one that failed is done again.
    */
   private async endDisputedPlan(
     stripe: Stripe,
@@ -771,7 +866,11 @@ export class BillingService {
     const handled = await this.prisma.stripeEvent.count({
       where: { id: event.id },
     });
-    if (handled > 0) return;
+    if (handled > 0) {
+      const id = await this.disputedSubscription(stripe, dispute);
+      if (id !== null) await this.reconcileHolder(id);
+      return;
+    }
     let outcome = "It isn't for a subscription Loreum knows.";
     let userId: string | null = null;
     try {
@@ -873,7 +972,9 @@ export class BillingService {
 
   /**
    * Before a checkout, finds out whether the account already bought a plan
-   * that Loreum hasn't heard about, or its plan ended, and saves it. A
+   * that Loreum hasn't heard about, or its plan ended, and saves it. Refuses
+   * one that pays at a price the settings don't name: the sync tells the
+   * operators, and another checkout would make it pay twice. A
    * customer deleted in Stripe is forgotten, so the checkout makes a new one.
    */
   private async saveUnreportedPlan(
@@ -890,14 +991,16 @@ export class BillingService {
       return;
     }
     if (!customer) return;
-    const exists = await this.call("start a checkout", async () => {
-      try {
-        return !(await stripe.customers.retrieve(customer)).deleted;
-      } catch (error) {
-        if (isMissing(error)) return false;
-        throw error;
-      }
-    });
+    const [exists, live] = await this.call("start a checkout", () =>
+      Promise.all([
+        orMissing(stripe.customers.retrieve(customer)).then(
+          (found) => found !== null && !found.deleted,
+        ),
+        // Without a status, Stripe lists every subscription that isn't
+        // canceled.
+        orMissing(stripe.subscriptions.list({ customer, limit: 100 })),
+      ]),
+    );
     if (!exists) {
       await this.prisma.subscription.updateMany({
         where: { userId, externalCustomerId: customer },
@@ -905,15 +1008,13 @@ export class BillingService {
       });
       return;
     }
-    // Without a status, Stripe lists every subscription that isn't canceled.
-    const { data } = await this.call("start a checkout", () =>
-      stripe.subscriptions.list({ customer, limit: 100 }),
-    );
-    for (const subscription of data) {
-      if (subscriptionState(subscription, settings).status !== "CANCELED") {
-        await this.syncSubscription(subscription.id);
-      }
+    let paysForUnknownPlan = false;
+    for (const subscription of live?.data ?? []) {
+      if (subscriptionStatus(subscription.status) === "CANCELED") continue;
+      paysForUnknownPlan ||= hasUnknownPrice(subscription, settings);
+      await this.syncSubscription(subscription.id);
     }
+    if (paysForUnknownPlan) throw new ConflictException(UNKNOWN_PLAN);
   }
 
   /** Saves a subscription as Stripe has it, or ends one it doesn't have. */
@@ -985,13 +1086,9 @@ export class BillingService {
 
     const stripeCheckedAt = this.clock.now();
     const existing = await tx.subscription.findUnique({ where: { userId } });
-    if (
-      subscriptionStatus(subscription.status) !== "CANCELED" &&
-      !subscriptionItems(subscription, settings).planItem
-    ) {
-      // The customer is still charged, at a price this server isn't set up
-      // with, such as one replaced in the settings. Taking the plan away
-      // would be wrong, so it stays as it was until an operator looks.
+    if (hasUnknownPrice(subscription, settings)) {
+      // The customer is still charged, so taking the plan away would be
+      // wrong. It stays as it was until an operator looks.
       this.alerts.raise(
         `subscription with an unknown price ${subscription.id}`,
         `Stripe subscription ${subscription.id} of account ${userId} is charged at a price that isn't in the STRIPE_PRICE_* settings, so Loreum can't tell its plan and left the account as it was.`,
@@ -1076,6 +1173,7 @@ export class BillingService {
     const invoiceId = duplicate.latest_invoice
       ? idOf(duplicate.latest_invoice)
       : null;
+    const refunds: boolean[] = [];
     if (invoiceId) {
       const payments = await this.call("read a duplicate payment", () =>
         stripe.invoicePayments.list({
@@ -1085,22 +1183,32 @@ export class BillingService {
         }),
       );
       for (const { payment } of payments.data) {
-        await this.refundDuplicatePayment(stripe, payment, duplicate.id);
+        refunds.push(
+          await this.refundDuplicatePayment(stripe, payment, duplicate.id),
+        );
       }
     }
     await this.call("cancel a duplicate subscription", () =>
-      stripe.subscriptions.cancel(duplicate.id, { prorate: false }),
+      stripe.subscriptions.cancel(duplicate.id, {
+        prorate: false,
+        // confirmCheckout tells the customer about the refund by this note.
+        ...(refunds.length > 0 &&
+          refunds.every(Boolean) && {
+            cancellation_details: { comment: REFUNDED_DUPLICATE },
+          }),
+      }),
     );
     this.logger.warn(
       `Account ${userId} started a second subscription ${duplicate.id} while ${keptId} was live; refunded and canceled it`,
     );
   }
 
+  /** Resolves to whether the payment is refunded; if not, operators are told. */
   private async refundDuplicatePayment(
     stripe: Stripe,
     payment: Stripe.InvoicePayment.Payment,
     subscriptionId: string,
-  ) {
+  ): Promise<boolean> {
     const target =
       payment.type === "payment_intent" && payment.payment_intent
         ? { payment_intent: idOf(payment.payment_intent) }
@@ -1114,7 +1222,7 @@ export class BillingService {
         `refund by hand ${subscriptionId}`,
         `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand.`,
       );
-      return;
+      return false;
     }
     const paymentId = target.payment_intent ?? target.charge;
     await this.call("refund a duplicate payment", async () => {
@@ -1139,6 +1247,7 @@ export class BillingService {
         throw error;
       }
     });
+    return true;
   }
 
   /**
@@ -1197,18 +1306,45 @@ export class BillingService {
   }
 
   /**
-   * Expires the customer's open Checkout sessions. One the customer
-   * completes while this runs can no longer be expired; Stripe refuses
-   * that with an invalid-request error, which is left to the webhook's
-   * handling of a second subscription.
+   * The customer's open Checkout sessions. Each checkout expires the others,
+   * so at most one is open; a page of 100 covers any made outside Loreum too.
    */
-  private async expireOpenCheckouts(stripe: Stripe, customer: string) {
-    // Each checkout expires the ones before it, so at most one is open;
-    // a page of 100 covers any made outside Loreum as well.
-    const open = await this.call("start a checkout", () =>
+  private async openCheckouts(
+    stripe: Stripe,
+    customer: string,
+  ): Promise<Stripe.Checkout.Session[]> {
+    const { data } = await this.call("start a checkout", () =>
       stripe.checkout.sessions.list({ customer, status: "open", limit: 100 }),
     );
-    for (const session of open.data) {
+    return data;
+  }
+
+  /**
+   * A session from a list with what opens it, read by itself when the list
+   * left that out; null when Stripe doesn't give it there either.
+   */
+  private async withAddress(
+    stripe: Stripe,
+    session: Stripe.Checkout.Session,
+  ): Promise<Stripe.Checkout.Session | null> {
+    if (hasAddress(session)) return session;
+    const read = await this.call("start a checkout", () =>
+      stripe.checkout.sessions.retrieve(session.id),
+    );
+    return hasAddress(read) ? read : null;
+  }
+
+  /**
+   * Expires open Checkout sessions. One the customer completes while this
+   * runs can no longer be expired; Stripe refuses that with an
+   * invalid-request error, which is left to the webhook's handling of a
+   * second subscription.
+   */
+  private async expireCheckouts(
+    stripe: Stripe,
+    sessions: Stripe.Checkout.Session[],
+  ) {
+    for (const session of sessions) {
       await this.call("start a checkout", async () => {
         try {
           await stripe.checkout.sessions.expire(session.id);
@@ -1252,26 +1388,6 @@ export class BillingService {
   }
 }
 
-/**
- * Where Stripe sends the browser after checkout: back to `returnTo` with
- * checkout=success added, or to it unchanged when the customer cancels.
- * Without one, the account page's plan section and the pricing page.
- */
-function checkoutReturnUrls(
-  webUrl: string,
-  returnTo: string | undefined,
-): { success: string; cancel: string } {
-  if (returnTo === undefined) {
-    return {
-      success: `${webUrl}/account?checkout=success#plan`,
-      cancel: `${webUrl}/pricing`,
-    };
-  }
-  const success = new URL(`${webUrl}${returnTo}`);
-  success.searchParams.set("checkout", "success");
-  return { success: success.toString(), cancel: `${webUrl}${returnTo}` };
-}
-
 /** Why an account on a complimentary plan can't start a checkout. */
 function complimentaryCheckoutMessage(complimentary: {
   plan: string;
@@ -1297,6 +1413,21 @@ export class SubscriptionMissing extends BadGatewayException {
   constructor() {
     super("Stripe couldn't read your subscription just now.");
   }
+}
+
+/** What Stripe answers, or null when it has no such object. */
+async function orMissing<T>(answer: Promise<T>): Promise<T | null> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+/** Whether a session can be opened, on Stripe's page or in the web app. */
+function hasAddress(session: Stripe.Checkout.Session): boolean {
+  return Boolean(session.url ?? session.client_secret);
 }
 
 function latestInvoiceId(subscription: Stripe.Subscription): string | null {

@@ -7,6 +7,17 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.22.1",
+    date: "January 2027",
+    title: "Pay for a plan inside Loreum",
+    highlights: [
+      "Pay for a plan without leaving Loreum, and see your new plan at once",
+      "See your plan on a badge by your picture",
+      "Continue a checkout you left before paying",
+      "Open the timeline again in worlds with an era hundreds of thousands of years long ago",
+    ],
+  },
+  {
     version: "0.22.0",
     date: "January 2027",
     title: "Write together with the Team plan",

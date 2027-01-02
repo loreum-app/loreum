@@ -51,6 +51,47 @@ describe("the Content-Security-Policy", () => {
     });
   });
 
+  it("lets Stripe's payment form in on the checkout page, and nowhere else", () => {
+    const policyAt = (path: string) => {
+      const answer = proxy(new NextRequest(`https://loreum.example${path}`));
+      const policy = answer.headers.get("content-security-policy")!;
+      // The nonce differs for each answer.
+      return directivesOf(policy.replace(/'nonce-[^']+' /, ""));
+    };
+    const usual = policyAt("/pricing");
+
+    expect(policyAt("/checkout?plan=pro&interval=month")).toEqual({
+      ...usual,
+      // https://docs.stripe.com/security/guide#content-security-policy, for
+      // Stripe.js, Checkout, and Link. Their images are https, which every
+      // page allows.
+      "script-src": [
+        ...usual["script-src"]!,
+        "https://js.stripe.com",
+        "https://*.js.stripe.com",
+        "https://checkout.stripe.com",
+      ],
+      "connect-src": [
+        ...usual["connect-src"]!,
+        "https://api.stripe.com",
+        "https://checkout.stripe.com",
+        "https://link.com",
+        "https://*.link.com",
+      ],
+      "frame-src": [
+        "https://js.stripe.com",
+        "https://*.js.stripe.com",
+        "https://hooks.stripe.com",
+        "https://checkout.stripe.com",
+        "https://link.com",
+        "https://*.link.com",
+      ],
+    });
+    expect(JSON.stringify(usual)).not.toMatch(/stripe|link\.com/);
+    for (const path of ["/", "/account", "/checkout/more", "/worlds/checkout"])
+      expect(policyAt(path)).toEqual(usual);
+  });
+
   it("gives each answer a nonce of its own, and the page the same policy and nonce", () => {
     const answers = [1, 2].map(() =>
       proxy(

@@ -8,6 +8,7 @@ import { JwtService } from "@nestjs/jwt";
 import * as crypto from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AccessChanges } from "../../collab/access-changes";
+import { EntitlementsService } from "../../billing/entitlements.service";
 import { AppConfig } from "../../config/app.config";
 import type { OAuthProvider } from "@loreum/types";
 import { Prisma, User } from "../../../generated/prisma/client";
@@ -45,6 +46,7 @@ export class AuthService {
     private config: AppConfig,
     private emailVerification: EmailVerificationService,
     private accessChanges: AccessChanges,
+    private entitlements: EntitlementsService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -427,6 +429,7 @@ export class AuthService {
       displayName: user.name,
       avatarUrl: user.avatarUrl,
       roles: user.roles,
+      plan: await this.entitlements.shownPlan(user.id),
     };
   }
 

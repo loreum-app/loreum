@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { chartCalendar } from "./calendar";
-import { axisTicks, clampView, valueAt, xOf, zoomAround } from "./view";
+import { chartCalendar, eraRange, type ChartCalendar } from "./calendar";
+import {
+  axisTicks,
+  clampView,
+  fitView,
+  timelineDomain,
+  valueAt,
+  xOf,
+  zoomAround,
+} from "./view";
 
 const starWars = chartCalendar({
   timelineMode: "custom",
@@ -106,6 +114,57 @@ describe("axisTicks", () => {
       { value: day(2040, 2, 1), label: "Feb 2040", zero: false },
       { value: day(2040, 3, 1), label: "Mar 2040", zero: false },
       { value: day(2040, 4, 1), label: "Apr 2040", zero: false },
+    ]);
+  });
+});
+
+describe("an era past the edges of the chart", () => {
+  /** The ticks of a chart that shows the whole of one era. */
+  const ticksOf = (
+    startDate: number,
+    endDate: number,
+    calendar: ChartCalendar,
+  ) => {
+    const range = eraRange({ startDate, endDate }, calendar);
+    const view = clampView(
+      fitView(range, calendar),
+      timelineDomain([range], calendar, 0),
+      calendar,
+    );
+    return axisTicks(view, 800, calendar).map(({ label }) => label);
+  };
+
+  it("has ticks from the first year the standard chart draws", () => {
+    expect(ticksOf(-300_000, 2000, standard)).toEqual([
+      "-250000",
+      "-200000",
+      "-150000",
+      "-100000",
+      "-50000",
+      "0",
+    ]);
+  });
+
+  it("has ticks over the whole chart when both ends are past it", () => {
+    expect(ticksOf(-65_000_000, 65_000_000, standard)).toEqual([
+      "-250000",
+      "-200000",
+      "-150000",
+      "-100000",
+      "-50000",
+      "0",
+      "50000",
+      "100000",
+      "150000",
+      "200000",
+      "250000",
+    ]);
+  });
+
+  it("has ticks in a custom calendar whose values are too large to count", () => {
+    expect(ticksOf(1e17, 1e17 + 10, starWars)).toEqual([
+      "999999999999 ABY",
+      "1000000000000 ABY",
     ]);
   });
 });

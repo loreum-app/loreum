@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isWithinTimeline, TIMELINE_LIMIT } from "@loreum/references";
 import type { Era, RecordKnowledgeChange } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -80,12 +81,14 @@ export function useEraForm(era?: Era) {
 
 /**
  * Checks the form and builds the API request body, or returns the problem
- * to show the user. `unreadable` names the bounds whose text is not a date.
+ * to show the user. `unreadable` names the bounds whose text is not a date. A
+ * bound that `stored` already has is accepted however far it is.
  */
 export function eraRequest(
   values: EraFormValues,
   config: TimelineConfig,
   unreadable: UnreadableBounds = {},
+  stored?: Pick<Era, "startDate" | "endDate">,
 ): { body: EraRequest } | { error: string } {
   const name = values.name.trim();
   if (!name) return { error: "Give the era a name." };
@@ -105,6 +108,15 @@ export function eraRequest(
   }
   if (values.end.trim() === "" || !Number.isFinite(endDate)) {
     return { error: "Enter where the era ends." };
+  }
+  const limit = TIMELINE_LIMIT[calendar.mode];
+  const isAllowed = (position: number, kept: number | undefined) =>
+    position === kept || isWithinTimeline(position, calendar.mode);
+  if (!isAllowed(startDate, stored?.startDate)) {
+    return { error: `Enter a start between -${limit} and ${limit}.` };
+  }
+  if (!isAllowed(endDate, stored?.endDate)) {
+    return { error: `Enter an end between -${limit} and ${limit}.` };
   }
   if (endDate < startDate)
     return { error: "An era can't end before it starts." };

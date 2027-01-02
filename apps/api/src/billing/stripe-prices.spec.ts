@@ -6,6 +6,7 @@ import { StripePrices } from "./stripe-prices";
 
 const settings: StripeSettings = {
   secretKey: "rk_live_x",
+  publishableKey: null,
   webhookSecret: "whsec_x",
   proMonthlyPrice: "price_pro_month",
   proYearlyPrice: "price_pro_year",

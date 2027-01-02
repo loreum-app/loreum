@@ -43,6 +43,7 @@ import {
 import {
   chartCalendar,
   dragSteps,
+  eraRange,
   eventPlacement,
   formatPlacement,
   placementEnd,
@@ -353,15 +354,19 @@ export function TimelineChart({
       end: placementEnd(placement, calendar),
     }));
     for (const era of eras) {
-      const range = stretchedEraRange(era, [], calendar);
-      extents.push(range);
+      extents.push(eraRange(era, calendar));
     }
     if (
       calendar.mode === "custom" &&
       config.timelineStart != null &&
       config.timelineEnd != null
     ) {
-      extents.push({ start: config.timelineStart, end: config.timelineEnd });
+      extents.push(
+        eraRange(
+          { startDate: config.timelineStart, endDate: config.timelineEnd },
+          calendar,
+        ),
+      );
     }
     if (extents.length === 0) return null;
     return {
@@ -1011,14 +1016,22 @@ export function TimelineChart({
     // bound that grew to hold its events is no longer the one written.
     const era = sortedEras.find(({ id }) => id === section.era!.id)!;
     const bounds = boundsOf(era);
-    const bound = (value: number, own: number, written?: string | null) => {
-      const position =
-        calendar.mode === "custom" ? value : valueToEraYear(value);
-      const kept = Math.abs(position - own) < 1e-6;
-      return formatEraBound(position, config, kept ? written : null);
-    };
+    const drawn = eraRange(bounds, calendar);
     const { start, end } = section.era.range;
-    return `${bound(start, bounds.startDate, bounds.startWritten)} to ${bound(end, bounds.endDate, bounds.endWritten)} · ${count}`;
+    const grown = (value: number) =>
+      formatEraBound(
+        calendar.mode === "custom" ? value : valueToEraYear(value),
+        config,
+      );
+    const from =
+      start === drawn.start
+        ? formatEraBound(bounds.startDate, config, bounds.startWritten)
+        : grown(start);
+    const to =
+      end === drawn.end
+        ? formatEraBound(bounds.endDate, config, bounds.endWritten)
+        : grown(end);
+    return `${from} to ${to} · ${count}`;
   };
   const zoomToSection = (section: Section) => {
     const range =

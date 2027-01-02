@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2027-01-02
+
+Pay for a plan inside Loreum, and a fix for timelines with very old eras.
+
+### Fixes
+
+- The email about deleting older change history now says why you got it and which worlds it's about.
+- You pay for a plan right in Loreum, and your new plan shows at once.
+- A badge by your picture shows your plan.
+- Clicking a plan again, or in another tab, keeps the checkout you already opened.
+- If you leave before paying, Loreum says nothing was charged and lets you continue.
+- If the payment form can't load, Loreum says so and offers Stripe's own page.
+- The timeline opens again in worlds with an era hundreds of thousands of years long ago, and new eras have a limit.
+- The pricing page tells search engines which plans you can buy.
+- If you pay for a second plan by mistake, Loreum refunds it and now says so.
+- If you already pay for a plan, the pricing page sends you to your account page to change it.
+
 ## [0.22.0] - 2027-01-02
 
 Plans for writers and teams, and a safer Loreum.

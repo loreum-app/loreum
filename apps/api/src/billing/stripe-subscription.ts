@@ -68,6 +68,21 @@ export function subscriptionStatus(
 }
 
 /**
+ * Whether Stripe charges for the subscription at a price that isn't one of
+ * these, such as one replaced in the settings. Which plan was paid for can't
+ * be told then.
+ */
+export function hasUnknownPrice(
+  subscription: Stripe.Subscription,
+  prices: SellingPrices,
+): boolean {
+  return (
+    subscriptionStatus(subscription.status) !== "CANCELED" &&
+    !subscriptionItems(subscription, prices).planItem
+  );
+}
+
+/**
  * Reads the plan, period, and add-ons from a subscription's items. A
  * subscription without one of Loreum's plan prices grants no plan: it was
  * made outside Loreum, or with a price this configuration does not sell.

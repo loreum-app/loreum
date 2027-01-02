@@ -248,3 +248,31 @@ export interface BillingAvailability {
   /** Whether Team can be bought on this server. */
   team: boolean;
 }
+
+/**
+ * Response of POST /billing/checkout: a payment form to show in the page,
+ * which `clientSecret` and `publishableKey` open, or the address of Stripe's
+ * own page.
+ */
+export interface CheckoutStart {
+  sessionId: string;
+  /** Stripe's page; null when the form is shown in the page. */
+  url: string | null;
+  clientSecret: string | null;
+  /** Null when this server sells plans only on Stripe's page. */
+  publishableKey: string | null;
+}
+
+/** Response of POST /billing/checkout/confirm. */
+export interface CheckoutResult {
+  /**
+   * "open" and "expired" checkouts weren't paid. "active" is paid, and the
+   * account has the plan. "pending" is finished, and Stripe still waits for
+   * the money. "ended" was paid, and its plan is over by now. "refunded" was
+   * a second payment, and the account keeps the plan it had.
+   */
+  status: "open" | "expired" | "pending" | "active" | "ended" | "refunded";
+  /** The plan the account has now, and its seats. */
+  plan: Plan;
+  seats: number;
+}

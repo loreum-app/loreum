@@ -7,7 +7,8 @@ const CHECKOUT_POLL_MS = 2_000;
 const CHECKOUT_POLL_TRIES = 10;
 
 /**
- * For the page that Stripe sends the browser back to. The plan reaches the
+ * For a page that Stripe sends the browser back to with ?checkout=success, as
+ * it does for checkouts started before 0.22.1. The plan reaches the
  * account a few seconds after the payment, so while `waiting` the page calls
  * `look` again and again, which loads what shows the plan. "slow" once it
  * stopped looking.

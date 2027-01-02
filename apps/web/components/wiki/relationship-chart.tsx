@@ -7,7 +7,12 @@ import {
 import { boundLabel } from "@/lib/entity-names";
 import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import { axisTicks as timelineTicks } from "@/lib/timeline-chart/view";
-import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
+import {
+  cutToChart,
+  formatEraBound,
+  timelineMode,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 
 // Horizontal positions are percentages of the chart's width, so the plot
 // fills the article column at any width while text keeps its size. Vertical
@@ -115,14 +120,20 @@ export function RelationshipChart({
   config: TimelineConfig;
   worldSlug: string;
 }) {
+  const cut = (position: number | null) =>
+    position == null ? null : cutToChart(position, timelineMode(config));
   const charted = rows
     .filter((row) => row.period.start !== null || row.period.end !== null)
-    .sort(compareByStart);
+    .sort(compareByStart)
+    .map((row) => ({
+      ...row,
+      period: { start: cut(row.period.start), end: cut(row.period.end) },
+    }));
   if (charted.length === 0) return null;
 
   const { min, max } = chartRange(charted, {
-    start: config.timelineStart,
-    end: config.timelineEnd,
+    start: cut(config.timelineStart),
+    end: cut(config.timelineEnd),
   });
   const x = (value: number) => ((value - min) / (max - min)) * 100;
   const rowsHeight = charted.length * ROW_HEIGHT;

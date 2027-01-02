@@ -7,7 +7,7 @@ import {
   unitsInYear,
   type DateUnit,
 } from "@/lib/world-dates";
-import type { ChartCalendar, Range } from "./calendar";
+import { chartEdges, type ChartCalendar, type Range } from "./calendar";
 
 /**
  * The visible window of the chart, and the scale that maps it onto pixels.
@@ -30,8 +30,8 @@ export function minimumSpan(calendar: ChartCalendar): number {
 
 /**
  * The span the chart can show: everything in `extents`, with a margin of a
- * twentieth on each side (at least two years, or two values). With nothing
- * to show it is a window around `fallback`.
+ * twentieth on each side (at least two years, or two values), as far as the
+ * chart reaches. With nothing to show it is a window around `fallback`.
  */
 export function timelineDomain(
   extents: Range[],
@@ -45,13 +45,18 @@ export function timelineDomain(
   const start = Math.min(...extents.map((extent) => extent.start));
   const end = Math.max(...extents.map((extent) => extent.end));
   const margin = Math.max((end - start) * 0.05, unit * 2);
-  return { start: start - margin, end: end + margin };
+  const edges = chartEdges(calendar);
+  return {
+    start: Math.max(start - margin, edges.start),
+    end: Math.min(end + margin, edges.end),
+  };
 }
 
 /**
  * Keeps a window inside what the chart can show: no narrower than the
  * minimum span, no wider than the domain plus 15%, and no more than a
- * quarter of its own width past either end of the domain.
+ * quarter of its own width past either end of the domain or past the edge of
+ * the chart.
  */
 export function clampView(
   view: View,
@@ -59,15 +64,20 @@ export function clampView(
   calendar: ChartCalendar,
 ): View {
   const domainSpan = domain.end - domain.start;
+  const edges = chartEdges(calendar);
   const span = Math.min(
     Math.max(view.end - view.start, minimumSpan(calendar)),
     domainSpan * 1.15,
+    edges.end - edges.start,
   );
-  const low = domain.start - span * 0.25;
-  const high = domain.end + span * 0.25;
+  const low = Math.max(domain.start - span * 0.25, edges.start);
+  const high = Math.min(domain.end + span * 0.25, edges.end);
   let center = (view.start + view.end) / 2;
   if (span >= high - low) {
-    center = (domain.start + domain.end) / 2;
+    center = Math.min(
+      Math.max((domain.start + domain.end) / 2, edges.start + span / 2),
+      edges.end - span / 2,
+    );
   } else {
     center = Math.min(Math.max(center, low + span / 2), high - span / 2);
   }
@@ -149,12 +159,16 @@ function localDay(year: number, month: number, day: number): number {
   return date.getTime();
 }
 
-/** The first boundary of `step` at or before an instant, aligned to the calendar. */
-function floorToStep(ms: number, step: CalendarStep): number {
+/**
+ * A boundary of `step` with none between it and an instant, aligned to the
+ * calendar: the first year after the instant, because the one before it can be
+ * past the edge of the chart, and the last month, week, or day before it.
+ */
+function boundaryNear(ms: number, step: CalendarStep): number {
   const date = new Date(ms);
   const year = date.getFullYear();
   if (step.unit === "year") {
-    return localDay(Math.floor(year / step.count) * step.count, 0, 1);
+    return localDay(Math.ceil(year / step.count) * step.count, 0, 1);
   }
   if (step.unit === "month") {
     const month = Math.floor(date.getMonth() / step.count) * step.count;
@@ -277,7 +291,7 @@ export function axisTicks(
           "month",
         );
   for (
-    let ms = floorToStep(view.start, step);
+    let ms = boundaryNear(view.start, step);
     ms <= view.end;
     ms = advance(ms)
   ) {

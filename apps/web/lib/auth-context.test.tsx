@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { AuthProvider, useAuth } from "./auth-context";
+import { announcePlan } from "./plan-news";
 import { COPY_TIMES, keepCopy, leftCopies } from "./co-editing/kept-copies";
 
 function SignedInAs() {
@@ -369,5 +370,63 @@ describe("finding out who is signed in", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText("failed, signed in as a@b.c")).toBeInTheDocument();
+  });
+});
+
+describe("the plan beside the name", () => {
+  let plan = "FREE";
+  const Plan = () => {
+    const { user } = useAuth();
+    return <p>{user ? `Plan: ${user.plan}` : "Nobody"}</p>;
+  };
+  const answer = async () =>
+    Response.json({ id: "u1", email: "a@b.c", username: "a", roles: [], plan });
+
+  beforeEach(() => {
+    plan = "FREE";
+    fetchMock.mockImplementation(answer);
+  });
+
+  it("changes at once when another tab says that the plan changed", async () => {
+    render(
+      <AuthProvider>
+        <Plan />
+      </AuthProvider>,
+    );
+    await screen.findByText("Plan: FREE");
+
+    plan = "PRO";
+    announcePlan();
+
+    expect(await screen.findByText("Plan: PRO")).toBeInTheDocument();
+  });
+
+  it("is read again when the tab gets focus, and stays when that fails", async () => {
+    const now = vi.spyOn(Date, "now");
+    render(
+      <AuthProvider>
+        <Plan />
+      </AuthProvider>,
+    );
+    await screen.findByText("Plan: FREE");
+
+    plan = "TEAM";
+    const later = Date.now() + 11_000;
+    now.mockReturnValue(later);
+    fireEvent.focus(window);
+    expect(await screen.findByText("Plan: TEAM")).toBeInTheDocument();
+
+    now.mockReturnValue(later + 11_000);
+    fetchMock.mockImplementation(
+      async () => new Response(null, { status: 401 }),
+    );
+    const before = fetchMock.mock.calls.length;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(before),
+    );
+    await act(async () => {});
+    expect(screen.getByText("Plan: TEAM")).toBeInTheDocument();
+    now.mockRestore();
   });
 });

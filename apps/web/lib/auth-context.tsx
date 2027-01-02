@@ -8,11 +8,12 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
-import type { OAuthProvider } from "@loreum/types";
+import type { OAuthProvider, Plan } from "@loreum/types";
 import { api, ApiError } from "./api";
 import { countUnsavedTexts, forgetCopies } from "./co-editing/kept-copies";
 import { clearAllDrafts, countDrafts } from "./drafts";
 import { forgetGalaxyLayouts } from "./galaxy/layout-cache";
+import { onPlanNews } from "./plan-news";
 import { forgetProjectThemes } from "./themes/runtime";
 
 interface AuthUser {
@@ -30,6 +31,8 @@ interface AuthUser {
   displayName: string | null;
   avatarUrl: string | null;
   roles: string[];
+  /** The plan to show beside the name; FREE also while nothing is sold. */
+  plan?: Plan;
 }
 
 interface AuthContextValue {
@@ -67,6 +70,9 @@ interface AuthContextValue {
  * The last one is used from then on.
  */
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000, 60_000];
+
+/** How long after reading the plan a tab that gets focus doesn't ask again. */
+const PLAN_FRESH_MS = 10_000;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -107,6 +113,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const timer = setTimeout(() => void refresh(), delay);
     return () => clearTimeout(timer);
   }, [failures, refresh]);
+
+  // The plan can change in another tab, on another device, or when Stripe says
+  // so. Only the plan is taken over: an ended session is found by the next
+  // request, not by coming back to a tab with unsaved work.
+  const signedIn = user !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    let readAt = Date.now();
+    const readPlan = () => {
+      readAt = Date.now();
+      api<AuthUser>("/auth/me").then(
+        ({ id, plan }) =>
+          setUser((current) =>
+            current?.id === id && current.plan !== plan
+              ? { ...current, plan }
+              : current,
+          ),
+        // The next focus asks again.
+        () => {},
+      );
+    };
+    const onFocus = () => {
+      if (Date.now() - readAt >= PLAN_FRESH_MS) readPlan();
+    };
+    window.addEventListener("focus", onFocus);
+    const stopListening = onPlanNews(readPlan);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      stopListening();
+    };
+  }, [signedIn]);
 
   const [signOutQuestion, setSignOutQuestion] = useState<{
     draftCount: number;

@@ -736,6 +736,12 @@ const phases: RoadmapPhase[] = [
           "Move between Pro and Team, add seats and storage, or pay by the year, and see the price with tax first",
         status: "done",
       },
+      {
+        title: "Paying inside Loreum",
+        description:
+          "Pay for a plan on Loreum's own checkout page, and see the new plan at once",
+        status: "done",
+      },
     ],
   },
   {

@@ -40,7 +40,7 @@ function worldSlugOf(path: string): string | null {
  * hostname and come back through Cloudflare as the server's public IP. Read
  * at request time; falls back to the public address when unset.
  */
-function serverApiUrl(): string {
+export function serverApiUrl(): string {
   return process.env.API_INTERNAL_URL || API_URL;
 }
 

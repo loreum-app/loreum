@@ -671,6 +671,63 @@ describe("Timeline (integration)", () => {
     });
   });
 
+  it("refuses an era that starts or ends too far from zero for its calendar", async () => {
+    const create = (startDate: number, endDate: number) =>
+      call("post", "/timeline/eras").send({
+        name: "Before Writing",
+        startDate,
+        endDate,
+      });
+    const refusals = [
+      await create(-300_000, -3500),
+      await create(2000, 200_001),
+      await call("post", "/timeline/eras").send({
+        name: "Before Writing",
+        startWritten: "-300000",
+        endDate: -3500,
+      }),
+    ];
+    await useCustomCalendar();
+    refusals.push(await create(0, 1e13));
+
+    expect(refusals.map(({ status, body }) => [status, body.message])).toEqual([
+      [400, "The era's start must be between -200000 and 200000."],
+      [400, "The era's end must be between -200000 and 200000."],
+      [400, "The era's start must be between -200000 and 200000."],
+      [400, "The era's end must be between -1000000000000 and 1000000000000."],
+    ]);
+  });
+
+  it("lets an era that already starts too far back be edited, but not moved or started elsewhere out of range", async () => {
+    const era = await createEra({
+      name: "Before Writing",
+      startDate: -100_000,
+      endDate: -3500,
+    });
+    await prisma.era.update({
+      where: { id: era.id },
+      data: { startDate: -300_000 },
+    });
+    const edit = (body: object) =>
+      call("patch", `/timeline/eras/${era.slug}`).send(body);
+
+    await edit({ startDate: -300_000, endDate: -3000 }).expect(200);
+    await edit({ startDate: -299_999 }).expect(400);
+    await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: 1, unit: "month" })
+      .expect(400);
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: -300_000,
+      endDate: -3000,
+    });
+
+    await edit({ startDate: -200_000 }).expect(200);
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: -200_000,
+      endDate: -3000,
+    });
+  });
+
   it("leaves an era alone when an edit does not move an event already outside it", async () => {
     await useCustomCalendar();
     const era = await createEra({

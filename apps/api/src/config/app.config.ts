@@ -19,6 +19,11 @@ export interface TeamPrices {
 /** Stripe credentials and the prices Loreum sells (see AppConfig.stripe). */
 export interface StripeSettings {
   secretKey: string;
+  /**
+   * The key browsers load the payment form with, of the same mode as the
+   * secret key. Null sends everyone who buys a plan to Stripe's own page.
+   */
+  publishableKey: string | null;
   webhookSecret: string;
   proMonthlyPrice: string;
   proYearlyPrice: string;
@@ -313,7 +318,8 @@ export class AppConfig {
 
   /**
    * Stripe settings (see BillingService), or null when none is set. Apart
-   * from the optional Team prices (see teamPrices), they are all or nothing,
+   * from the optional Team prices (see teamPrices), publishable key, and
+   * portal configuration, they are all or nothing,
    * and BILLING_ENABLED=true requires them, since no one could pay otherwise.
    * Read at startup, so a missing or malformed value stops the API with the
    * variable's name instead of failing a checkout.
@@ -387,7 +393,20 @@ export class AppConfig {
         "BILLING_ENABLED=true needs a live STRIPE_SECRET_KEY: with a test key, anyone could get a paid plan with a test card. On a local or staging server, set BILLING_ALLOW_STRIPE_TEST_MODE=true to use test mode.",
       );
     }
-    return { ...settings, team, livemode, portalConfiguration };
+    const publishableKey = get("STRIPE_PUBLISHABLE_KEY");
+    const expected = livemode ? "pk_live_" : "pk_test_";
+    if (publishableKey && !publishableKey.startsWith(expected)) {
+      throw new Error(
+        `STRIPE_PUBLISHABLE_KEY must start with ${expected}, as STRIPE_SECRET_KEY is a ${livemode ? "live" : "test"}-mode key.`,
+      );
+    }
+    return {
+      ...settings,
+      publishableKey,
+      team,
+      livemode,
+      portalConfiguration,
+    };
   }
 
   /**

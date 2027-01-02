@@ -9,6 +9,36 @@ export const NONCE_HEADER = "x-nonce";
 const VISIT_COUNTER_ORIGIN = "https://static.cloudflareinsights.com";
 
 /**
+ * What Stripe's payment form needs, on the checkout page only: the hosts that
+ * Stripe's security guide lists for Stripe.js, Checkout, and Link
+ * (https://docs.stripe.com/security/guide#content-security-policy). The form
+ * and a bank's confirmation (hooks.stripe.com) are frames, and card numbers
+ * stay inside them. The guide's Google Maps hosts are only for sites with a
+ * Maps key of their own.
+ */
+const PAYMENT = {
+  script: [
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+    "https://checkout.stripe.com",
+  ],
+  frame: [
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+    "https://hooks.stripe.com",
+    "https://checkout.stripe.com",
+    "https://link.com",
+    "https://*.link.com",
+  ],
+  connect: [
+    "https://api.stripe.com",
+    "https://checkout.stripe.com",
+    "https://link.com",
+    "https://*.link.com",
+  ],
+};
+
+/**
  * What a page may load and where it may send data. Scripts run only from this
  * site's own files, from the visit counter's host, or with the response's
  * nonce, so text that someone wrote into a world can't run as one.
@@ -18,12 +48,15 @@ export function contentSecurityPolicy({
   apiOrigin,
   errorReportingDsn,
   development,
+  payment = false,
 }: {
   nonce: string;
   apiOrigin: string;
   errorReportingDsn?: string;
   /** React's development build needs eval, and its server a socket. */
   development: boolean;
+  /** The page shows Stripe's payment form. */
+  payment?: boolean;
 }): string {
   const connect = [
     "'self'",
@@ -33,6 +66,7 @@ export function contentSecurityPolicy({
   ];
   if (errorReportingDsn) connect.push(new URL(errorReportingDsn).origin);
   if (development) connect.push("ws:");
+  if (payment) connect.push(...PAYMENT.connect);
 
   const directives: Record<string, string[]> = {
     "default-src": ["'self'"],
@@ -40,6 +74,7 @@ export function contentSecurityPolicy({
       "'self'",
       `'nonce-${nonce}'`,
       VISIT_COUNTER_ORIGIN,
+      ...(payment ? PAYMENT.script : []),
       ...(development ? ["'unsafe-eval'"] : []),
     ],
     // Inline styles place and colour things all over the app, and the text
@@ -53,7 +88,7 @@ export function contentSecurityPolicy({
     // Places the worlds' relationship map.
     "worker-src": ["'self'", "blob:"],
     "object-src": ["'none'"],
-    "frame-src": ["'none'"],
+    "frame-src": payment ? PAYMENT.frame : ["'none'"],
     "base-uri": ["'self'"],
     "form-action": ["'self'"],
     "frame-ancestors": ["'none'"],

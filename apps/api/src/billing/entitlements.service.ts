@@ -271,6 +271,15 @@ export class EntitlementsService {
     return readAccountPlan(db, userId, this.clock.now());
   }
 
+  /**
+   * The plan the app shows beside the account's name. While billing is off
+   * only a complimentary plan means anything, as for image storage.
+   */
+  async shownPlan(userId: string): Promise<Plan> {
+    const { plan, source } = await this.accountPlan(userId);
+    return this.enabled || source === "complimentary" ? plan : "FREE";
+  }
+
   /** The plan whose features/limits actually apply right now. */
   async getEffectivePlan(userId: string): Promise<Plan> {
     if (!this.enabled) return UNGATED_PLAN;

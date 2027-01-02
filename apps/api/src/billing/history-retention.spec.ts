@@ -180,11 +180,13 @@ describe("Change history when a plan keeps less of it (integration)", () => {
           periodKey: `${userId}:history:${inDays(30)}`,
           idempotencyKey: `${userId}:history:${inDays(30)}`,
           to: ["owner@example.test"],
-          subject: `Older change history will be deleted on ${longDate(inDays(30))}`,
+          subject: `Your worlds are safe, but their older change history will be deleted on ${longDate(inDays(30))}`,
           text: [
-            "Your Loreum plan keeps 7 days of change history, and always the newest 100 changes in each world.",
-            `Older history will be deleted on ${longDate(inDays(30))}. Until then you can still see it and undo from it.`,
-            "Your worlds stay as they are. A paid plan keeps more history: http://localhost:3020/account#plan",
+            "You're getting this email because Loreum now has paid plans. Until now, every account kept a longer change history for free. Your account is on the Free plan, which keeps 7 days of change history.",
+            "Change history is the list of past edits in a world. You use it to see what changed and to undo it. Everything in your worlds stays exactly as it is now.",
+            "Worlds with older history:\nSaltmere",
+            `On ${longDate(inDays(30))}, history older than 7 days is deleted. Each world always keeps at least its newest 100 changes.`,
+            "You don't need to do anything. If you want to keep more history, you can choose a bigger plan before then: http://localhost:3020/account#plan",
           ].join("\n\n"),
         },
       ]);
@@ -263,6 +265,26 @@ describe("Change history when a plan keeps less of it (integration)", () => {
       expect(await leftAfterNightlyPrune()).toBe(150);
       daysLater(35);
       expect(await leftAfterNightlyPrune()).toBe(100);
+    });
+
+    it("tells the owner that their plan changed, and names only the worlds that lose history", async () => {
+      await prisma.project.create({
+        data: { name: "Quiet Isle", slug: "quiet-isle", ownerId: userId },
+      });
+      await plan("PRO");
+      await changes(150, 20);
+
+      await plan("FREE");
+
+      expect(historyEmails().map(({ text }) => text)).toEqual([
+        [
+          "You're getting this email because your Loreum plan changed. Your account is now on the Free plan, which keeps 7 days of change history.",
+          "Change history is the list of past edits in a world. You use it to see what changed and to undo it. Everything in your worlds stays exactly as it is now.",
+          "Worlds with older history:\nSaltmere",
+          `On ${longDate(inDays(30))}, history older than 7 days is deleted. Each world always keeps at least its newest 100 changes.`,
+          "You don't need to do anything. If you want to keep more history, you can choose a bigger plan before then: http://localhost:3020/account#plan",
+        ].join("\n\n"),
+      ]);
     });
 
     it("keeps it before the end of the plan has been processed", async () => {

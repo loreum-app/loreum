@@ -19,6 +19,7 @@ import {
   User,
 } from "lucide-react";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+import { PlanBadge } from "@/components/billing/plan-badge";
 
 export function UserMenu() {
   const { user, loading, logout } = useAuth();
@@ -46,7 +47,11 @@ export function UserMenu() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="relative h-8 w-8 rounded-full focus:outline-none">
+      <DropdownMenuTrigger
+        aria-label="Your account"
+        className="relative flex h-8 items-center gap-2 rounded-full focus:outline-none"
+      >
+        <PlanBadge plan={user.plan} className="max-sm:hidden" />
         <Avatar className="h-8 w-8">
           <AvatarImage
             src={user.avatarUrl || undefined}
@@ -58,8 +63,9 @@ export function UserMenu() {
       <DropdownMenuContent align="end" className="w-56">
         <div className="flex items-center gap-2 p-2">
           <div className="flex flex-col space-y-1">
-            <p className="text-sm font-medium leading-none">
+            <p className="flex items-center gap-2 text-sm font-medium leading-none">
               {user.displayName || user.username}
+              <PlanBadge plan={user.plan} />
             </p>
             <p className="text-xs leading-none text-muted-foreground">
               {user.email}

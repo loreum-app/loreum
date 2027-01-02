@@ -11,6 +11,7 @@ import {
   type PlanFacts,
 } from "@/lib/plans";
 import { CheckoutAvailability } from "@/components/billing/checkout-availability";
+import { UnfinishedCheckout } from "@/components/checkout/unfinished-checkout";
 import { ProCheckoutButtons } from "@/components/billing/plan-checkout-buttons";
 
 /** Whether the account's plan allows no more new worlds. */
@@ -46,6 +47,7 @@ export function PlanStep({
   const full = atWorldLimit(billing);
   return (
     <div className="space-y-6">
+      <UnfinishedCheckout />
       <PlanIntro billing={billing} full={full} confirming={confirming} />
       <div className="grid gap-4 md:grid-cols-2">
         <PlanCard plan={planFacts("FREE")} current={billing.plan === "FREE"} />
