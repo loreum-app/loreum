@@ -238,6 +238,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "PUT auth/email-verification/email": "Account-level: email verification.",
   "PUT admin/operator-alerts": "Account-level: an admin's alert email setting.",
   "POST billing/checkout": "Account-level: buying a plan.",
+  "POST billing/checkout/confirm":
+    "Account-level: saving the plan of a paid checkout.",
   "POST billing/portal": "Account-level: managing billing in Stripe.",
   "POST billing/payment": "Account-level: paying an open invoice in Stripe.",
   "POST billing/change/preview": "Account-level: what a plan change costs.",
