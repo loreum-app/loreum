@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { CheckoutResult, CheckoutStart } from "@loreum/types";
 import { ApiError } from "@/lib/api";
 import { unfinishedCheckout } from "@/lib/checkout";
@@ -316,9 +322,12 @@ describe("the checkout page", () => {
 
     act(() => complete());
 
-    expect(
-      await screen.findByRole("heading", { name: "You're on Pro" }),
-    ).toHaveFocus();
+    // The heading gets the focus just after it appears.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "You're on Pro" }),
+      ).toHaveFocus(),
+    );
     expect(bodies("/billing/checkout/confirm")).toEqual([
       { sessionId: "cs_test_1" },
     ]);
