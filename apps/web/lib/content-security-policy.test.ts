@@ -62,11 +62,32 @@ describe("the Content-Security-Policy", () => {
 
     expect(policyAt("/checkout?plan=pro&interval=month")).toEqual({
       ...usual,
-      "script-src": [...usual["script-src"]!, "https://js.stripe.com"],
-      "connect-src": [...usual["connect-src"]!, "https://api.stripe.com"],
-      "frame-src": ["https://js.stripe.com", "https://hooks.stripe.com"],
+      // https://docs.stripe.com/security/guide#content-security-policy, for
+      // Stripe.js, Checkout, and Link. Their images are https, which every
+      // page allows.
+      "script-src": [
+        ...usual["script-src"]!,
+        "https://js.stripe.com",
+        "https://*.js.stripe.com",
+        "https://checkout.stripe.com",
+      ],
+      "connect-src": [
+        ...usual["connect-src"]!,
+        "https://api.stripe.com",
+        "https://checkout.stripe.com",
+        "https://link.com",
+        "https://*.link.com",
+      ],
+      "frame-src": [
+        "https://js.stripe.com",
+        "https://*.js.stripe.com",
+        "https://hooks.stripe.com",
+        "https://checkout.stripe.com",
+        "https://link.com",
+        "https://*.link.com",
+      ],
     });
-    expect(JSON.stringify(usual)).not.toContain("stripe");
+    expect(JSON.stringify(usual)).not.toMatch(/stripe|link\.com/);
     for (const path of ["/", "/account", "/checkout/more", "/worlds/checkout"])
       expect(policyAt(path)).toEqual(usual);
   });

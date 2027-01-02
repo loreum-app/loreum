@@ -9,14 +9,33 @@ export const NONCE_HEADER = "x-nonce";
 const VISIT_COUNTER_ORIGIN = "https://static.cloudflareinsights.com";
 
 /**
- * What Stripe's payment form needs, on the checkout page only: its script,
- * which shows the form in a frame of its own, and its frame for a bank's
- * confirmation. Card numbers stay inside those frames.
+ * What Stripe's payment form needs, on the checkout page only: the hosts that
+ * Stripe's security guide lists for Stripe.js, Checkout, and Link
+ * (https://docs.stripe.com/security/guide#content-security-policy). The form
+ * and a bank's confirmation (hooks.stripe.com) are frames, and card numbers
+ * stay inside them. The guide's Google Maps hosts are only for sites with a
+ * Maps key of their own.
  */
 const PAYMENT = {
-  script: ["https://js.stripe.com"],
-  frame: ["https://js.stripe.com", "https://hooks.stripe.com"],
-  connect: ["https://api.stripe.com"],
+  script: [
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+    "https://checkout.stripe.com",
+  ],
+  frame: [
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+    "https://hooks.stripe.com",
+    "https://checkout.stripe.com",
+    "https://link.com",
+    "https://*.link.com",
+  ],
+  connect: [
+    "https://api.stripe.com",
+    "https://checkout.stripe.com",
+    "https://link.com",
+    "https://*.link.com",
+  ],
 };
 
 /**
