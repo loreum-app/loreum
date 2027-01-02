@@ -77,7 +77,9 @@ export function UnfinishedCheckout({ className }: { className?: string }) {
             ? "Your payment is still on its way. Your plan starts once it arrives."
             : status === "open"
               ? "You left before paying, so nothing was charged."
-              : "Your checkout timed out, and nothing was charged."}
+              : status === "refunded"
+                ? "We refunded your second payment, and your plan stays the same."
+                : "Your checkout timed out, and nothing was charged."}
       </p>
       <div className="flex gap-2">
         {status === "open" && (

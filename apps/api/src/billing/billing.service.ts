@@ -42,6 +42,7 @@ import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
+  hasUnknownPrice,
   idOf,
   type PendingChange,
   pricesFor,
@@ -68,6 +69,10 @@ export const MAX_STORAGE_ADDON_BLOCKS = 100;
 /** The most Team seats one account can buy without contacting Loreum. */
 export const MAX_TEAM_SEATS = 100;
 
+/** The note in Stripe on a second subscription that was refunded and canceled. */
+const REFUNDED_DUPLICATE = "Refunded by Loreum as a second subscription";
+const UNKNOWN_PLAN =
+  "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.";
 const NEEDS_PAID_PLAN = "This needs a paid plan.";
 
 /** The storage that `blocks` add-on blocks give. */
@@ -214,12 +219,13 @@ export class BillingService {
         embeds && !replace ? [params, paramsFor("hosted")] : [params];
       const open = await this.openCheckouts(stripe, customer);
       const now = this.clock.now();
-      const reused = wanted
+      const found = wanted
         .map((each) => open.find((session) => isReusable(session, each, now)))
         .find((session) => session !== undefined);
+      const reused = found ? await this.withAddress(stripe, found) : null;
       await this.expireCheckouts(
         stripe,
-        open.filter((session) => session !== reused),
+        open.filter((session) => session.id !== reused?.id),
       );
       return (
         reused ??
@@ -228,7 +234,7 @@ export class BillingService {
         )
       );
     });
-    if (!session.url && !session.client_secret) {
+    if (!hasAddress(session)) {
       throw new BadGatewayException("Stripe did not return a checkout page.");
     }
     return {
@@ -251,7 +257,7 @@ export class BillingService {
     userId: string,
     sessionId: string,
   ): Promise<CheckoutResult> {
-    const { stripe } = this.client();
+    const { stripe, settings } = this.client();
     const session = await this.call("check your payment", () =>
       orMissing(stripe.checkout.sessions.retrieve(sessionId)),
     );
@@ -260,7 +266,7 @@ export class BillingService {
     }
     const status =
       session.status === "complete"
-        ? await this.savePaidCheckout(userId, session)
+        ? await this.savePaidCheckout(stripe, settings, userId, session)
         : session.status === "expired"
           ? "expired"
           : "open";
@@ -268,19 +274,36 @@ export class BillingService {
     return { status, plan, seats };
   }
 
+  /**
+   * Saves the plan of a completed checkout, and tells what became of that
+   * plan, whichever other one the account may have.
+   */
   private async savePaidCheckout(
+    stripe: Stripe,
+    settings: StripeSettings,
     userId: string,
     session: Stripe.Checkout.Session,
   ): Promise<CheckoutResult["status"]> {
     if (!session.subscription) return "pending";
     const subscriptionId = idOf(session.subscription);
-    const readRow = () =>
-      this.prisma.subscription.findUnique({ where: { userId } });
-    const row = await readRow();
-    const saved =
-      paysForPlan(row) && row?.externalSubscriptionId === subscriptionId;
-    if (!saved) await this.syncOrEnd(subscriptionId);
-    if (saved || paysForPlan(await readRow())) return "active";
+    const accountHasIt = async () => {
+      const row = await this.prisma.subscription.findUnique({
+        where: { userId },
+      });
+      return paysForPlan(row) && row?.externalSubscriptionId === subscriptionId;
+    };
+    if (await accountHasIt()) return "active";
+    await this.syncOrEnd(subscriptionId);
+    if (await accountHasIt()) return "active";
+    const subscription = await this.call("check your payment", () =>
+      orMissing(stripe.subscriptions.retrieve(subscriptionId)),
+    );
+    if (subscription && hasUnknownPrice(subscription, settings)) {
+      return "pending";
+    }
+    if (subscription?.cancellation_details?.comment === REFUNDED_DUPLICATE) {
+      return "refunded";
+    }
     return session.payment_status === "unpaid" ? "pending" : "ended";
   }
 
@@ -666,7 +689,8 @@ export class BillingService {
 
   /**
    * Reads a subscription from Stripe as it is now and saves it to its
-   * account. With an event, does nothing when that event was handled before.
+   * account. An event that was saved before only brings the account up to
+   * date with its plan again, in case that failed after the save.
    * Throws SubscriptionMissing when Stripe doesn't have it; see
    * endMissingSubscription.
    */
@@ -677,10 +701,14 @@ export class BillingService {
     const { stripe, settings } = this.client();
     let firstVatSale = false;
     let unpaidInvoice: string | null = null;
+    let savedBefore = false;
     const userId = await this.transactions.run(
       subscriptionId,
       async (tx) => {
-        if (event && !(await isNewEvent(tx, event))) return null;
+        if (event && !(await isNewEvent(tx, event))) {
+          savedBefore = true;
+          return null;
+        }
         await lockSubscription(tx, subscriptionId);
         const subscription = await this.readSubscription(subscriptionId);
         const invoice = subscription.latest_invoice;
@@ -700,11 +728,21 @@ export class BillingService {
       },
       { fromStripe: event !== undefined },
     );
+    if (savedBefore) return this.reconcileHolder(subscriptionId);
     if (firstVatSale) await this.vatSales.notify();
     if (userId && unpaidInvoice) {
       await this.voidInvoice(stripe, unpaidInvoice, subscriptionId);
     }
     if (userId) await this.planLimits.reconcile(userId);
+  }
+
+  /** Brings the account that has the subscription up to date with its plan. */
+  private async reconcileHolder(subscriptionId: string): Promise<void> {
+    const row = await this.prisma.subscription.findFirst({
+      where: { externalSubscriptionId: subscriptionId },
+      select: { userId: true },
+    });
+    if (row) await this.planLimits.reconcile(row.userId);
   }
 
   /** The subscription as Stripe has it now, with its latest invoice. */
@@ -816,8 +854,8 @@ export class BillingService {
    * deadline to answer in Stripe. The account then gets the same notices as
    * when any plan ends. A dispute of a payment that no subscription's invoice
    * was paid with ends nothing. The event is recorded with the change, so one
-   * that arrives twice does nothing the second time, and one that failed is
-   * done again.
+   * that arrives twice only brings the account up to date with its plan the
+   * second time, and one that failed is done again.
    */
   private async endDisputedPlan(
     stripe: Stripe,
@@ -828,7 +866,11 @@ export class BillingService {
     const handled = await this.prisma.stripeEvent.count({
       where: { id: event.id },
     });
-    if (handled > 0) return;
+    if (handled > 0) {
+      const id = await this.disputedSubscription(stripe, dispute);
+      if (id !== null) await this.reconcileHolder(id);
+      return;
+    }
     let outcome = "It isn't for a subscription Loreum knows.";
     let userId: string | null = null;
     try {
@@ -930,7 +972,9 @@ export class BillingService {
 
   /**
    * Before a checkout, finds out whether the account already bought a plan
-   * that Loreum hasn't heard about, or its plan ended, and saves it. A
+   * that Loreum hasn't heard about, or its plan ended, and saves it. Refuses
+   * one that pays at a price the settings don't name: the sync tells the
+   * operators, and another checkout would make it pay twice. A
    * customer deleted in Stripe is forgotten, so the checkout makes a new one.
    */
   private async saveUnreportedPlan(
@@ -964,11 +1008,13 @@ export class BillingService {
       });
       return;
     }
+    let paysForUnknownPlan = false;
     for (const subscription of live?.data ?? []) {
-      if (subscriptionState(subscription, settings).status !== "CANCELED") {
-        await this.syncSubscription(subscription.id);
-      }
+      if (subscriptionStatus(subscription.status) === "CANCELED") continue;
+      paysForUnknownPlan ||= hasUnknownPrice(subscription, settings);
+      await this.syncSubscription(subscription.id);
     }
+    if (paysForUnknownPlan) throw new ConflictException(UNKNOWN_PLAN);
   }
 
   /** Saves a subscription as Stripe has it, or ends one it doesn't have. */
@@ -1040,13 +1086,9 @@ export class BillingService {
 
     const stripeCheckedAt = this.clock.now();
     const existing = await tx.subscription.findUnique({ where: { userId } });
-    if (
-      subscriptionStatus(subscription.status) !== "CANCELED" &&
-      !subscriptionItems(subscription, settings).planItem
-    ) {
-      // The customer is still charged, at a price this server isn't set up
-      // with, such as one replaced in the settings. Taking the plan away
-      // would be wrong, so it stays as it was until an operator looks.
+    if (hasUnknownPrice(subscription, settings)) {
+      // The customer is still charged, so taking the plan away would be
+      // wrong. It stays as it was until an operator looks.
       this.alerts.raise(
         `subscription with an unknown price ${subscription.id}`,
         `Stripe subscription ${subscription.id} of account ${userId} is charged at a price that isn't in the STRIPE_PRICE_* settings, so Loreum can't tell its plan and left the account as it was.`,
@@ -1131,6 +1173,7 @@ export class BillingService {
     const invoiceId = duplicate.latest_invoice
       ? idOf(duplicate.latest_invoice)
       : null;
+    const refunds: boolean[] = [];
     if (invoiceId) {
       const payments = await this.call("read a duplicate payment", () =>
         stripe.invoicePayments.list({
@@ -1140,22 +1183,32 @@ export class BillingService {
         }),
       );
       for (const { payment } of payments.data) {
-        await this.refundDuplicatePayment(stripe, payment, duplicate.id);
+        refunds.push(
+          await this.refundDuplicatePayment(stripe, payment, duplicate.id),
+        );
       }
     }
     await this.call("cancel a duplicate subscription", () =>
-      stripe.subscriptions.cancel(duplicate.id, { prorate: false }),
+      stripe.subscriptions.cancel(duplicate.id, {
+        prorate: false,
+        // confirmCheckout tells the customer about the refund by this note.
+        ...(refunds.length > 0 &&
+          refunds.every(Boolean) && {
+            cancellation_details: { comment: REFUNDED_DUPLICATE },
+          }),
+      }),
     );
     this.logger.warn(
       `Account ${userId} started a second subscription ${duplicate.id} while ${keptId} was live; refunded and canceled it`,
     );
   }
 
+  /** Resolves to whether the payment is refunded; if not, operators are told. */
   private async refundDuplicatePayment(
     stripe: Stripe,
     payment: Stripe.InvoicePayment.Payment,
     subscriptionId: string,
-  ) {
+  ): Promise<boolean> {
     const target =
       payment.type === "payment_intent" && payment.payment_intent
         ? { payment_intent: idOf(payment.payment_intent) }
@@ -1169,7 +1222,7 @@ export class BillingService {
         `refund by hand ${subscriptionId}`,
         `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand.`,
       );
-      return;
+      return false;
     }
     const paymentId = target.payment_intent ?? target.charge;
     await this.call("refund a duplicate payment", async () => {
@@ -1194,6 +1247,7 @@ export class BillingService {
         throw error;
       }
     });
+    return true;
   }
 
   /**
@@ -1263,6 +1317,21 @@ export class BillingService {
       stripe.checkout.sessions.list({ customer, status: "open", limit: 100 }),
     );
     return data;
+  }
+
+  /**
+   * A session from a list with what opens it, read by itself when the list
+   * left that out; null when Stripe doesn't give it there either.
+   */
+  private async withAddress(
+    stripe: Stripe,
+    session: Stripe.Checkout.Session,
+  ): Promise<Stripe.Checkout.Session | null> {
+    if (hasAddress(session)) return session;
+    const read = await this.call("start a checkout", () =>
+      stripe.checkout.sessions.retrieve(session.id),
+    );
+    return hasAddress(read) ? read : null;
   }
 
   /**
@@ -1354,6 +1423,11 @@ async function orMissing<T>(answer: Promise<T>): Promise<T | null> {
     if (isMissing(error)) return null;
     throw error;
   }
+}
+
+/** Whether a session can be opened, on Stripe's page or in the web app. */
+function hasAddress(session: Stripe.Checkout.Session): boolean {
+  return Boolean(session.url ?? session.client_secret);
 }
 
 function latestInvoiceId(subscription: Stripe.Subscription): string | null {

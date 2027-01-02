@@ -47,7 +47,10 @@ export function UserMenu() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="relative flex h-8 items-center gap-2 rounded-full focus:outline-none">
+      <DropdownMenuTrigger
+        aria-label="Your account"
+        className="relative flex h-8 items-center gap-2 rounded-full focus:outline-none"
+      >
         <PlanBadge plan={user.plan} className="max-sm:hidden" />
         <Avatar className="h-8 w-8">
           <AvatarImage

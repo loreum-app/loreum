@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { CheckoutStart } from "@loreum/types";
 import { ArrowLeft } from "lucide-react";
 import { Button, buttonVariants } from "@loreum/ui/button";
@@ -13,6 +13,7 @@ import {
   type CheckoutChoice,
   checkoutPath,
   choiceFrom,
+  forgetCheckout,
   paidPath,
   rememberCheckout,
   startCheckout,
@@ -29,25 +30,29 @@ import { PaymentForm, PaymentFormSkeleton } from "./payment-form";
  * Buys a plan: the choice and the page to go back to are in the address (see
  * checkoutPath), and the payment form is Stripe's, in a frame. With
  * ?session_id, which the address gets once it is paid, the page shows the new
- * plan instead. Links away from here load a new document, so the next page
- * has the usual Content-Security-Policy again.
+ * plan instead. Links away from here load a new document (see
+ * useLinksLoadDocuments), so the next page has the usual
+ * Content-Security-Policy again.
  */
 export function CheckoutPage() {
   const { user, loading } = useAuth();
-  const router = useRouter();
   const params = useSearchParams();
   const [paid, setPaid] = useState<string | null>(null);
   const sessionId = paid ?? params.get("session_id");
   const choice = choiceFrom(params);
   const returnTo = safeReturnTo(params.get("return_to"));
   const reloading = useOwnDocument();
+  useLinksLoadDocuments();
 
   const signedOut = !loading && !user;
   const here = `${CHECKOUT_PATH}?${params}`;
   useEffect(() => {
+    // As a new document, so the sign-in page doesn't keep this page's policy.
     if (signedOut)
-      router.replace(`/auth/signin?return_to=${encodeURIComponent(here)}`);
-  }, [signedOut, here, router]);
+      window.location.replace(
+        `/auth/signin?return_to=${encodeURIComponent(here)}`,
+      );
+  }, [signedOut, here]);
 
   if (loading || !user || reloading) {
     return (
@@ -61,7 +66,11 @@ export function CheckoutPage() {
   if (sessionId) {
     return (
       <PageContainer width="narrow">
-        <CheckoutResultView sessionId={sessionId} returnTo={returnTo} />
+        <CheckoutResultView
+          sessionId={sessionId}
+          paid={paid !== null || params.get("paid") === "1"}
+          returnTo={returnTo}
+        />
       </PageContainer>
     );
   }
@@ -84,6 +93,7 @@ export function CheckoutPage() {
         key={checkoutPath(choice)}
         choice={choice}
         onPaid={(id) => {
+          forgetCheckout();
           // So that a reload shows the plan and doesn't start another checkout.
           window.history.replaceState(null, "", paidPath(id, returnTo));
           setPaid(id);
@@ -113,6 +123,31 @@ function useOwnDocument(): boolean {
   return foreign;
 }
 
+/**
+ * While mounted, has the browser follow every link to this site, those in the
+ * header, footer, and account menu included: next/link would keep the document,
+ * and its policy, on the next page. The window gets a click before React does,
+ * so next/link never sees it. Links that open a tab are left alone.
+ */
+function useLinksLoadDocuments(): void {
+  useEffect(() => {
+    const follow = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a");
+      if (link && link.origin === window.location.origin && !link.target)
+        event.stopPropagation();
+    };
+    window.addEventListener("click", follow, { capture: true });
+    return () => window.removeEventListener("click", follow, { capture: true });
+  }, []);
+}
+
+/** What to say when the API didn't start a checkout. */
+function failure(error: unknown, unreachable: string) {
+  return error instanceof ApiError
+    ? { message: error.message, final: error.status === 409 }
+    : { message: unreachable, final: false };
+}
+
 function Checkout({
   choice,
   onPaid,
@@ -121,7 +156,11 @@ function Checkout({
   onPaid: (sessionId: string) => void;
 }) {
   const [checkout, setCheckout] = useState<CheckoutStart | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    /** Trying again gets the same answer, as for an account that pays. */
+    final: boolean;
+  } | null>(null);
   const [leaving, setLeaving] = useBusyUntilBack<"stripe" | "here">();
   // The choice is fixed: the page mounts this again for another one.
   const [chosen] = useState(choice);
@@ -136,15 +175,25 @@ function Checkout({
         },
         (err: unknown) =>
           setError(
-            err instanceof ApiError
-              ? err.message
-              : "Couldn't reach Loreum. Check your connection and try again.",
+            failure(
+              err,
+              "Couldn't reach Loreum. Check your connection and try again.",
+            ),
           ),
       ),
     [chosen],
   );
   useEffect(() => {
     void start();
+    // Kept by the browser while its owner was on Stripe's page, which ended
+    // the checkout of the form here.
+    const back = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setCheckout(null);
+      void start();
+    };
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
   }, [start]);
 
   const payOnStripe = async () => {
@@ -154,9 +203,7 @@ function Checkout({
       rememberCheckout(started.sessionId, chosen);
       window.location.assign(started.url!);
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Couldn't open Stripe's page.",
-      );
+      setError(failure(err, "Couldn't open Stripe's page."));
       setLeaving(null);
     }
   };
@@ -188,9 +235,13 @@ function Checkout({
 
       {error ? (
         <div role="alert" className="space-y-4 rounded-xl border bg-card p-6">
-          <p>{error}</p>
+          <p>{error.message}</p>
           <div className="flex flex-wrap gap-3">
-            <Button onClick={() => window.location.reload()}>Try again</Button>
+            {!error.final && (
+              <Button onClick={() => window.location.reload()}>
+                Try again
+              </Button>
+            )}
             <a
               href="/account#plan"
               className={buttonVariants({ variant: "outline" })}

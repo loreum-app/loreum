@@ -29,6 +29,11 @@ describe("UserMenu", () => {
     roles = ["USER"];
   });
 
+  it("names its button for people who can't see the picture", () => {
+    render(<UserMenu />);
+    expect(screen.getByRole("button")).toHaveAccessibleName("Your account");
+  });
+
   it("links an admin to the admin dashboard", async () => {
     roles = ["USER", "ADMIN"];
     openMenu();

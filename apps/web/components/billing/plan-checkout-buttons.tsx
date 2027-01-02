@@ -81,6 +81,12 @@ function CheckoutButtons({
   /** What the visitor typed; until then, the suggested number. */
   const [typedSeats, setTypedSeats] = useState<string | null>(null);
   const [suggestedSeats, setSuggestedSeats] = useState(2);
+  /**
+   * Whether the account pays already, and so changes its plan on its account
+   * page; a complimentary plan leaves it free to buy a higher one. Null until
+   * that is known.
+   */
+  const [pays, setPays] = useState<boolean | null>(null);
   const [opening, setOpening] = useBusyUntilBack<BillingInterval>();
   const isTeam = plan === "TEAM";
   const name = planName(plan);
@@ -93,10 +99,15 @@ function CheckoutButtons({
     let current = true;
     api<BillingSummary>("/billing/me")
       .then((billing) => {
-        if (current) setSuggestedSeats(suggestedTeamSeats(billing));
+        if (!current) return;
+        setSuggestedSeats(suggestedTeamSeats(billing));
+        setPays(billing.subscription !== null);
       })
-      // Without an answer the visitor types the number themselves.
-      .catch(() => {});
+      // Without an answer the visitor types the number themselves, and the
+      // checkout refuses an account that pays.
+      .catch(() => {
+        if (current) setPays(false);
+      });
     return () => {
       current = false;
     };
@@ -114,13 +125,23 @@ function CheckoutButtons({
     openCheckout(choice);
   };
 
-  if (user?.plan === plan) {
+  const hasPlan = user?.plan === "PRO" || user?.plan === "TEAM";
+  const ownPlanLink =
+    user?.plan === plan
+      ? "Your plan"
+      : user?.plan === "TEAM"
+        ? "See your plan"
+        : hasPlan && pays
+          ? "Move to Team"
+          : null;
+  if (ownPlanLink) {
     return (
       <Link href="/account#plan" className={cn(secondaryCta, "w-full")}>
-        Your plan
+        {ownPlanLink}
       </Link>
     );
   }
+  const busy = loading || opening !== null || (hasPlan && pays === null);
   return (
     <div className="space-y-2">
       <StripeHints />
@@ -146,7 +167,7 @@ function CheckoutButtons({
       <button
         type="button"
         className={cn(isTeam ? secondaryCta : primaryCta, "w-full")}
-        disabled={loading || opening !== null}
+        disabled={busy}
         onClick={() => choose("month")}
       >
         {opening === "month" ? "Opening checkout..." : `Go ${name} monthly`}
@@ -154,7 +175,7 @@ function CheckoutButtons({
       <button
         type="button"
         className={cn(secondaryCta, "w-full")}
-        disabled={loading || opening !== null}
+        disabled={busy}
         onClick={() => choose("year")}
       >
         {opening === "year" ? "Opening checkout..." : `Go ${name} yearly`}

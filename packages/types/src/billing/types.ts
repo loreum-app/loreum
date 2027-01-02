@@ -268,9 +268,10 @@ export interface CheckoutResult {
   /**
    * "open" and "expired" checkouts weren't paid. "active" is paid, and the
    * account has the plan. "pending" is finished, and Stripe still waits for
-   * the money. "ended" was paid, and its plan is over by now.
+   * the money. "ended" was paid, and its plan is over by now. "refunded" was
+   * a second payment, and the account keeps the plan it had.
    */
-  status: "open" | "expired" | "pending" | "active" | "ended";
+  status: "open" | "expired" | "pending" | "active" | "ended" | "refunded";
   /** The plan the account has now, and its seats. */
   plan: Plan;
   seats: number;

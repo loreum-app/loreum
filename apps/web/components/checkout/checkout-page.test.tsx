@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { CheckoutResult, CheckoutStart } from "@loreum/types";
 import { ApiError } from "@/lib/api";
 import { unfinishedCheckout } from "@/lib/checkout";
@@ -72,6 +78,8 @@ function frameHeight(value: number) {
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 const assign = vi.fn();
 const reload = vi.fn();
+/** location.replace: leaves for a new document. */
+const leave = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -85,7 +93,12 @@ beforeEach(() => {
       return { mount, destroy };
     },
   });
-  vi.stubGlobal("location", { ...window.location, assign, reload });
+  vi.stubGlobal("location", {
+    ...window.location,
+    assign,
+    reload,
+    replace: leave,
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -201,6 +214,33 @@ describe("the checkout page", () => {
     expect(mount).toHaveBeenCalledTimes(1);
   });
 
+  it("starts again when the browser brings the page back as it was left", async () => {
+    const answers = [EMBEDDED, ON_STRIPE, ON_STRIPE];
+    serve({ "/billing/checkout": () => answers.shift() });
+    render(<CheckoutPage />);
+    await settle();
+    frameHeight(620);
+    frameHeight(856);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Pay on Stripe's page" }),
+    );
+    await settle();
+    expect(assign).toHaveBeenCalledWith(ON_STRIPE.url);
+
+    act(() => {
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+    });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    await settle();
+
+    expect(bodies("/billing/checkout")).toHaveLength(3);
+    expect(
+      screen.getByRole("button", { name: "Pay here instead" }),
+    ).toBeEnabled();
+  });
+
   it("shows why the API won't start a checkout", async () => {
     api.mockRejectedValue(
       new ApiError(409, null, "You already have a paid plan."),
@@ -211,6 +251,7 @@ describe("the checkout page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "You already have a paid plan.",
     );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByRole("link", { name: "See your plan" })).toHaveAttribute(
       "href",
       "/account#plan",
@@ -221,10 +262,40 @@ describe("the checkout page", () => {
     user = null;
     render(<CheckoutPage />);
 
-    expect(replace).toHaveBeenCalledWith(
+    // A new document, so the sign-in page doesn't run with Stripe allowed in.
+    expect(leave).toHaveBeenCalledExactlyOnceWith(
       `/auth/signin?return_to=${encodeURIComponent("/checkout?plan=pro&interval=month")}`,
     );
+    expect(replace).not.toHaveBeenCalled();
     expect(api).not.toHaveBeenCalled();
+  });
+
+  it("has links on it load a new document, in the page and around it, until it is left", () => {
+    searchParams = new URLSearchParams();
+    /** Like next/link, which moves without loading a document. */
+    const moves = vi.fn((event: React.MouseEvent) => event.preventDefault());
+    const page = (checkout: boolean) => (
+      <>
+        <a href="/worlds" onClick={moves}>
+          <span>Worlds</span>
+        </a>
+        <a href="https://discord.example" target="_blank" onClick={moves}>
+          Discord
+        </a>
+        {checkout && <CheckoutPage />}
+      </>
+    );
+    const { rerender } = render(page(true));
+
+    // True when nothing stopped the browser from following the link itself.
+    expect(fireEvent.click(screen.getByText("Worlds"))).toBe(true);
+    expect(moves).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Discord"));
+    expect(moves).toHaveBeenCalledTimes(1);
+
+    rerender(page(false));
+    fireEvent.click(screen.getByText("Worlds"));
+    expect(moves).toHaveBeenCalledTimes(2);
   });
 
   it("asks for a plan when the address names none", () => {
@@ -251,9 +322,12 @@ describe("the checkout page", () => {
 
     act(() => complete());
 
-    expect(
-      await screen.findByRole("heading", { name: "You're on Pro" }),
-    ).toHaveFocus();
+    // The heading gets the focus just after it appears.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "You're on Pro" }),
+      ).toHaveFocus(),
+    );
     expect(bodies("/billing/checkout/confirm")).toEqual([
       { sessionId: "cs_test_1" },
     ]);
@@ -264,6 +338,50 @@ describe("the checkout page", () => {
     expect(unfinishedCheckout()).toBeNull();
     await vi.waitFor(() => expect(news).toHaveBeenCalledTimes(1));
     stop();
+  });
+
+  describe("right after the form says it is paid, while Stripe still has the checkout as open", () => {
+    const OPEN: CheckoutResult = { status: "open", plan: "FREE", seats: 1 };
+
+    it("keeps asking until the plan is there", async () => {
+      const answers = [OPEN, OPEN, PRO];
+      serve({
+        "/billing/checkout": EMBEDDED,
+        "/billing/checkout/confirm": () => answers.shift(),
+      });
+      render(<CheckoutPage />);
+      await settle();
+      await act(async () => complete());
+      expect(screen.getByRole("heading", { name: "One moment" })).toBeVisible();
+
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+
+      expect(
+        screen.getByRole("heading", { name: "You're on Pro" }),
+      ).toBeVisible();
+    });
+
+    it("never says that nothing was charged, also after a reload", async () => {
+      serve({
+        "/billing/checkout": EMBEDDED,
+        "/billing/checkout/confirm": OPEN,
+      });
+      const { unmount } = render(<CheckoutPage />);
+      await settle();
+      await act(async () => complete());
+      // Nor do the pages that ask people to go on with their checkout.
+      expect(unfinishedCheckout()).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /You don't need to pay again/,
+      );
+      unmount();
+
+      searchParams = new URLSearchParams(window.location.search);
+      render(<CheckoutPage />);
+      await settle();
+      expect(screen.getByRole("heading", { name: "One moment" })).toBeVisible();
+    });
   });
 });
 
@@ -320,6 +438,21 @@ describe("coming back with a session", () => {
       expect(screen.getByText(/^Nothing was charged\./)).toBeVisible();
     },
   );
+
+  it("says that a second payment was refunded and the plan stays", async () => {
+    serve({ "/billing/checkout/confirm": { ...PRO, status: "refunded" } });
+    render(<CheckoutPage />);
+    await settle();
+
+    expect(
+      screen.getByRole("heading", { name: "You're already on Pro" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "We refunded this second payment, and your plan stays the same.",
+      ),
+    ).toBeVisible();
+  });
 
   it("doesn't show another account's checkout", async () => {
     api.mockRejectedValue(new ApiError(404, null, "Not found"));

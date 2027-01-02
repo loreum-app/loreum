@@ -15,6 +15,9 @@ Pay for a plan inside Loreum, and a fix for timelines with very old eras.
 - If you leave before paying, Loreum says nothing was charged and lets you continue.
 - If the payment form can't load, Loreum says so and offers Stripe's own page.
 - The timeline opens again in worlds with an era hundreds of thousands of years long ago, and new eras have a limit.
+- The pricing page tells search engines which plans you can buy.
+- If you pay for a second plan by mistake, Loreum refunds it and now says so.
+- If you already pay for a plan, the pricing page sends you to your account page to change it.
 
 ## [0.22.0] - 2027-01-02
 

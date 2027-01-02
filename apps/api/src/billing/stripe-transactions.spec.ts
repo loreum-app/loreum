@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AsyncResource } from "node:async_hooks";
+import Stripe from "stripe";
 import type { PrismaService } from "../prisma/prisma.service";
-import { StripeTransactions } from "./stripe-transactions";
+import { stripeClient, StripeTransactions } from "./stripe-transactions";
 
 /** Transactions that end when the test says so; `started` lists the begun. */
 function heldTransactions() {
@@ -26,8 +28,40 @@ function heldTransactions() {
   return { started, release, run, ask };
 }
 
+/**
+ * Fakes the clock. Node's own timers keep the async context in which they
+ * were set, and Stripe's SDK retries from one, so the fake ones do too.
+ */
+function fakeTimers() {
+  vi.useFakeTimers();
+  const setFakeTimeout = globalThis.setTimeout;
+  vi.stubGlobal(
+    "setTimeout",
+    (callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
+      setFakeTimeout(AsyncResource.bind(callback), ms, ...args),
+  );
+}
+
+/** A Stripe that never answers; `requests` has when each began and ended. */
+function silentStripe() {
+  const requests: { began: number; ended: number }[] = [];
+  const start = Date.now();
+  const http = {
+    getClientName: () => "silent",
+    makeRequest: async (...args: unknown[]) => {
+      const request = { began: Date.now() - start, ended: Infinity };
+      requests.push(request);
+      await new Promise((resolve) => setTimeout(resolve, args[7] as number));
+      request.ended = Date.now() - start;
+      throw Stripe.HttpClient.makeTimeoutError();
+    },
+  } as unknown as Stripe.HttpClient;
+  return { requests, stripe: stripeClient("sk_test_1", http) };
+}
+
 describe("StripeTransactions", () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -100,5 +134,42 @@ describe("StripeTransactions", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(started).toEqual(["a", "b", "c", "next"]);
+  });
+
+  it("is done with Stripe well before its lock is released at 60 seconds", async () => {
+    fakeTimers();
+    const { requests, stripe } = silentStripe();
+    const transactions = new StripeTransactions({
+      $transaction: (work: () => Promise<unknown>) => work(),
+    } as unknown as PrismaService);
+
+    const refused = expect(
+      transactions.run("dana", async () => {
+        await stripe.customers.create({}).catch(() => {});
+        await stripe.checkout.sessions.create({});
+      }),
+    ).rejects.toThrow(Stripe.errors.StripeConnectionError);
+    await vi.advanceTimersByTimeAsync(300_000);
+    await refused;
+
+    expect(requests.length).toBeGreaterThan(1);
+    expect(Math.max(...requests.map(({ ended }) => ended))).toBeLessThanOrEqual(
+      45_000,
+    );
+  });
+
+  it("leaves requests outside a transaction their 20 seconds and two retries", async () => {
+    fakeTimers();
+    const { requests, stripe } = silentStripe();
+
+    const refused = expect(stripe.customers.create({})).rejects.toThrow(
+      Stripe.errors.StripeConnectionError,
+    );
+    await vi.advanceTimersByTimeAsync(300_000);
+    await refused;
+
+    expect(requests.map(({ began, ended }) => ended - began)).toEqual([
+      20_000, 20_000, 20_000,
+    ]);
   });
 });

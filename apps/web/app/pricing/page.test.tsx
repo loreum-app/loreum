@@ -18,6 +18,8 @@ let teamAvailable = false;
 /** Co-authors the signed-in account's plan doesn't cover. */
 let coAuthorsOverLimit = 0;
 let checkoutStatus = "open";
+/** Whether the signed-in account pays for its plan, or an admin gave it. */
+let pays = false;
 const apiCalls: [string, RequestInit | undefined][] = [];
 
 vi.mock("next/navigation", () => ({
@@ -38,6 +40,7 @@ vi.mock("@/lib/api", () => ({
     if (path === "/billing/me") {
       return {
         teamSeats: null,
+        subscription: pays ? { plan: user?.plan } : null,
         membersOverLimit: coAuthorsOverLimit
           ? { authors: { count: coAuthorsOverLimit } }
           : null,
@@ -64,6 +67,7 @@ beforeEach(() => {
   checkoutAvailable = false;
   teamAvailable = false;
   coAuthorsOverLimit = 0;
+  pays = false;
   apiCalls.length = 0;
 });
 
@@ -297,6 +301,50 @@ describe("Pricing page", () => {
     expect(screen.queryByRole("button", { name: /Go Pro/ })).toBeNull();
   });
 
+  describe("for an account with a plan", () => {
+    beforeEach(() => {
+      serverAvailability = { checkout: true, team: true };
+      checkoutAvailable = true;
+      teamAvailable = true;
+    });
+
+    it("sends someone who pays for Pro to their account page for Team", async () => {
+      user = { id: "u1", plan: "PRO" };
+      pays = true;
+
+      await renderPage();
+
+      expect(
+        await screen.findByRole("link", { name: "Move to Team" }),
+      ).toHaveAttribute("href", "/account#plan");
+      expect(screen.queryByRole("button", { name: /Go Team/ })).toBeNull();
+    });
+
+    it("sells Team to someone whose Pro plan is complimentary", async () => {
+      user = { id: "u1", plan: "PRO" };
+
+      await renderPage();
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Go Team monthly" }),
+        ).toBeEnabled(),
+      );
+      expect(screen.queryByRole("link", { name: "Move to Team" })).toBeNull();
+    });
+
+    it("doesn't sell Pro to someone on Team", async () => {
+      user = { id: "u1", plan: "TEAM" };
+
+      await renderPage();
+
+      expect(
+        await screen.findByRole("link", { name: "See your plan" }),
+      ).toHaveAttribute("href", "/account#plan");
+      expect(screen.queryByRole("button", { name: /Go Pro/ })).toBeNull();
+    });
+  });
+
   describe("for someone who left the checkout", () => {
     const choice = {
       plan: "PRO",
@@ -319,6 +367,20 @@ describe("Pricing page", () => {
         "href",
         "/checkout?plan=pro&interval=month",
       );
+    });
+
+    it("says that a second payment was refunded", async () => {
+      checkoutStatus = "refunded";
+      rememberCheckout("cs_test_1", choice);
+
+      await renderPage();
+
+      expect(
+        await screen.findByText(
+          "We refunded your second payment, and your plan stays the same.",
+        ),
+      ).toBeInTheDocument();
+      checkoutStatus = "open";
     });
 
     it("says so once when the checkout has timed out", async () => {
