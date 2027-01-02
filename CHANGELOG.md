@@ -14,6 +14,7 @@ Plans for writers and teams, and a safer Loreum.
 - You can move between Pro and Team, and unused time becomes credit.
 - You can finish a payment that your bank asks about, or that failed, from your account page.
 - When your plan keeps less change history, we email you a month before older changes are deleted.
+- The privacy page says how we count visits.
 - The terms say when you can get a refund, and you can write to support@loreum.app.
 - Anyone except the owner can leave a world.
 - Quests, conversations, and maps show what your co-authors save while you have them open, and who else is there.

@@ -107,13 +107,17 @@ const sections = [
   },
   {
     id: "cookies",
-    title: "Cookies",
+    title: "Cookies and visit counts",
     body: (
       <>
         <p>
           We use httpOnly session cookies for authentication and CSRF
-          protection. We do not use tracking cookies, analytics pixels, or
-          third-party advertising cookies.
+          protection. We do not use tracking or advertising cookies.
+        </p>
+        <p>
+          We use Cloudflare Web Analytics to count visits and see how fast pages
+          load. It gets the address of the page, your browser and system
+          version, and loading times. It sets no cookies.
         </p>
       </>
     ),
@@ -124,9 +128,10 @@ const sections = [
     body: (
       <>
         <p>
-          We use Google, Discord, and LinkedIn for sign-in, Cloudflare for CDN
-          and file storage, and Stripe for payment processing (Pro/Team). We do
-          not sell, share, or monetize your data in any other way.
+          We use Google, Discord, and LinkedIn for sign-in, Cloudflare for CDN,
+          file storage, and visit counts, and Stripe for payment processing
+          (Pro/Team). We do not sell, share, or monetize your data in any other
+          way.
         </p>
       </>
     ),

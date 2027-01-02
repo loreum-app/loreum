@@ -2,9 +2,16 @@
 export const NONCE_HEADER = "x-nonce";
 
 /**
+ * Cloudflare Web Analytics, which Cloudflare adds to pages on their way to the
+ * visitor, without the nonce. The whole host is allowed because the script's
+ * path ends in its version. It reports to this site's own /cdn-cgi/rum.
+ */
+const VISIT_COUNTER_ORIGIN = "https://static.cloudflareinsights.com";
+
+/**
  * What a page may load and where it may send data. Scripts run only from this
- * site's own files or with the response's nonce, so text that someone wrote
- * into a world can't run as one.
+ * site's own files, from the visit counter's host, or with the response's
+ * nonce, so text that someone wrote into a world can't run as one.
  */
 export function contentSecurityPolicy({
   nonce,
@@ -32,6 +39,7 @@ export function contentSecurityPolicy({
     "script-src": [
       "'self'",
       `'nonce-${nonce}'`,
+      VISIT_COUNTER_ORIGIN,
       ...(development ? ["'unsafe-eval'"] : []),
     ],
     // Inline styles place and colour things all over the app, and the text

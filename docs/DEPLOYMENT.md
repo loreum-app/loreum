@@ -420,9 +420,9 @@ is live.
   before the deploy work for as long as their email says.
 
   The web app now sends a Content-Security-Policy and other security headers,
-  and renders every page for the request. A proxy or CDN that adds its own
-  scripts to pages, such as Cloudflare Web Analytics, has to have them turned
-  off, or the browser blocks them. `Strict-Transport-Security` keeps browsers
+  and renders every page for the request. The policy allows Cloudflare Web
+  Analytics. Turn off any other script that a proxy or CDN adds to pages,
+  because the browser blocks it. `Strict-Transport-Security` keeps browsers
   on HTTPS for a year after a visit, so the site has to stay on HTTPS.
 
   Once you don't expect to roll back, delete the Redis key `credentials:live`,

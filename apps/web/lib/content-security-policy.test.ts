@@ -12,7 +12,7 @@ const directivesOf = (policy: string) =>
   );
 
 describe("the Content-Security-Policy", () => {
-  it("allows scripts from this site or with the nonce, and what the app loads", () => {
+  it("allows scripts from this site, the visit counter, or with the nonce, and what the app loads", () => {
     const policy = contentSecurityPolicy({
       nonce: "abc",
       apiOrigin: "https://api.example.test",
@@ -22,7 +22,11 @@ describe("the Content-Security-Policy", () => {
 
     expect(directivesOf(policy)).toEqual({
       "default-src": ["'self'"],
-      "script-src": ["'self'", "'nonce-abc'"],
+      "script-src": [
+        "'self'",
+        "'nonce-abc'",
+        "https://static.cloudflareinsights.com",
+      ],
       "style-src": ["'self'", "'unsafe-inline'"],
       "img-src": [
         "'self'",
