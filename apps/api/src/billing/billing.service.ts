@@ -42,6 +42,7 @@ import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
+  hasUnknownPrice,
   idOf,
   type PendingChange,
   pricesFor,
@@ -68,6 +69,8 @@ export const MAX_STORAGE_ADDON_BLOCKS = 100;
 /** The most Team seats one account can buy without contacting Loreum. */
 export const MAX_TEAM_SEATS = 100;
 
+const UNKNOWN_PLAN =
+  "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.";
 const NEEDS_PAID_PLAN = "This needs a paid plan.";
 
 /** The storage that `blocks` add-on blocks give. */
@@ -252,7 +255,7 @@ export class BillingService {
     userId: string,
     sessionId: string,
   ): Promise<CheckoutResult> {
-    const { stripe } = this.client();
+    const { stripe, settings } = this.client();
     const session = await this.call("check your payment", () =>
       orMissing(stripe.checkout.sessions.retrieve(sessionId)),
     );
@@ -261,7 +264,7 @@ export class BillingService {
     }
     const status =
       session.status === "complete"
-        ? await this.savePaidCheckout(userId, session)
+        ? await this.savePaidCheckout(stripe, settings, userId, session)
         : session.status === "expired"
           ? "expired"
           : "open";
@@ -269,19 +272,33 @@ export class BillingService {
     return { status, plan, seats };
   }
 
+  /**
+   * Saves the plan of a completed checkout, and tells what became of that
+   * plan, whichever other one the account may have.
+   */
   private async savePaidCheckout(
+    stripe: Stripe,
+    settings: StripeSettings,
     userId: string,
     session: Stripe.Checkout.Session,
   ): Promise<CheckoutResult["status"]> {
     if (!session.subscription) return "pending";
     const subscriptionId = idOf(session.subscription);
-    const readRow = () =>
-      this.prisma.subscription.findUnique({ where: { userId } });
-    const row = await readRow();
-    const saved =
-      paysForPlan(row) && row?.externalSubscriptionId === subscriptionId;
-    if (!saved) await this.syncOrEnd(subscriptionId);
-    if (saved || paysForPlan(await readRow())) return "active";
+    const accountHasIt = async () => {
+      const row = await this.prisma.subscription.findUnique({
+        where: { userId },
+      });
+      return paysForPlan(row) && row?.externalSubscriptionId === subscriptionId;
+    };
+    if (await accountHasIt()) return "active";
+    await this.syncOrEnd(subscriptionId);
+    if (await accountHasIt()) return "active";
+    const subscription = await this.call("check your payment", () =>
+      orMissing(stripe.subscriptions.retrieve(subscriptionId)),
+    );
+    if (subscription && hasUnknownPrice(subscription, settings)) {
+      return "pending";
+    }
     return session.payment_status === "unpaid" ? "pending" : "ended";
   }
 
@@ -950,7 +967,9 @@ export class BillingService {
 
   /**
    * Before a checkout, finds out whether the account already bought a plan
-   * that Loreum hasn't heard about, or its plan ended, and saves it. A
+   * that Loreum hasn't heard about, or its plan ended, and saves it. Refuses
+   * one that pays at a price the settings don't name: the sync tells the
+   * operators, and another checkout would make it pay twice. A
    * customer deleted in Stripe is forgotten, so the checkout makes a new one.
    */
   private async saveUnreportedPlan(
@@ -984,11 +1003,13 @@ export class BillingService {
       });
       return;
     }
+    let paysForUnknownPlan = false;
     for (const subscription of live?.data ?? []) {
-      if (subscriptionState(subscription, settings).status !== "CANCELED") {
-        await this.syncSubscription(subscription.id);
-      }
+      if (subscriptionStatus(subscription.status) === "CANCELED") continue;
+      paysForUnknownPlan ||= hasUnknownPrice(subscription, settings);
+      await this.syncSubscription(subscription.id);
     }
+    if (paysForUnknownPlan) throw new ConflictException(UNKNOWN_PLAN);
   }
 
   /** Saves a subscription as Stripe has it, or ends one it doesn't have. */
@@ -1060,13 +1081,9 @@ export class BillingService {
 
     const stripeCheckedAt = this.clock.now();
     const existing = await tx.subscription.findUnique({ where: { userId } });
-    if (
-      subscriptionStatus(subscription.status) !== "CANCELED" &&
-      !subscriptionItems(subscription, settings).planItem
-    ) {
-      // The customer is still charged, at a price this server isn't set up
-      // with, such as one replaced in the settings. Taking the plan away
-      // would be wrong, so it stays as it was until an operator looks.
+    if (hasUnknownPrice(subscription, settings)) {
+      // The customer is still charged, so taking the plan away would be
+      // wrong. It stays as it was until an operator looks.
       this.alerts.raise(
         `subscription with an unknown price ${subscription.id}`,
         `Stripe subscription ${subscription.id} of account ${userId} is charged at a price that isn't in the STRIPE_PRICE_* settings, so Loreum can't tell its plan and left the account as it was.`,

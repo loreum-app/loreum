@@ -863,6 +863,29 @@ describe("Stripe billing (integration)", () => {
       );
     });
 
+    it.each(["active", "trialing", "past_due"] as const)(
+      "refuses an account whose %s subscription has a price the settings don't name, and tells the operators",
+      async (status) => {
+        await post("/checkout", { interval: "month" }).expect(201);
+        payCheckout("cs_test_1");
+        Object.assign(stripeSide.get("sub_1")!, {
+          status,
+          price: "price_pro_2025",
+        });
+        const alerts = operatorAlerts();
+
+        const res = await post("/checkout", { interval: "month" }).expect(409);
+
+        expect(res.body.message).toBe(
+          "You already pay for a plan that we can't recognize yet. Please don't pay again. We're looking into it, and you can write to support@loreum.app.",
+        );
+        expect(alerts().map(([key]) => key)).toEqual([
+          "subscription with an unknown price sub_1",
+        ]);
+        expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it("refuses an interval other than month or year", async () => {
       await post("/checkout", { interval: "week" }).expect(400);
       expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
@@ -961,6 +984,19 @@ describe("Stripe billing (integration)", () => {
         expect((await billingSummary()).subscription).toBeNull();
       },
     );
+
+    it("says that a plan paid at a price the settings don't name is still on its way, and tells the operators", async () => {
+      payCheckout("cs_test_1");
+      stripeSide.get("sub_1")!.price = "price_pro_2025";
+      const alerts = operatorAlerts();
+
+      const res = await confirm().expect(200);
+
+      expect(res.body).toEqual({ status: "pending", plan: "FREE", seats: 1 });
+      expect(alerts().map(([key]) => key)).toEqual([
+        "subscription with an unknown price sub_1",
+      ]);
+    });
 
     it("says that a plan bought earlier has ended", async () => {
       payCheckout("cs_test_1");
