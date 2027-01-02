@@ -63,7 +63,11 @@ export function CheckoutPage() {
   if (sessionId) {
     return (
       <PageContainer width="narrow">
-        <CheckoutResultView sessionId={sessionId} returnTo={returnTo} />
+        <CheckoutResultView
+          sessionId={sessionId}
+          paid={paid !== null || params.get("paid") === "1"}
+          returnTo={returnTo}
+        />
       </PageContainer>
     );
   }

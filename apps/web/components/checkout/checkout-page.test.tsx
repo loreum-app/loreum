@@ -274,6 +274,48 @@ describe("the checkout page", () => {
     await vi.waitFor(() => expect(news).toHaveBeenCalledTimes(1));
     stop();
   });
+
+  describe("right after the form says it is paid, while Stripe still has the checkout as open", () => {
+    const OPEN: CheckoutResult = { status: "open", plan: "FREE", seats: 1 };
+
+    it("keeps asking until the plan is there", async () => {
+      const answers = [OPEN, OPEN, PRO];
+      serve({
+        "/billing/checkout": EMBEDDED,
+        "/billing/checkout/confirm": () => answers.shift(),
+      });
+      render(<CheckoutPage />);
+      await settle();
+      await act(async () => complete());
+      expect(screen.getByRole("heading", { name: "One moment" })).toBeVisible();
+
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+
+      expect(
+        screen.getByRole("heading", { name: "You're on Pro" }),
+      ).toBeVisible();
+    });
+
+    it("never says that nothing was charged, also after a reload", async () => {
+      serve({
+        "/billing/checkout": EMBEDDED,
+        "/billing/checkout/confirm": OPEN,
+      });
+      const { unmount } = render(<CheckoutPage />);
+      await settle();
+      await act(async () => complete());
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /You don't need to pay again/,
+      );
+      unmount();
+
+      searchParams = new URLSearchParams(window.location.search);
+      render(<CheckoutPage />);
+      await settle();
+      expect(screen.getByRole("heading", { name: "One moment" })).toBeVisible();
+    });
+  });
 });
 
 describe("coming back with a session", () => {

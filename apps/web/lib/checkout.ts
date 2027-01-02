@@ -34,9 +34,13 @@ export function checkoutPath(choice: CheckoutChoice): string {
   return `${CHECKOUT_PATH}?${params}`;
 }
 
-/** The checkout page's address once `sessionId` is paid. */
+/**
+ * The checkout page's address once the form says that `sessionId` is paid.
+ * `paid` tells the page so after a reload too; the address Stripe returns to
+ * doesn't have it.
+ */
 export function paidPath(sessionId: string, returnTo: string | null): string {
-  const params = new URLSearchParams({ session_id: sessionId });
+  const params = new URLSearchParams({ session_id: sessionId, paid: "1" });
   if (returnTo) params.set("return_to", returnTo);
   return `${CHECKOUT_PATH}?${params}`;
 }

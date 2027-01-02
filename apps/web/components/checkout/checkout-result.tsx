@@ -19,8 +19,10 @@ type Outcome = CheckoutResult | "unknown" | "slow" | null;
 /**
  * Asks what became of a checkout until there is an answer, for half a minute
  * at most: then "slow". "unknown" is a checkout this account didn't start.
+ * After the form said it is `paid`, Stripe can still give the checkout as
+ * open for a moment, and that is no answer yet.
  */
-function useCheckoutResult(sessionId: string): Outcome {
+function useCheckoutResult(sessionId: string, paid: boolean): Outcome {
   const [outcome, setOutcome] = useState<Outcome>(null);
   useEffect(() => {
     let gone = false;
@@ -29,7 +31,9 @@ function useCheckoutResult(sessionId: string): Outcome {
       let answer: Outcome = null;
       try {
         const result = await confirmCheckout(sessionId);
-        if (result.status !== "pending") answer = result;
+        const onItsWay =
+          result.status === "pending" || (paid && result.status === "open");
+        if (!onItsWay) answer = result;
       } catch (error) {
         // Any other failure may pass, such as a busy API.
         if (
@@ -54,7 +58,7 @@ function useCheckoutResult(sessionId: string): Outcome {
       gone = true;
       window.clearTimeout(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, paid]);
   return outcome;
 }
 
@@ -82,12 +86,15 @@ function nextStep({ plan, seats }: CheckoutResult): string {
 /** What became of the payment: the new plan, or why there is none. */
 export function CheckoutResultView({
   sessionId,
+  paid,
   returnTo,
 }: {
   sessionId: string;
+  /** The payment form said so, rather than Stripe's page sending them here. */
+  paid: boolean;
   returnTo: string | null;
 }) {
-  const outcome = useCheckoutResult(sessionId);
+  const outcome = useCheckoutResult(sessionId, paid);
   const back = wayBack(returnTo);
   if (outcome === null) return <CheckoutResultLoading />;
   if (outcome === "slow") {
